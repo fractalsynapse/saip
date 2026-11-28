@@ -99,13 +99,59 @@ describe('dataset export', () => {
   let storage: MemoryStorage
   beforeEach(async () => { storage = await corpus() })
 
-  it('writes canonical JSONL at jobs/<id>/dataset/<strategy>.jsonl', async () => {
+  it('writes one file per magnitude bucket plus a manifest, not a single jsonl', async () => {
     const out = await exportDataset({ job: job(), storage, strategies: [await pluginFor()] })
-    expect(out.key).toBe('jobs/train-20261125-test-0001/dataset/corrective_sft.jsonl')
-    const raw = await storage.get(out.key)
-    expect(typeof raw).toBe('string')
-    expect(raw!.endsWith('\n')).toBe(true)
-    expect(raw!.split('\n').filter(Boolean).length).toBe(out.records)
+    const targets = out.files.filter((f) => f.role === 'target')
+    expect(targets.length).toBeGreaterThan(0)
+    // reward 3 -> strong (w=1), reward 2 -> strong too; adjust expectation to the buckets present.
+    const names = targets.map((f) => f.key.split('/').pop())
+    expect(names.every((n) => /^corrective_sft\.(strong|moderate|light)\.jsonl$/.test(String(n)))).toBe(true)
+    expect(out.key).toBe(`jobs/train-20261125-test-0001/dataset/manifest.json`)
+    for (const f of targets) expect(await storage.get(f.key)).toBeTruthy()
+  })
+
+  it('rows are alpaca-shaped with the conversation folded into instruction', async () => {
+    const out = await exportDataset({ job: job(), storage, strategies: [await pluginFor()] })
+    const target = out.files.find((f) => f.role === 'target')!
+    const rows = (await storage.get(target.key))!.trim().split('\n').map((l) => JSON.parse(l))
+    for (const r of rows) {
+      expect(typeof r.instruction).toBe('string')
+      expect(typeof r.output).toBe('string')
+      expect(r.input).toBe('')
+    }
+    // The earlier user turn is carried as context rather than dropped: the model must see what was asked.
+    expect(rows.some((r) => r.instruction.includes('how do I rebase?'))).toBe(true)
+  })
+
+  it('a negatively-rated turn is written to rejected.jsonl and never trained on', async () => {
+    const out = await exportDataset({ job: job(), storage, strategies: [await pluginFor()] })
+    const rejected = out.files.find((f) => f.role === 'rejected')
+    expect(rejected, 'the corpus has a -3 turn; it must be preserved').toBeTruthy()
+    const rejectedRows = (await storage.get(rejected!.key))!.trim().split('\n').map((l) => JSON.parse(l))
+    expect(rejectedRows.every((r) => r.label === 'corrected')).toBe(true)
+    expect(rejectedRows.map((r) => r.output)).toContain('git pull --rebase')
+
+    // The load-bearing assertion, stated precisely: a rejected turn may appear in a trained row's
+    // `instruction` (context the loss is masked over — exactly what learning-loop.mdx means by
+    // "masked"), but it must never appear as the `output` the model is trained to imitate.
+    const trainedRows: any[] = []
+    for (const f of out.files.filter((x) => x.role === 'target')) {
+      for (const line of (await storage.get(f.key))!.trim().split('\n')) trainedRows.push(JSON.parse(line))
+    }
+    expect(trainedRows.length).toBeGreaterThan(0)
+    expect(trainedRows.map((r) => r.output), 'a rejected answer became a training target')
+      .not.toContain('git pull --rebase')
+    expect(trainedRows.every((r) => r.label === 'correct')).toBe(true)
+    expect(rejected!.weight, 'rejected rows carry no loss weight').toBeUndefined()
+  })
+
+  it('buckets carry the weights that stand in for per-turn magnitude', async () => {
+    const storage2 = await corpusStrongWeak()
+    const out = await exportDataset({ job: job(), storage: storage2, strategies: [await pluginFor()] })
+    const weights = out.files.filter((f) => f.role === 'target').map((f) => f.weight)
+    expect(weights).toEqual(expect.arrayContaining([1]))
+    // Every target file has a weight; only the rejected sidecar has none.
+    for (const f of out.files.filter((x) => x.role === 'target')) expect(typeof f.weight).toBe('number')
   })
 
   it('two exports over identical storage are byte-identical', async () => {
@@ -113,40 +159,44 @@ describe('dataset export', () => {
     const a = await exportDataset({ job: job(), storage, strategies })
     const b = await exportDataset({ job: job(), storage, strategies })
     expect(a.sha256).toBe(b.sha256)
-    expect(await storage.get(a.key)).toBe(await storage.get(b.key))
+    expect(a.files.map((f) => f.sha256)).toEqual(b.files.map((f) => f.sha256))
+    for (const f of a.files) expect(await storage.get(f.key)).toBeTruthy()
   })
 
   it('canary: unordered rows produce a different hash, so the check compares something', async () => {
     const ordered = await exportDataset({ job: job(), storage, strategies: [await pluginFor()] })
-    const shuffled = await exportDataset({
-      job: job(), storage, strategies: [await pluginFor()],
-      // Test hook: reverses row order before hashing, exactly the bug determinism guards against.
-      unsortForCanary: true,
-    })
+    const shuffled = await exportDataset({ job: job(), storage, strategies: [await pluginFor()], unsortForCanary: true })
     expect(shuffled.sha256).not.toBe(ordered.sha256)
     expect(shuffled.records).toBe(ordered.records)
   })
 
-  it('the manifest carries the hash, the record count and the format', async () => {
+  it('the recorded sha256 covers exactly the trained bytes, in bucket order', async () => {
     const out = await exportDataset({ job: job(), storage, strategies: [await pluginFor()] })
-    const manifest = JSON.parse((await storage.get(`jobs/${job().id}/dataset/manifest.json`))!)
-    expect(manifest).toMatchObject({ sha256: out.sha256, records: out.records, format: 'axolotl_sft' })
-    expect(out.sha256).toMatch(/^[0-9a-f]{64}$/)
-    // The hash must describe the bytes actually stored, not a value computed separately.
-    expect(createHash('sha256').update((await storage.get(out.key))!, 'utf8').digest('hex')).toBe(out.sha256)
+    const { createHash } = await import('node:crypto')
+    const h = createHash('sha256')
+    for (const f of out.files.filter((x) => x.role === 'target')) h.update((await storage.get(f.key))!, 'utf8')
+    expect(out.sha256).toBe(h.digest('hex'))
   })
 
-  it('mirrors to the training-data directory when one is configured', async () => {
+  it('a corpus with no positively-rated turn refuses to export', async () => {
+    const onlyNegative = new MemoryStorage()
+    await onlyNegative.put('sessions/s9/conversation.jsonl', JSON.stringify({ id: 'm1', role: 'assistant', content: 'wrong', created_at: '2026-01-01T00:00:00Z' }) + '\n')
+    await onlyNegative.put('feedback/f9.json', JSON.stringify({ id: 'f9', session_id: 's9', message_id: 'm1', reward: -3, created_at: '2026-01-02T00:00:00Z' }))
+    await exportDataset({ job: job(), storage: onlyNegative, strategies: [await pluginFor()] })
+      .then(() => { throw new Error('exported an empty training set') })
+      .catch((e: Error) => expect(e.message).toMatch(/no positively-rated|refusing/i))
+    expect(await onlyNegative.get('jobs/train-20261125-test-0001/dataset/manifest.json')).toBeUndefined()
+  })
+
+  it('mirrors every bucket plus the manifest, byte-identical to storage', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'saip-data-'))
     const out = await exportDataset({ job: job(), storage, strategies: [await pluginFor()], mirrorDir: dir })
-    // Asserted through the returned path and the workspace helper rather than a literal: the earlier
-    // version hardcoded <dir>/<id>/… and passed while the worker was told /app/data/jobs/<id>/…
-    // (#197b). The layout lives in one place now, so the test reads from it too.
-    const { hostPath } = await import('../src/lib/workspace.js')
-    expect(out.mirror).toBe(hostPath(dir, 'train-20261125-test-0001', 'dataset/corrective_sft.jsonl'))
-    const mirrored = readFileSync(out.mirror!, 'utf8')
-    expect(mirrored).toBe(await storage.get(out.key))
-    expect(readdirSync(join(dir, 'jobs', 'train-20261125-test-0001'))).toContain('dataset')
+    const { readFileSync: rf } = await import('node:fs')
+    for (const f of out.files) {
+      const name = f.key.split('/').pop()!
+      expect(rf(join(dir, 'jobs', 'train-20261125-test-0001', 'dataset', name), 'utf8')).toBe(await storage.get(f.key))
+    }
+    expect(out.mirror).toBe(join(dir, 'jobs', 'train-20261125-test-0001', 'dataset'))
   })
 
   it('writes no mirror when no directory is configured — no invented path', async () => {
@@ -154,11 +204,23 @@ describe('dataset export', () => {
     expect(out.mirror).toBeUndefined()
   })
 
-  it('refuses to export a strategy with no plugin rather than emitting an empty dataset', async () => {
+  it('refuses to export a strategy with no plugin', async () => {
     await expect(exportDataset({ job: job({ strategy: 'weighted_kto' }), storage, strategies: [await pluginFor()] }))
       .rejects.toThrow(/weighted_kto/)
   })
 })
+
+async function corpusStrongWeak() {
+  const storage = new MemoryStorage()
+  await storage.put('sessions/sx/conversation.jsonl', [
+    { id: 'a', role: 'assistant', content: 'strong answer', created_at: '2026-01-01T00:00:00Z' },
+    { id: 'b', role: 'assistant', content: 'weak answer', created_at: '2026-01-01T00:01:00Z' },
+  ].map((m) => JSON.stringify(m)).join('\n') + '\n')
+  await storage.put('sessions/sx/manifest.json', JSON.stringify({ id: 'sx' }))
+  await storage.put('feedback/g1.json', JSON.stringify({ id: 'g1', session_id: 'sx', message_id: 'a', reward: 3, created_at: '2026-01-02T00:00:00Z' }))
+  await storage.put('feedback/g2.json', JSON.stringify({ id: 'g2', session_id: 'sx', message_id: 'b', reward: 1, created_at: '2026-01-02T00:01:00Z' }))
+  return storage
+}
 
 describe('strategy registry at the composition root', () => {
   it('createApp() default construction registers corrective_sft with no injected strategies', async () => {

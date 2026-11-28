@@ -81,28 +81,53 @@ gateway. The list is not a config value: `registeredStrategies` defaults to what
 actually installs, so a strategy that resolves at the API but cannot produce a dataset is a test
 failure rather than a job that fails at 3am on a rented GPU.
 
-#### `corrective_sft`: what a row is, and what is not a row
+#### `corrective_sft`: what becomes a training target, and what does not
 
-Feedback records carry `session_id`, `message_id`, `reward ∈ [-3, 3]` and `confidence` — the join is
-on those real keys, never on positions or timestamps:
+Feedback records carry `session_id`, `message_id`, `reward ∈ [-3, 3]` and `confidence`. The join is on
+those real keys, never on positions or timestamps. Each rated assistant turn becomes a row:
 
 ```json
-{ "role": "assistant", "content": "…", "weight": 0.667, "label": "corrected",
+{ "role": "assistant", "content": "…", "weight": 0.667, "label": "correct", "created_at": "…",
   "provenance": { "session_id": "sess-1", "message_id": "m-4" } }
 ```
 
-- `weight = |reward| / 3`, so the strongest correction and the strongest confirmation carry the same
-  magnitude and the label carries the sign.
-- `confidence` is read but deliberately **not** applied to the weight. Scaling loss by a self-reported
-  0–1 figure would make the dataset depend on an uncalibrated number, invisibly in the bytes; the
-  determinism guarantee below is worth more than a plausible heuristic. A later strategy that earns
-  it can use it.
-- `label = reward > 0 ? "correct" : "corrected"`.
-- **A message with no feedback is context only.** It may appear in the conversation window, but it is
-  never weighted and never a target. This is the "situated experience carries the ground truth" rule
-  from the learning-loop explanation, expressed as a join: without it, every sentence the model ever
-  produced becomes training signal for whatever the user happened to reply to.
+- `weight = |reward| / 3`, and the sign lives in `label` (`correct` for a positive reward,
+  `corrected` for a negative one).
 
+**A negative turn is not an SFT target.** `reward < 0` marks the assistant's *wrong* answer, and the
+feedback record stores a note (`feedback_text`), not a replacement completion — nothing in the Data API
+yet holds what the user meant instead. Supervised fine-tuning imitates whatever it is fed, so including
+that turn with the maximal weight its magnitude implies would train the model to reproduce the mistake
+on purpose. `explanation/learning-loop.mdx` states the intended rule (negative turns are *masked*, or
+replaced with a corrected response); this pipeline implements the masking half. Rejected turns go to
+`jobs/<id>/dataset/rejected.jsonl`, mirrored and hashed for provenance, and are never listed in the
+generated config's `datasets:`. They are the `rejected` side of the pair a preference or KTO strategy
+needs, so the signal is retained rather than thrown away.
+
+**An unrated message is context only.** It may appear inside a target row's `instruction` so the model
+sees what was asked, and it is never itself a target.
+
+#### How weights survive a trainer that cannot read them
+
+**The per-turn weight is quantized, deliberately.**
+Axolotl weights **datasets**, not rows: each `datasets: [{path, type, weight}]` entry carries one scalar,
+and a `weight` field inside a JSONL row is ignored. Rather than drop the magnitude, the export splits
+targets into three files and gives each a weight:
+
+| File | Condition | Dataset weight |
+|---|---|---|
+| `corrective_sft.strong.jsonl` | `|reward| ≥ 2` | `1.0` |
+| `corrective_sft.moderate.jsonl` | `1 ≤ |reward| < 2` | `0.6` |
+| `corrective_sft.light.jsonl` | `|reward| < 1` | `0.3` |
+
+The exact per-turn value, label and provenance stay in the row and in `dataset/manifest.json`, so nothing
+measured is lost — only the granularity the trainer cannot express is approximated. A custom preprocessor
+could restore per-row weights; that would put an Axolotl patch under SAIP's ownership, and every image
+bump would have to re-verify it.
+
+Rows are Alpaca-shaped (`instruction` / `input` / `output`) because that is the single-turn SFT
+preprocessor this worker registers; the preceding turns of the conversation are carried in
+`instruction`, which keeps the context rule intact inside a format that has no conversation field.
 #### Determinism is a contract, not a hope
 
 Two exports over identical storage must produce **byte-identical** JSONL. Concretely: rows sorted by
@@ -182,13 +207,12 @@ the Hugging Face token is referenced **by name** (`SAIP_HF_TOKEN`) and injected 
 environment at execution — it never appears in the stored YAML bytes. A scan test asserts that no
 configured secret value appears in the dataset, the config, or the job record.
 
-:::note[The literal command differs from the design record]
+**The literal command differs from the design record.**
 `winglian/axolotl:main-latest` has the `axolotl` module but no `axolotl` console script, and
 `docker exec` does not start a login shell, so the image's conda environment is not on `PATH`. The
 runner therefore passes `PATH` explicitly and calls `python -m axolotl.cli.train <config>` — axolotl's
 entry point takes the config positionally. Both facts were established by running them, and the record
 is annotated accordingly.
-:::
 
 **Why the runner shells out instead of polling a marker.** A previous design had the worker notice a
 file and report back through another file. That is a second, invisible state machine between two
