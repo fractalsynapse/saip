@@ -1,14 +1,14 @@
 import { describe, it, expect } from 'vitest'
 import { fileURLToPath } from 'node:url'
-import { createApp } from '../src/index.js'
 import { MemoryStorage } from '../src/lib/backends.js'
+import { bootAuthed } from './helpers/authed.js'
 
 const repoConfig = fileURLToPath(new URL('../../saip.yaml', import.meta.url))
 
 async function boot() {
-  const storage = new MemoryStorage()
-  const ctx = (await createApp({ configPath: repoConfig, storage })) as any
-  return { app: ctx.dataDocuments.app, storage }
+  const { ctx, storage, app } = await bootAuthed()
+  void ctx
+  return { app, storage }
 }
 
 describe('Data API documents', () => {
