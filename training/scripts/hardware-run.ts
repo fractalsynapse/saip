@@ -199,12 +199,6 @@ async function main(): Promise<number> {
     SAIP_R2_ACCESS_KEY_ID: R2_ACCESS, SAIP_R2_SECRET_ACCESS_KEY: R2_SECRET,
   }, 'inference')
 
-  // /health is the one intentionally public route; if it ever requires a token, liveness probes break
-  // silently, so the run asserts it is open.
-  const healthOpen = await http('http://127.0.0.1:8711/health')
-  if (healthOpen.status !== 200) throw new Error(`/health should be public, got ${healthOpen.status}`)
-  log('/health public as documented')
-
   const up = async (port: number): Promise<boolean> => {
     for (let i = 0; i < 60; i++) {
       const r = await http(`http://127.0.0.1:${port}/health`).catch(() => ({ status: 0, body: null }))
@@ -215,6 +209,12 @@ async function main(): Promise<number> {
   }
   if (!await up(8711)) throw new Error(`inference did not come up:\n${(inference as any).out()}`)
   log('inference up on :8711')
+  // /health is the one intentionally public route; if it ever requires a credential, liveness probes
+  // break silently. Asserted only after readiness — before it, nothing is listening and the failure
+  // reads as "fetch failed" (which is what the first version of this line did).
+  const healthOpen = await http('http://127.0.0.1:8711/health')
+  if (healthOpen.status !== 200) throw new Error(`/health should be public, got ${healthOpen.status}`)
+  log('/health public as documented')
 
   // 2. Seed the real corpus.
   const sessions: string[] = []
