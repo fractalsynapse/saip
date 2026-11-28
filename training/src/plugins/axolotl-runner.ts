@@ -58,6 +58,14 @@ export interface AxolotlRunnerConfig {
 
 const LOG_TAIL_CHARS = 3000
 
+/**
+ * The worker image's training environment. `docker exec` starts with the image's default `PATH`, which
+ * is not the conda env that holds torch/axolotl, and the image ships no `axolotl` console script — so
+ * the runner passes this explicitly and calls the module. Verified by executing it, not by reading the
+ * image docs (`training/README.md` records the check).
+ */
+const WORKER_PATH = '/root/miniconda3/envs/py3.11/bin:/usr/local/bin:/usr/bin:/bin'
+
 export class AxolotlRunnerService extends Service {
   static readonly provide = 'axolotlRunner'
   private readonly store: JobStore
@@ -148,7 +156,23 @@ export class AxolotlRunnerService extends Service {
     // P5 execution. The token is handed to the worker as an environment variable, never written into
     // the stored config bytes.
     const container = this.cfg.container ?? 'axolotl-worker'
-    const args = ['exec', '-e', 'HF_HOME=/root/.cache/huggingface', container, 'axolotl', 'train', this.containerConfigPath(job.id)]
+    // Verified against `winglian/axolotl:main-latest`, not copied from the design record. That image
+    // has the `axolotl` python module but NO `axolotl` console script, so the record's
+    // `docker exec axolotl-worker axolotl train <cfg>` fails with
+    // `exec: "axolotl": executable file not found` — `docker exec` does not run a login shell, so the
+    // image's conda activation never happens. Two changes, both required:
+    //   - invoke the module: `python -m axolotl.cli.train <cfg>` (axolotl takes the config
+    //     positionally; there is no `train` subcommand on this entry point either)
+    //   - pass the env's PATH explicitly, rather than wrapping in `bash -lc`, so no shell has to
+    //     interpolate our path and the runner's argv stays a plain argv vector.
+    const args = [
+      'exec',
+      '-e', `PATH=${WORKER_PATH}`,
+      '-e', 'HF_HOME=/root/.cache/huggingface',
+      container,
+      'python', '-m', 'axolotl.cli.train',
+      this.containerConfigPath(job.id),
+    ]
     if (process.env.SAIP_HF_TOKEN) args.splice(2, 0, '-e', 'HF_HUB_TOKEN')
     const env: Record<string, string> = {}
     if (process.env.SAIP_HF_TOKEN) env.HF_HUB_TOKEN = process.env.SAIP_HF_TOKEN

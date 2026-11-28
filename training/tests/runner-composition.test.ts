@@ -30,6 +30,12 @@ async function bootDefault() {
   const outputDir = mkdtempSync(join(tmpdir(), 'saip-comp-out-'))
   const ctx = await createApp({
     storage,
+    // A container name that cannot exist. Without this the test's outcome depends on whether the
+    // developer happens to have `axolotl-worker` running — a real container would start a training
+    // run from a unit test, and on a machine with one up the exec can outlive the test timeout.
+    // That is the #138 class of failure in a new costume: the assertion is about the pipeline being
+    // wired, so the worker's existence must not be an input.
+    container: 'saip-test-no-such-container',
     adapters,
     // No `run` injected: the default executor is the point of this file.
     env: { SAIP_STORAGE: 'memory', SAIP_TRAINING_DATA_DIR: dataDir, SAIP_ADAPTER_OUTPUT_DIR: outputDir },

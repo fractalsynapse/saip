@@ -270,6 +270,36 @@ overrides last. Output paths point at the volume mirror; the Hugging Face token 
 never appears in the yaml bytes stored under `jobs/`. A scan test asserts no value matching any configured
 secret appears in dataset bytes, axolotl.yaml, or the job record.
 
+> **Corrected against the pinned image (2026-11-28, acceptance B).** The command below, as written in
+> the original record, does not work on `winglian/axolotl:main-latest`: that image ships the `axolotl`
+> python module but no `axolotl` console script, and `docker exec` does not run a login shell, so the
+> image's conda env is not activated. The real failure is
+> `OCI runtime exec failed: exec: "axolotl": executable file not found`. Verified by executing both
+> forms inside the container. `training/src/plugins/axolotl-runner.ts` uses the working form
+> (`-e PATH=/root/miniconda3/envs/py3.11/bin:… python -m axolotl.cli.train <cfg>`), and this line is
+> kept as the shape of the stage, not the literal argv.
+>
+> **Two further conflicts with reality, found running P5 against the image on 2026-11-28, unresolved
+> because they need a decision rather than a patch:**
+>
+> 1. **The image cannot load the pinned base model.** `winglian/axolotl:main-latest` carries
+>    transformers 4.46.1 / torch 2.3.1+cu121 (measured in the container; current transformers is 5.24.1).
+>    `AutoConfig.from_pretrained` on `Qwen/Qwen3.5-4B` fails with: *"The checkpoint you are trying to
+>    load has model type `qwen3_5` but Transformers does not recognize this architecture."* So §B's
+>    "real GPU" line is not reachable with this image at all — the tag says `latest` and is roughly a
+>    year old. Options: a repo-owned worker image pinning axolotl + transformers + torch at a verified
+>    combination, a different axolotl release, or training a base the image supports (which then stops
+>    matching `model.base`, and the served adapter would no longer be for the model the gateway runs).
+> 2. **The P2/P3 row shape is not an Axolotl dataset.** `validate_config` rejects our export with
+>    *"either datasets or pretraining_dataset is required"* — Axolotl wants `datasets: [{path, type}]`
+>    with a registered preprocessor (alpaca / sharesgpt / chat_template / pretokenized), and its weight
+>    knob is **per dataset, not per turn**. A per-turn `weight` on a row is ignored. Honouring the
+>    record's "|reward|/3 per turn" therefore needs either a custom preprocessor living in the worker
+>    image, or a format change (bucketing rows into datasets by weight magnitude, or accepting unweighted
+>    SFT with the weights retained only as provenance). Silently reformatting the export to make the run
+>    go green would quietly drop the property that makes it *corrective* SFT, so it is left as a
+>    decision, recorded here and on #196.
+
 **P5 Execution (#197).** The runner executes `axolotl train` in the existing worker container via
 `docker exec axolotl-worker axolotl train /app/data/jobs/<id>/axolotl.yaml` and owns the job lifecycle: capture
 exit code + log tail into `history`, transition `running → succeeded|failed`. Rejected alternative: a file
