@@ -41,10 +41,15 @@ const job = (over: Partial<LearningJobRecord> = {}): LearningJobRecord => ({
 
 describe('P4 config materialization', () => {
   it('merges profile training block, adapter block, base, then job params — in that precedence', () => {
+    // A HOST-like dataDir on purpose. The first version of this test passed '/app/data', which made
+    // the host and container paths identical, so the config could embed a path the worker cannot see
+    // and still be green. #197b's real run caught it: axolotl found no dataset.
     const yaml = buildAxolotlConfig({
       job: job({ params: { epochs: 5, sequence_len: 1024 } }),
-      adapter: adapters[0], config: profileConfig, dataDir: '/app/data',
+      adapter: adapters[0], config: profileConfig, dataDir: '/srv/saip/training-data',
     })
+    expect(yaml).not.toMatch(/\/srv\/saip/)
+    expect(yaml).toMatch(/output_dir: \/app\/data\/jobs\//)
     expect(yaml).toMatch(/base_model:\s*Qwen\/Qwen3\.5-4B/)
     expect(yaml).toMatch(/sequence_len:\s*1024/)     // job params win over the profile block
     expect(yaml).toMatch(/gradient_checkpointing:\s*true/)

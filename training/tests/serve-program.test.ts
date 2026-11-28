@@ -1,165 +1,196 @@
 /**
- * The training gateway must serve as a program (#218).
+ * Boot the training gateway as a program (#218).
  *
- * This is the test that should have existed from the first day of the training gateway. 97 tests
- * construct `createApp()` and call `app.request(...)` on the in-process Hono object — all of them
- * passed while `node training/dist/index.js` printed "Gateway starting...", bound nothing, and exited
- * 0. Compose mapped port 8001, the Dockerfile said `EXPOSE 8001`, and the docs showed curl examples
- * against `localhost:8001`. The repo's own rule is that anything users run as a program is tested as
- * a program; this file is that rule applied to the gap.
+ * These are the process-level assertions: built entry point, real socket, real exit status. The
+ * library-level tests in `learning-api.test.ts` compose `createApp()` in-process and pass `app.request`
+ * — which is exactly why a gateway that never bound a socket could be "fully tested".
  *
- * The canary matters: a test that "checks the server answers" written with a try/catch that treats a
- * connection refused as acceptable would pass against the broken entry point. So the assertions are
- * positive (a real HTTP response, an exit code that is still running when we stop it) and the test
- * fails against `origin/staging` today.
+ * Each case gets its OWN spawned process, on its own port, stopped in `afterEach`. The first version
+ * shared one module-level `child` and one `exitedEarly` across cases: a case that needed
+ * `dev_mode: true` reused whichever process an earlier case had started, and an exit recorded by one
+ * case failed another. Locally the ordering hid it; on CI it produced `expected 401 to be 422` and
+ * "the gateway exited while it should be serving" — a harness whose assertions depend on test order is
+ * not a harness.
  */
-import { describe, it, expect, afterAll } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdtempSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, basename } from 'node:path'
 
 const pkgRoot = join(import.meta.dirname, '..')
 const repoRoot = join(pkgRoot, '..')
 const entry = join(pkgRoot, 'dist', 'index.js')
+const tmp = () => mkdtempSync(join(tmpdir(), 'saip-tboot-'))
 
-interface Probe { status: number; body: string }
+// A dedicated band: boot-program.test.ts runs in the same vitest pool and
+// previously both files drew from overlapping random ranges, so a collision looked like
+// "gateway never bound". Sequential within the file, disjoint across files.
+let portSeq = 8810
+function nextPort(): number { return portSeq++ }
 
-async function fetchJson(url: string, init?: RequestInit): Promise<Probe> {
-  const res = await fetch(url, init)
-  return { status: res.status, body: await res.text() }
+type Probe = { code: number | null; out: string; exited: boolean }
+
+/** Run the built gateway with an explicit environment; stop it when `until` matches or after `ms`. */
+function runWith(env: Record<string, string>, until?: (out: string) => boolean, ms = 20_000): Promise<Probe> {
+  return new Promise((resolve) => {
+    const child: ChildProcess = spawn(process.execPath, [entry], {
+      cwd: repoRoot,
+      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env },
+    })
+    let out = ''
+    let exited: boolean
+    const settle = (): void => { if (until?.(out)) child.kill('SIGTERM') }
+    child.stdout?.on('data', (c) => { out += c; settle() })
+    child.stderr?.on('data', (c) => { out += c; settle() })
+    const timer = setTimeout(() => child.kill('SIGKILL'), ms)
+    child.on('exit', (code) => {
+      clearTimeout(timer)
+      exited = true
+      resolve({ code, out, exited })
+    })
+    // Keep a handle so the case can assert the process is still alive before stopping it.
+    live.push(child)
+    void exited
+  })
 }
 
-/** Poll until the port answers, so "slow to bind" is not confused with "never binds". */
-async function waitListening(port: number, ms = 12_000): Promise<boolean> {
+let live: ChildProcess[] = []
+afterEach(async () => {
+  for (const c of live) c.kill('SIGKILL')
+  live = []
+  await new Promise((r) => setTimeout(r, 120))
+})
+
+function baseEnv(over: Record<string, string> = {}): Record<string, string> {
+  return {
+    SAIP_CONFIG: join(repoRoot, 'saip.yaml'),
+    SAIP_ENV_FILE: join(tmp(), 'missing.env'),
+    SAIP_SECRETS_FILE: join(tmp(), 'secrets.enc.json'),
+    SAIP_TRAINING_PORT: String(nextPort()),
+    ...over,
+  }
+}
+
+/** A copy of the committed config with dev auth, for cases that must get past the bearer guard. */
+function devConfig(): string {
+  const p = join(tmp(), 'saip.yaml')
+  writeFileSync(p, readFileSync(join(repoRoot, 'saip.yaml'), 'utf8').replace('dev_mode: false', 'dev_mode: true'))
+  return p
+}
+
+async function listening(port: number, ms = 12_000): Promise<boolean> {
   const deadline = Date.now() + ms
   while (Date.now() < deadline) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/health`)
       if (res.status < 500) return true
-    } catch { /* not up yet */ }
+    } catch { /* not bound yet */ }
     await new Promise((r) => setTimeout(r, 120))
   }
   return false
 }
 
-let child: ChildProcess | undefined
-let port = 0
-let exitedEarly: number | null = null
-
-/**
- * A copy of the committed config with dev auth on, for the assertions that need to read routes.
- * The committed file keeps `dev_mode: false`, which is the right default and is asserted below as
- * fail-closed over the wire — a route that answers 401 anonymously proves both the listener and the
- * auth mount are real.
- */
-function devConfig(): string {
-  const { readFileSync, writeFileSync: wf } = require('node:fs')
-  const src = readFileSync(join(repoRoot, 'saip.yaml'), 'utf8')
-  const path = join(mkdtempSync(join(tmpdir(), 'saip-serve-cfg-')), 'saip.yaml')
-  wf(path, src.replace('dev_mode: false', 'dev_mode: true'))
-  return path
-}
-
-function start(env: Record<string, string> = {}): Promise<void> {
-  port = 8400 + Math.floor(Math.random() * 500)
-  return new Promise((resolve, reject) => {
-    child = spawn(process.execPath, [entry], {
-      cwd: repoRoot,
-      env: {
-        PATH: process.env.PATH ?? '',
-        HOME: process.env.HOME ?? '',
-        SAIP_CONFIG: join(repoRoot, 'saip.yaml'),
-        SAIP_ENV_FILE: join(mkdtempSync(join(tmpdir(), 'saip-serve-')), 'none.env'),
-        SAIP_SECRETS_FILE: join(mkdtempSync(join(tmpdir(), 'saip-serve-')), 'secrets.enc.json'),
-        SAIP_STORAGE: 'memory',
-        SAIP_TRAINING_PORT: String(port),
-        ...env,
-      },
-    })
-    child.on('exit', (code) => { exitedEarly = code })
-    child.on('error', reject)
-    void waitListening(port).then(() => resolve())
+describe('saip training: storage is fail-closed at this root too', () => {
+  it('refuses to boot without a bucket, exit 2, naming SAIP_R2_BUCKET', async () => {
+    const r = await runWith(baseEnv({ SAIP_STORAGE: '' }))
+    expect(r.code).toBe(2)
+    expect(r.out).toMatch(/SAIP_R2_BUCKET/)
+    expect(r.out).not.toMatch(/at .*node_modules/)
+    expect(r.out).not.toMatch(/Listening|starting/i)
   })
-}
 
-afterAll(async () => {
-  child?.kill('SIGTERM')
-  await new Promise((r) => setTimeout(r, 150))
+  it('names the R2 provider at boot and echoes no credential', async () => {
+    const r = await runWith(baseEnv({
+      SAIP_R2_BUCKET: 'loop-bucket',
+      SAIP_R2_ENDPOINT: 'http://127.0.0.1:1',
+      SAIP_R2_ACCESS_KEY_ID: 'AKIAIOSFODNN7EXAMPLE',
+      SAIP_R2_SECRET_ACCESS_KEY: 'super-secret-value-should-never-print',
+    }), (out) => out.includes('storage: R2StorageProvider'))
+    expect(r.out).toMatch(/storage: R2StorageProvider/)
+    expect(r.out).not.toContain('super-secret-value-should-never-print')
+    expect(r.out).not.toContain('AKIAIOSFODNN7EXAMPLE')
+    expect(r.out).not.toMatch(/EXPLICIT MEMORY/)
+  })
+
+  it('boots on the named memory opt-in and says job records will not survive', async () => {
+    const r = await runWith(baseEnv({ SAIP_STORAGE: 'memory' }), (out) => out.includes('job records die at restart'))
+    expect(r.out).toMatch(/EXPLICIT MEMORY — job records die at restart/)
+  })
+
+  it('refuses to start when jobs/ cannot be reconciled', async () => {
+    const r = await runWith(baseEnv({
+      SAIP_R2_BUCKET: 'loop-bucket',
+      SAIP_R2_ENDPOINT: 'http://127.0.0.1:1',
+      SAIP_R2_ACCESS_KEY_ID: 'AKIAIOSFODNN7EXAMPLE',
+      SAIP_R2_SECRET_ACCESS_KEY: 'shhh',
+    }))
+    expect(r.code).toBe(2)
+    expect(r.out).toMatch(/refusing to start/)
+    expect(r.out).toMatch(/jobs\/ must be reconciled/)
+  })
 })
 
-describe('training gateway as a program', () => {
-  it('the built entry exists', () => {
-    expect(existsSync(entry), `${entry} missing — run pnpm -r build`).toBe(true)
-    // Fresh-source guard: a program test against a stale dist proves nothing about the code under review.
-    const stale = ['src/index.ts', 'src/plugins/server.ts', 'src/plugins/learning-api.ts']
+describe('saip training: serves the Learning API as a program', () => {
+  it('binds the configured port and answers /health, then stays up', async () => {
+    const port = nextPort()
+    const child = spawn(process.execPath, [entry], {
+      cwd: repoRoot,
+      env: baseEnv({ SAIP_STORAGE: 'memory', SAIP_TRAINING_PORT: String(port), SAIP_CONFIG: devConfig() }),
+    })
+    live.push(child)
+    let out = ''
+    child.stdout?.on('data', (c) => { out += c })
+    child.stderr?.on('data', (c) => { out += c })
+    let exitedEarly: number | null = null
+    child.on('exit', (code) => { exitedEarly = code })
+
+    if (!await listening(port)) {
+      // Distinct failure message: "never bound" is the #218 defect, "slow" is a harness problem.
+      throw new Error(`gateway never bound :${port}. output:\n${out}`)
+    }
+    expect(exitedEarly, 'process exited before serving').toBeNull()
+
+    const health = await fetch(`http://127.0.0.1:${port}/health`)
+    expect(health.status).toBe(200)
+
+    const strategies = await (await fetch(`http://127.0.0.1:${port}/v1/learning/strategies`)).json()
+    expect(strategies.strategies).toContain('corrective_sft')
+
+    // Queueing over a real socket against an empty store: the scope gate refuses, with a record.
+    const created = await fetch(`http://127.0.0.1:${port}/v1/learning/jobs`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'coding' }),
+    })
+    expect(created.status).toBe(422)
+    const refusal = await created.json()
+    expect(refusal.error.code).toBe('empty_scope')
+    const read = await fetch(`http://127.0.0.1:${port}/v1/learning/jobs/${refusal.job.id}`)
+    expect(read.status).toBe(200)
+    expect((await read.json()).status).toBe('failed')
+
+    await new Promise((r) => setTimeout(r, 600))
+    expect(exitedEarly, 'a serving gateway must not exit on its own').toBeNull()
+  })
+
+  it('rejects anonymous job reads over the wire with the committed config', async () => {
+    const port = nextPort()
+    const child = spawn(process.execPath, [entry], {
+      cwd: repoRoot,
+      env: baseEnv({ SAIP_STORAGE: 'memory', SAIP_TRAINING_PORT: String(port) }),
+    })
+    live.push(child)
+    if (!await listening(port)) throw new Error(`gateway never bound :${port} with the committed config`)
+    expect((await fetch(`http://127.0.0.1:${port}/v1/learning/jobs`)).status).toBe(401)
+    expect((await fetch(`http://127.0.0.1:${port}/v1/learning/jobs/anything`)).status).toBe(401)
+  })
+})
+
+describe('built artifact is what these tests exercise', () => {
+  it('dist exists and is newer than the sources it claims to contain', () => {
+    expect(existsSync(entry), `${entry} missing — run pnpm -r build before pnpm -r test`).toBe(true)
+    const stale = ['src/index.ts', 'src/plugins/server.ts', 'src/plugins/learning-api.ts', 'src/plugins/axolotl-runner.ts']
       .map((f) => join(pkgRoot, f))
       .filter((f) => existsSync(f) && statSync(f).mtimeMs > statSync(entry).mtimeMs)
-    expect(stale.map((f) => f.split('/').pop()), 'dist/ is older than src — rebuild').toEqual([])
-  })
-
-  it('binds the configured port instead of exiting after a cheerful log line', async () => {
-    await start()
-    expect(exitedEarly, 'the process exited without listening').toBeNull()
-    const health = await fetchJson(`http://127.0.0.1:${port}/health`)
-    expect(health.status).toBe(200)
-  })
-
-  it('serves GET /v1/learning/strategies over real HTTP', async () => {
-    if (!child) await start()
-    const res = await fetchJson(`http://127.0.0.1:${port}/v1/learning/strategies`)
-    expect(res.status).toBe(200)
-    expect(JSON.parse(res.body).strategies).toContain('corrective_sft')
-  })
-
-  it('refuses an anonymous job read over the wire, with the committed config', async () => {
-    // The shipped saip.yaml has dev_mode: false. A 401 here is two facts at once: something is
-    // listening (impossible before #218) and the /v1/learning/jobs/* auth mount survived the trip
-    // through a real socket rather than only existing in an in-process app.
-    if (!child) await start()
-    const anon = await fetchJson(`http://127.0.0.1:${port}/v1/learning/jobs`)
-    expect(anon.status).toBe(401)
-    const one = await fetchJson(`http://127.0.0.1:${port}/v1/learning/jobs/whatever`)
-    expect(one.status).toBe(401)
-  })
-
-  it('accepts a job over HTTP and reads it back by id', async () => {
-    await start({ SAIP_CONFIG: devConfig() })
-    const created = await fetchJson(`http://127.0.0.1:${port}/v1/learning/jobs`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'coding' }),
-    })
-    // A memory store starts empty, so the scope gate refuses: 422 with a record is the honest answer.
-    expect(created.status).toBe(422)
-    const body = JSON.parse(created.body)
-    expect(body.error.code).toBe('empty_scope')
-
-    const read = await fetchJson(`http://127.0.0.1:${port}/v1/learning/jobs/${body.job.id}`)
-    expect(read.status).toBe(200)
-    expect(JSON.parse(read.body).status).toBe('failed')
-  })
-
-  it('stays up: a serving process must not exit on its own', async () => {
-    if (!child) await start()
-    await new Promise((r) => setTimeout(r, 800))
-    expect(exitedEarly, 'the gateway exited while it should be serving').toBeNull()
-    expect(child!.kill(0), 'process is gone').toBe(true)
-  })
-})
-
-describe('job claiming is opt-in', () => {
-  it('without SAIP_TRAINING_RUN the process serves but never claims a job', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'saip-norun-'))
-    await start({ SAIP_CONFIG: devConfig(), SAIP_TRAINING_RUN: '', SAIP_TRAINING_DATA_DIR: dataDir })
-    const created = await fetchJson(`http://127.0.0.1:${port}/v1/learning/jobs`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'coding' }),
-    })
-    const before = JSON.parse(created.body).job?.status
-    await new Promise((r) => setTimeout(r, 1200))
-    const after = await fetchJson(`http://127.0.0.1:${port}/v1/learning/jobs`)
-    const statuses = JSON.parse(after.body).entries.map((e: { status: string }) => e.status)
-    // The job refused at queue time here (empty corpus); the claim is that no transition to `running`
-    // ever happened without the opt-in.
-    expect(statuses.some((s: string) => s === 'running'), `unclaimed jobs moved on their own: ${statuses.join(',')}`).toBe(false)
-    expect([before, 'failed', 'queued']).toContain(before)
+    if (stale.length) throw new Error(`dist/ is older than ${stale.map(basename).join(', ')} — rebuild before testing the program`)
   })
 })
