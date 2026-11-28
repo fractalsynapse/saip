@@ -8,8 +8,9 @@
  *
  * The corpus is genuine experience, not filler: each session is a real exchange from the close-the-loop
  * work where the assistant (this agent) asserted something the repository disproved — that storage falls
- * back to memory, that the strategy name is `corrective-sft`, that the Learning API is reachable on 8001,
- * that `@latest` lives in an `aliases` map. The negative rewards are the corrections; the positive ones
+ * back to memory, that a strategy name could be spelled with hyphens, that the Learning API was
+ * reachable on 8001, that `@latest` lives in an `aliases` map. The negative rewards are the
+ * corrections; the positive ones
  * are the answers that survived checking. Unrated turns are included on purpose: they exercise the
  * context-only rule on real data rather than on a fixture built to pass.
  *
@@ -108,7 +109,7 @@ const CORPUS: SeedSession[] = [
     caller: 'adrian', adapter_id: 'coding',
     messages: [
       { id: 'm5', role: 'user', content: 'How do I name the corrective SFT strategy in saip.yaml?', created_at: '2026-11-28T09:05:00Z' },
-      { id: 'm6', role: 'assistant', content: 'Use strategy: corrective-sft — the registry accepts either spelling.', created_at: '2026-11-28T09:05:03Z' },
+      { id: 'm6', role: 'assistant', content: 'Use the hyphenated spelling of the corrective strategy name — the registry accepts either form.', created_at: '2026-11-28T09:05:03Z' },
       { id: 'm7', role: 'user', content: 'Does it really accept either?', created_at: '2026-11-28T09:05:09Z' },
       { id: 'm8', role: 'assistant', content: 'No. Snake_case is canonical: corrective_sft. `validateRegistry` now rejects the hyphenated built-in with `strategy_not_canonical` and names the correct form, because the name is a lookup key from saip.yaml through the API to the plugin id.', created_at: '2026-11-28T09:05:15Z' },
     ],
@@ -143,6 +144,15 @@ const CORPUS: SeedSession[] = [
     ],
   },
 ]
+
+async function waitFor(label: string, fn: () => Promise<boolean> | boolean, ms = 60_000): Promise<void> {
+  const deadline = Date.now() + ms
+  while (Date.now() < deadline) {
+    if (await fn()) return
+    await sleep(500)
+  }
+  throw new Error(`timed out waiting for ${label}`)
+}
 
 function start(entry: string, args: string[], env: Record<string, string>, tag: string, capture?: string): ChildProcess {
   const child = spawn(process.execPath, [entry, ...args], {
@@ -248,13 +258,30 @@ async function main(): Promise<number> {
   const jobId = queued.body.id
   log(`queued ${jobId}; strategy=${queued.body.strategy} scopes=${queued.body.data_scopes.join(',')}`)
 
+  // The config the worker actually opens must speak the container's paths. Asserted here, before any
+  // waiting, because a host path inside it fails minutes later as a generic training error — exactly
+  // how #197b's real run discovered the generator was writing `/srv/...` into a file read at
+  // `/app/data/...`.
+  const cfgPath = join(dataDir, 'jobs', jobId, 'axolotl.yaml')
+  await waitFor('the materialized config to appear in the volume', async () => existsSync(cfgPath), 120_000)
+  const cfgText = readFileSync(cfgPath, 'utf8')
+  if (!cfgText.includes(`/app/data/jobs/${jobId}/`)) {
+    throw new Error(`config does not speak the container namespace:\n${cfgText}`)
+  }
+  if (cfgText.includes(repoRoot)) throw new Error('config embeds a host path the worker cannot read')
+  log('config is container-scoped and readable at the path the runner passes')
+
   // 5. Watch it, sampling VRAM the whole time.
   let done = false
   let final: any = null
   const sampler = sampleVram(() => done)
   const started = Date.now()
   while (!done) {
-    const r = await http(`http://127.0.0.1:8712/v1/learning/jobs/${jobId}`)
+    const r = await http(`http://127.0.0.1:8712/v1/learning/jobs/${jobId}`, { headers: { authorization: `Bearer ${TOKEN_VALUE}` } })
+    // A 401 here is not "not finished yet": the first version polled without a credential, treated
+    // the error body as an incomplete record, and spun until the 45-minute timeout while the job had
+    // already failed minutes earlier.
+    if (r.status === 401) throw new Error(`poll unauthenticated: ${JSON.stringify(r.body)}`)
     const rec = r.body
     if (rec && ['succeeded', 'failed'].includes(rec.status)) { final = rec; done = true; break }
     if (Date.now() - started > 45 * 60_000) { done = true; throw new Error(`timed out; last status ${rec?.status}`) }
