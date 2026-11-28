@@ -70,6 +70,20 @@ R2 is S3-compatible, so any tool that speaks S3 can inspect SAIP's state directl
 vLLM was chosen over alternatives (TGI, llama.cpp, Ollama) because it uniquely supports the combination SAIP requires:
 
 - **Multi-LoRA serving**: load adapters into GPU memory simultaneously and select per-request via the API parameter — no reload between users. Slots are resident, so the count is a VRAM decision: 4 slots at rank 16 measure 0.53 GiB on the 8 GB tier, with inactive adapters kept in CPU RAM (`max_cpu_loras`) and uploaded on activation.
+
+  The registration path, as of #233: a promoted adapter exists as bytes in the bucket
+  (`adapters/<name>/vNNNNNN/`). On the first request naming it, the inference gateway downloads those
+  objects to the shared `adapter-cache` volume, verifies each file against the `sha256` written by the
+  promotion manifest, and calls vLLM's `POST /v1/load_lora_adapter` with the **engine's** path for that
+  volume (`/adapters/…`, not the gateway's `/app/adapters/…`) and the zero-padded model name
+  (`coding@000012`). It does this once per version per process, because `max_loras` slots are finite and
+  re-registering can evict a live adapter.
+
+  Load failures are errors, never a fallback: a mismatched hash, an incomplete prefix, an engine refusal
+  (DoRA vectors, `embed_tokens`/`lm_head` modules) or an unwritable cache surface as `adapter_*` codes with
+  the engine's own reason preserved. Serving base weights under an adapter's name would be a transcript
+  indistinguishable from a working adapter — the same class of silent lie as #225 and #230 — so the
+  gateway refuses the request instead.
 - **AWQ quantization**: serve Qwen3.5-4B with the MLP at 4-bit. Measured at 6,988 MiB for base model + 4 adapter slots + 24,576-token context on the `inference-8gb` profile. Note the checkpoint keeps attention, delta-net, and vision layers at 16-bit, so "4-bit" weights occupy 5.35 GiB rather than ~2.5 GiB; and the fit is owed mainly to the model's hybrid attention (only 8 of 32 layers hold a KV cache), not to KV quantization. See [Hardware Profiles](/saip/reference/hardware-profiles/).
 - **PagedAttention**: efficient KV cache management enables concurrency without OOM on long contexts.
 - **OpenAI-compatible API**: drop-in replacement for any client expecting `/v1/chat/completions`.

@@ -1,6 +1,14 @@
 # Changelog — @saip/inference
 
 ## [Unreleased]
+### Added
+- Promoted adapters are now actually served (#233): `AdapterLoaderService` materializes `adapters/<name>/vNNNNNN/*` from the bucket into the shared `adapter-cache` volume, verifies every file against the promotion manifest's `sha256`, and registers it with the engine via `POST /v1/load_lora_adapter` using the engine's own path and the zero-padded model name (`coding@000012`). One registration per version per process, because `max_loras` slots are finite. Until this, a request naming an adapter was answered by base weights — the loop promoted into the bucket and nothing downstream ever read it.
+- `VllmBackend.loadLora` seam and `HttpVllmBackend` implementation; typed `adapter_*` failures (`502`/`503`) that never degrade to a base-model answer.
+
+### Fixed
+- `serveVersionFor` now normalizes an explicit pin to the padded convention. `coding@12` and `@latest` previously produced two different engine names for one adapter, so a client pinning a version could never reach the adapter the gateway had registered (#233).
+- Adapter version naming is no longer duplicated across packages: `padAdapterVersion`/`adapterVersionDir`/`adapterModelName` live in `@saip/shared` and are used by `r2-sync` (writer), `serve-resolver` (request name) and the loader (cache path), which is what keeps the bucket prefix and the model name from drifting apart again.
+
 ### Fixed
 - **The Data API was unauthenticated while chat was not.** On a `dev_mode: false` deployment with `api_tokens` configured, `GET /v1/data/sessions` returned every transcript, `GET /v1/data/documents` returned the corpus, and `POST /v1/data/feedback` accepted writes anonymously — the three route groups that feed training were open while `/v1/chat/completions` correctly answered 401. Each plugin now mounts the bearer guard on its own subtree (`/v1/data/<group>/*`), wired by the composition root so production construction cannot omit it. Verified over the wire against the built program, and canaried: disabling one mount turns that group's 401 test red while the others stay green (#196/#197 intake).
 

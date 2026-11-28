@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createApp } from '../src/index.js'
+import { seedPromotion } from './helpers/promotion.js'
 import { MemoryStorage } from '../src/lib/backends.js'
 
 const repoConfig = fileURLToPath(new URL('../../saip.yaml', import.meta.url))
@@ -68,13 +69,20 @@ describe('createApp() composition root: env-selected engine backend', () => {
   it('reaches the engine named by SAIP_VLLM_BASE_URL with nothing injected', async () => {
     const saved = process.env.SAIP_VLLM_BASE_URL
     process.env.SAIP_VLLM_BASE_URL = stubUrl
+    // Point the adapter cache at a writable directory instead of the container default `/app/adapters`.
+    // This is the same production knob the compose stack sets, not an injected fake — the seam under test
+    // remains the env-selected engine backend.
+    process.env.SAIP_ADAPTER_CACHE_DIR = mkdtempSync(join(tmpdir(), 'saip-adcache-'))
     try {
       // Storage is passed only to seed the adapter index BEFORE boot, because the index is read
       // at construction. It is the same MemoryStorage the app would have built itself, so the
       // seam actually under test here — the engine backend, deliberately NOT injected — stays
       // production-wired. That distinction is the whole point of this file.
       const storage = new MemoryStorage()
-      await storage.put('adapters/_index.json', JSON.stringify({ adapters: { general: { latest: 42, versions: { '42': { job_id: 'j-1', base_model: 'b', trained_at: '2026-01-01T00:00:00Z' } } } } }))
+      // A complete promotion (files, manifest, index last), not an index alone: since #233 the gateway
+      // materializes and verifies adapter bytes before serving them, so an index with no manifest is an
+      // interrupted promotion and the loader refuses it rather than answering with base weights.
+      await seedPromotion(storage, 'general', 42)
       const ctx = (await createApp({ configPath: devModeConfig(), storage })) as any
 
       const res = await ctx.apiChat.app.request('/v1/chat/completions', {
@@ -86,11 +94,23 @@ describe('createApp() composition root: env-selected engine backend', () => {
       const body = await res.json()
       expect(body.choices[0].message.content).toBe('hello from the engine')
       // The composition root resolved an HTTP backend from the environment and used it.
-      expect(seen).toHaveLength(1)
-      expect(seen[0].path).toBe('/v1/chat/completions')
+      // `seen` now also carries the runtime LoRA registration (#233), so the assertion is about the
+      // chat call specifically rather than the first request the stub received.
+      const chats = seen.filter((r) => r.path.endsWith('/chat/completions'))
+      expect(chats).toHaveLength(1)
+      expect(chats[0].path).toBe('/v1/chat/completions')
+      // Include what the stub received when this fails: a bare `undefined` here would otherwise mean
+      // opening CI logs and adding a print, which is exactly how long debugging took with #233.
+      expect(chats[0].body, `stub saw: ${JSON.stringify(seen.map((r) => [r.path, Object.keys(r.body ?? {})]))}`).toBeDefined()
+      expect(seen.some((r) => r.path.endsWith('/load_lora_adapter')), 'the promoted adapter was never registered with the engine').toBe(true)
       // Adapters are addressed by name through `model`, per the documented design, and the id
-      // is the canonical zero-padded form from the adapter convention.
-      expect(seen[0].body.model).toBe('general@000042')
+      // is the canonical zero-padded form of the adapter convention (#233). `chats`, not `seen[0]`:
+      // the load registration now precedes the chat call, so positional indexing here would assert
+      // against whichever request happened to arrive first.
+      expect(chats[0].body.model).toBe('general@000042')
+      // The registration carries the padded name too — engine, cache dir and bucket prefix agree.
+      const reg = seen.find((r) => r.path.endsWith('/load_lora_adapter'))!
+      expect(reg.body.lora_name).toBe('general@000042')
     } finally {
       if (saved === undefined) delete process.env.SAIP_VLLM_BASE_URL
       else process.env.SAIP_VLLM_BASE_URL = saved
@@ -122,7 +142,10 @@ describe('createApp() composition root: env-selected engine backend', () => {
     process.env.SAIP_VLLM_BASE_URL = 'http://127.0.0.1:1/v1'
     try {
       const storage = new MemoryStorage()
-      await storage.put('adapters/_index.json', JSON.stringify({ adapters: { general: { latest: 42, versions: { '42': { job_id: 'j-1', base_model: 'b', trained_at: '2026-01-01T00:00:00Z' } } } } }))
+      // A complete promotion (files, manifest, index last), not an index alone: since #233 the gateway
+      // materializes and verifies adapter bytes before serving them, so an index with no manifest is an
+      // interrupted promotion and the loader refuses it rather than answering with base weights.
+      await seedPromotion(storage, 'general', 42)
       const ctx = (await createApp({ configPath: devModeConfig(), storage })) as any
       const res = await ctx.apiChat.app.request('/v1/chat/completions', {
         method: 'POST', headers: { 'content-type': 'application/json' },

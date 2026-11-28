@@ -16,6 +16,7 @@
  * Artifacts are immutable per version. Rollback re-points `latest`; it never deletes history, because
  * "which adapter did the traffic that went wrong?" has to stay answerable.
  */
+import { createHash } from 'node:crypto'
 import { Service } from 'cordis'
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -23,7 +24,7 @@ import type { AdapterIndex, AdapterLineage, AdapterVersionEntry, StorageProvider
 
 const INDEX_KEY = 'adapters/_index.json'
 const ARTIFACT_FILES = ['adapter_config.json', 'adapter_model.safetensors'] as const
-const pad = (n: number): string => String(n).padStart(6, '0')
+import { padAdapterVersion as pad } from '@saip/shared'
 
 export interface PromoteRequest {
   /** Adapter lineage name, e.g. `coding`. */
@@ -125,7 +126,18 @@ export class R2SyncService extends Service {
       base_model: req.base_model ?? '',
       training_run: req.job_id,
       records: req.records,
-      files: [...bodies.keys()],
+      // Structured, with the hashes this function just verified on read-back (#233).
+      //
+      // `files` used to be a bare `string[]` of names: the promotion verified every object's bytes and
+      // then threw the evidence away, so a consumer had to re-derive what it was holding. That is
+      // precisely how #233's loader ended up requesting `adapters/…/undefined` from a manifest whose
+      // entries it had assumed were objects — a shape mismatch caught by the loop, not by the unit
+      // tests, because the loader's own test fixture had invented the same shape independently.
+      files: [...bodies.entries()].map(([name, buf]) => ({
+        name,
+        sha256: createHash('sha256').update(buf).digest('hex'),
+        size: buf.length,
+      })),
       created_at: at,
       updated_at: at,
     }

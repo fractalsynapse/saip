@@ -63,4 +63,17 @@ export interface VllmBackend {
    * the caller emits it.
    */
   stream?(req: VllmChatRequest): AsyncIterable<VllmStreamChunk>
+  /**
+   * Optional runtime LoRA registration (#233).
+   *
+   * vLLM exposes each loaded adapter as a model name, and `VLLM_ALLOW_RUNTIME_LORA_UPDATING` is already
+   * set on the engine in `inference/docker-compose.yml` — but until #233 nothing ever called it, so a
+   * promoted adapter existed only in the bucket and every request naming it was answered by base weights
+   * while looking like a success. Implementations must throw when the engine refuses (DoRA,
+   * `embed_tokens`/`lm_head`, no free LoRA slot) rather than reporting a no-op: the caller treats a
+   * failure as a failed request precisely so it cannot silently fall back.
+   *
+   * `localPath` is the path **as the engine sees it** — not the gateway's mount of the same volume.
+   */
+  loadLora?(name: string, localPath: string): Promise<void>
 }

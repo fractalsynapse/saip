@@ -41,6 +41,15 @@ export interface CreateAppOptions {
   /** Secrets source. Defaults to the env → encrypted-store chain built over `env`. */
   secrets?: SecretsProvider
   vllm?: VllmBackend
+  /**
+   * Where promoted adapters are materialized, and how the engine sees that same volume.
+   *
+   * The compose stack mounts one volume twice — `/app/adapters` in the gateway, `/adapters` in vLLM —
+   * so a load request must carry the engine's path. Defaulting both here keeps a single-process
+   * development run working (same host path) while a deployment gets the two views right by
+   * construction. See lib/adapter-paths.ts and #233.
+   */
+  adapterCache?: { dir?: string; engineDir?: string }
   /** Override promoted-version lookup (defaults to reading adapters/_index.json). */
   latestVersion?: (name: string) => number | undefined
   /** Monitoring sink for the Metrics service (default noop). */
@@ -165,13 +174,29 @@ export async function createApp(opts: CreateAppOptions = {}) {
 
   await ctx.plugin(MetricsService, { provider: opts.monitoring })
   await ctx.plugin(AdapterCompilerService)
+  // Adapter serving (#233): wrap the engine so any request naming a promoted adapter guarantees it has
+  // been registered with the engine first. Installed before ApiChat/ApiSystemOne so both get the
+  // guarded backend, and it degrades to the plain engine when no promotion exists — the base model must
+  // keep answering for deployments that have never trained anything.
+  let servedBackend = vllm
+  if (vllm) {
+    const { AdapterLoaderService } = await import('./plugins/adapter-loader.js')
+    await ctx.plugin(AdapterLoaderService, {
+      storage,
+      backend: vllm,
+      cacheDir: opts.adapterCache?.dir ?? (opts.env ?? process.env).SAIP_ADAPTER_CACHE_DIR ?? '/app/adapters',
+      engineDir: opts.adapterCache?.engineDir ?? (opts.env ?? process.env).SAIP_ADAPTER_ENGINE_DIR ?? '/adapters',
+    })
+    servedBackend = (ctx as any).adapterLoader.guardedBackend
+    ;(ctx as any).adapterLoaderBound = true
+  }
   await ctx.plugin(GatewayStateService, { config, storage, vllm })
   await ctx.plugin(UserResolverService, { users: config.users })
   await ctx.plugin(AuthService, { security: config.security, secrets: (ctx as any).secrets })
   const authMiddleware = (ctx as any).auth.require()
   await ctx.plugin(ApiCoreService, { modelBase: config.model.base, adapters: config.adapters })
-  await ctx.plugin(ApiChatService, { users: config.users, adapters: config.adapters, vllm, latestVersion, authMiddleware })
-  await ctx.plugin(ApiSystemOneService, { enabled: config.inference.systemone.enabled, users: config.users, adapters: config.adapters, vllm, latestVersion, authMiddleware })
+  await ctx.plugin(ApiChatService, { users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })
+  await ctx.plugin(ApiSystemOneService, { enabled: config.inference.systemone.enabled, users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })
   await ctx.plugin(SessionCollectorService, { storage })
   await ctx.plugin(DataDocumentsService, { storage, libraries: config.libraries, authMiddleware })
   // Library manifests are materialized during construction; serving a chat before they exist would

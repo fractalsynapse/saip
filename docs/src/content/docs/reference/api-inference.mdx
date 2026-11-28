@@ -469,6 +469,13 @@ All endpoints return standard HTTP error codes with a JSON body:
 | `500`  | `internal_error`      | Bug inside SAIP (adapter load failure, R2 write failure).      |
 | `502`  | `backend_error`       | The inference engine is unreachable or returned an error status. The engine's own message is forwarded; this is not retried. |
 | `503`  | `backend_unavailable` | No engine is attached (`SAIP_VLLM_BASE_URL` unset) or GPU offline. |
+| `502`  | `adapter_hash_mismatch` | Promoted adapter bytes do not match the promotion manifest — refuse rather than serve base weights under the adapter's name (#233). |
+| `502`  | `adapter_load_refused` | The engine rejected the adapter (DoRA magnitude vectors, `embed_tokens`/`lm_head` modules, no free LoRA slot). The engine's message is passed through verbatim: the fix is in the compiler (#233). |
+| `502`  | `adapter_manifest_invalid` | A promotion manifest exists but names no files. |
+| `503`  | `adapter_unavailable` | The named adapter version has no manifest in the bucket (unpromoted, stale pin, or an interrupted promotion) (#233). |
+| `503`  | `adapter_incomplete` | The manifest lists an object that the bucket does not have yet — replication still in flight (#233). |
+| `503`  | `adapter_cache_unwritable` | The gateway cannot write its adapter cache mount; check the `/app/adapters` volume (#233). |
+| `503`  | `adapter_load_unsupported` | The configured backend cannot register LoRA at runtime (a non-HTTP `VllmBackend` without `loadLora`) (#233). |
 | `504`  | `backend_timeout`     | The engine did not answer within `SAIP_VLLM_TIMEOUT_MS`.       |
 
 :::note[Why 502 and 504 are separated from 500]

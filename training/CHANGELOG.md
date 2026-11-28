@@ -1,6 +1,9 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Changed
+- The promotion manifest's `files` entry is now structured — `{ name, sha256, size }` per file — instead of a bare array of names. `r2-sync` verified every object's bytes and then discarded the evidence; the serving side (#233) needs it to prove the engine loads exactly what was promoted. Pinned by a new test that recomputes each hash from the bucket (#233).
+
 ### Fixed
 - `corrective_sft` dataset buckets no longer discard rows. #229 treated Axolotl's dataset `weight` as a loss weight and shipped bucket defaults 1.0 / 0.6 / 0.3; the installed schema defines it as a **sampling fraction** (`gt=0.0, le=1.0`, "the dataset is shuffled and subsampled to (weight * dataset_size) examples"), so those defaults randomly deleted 40% of moderate and 70% of light corrections. Every bucket now defaults to 1.0, a declared fraction in (0,1] is honoured, and a value above 1 (e.g. the profile's `magnitude_weights[3]: 1.5`) is clamped rather than dropped — the previous clamp-free path was what made a real run fail validation outright. `dataset/manifest.json` records `weights`, `weights_requested`, `weights_clamped` and `weights_semantics` (#230).
 

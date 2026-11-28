@@ -153,6 +153,14 @@ async function main(): Promise<number> {
     SAIP_R2_ENDPOINT: fake.baseUrl,
     SAIP_R2_ACCESS_KEY_ID: FAKE_ACCESS_KEY,
     SAIP_R2_SECRET_ACCESS_KEY: FAKE_SECRET_KEY,
+    // The adapter cache volume (#233). Production sets these as two different paths through one mounted
+    // volume (/app/adapters in the gateway, /adapters in the engine); here the fake engine is an
+    // in-process server in this same filesystem, so both are the same directory. Left at the container
+    // default the gateway cannot write it and every adapter request correctly fails with
+    // adapter_cache_unwritable — which is the loader refusing to serve base weights under an adapter
+    // name, exactly as designed.
+    SAIP_ADAPTER_CACHE_DIR: join(work, 'adapters'),
+    SAIP_ADAPTER_ENGINE_DIR: join(work, 'adapters'),
   }
 
   const inferencePort = 8701
@@ -177,6 +185,22 @@ async function main(): Promise<number> {
   const record = async (name: string, done: () => Promise<boolean>): Promise<void> => {
     steps.push({ name, done })
     await waitFor(name, done)
+    log(`ok: ${name}`)
+  }
+
+  /**
+   * Same accounting as `record`, with the richer timeout report from `waitForWithJobReport`.
+   *
+   * Both must push to `steps`: the closing line claims "N stages executed", and bypassing the counter to
+   * get better diagnostics would quietly understate what the gate actually proves.
+   */
+  const recordWithReport = async (
+    name: string,
+    done: () => Promise<boolean>,
+    report: () => Promise<string>,
+  ): Promise<void> => {
+    steps.push({ name, done })
+    await waitForWithJobReport(name, done, report)
     log(`ok: ${name}`)
   }
 
@@ -307,10 +331,22 @@ async function main(): Promise<number> {
     gateway.kill('SIGTERM')
     await sleep(600)
     const engineSeen: string[] = []
+    // #233: the gateway must register the promoted adapter with the engine before it can answer for it.
+    // Recording the path as well as the name lets the assertion below check the bytes actually landed.
+    const engineLoads: Array<{ name: string; path: string }> = []
     const engine: Server = createServer((req, res) => {
       let raw = ''
       req.on('data', (c) => { raw += c.toString() })
       req.on('end', () => {
+        if ((req.url ?? '').endsWith('/load_lora_adapter')) {
+          try {
+            const body = JSON.parse(raw)
+            engineLoads.push({ name: body.lora_name, path: body.local_path })
+          } catch { /* malformed registration is the loader's problem to surface */ }
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ object: 'list', data: [] }))
+          return
+        }
         try { engineSeen.push(JSON.parse(raw).model) } catch { /* ignore */ }
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(JSON.stringify({
@@ -327,16 +363,45 @@ async function main(): Promise<number> {
       ...sharedEnv, SAIP_INFERENCE_PORT: String(restartedPort), SAIP_VLLM_BASE_URL: `http://127.0.0.1:${enginePort}/v1`,
     }, 'inference-restarted')
 
-    await record('restarted gateway serves the promoted adapter through @latest', async () => {
+    let lastServeError = ''
+    // waitForWithJobReport rather than record(): a bare timeout here reads as "the gateway is slow", when
+    // the usual truth since #233 is a typed adapter_* refusal the loader produced. The response body is the
+    // diagnosis, so it must reach the failure message.
+    await recordWithReport('restarted gateway serves the promoted adapter through @latest', async () => {
       const r = await http(`http://127.0.0.1:${restartedPort}/v1/chat/completions`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'undo a rebase?' }], max_tokens: 4 }),
       })
+      if (r.status !== 200) lastServeError = `${r.status} ${r.text.slice(0, 200)}`
       return r.status === 200 && engineSeen.length > 0
-    })
+    }, async () => `last gateway response: ${lastServeError || '(no response captured)'}, registrations: ${JSON.stringify(engineLoads)}`)
+    if (!engineSeen.length) throw new Error(`no chat reached the fake engine; last gateway response: ${lastServeError || '(none)'}`)
     const served = engineSeen[engineSeen.length - 1]
     if (served !== `coding@00000${rec.version}`) throw new Error(`engine was asked for "${served}", expected coding@00000${rec.version}`)
-    log(`ok: fresh process resolved @latest → ${served} from the bucket alone`)
+
+    // #233: resolving the name is not serving the adapter. The fresh process had to pull the bytes from
+    // the bucket, verify them, and register them with the engine before the chat call — otherwise the
+    // engine's answer would be base weights wearing an adapter's name.
+    if (engineLoads.length !== 1) throw new Error(`expected one adapter registration, saw ${engineLoads.length}: ${JSON.stringify(engineLoads)}`)
+    const reg = engineLoads[0]
+    if (reg.name !== served) throw new Error(`registered "${reg.name}" but served "${served}" — two names for one adapter`)
+    const { existsSync: exists, readFileSync: rd } = await import('node:fs')
+    if (!exists(reg.path)) throw new Error(`engine was given a path that does not exist: ${reg.path}`)
+    if (!exists(`${reg.path}/adapter_model.safetensors`)) throw new Error('adapter weights were not materialized from the bucket')
+    // Byte equality against the bucket, not "a file exists": the manifest verified on the way in, and the
+    // engine reads what landed on disk. Both must be the same artifact.
+    const onDisk = rd(`${reg.path}/adapter_model.safetensors`)
+    const inBucket = await storage.getBytes(`adapters/coding/v${String(rec.version).padStart(6, '0')}/adapter_model.safetensors`)
+    if (!onDisk.equals(Buffer.from(inBucket!))) throw new Error('materialized adapter differs from the bucket copy')
+    // Exactly one registration for repeated requests (max_loras slots are finite).
+    const extra = await http(`http://127.0.0.1:${restartedPort}/v1/chat/completions`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'again' }], max_tokens: 4 }),
+    })
+    if (extra.status !== 200) throw new Error(`second request through the cached registration failed: ${extra.status}`)
+    if (engineLoads.length !== 1) throw new Error(`adapter re-registered on every request (${engineLoads.length}); max_loras is 4`)
+
+    log(`ok: fresh process resolved @latest → ${served} from the bucket alone and registered it once at ${reg.path}`)
 
     // The experience the improvement should be measurable against: same corpus, one more rating.
     const second = await http(`http://127.0.0.1:${trainingPort}/v1/learning/jobs`, {
