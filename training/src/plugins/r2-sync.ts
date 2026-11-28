@@ -23,7 +23,7 @@ import type { AdapterIndex, AdapterLineage, AdapterVersionEntry, StorageProvider
 
 const INDEX_KEY = 'adapters/_index.json'
 const ARTIFACT_FILES = ['adapter_config.json', 'adapter_model.safetensors'] as const
-const pad = (n: number): string => String(n).padStart(6, '0')
+import { padAdapterVersion as pad } from '@saip/shared'
 
 export interface PromoteRequest {
   /** Adapter lineage name, e.g. `coding`. */

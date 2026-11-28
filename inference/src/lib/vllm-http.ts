@@ -102,6 +102,59 @@ export class HttpVllmBackend implements VllmBackend {
     this.closedControllers.clear()
   }
 
+  /**
+   * Register a LoRA adapter with the running engine (#233).
+   *
+   * `POST {base}/load_lora_adapter` with `{ lora_name, local_path }`; vLLM then answers for `lora_name`
+   * as a model. `local_path` is resolved **inside the engine container**, so the caller must pass the
+   * engine's mount of the shared volume (`/adapters/...`), never the gateway's `/app/adapters/...` — the
+   * mapping lives in `lib/adapter-paths.ts`.
+   *
+   * Two deliberate differences from `chat`:
+   *
+   * - **No retry.** A load is not idempotent in the way a read is: the engine may have accepted the
+   *   adapter and dropped the response, and re-POSTing under `max_loras` pressure can evict a different
+   *   adapter to make room for one it already has. One attempt, and the caller treats failure as a
+   *   failed request.
+   * - **The engine's reason is preserved verbatim.** vLLM rejects DoRA (`lora_magnitude_vector is
+   *   unsupported LoRA weight`) and adapters carrying `embed_tokens`/`lm_head` modules
+   *   (`hardware-profiles.md:257`). Swallowing that into "load failed" sends an operator to the wrong
+   *   component — the fix is in the compiler, not the engine's config.
+   */
+  async loadLora(name: string, localPath: string): Promise<void> {
+    if (this.closed) throw new VllmBackendError('backend has been closed', { kind: 'backend_unavailable' })
+    const controller = new AbortController()
+    this.closedControllers.add(controller)
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+    let res: Response
+    try {
+      res = await this.fetchImpl(`${this.base.replace(/\/v1$/, '')}/v1/load_lora_adapter`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
+        },
+        body: JSON.stringify({ lora_name: name, local_path: localPath }),
+        signal: controller.signal,
+      })
+    } catch (err) {
+      clearTimeout(timer)
+      throw new VllmBackendError(
+        `cannot reach the engine to load adapter "${name}" at ${localPath}: ${(err as Error)?.message ?? 'connection failed'}`,
+        { kind: 'backend_unavailable' },
+      )
+    }
+    clearTimeout(timer)
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '')
+      throw new VllmBackendError(
+        `engine refused to load "${name}" from ${localPath}: HTTP ${res.status} ${detail.slice(0, 240)}`.trim(),
+        { kind: 'backend_error', status: res.status },
+      )
+    }
+  }
+
   async chat(req: VllmChatRequest): Promise<VllmChatResponse> {
     const res = await this.open({ ...req, stream: false }, 'chat completion')
     let text: string

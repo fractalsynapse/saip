@@ -238,3 +238,37 @@ function findCycles(edges: Map<string, string[]>): string[][] {
   }
   return cycles
 }
+
+/**
+ * The adapter-version number format, in one place (#233).
+ *
+ * `v000001` is simultaneously (a) the bucket directory `r2-sync` writes, (b) the gateway cache directory
+ * the loader materializes, and (c) the model name the resolver sends to the engine (`coding@000001`, which
+ * vLLM registers verbatim). Three packages each had their own `padStart(6)`. That is a latent
+ * mismatch-as-service-failure: when #233 first wired the loader it registered `coding@3` while the resolver
+ * asked the engine for `coding@000003`, and the request 404'd — a naming bug that reads exactly like a
+ * missing adapter.
+ *
+ * Lexicographic order is preserved by the padding, which is also what makes `list()` return versions
+ * oldest-first without sorting numerically. Changing the width is a storage-format change: it would
+ * orphan every existing `adapters/<name>/vNNNNNN/` prefix.
+ */
+export const ADAPTER_VERSION_WIDTH = 6
+
+/** Zero-padded version string, e.g. `000012`. */
+export function padAdapterVersion(version: number): string {
+  if (!Number.isInteger(version) || version < 0) {
+    throw new Error(`adapter version must be a non-negative integer, got ${version}`)
+  }
+  return String(version).padStart(ADAPTER_VERSION_WIDTH, '0')
+}
+
+/** Bucket/cache directory name for a version, e.g. `v000012`. */
+export function adapterVersionDir(version: number): string {
+  return `v${padAdapterVersion(version)}`
+}
+
+/** Engine model name for a version, e.g. `coding@000012` — the string vLLM answers `model:` with. */
+export function adapterModelName(adapter: string, version: number): string {
+  return `${adapter}@${padAdapterVersion(version)}`
+}
