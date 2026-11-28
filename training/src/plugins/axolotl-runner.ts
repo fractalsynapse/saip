@@ -200,6 +200,8 @@ function tail(x: unknown): string {
   const text = x instanceof Error
     ? x.message
     : [`${(x as RunResult)?.stderr ?? ''}`, `${(x as RunResult)?.stdout ?? ''}`].filter(Boolean).join('\n')
+  // Keep the END of the output, not the start: a training failure's cause is the last exception
+  // line, and a head-truncated log reads as a warning banner with no conclusion.
   return text.length > LOG_TAIL_CHARS ? `…${text.slice(-LOG_TAIL_CHARS)}` : text
 }
 

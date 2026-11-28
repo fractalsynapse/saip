@@ -80,7 +80,7 @@ describe('saip training: storage is fail-closed at this root too', () => {
       SAIP_ENV_FILE: join(tmp(), 'missing.env'),
       SAIP_SECRETS_FILE: join(tmp(), 'secrets.enc.json'),
       SAIP_STORAGE: 'memory',
-      SAIP_TRAINING_PORT: String(8600 + Math.floor(Math.random() * 300)),
+      SAIP_TRAINING_PORT: String(8910 + Math.floor(Math.random() * 40)),
     // Stop only once the port is bound — the last line the entry point prints. Terminating on the
     // storage summary would kill the process before the line asserted below was ever written, which
     // is how this test failed while the gateway was behaving correctly.
@@ -100,7 +100,7 @@ describe('saip training: storage is fail-closed at this root too', () => {
       SAIP_R2_ENDPOINT: 'http://127.0.0.1:1',
       SAIP_R2_ACCESS_KEY_ID: 'AKIAIOSFODNN7EXAMPLE',
       SAIP_R2_SECRET_ACCESS_KEY: 'super-secret-value-should-never-print',
-      SAIP_TRAINING_PORT: String(8600 + Math.floor(Math.random() * 300)),
+      SAIP_TRAINING_PORT: String(8910 + Math.floor(Math.random() * 40)),
     }, (out) => out.includes('Listening on') || out.includes('storage: R2StorageProvider'))
     expect(r.out).toMatch(/storage: R2StorageProvider/)
     expect(r.out).not.toContain('super-secret-value-should-never-print')
@@ -119,7 +119,7 @@ describe('saip training: storage is fail-closed at this root too', () => {
       SAIP_R2_ENDPOINT: 'http://127.0.0.1:1',
       SAIP_R2_ACCESS_KEY_ID: 'AKIAIOSFODNN7EXAMPLE',
       SAIP_R2_SECRET_ACCESS_KEY: 'super-secret-value-should-never-print',
-      SAIP_TRAINING_PORT: String(8600 + Math.floor(Math.random() * 300)),
+      SAIP_TRAINING_PORT: String(8910 + Math.floor(Math.random() * 40)),
     })
     expect(r.code).toBe(2)
     expect(r.out).toMatch(/refusing to start/)
