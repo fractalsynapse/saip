@@ -166,6 +166,7 @@ Trigger a new training job. Jobs target a **leaf adapter** in the registry; when
 | `adapter`       | `string` | No       | Target adapter name from the registry. Defaults to the caller's `users[].adapters.training`. Must be a leaf — composites return `422`. |
 | `strategy`      | `string` | No       | Registered training strategy plugin. Defaults to the adapter's declared `training.strategy`. |
 | `data_ids`      | `string[]` | No     | Explicit document/session/feedback IDs, ANDed with the adapter's declared `data_scopes`. Matching nothing is `422 empty_scope`, not an empty dataset. |
+| `params`        | `object`   | No     | Axolotl overrides for this job. Keys must be fields the training image declares (`epochs` is accepted as SAIP's documented alias for `num_epochs`); an unknown name is `422 config_failed` naming it, never silently ignored (#230). |
 | `params`        | `object` | No       | Strategy-specific parameter overrides (defaults merge from the adapter's `training.params`). |
 
 :::note[Adapter → Strategy → Data Path]
@@ -206,6 +207,7 @@ notification, the object in storage is the truth.
 | `422` | `unknown_scope` | An inherited `data_scopes` entry is not `sessions`, `feedback`, `documents` or `library:<name>` |
 | `422` | `library_not_found` | `library:<name>` has no materialized manifest at `libraries/<name>/manifest.json` |
 | `422` | `empty_scope` | A scope resolved to zero records (no sessions, no feedback, an empty library, or `data_ids` that match nothing) |
+| `422` | `method_disabled` | `training.methods.<strategy>.enabled: false` in this deployment's profile — no job record is created (#230) |
 
 :::note[A refusal is still a record]
 Queueing resolves the adapter's `data_scopes` against storage **before** accepting the job, so a typo
@@ -232,6 +234,8 @@ message alone.
 |------|-------|---------|
 | `interrupted` | boot | The record said `running` when the gateway started. It is not resumed; re-run as a new job. |
 | `empty_scope` | P1 | A declared scope resolved to zero records. Refused at the API before the job is queued. |
+| `method_disabled` | P1 | The strategy's `training.methods.<strategy>.enabled` is false in the loaded profile. The section is read at the composition root, so the deployment file is the control (#230). |
+| `config_failed` (`unknown_field: …`) | P4 | A job or adapter param is not a field the training image's Axolotl declares. Refused rather than written, because Axolotl ignores unknown keys silently — the guard's source is `training/fixtures/axolotl-config-fields.json` (#230). |
 | `unknown_scope` | P1 | A `data_scopes` entry is not one of the known scope names. |
 | `library_not_found` | P1 | `library:<name>` has no materialized manifest. |
 | `no_dataset_rows` | P3 | Rows resolved but nothing carried feedback. |

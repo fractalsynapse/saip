@@ -70,8 +70,11 @@ harness that already drives real work is the source of the experience the platfo
       rows, 4 rejected excluded, `sha256 df0859e42259…`) → container-scoped config → `docker exec` into a
       repo-owned worker → **25 s of real Axolotl training** → `adapter_model.safetensors`
       **84,972,248 bytes** → promoted as `adapters/coding/v000001` with byte-exact read-back verification.
-      Device-wide peak **13,758 MiB**; idle desktop baseline **2,866 MiB** in the same session, so the job
-      itself cost ≈ **10.9 GiB**.
+      Device-wide peak **14,315 MiB** at the profile's 4096-token configuration (job
+      `train-20261128-mx0up7o0-n7el`, after #230 wired `training.methods`); idle desktop baseline
+      **2,866–3,368 MiB** — so the job cost ≈ **11.2 GiB**. An earlier run at Axolotl's *default* sequence
+      length (`train-20261128-mx0rjice-sxjd`, 13,758 MiB device / ≈10.9 GiB job) is superseded as the
+      profile's number, since nothing read `sequence_len` at the time.
       Both blockers that stopped the first attempt are resolved and recorded in §3: the worker is now
       `training/Dockerfile.worker` (Axolotl @ `de8549a`, transformers 5.22.0 — 4.46.1, 4.57.6 and 5.20.1
       each reject `qwen3_5`; torch 2.14.1+cu130 on a matching CUDA 13 base), and the export writes magnitude
@@ -80,9 +83,22 @@ harness that already drives real work is the source of the experience the platfo
       **bf16** `Qwen/Qwen3.5-4B`, while `model.base` serves an **AWQ 4-bit** build; a LoRA fitted to bf16
       linears is not validly loadable onto that graph. §B ends "→ served", and getting there needs a
       merge-then-serve path or a base-alignment decision — not another run of the same thing.
-- [ ] **12 GB fit attempt:** either a profile (sequence or split train/serve phases) demonstrably completes
+- [x] **12 GB fit attempt:** either a profile (sequence or split train/serve phases) demonstrably completes
       within 12 GB, or a written finding states the measured floor with numbers and what must be excluded
       to reach it. Either outcome closes this line — silence closes nothing.
+      **Closed by the first branch, with the limits named.** At the profile's own
+      `training.methods.corrective_sft.sequence_len: 4096` — wired by #230; the earlier run had measured
+      Axolotl's default instead — job `train-20261128-mx0up7o0-n7el` trained on this 16 GB card to a
+      device-wide peak of **14,315 MiB** against an idle desktop baseline of **2,866–3,368 MiB**
+      (re-measured between runs; the range is stated because picking one subtrahend would be false
+      precision). The training phase therefore costs **≈11.2 GiB of process memory and fits a 12 GiB
+      budget**, and phases must be sequential — serve cannot co-reside.
+      Not claimed: this is **not** a long-context bound. The corpus is 4 short conversations, so
+      `sequence_len` set a ceiling it never approached; activation memory tracks real tokens, and a corpus
+      of genuinely long turns would peak higher. n=2 runs, 2-second sampling interval, one adapter. The
+      numbers, both runs side by side, and the bug the second run exposed (Axolotl's dataset `weight` is a
+      sampling fraction, not a loss weight — see #230) are in
+      `docs/reports/2026-11-28-acceptance-b.md`.
       **Partly measured, not closed.** The training phase cost ≈10.9 GiB, which fits a 12 GB budget at the
       sequence length actually in force — and that was **Axolotl's default, not the profile's
       `training.methods.corrective_sft.sequence_len: 4096`**, because the generator reads only

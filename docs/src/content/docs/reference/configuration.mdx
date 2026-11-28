@@ -360,29 +360,42 @@ Training gateway service configuration.
 
 ### training.methods
 
-Each method has an `enabled` boolean and method-specific parameters.
+Per-strategy settings. **Enforcement column matters**: this page previously listed these keys as
+configuration without saying which were read, and several were not — a documented knob the pipeline ignores
+is how a measured VRAM figure ends up describing a sequence length nobody chose (#230).
+
+Precedence into the generated Axolotl config is: top-level `training.*` → `training.methods.<job.strategy>.*`
+→ `adapters[].training.params.*` → `POST /v1/learning/jobs` `params`. Later wins.
 
 #### knowledge_embedding
 
-| Field          | Type      | Description                                          |
-|----------------|-----------|------------------------------------------------------|
-| `enabled`      | `boolean` | Enable knowledge_embedding training method.          |
-| `sequence_len` | `number`  | Maximum sequence length for embedding training data. |
+| Field          | Type      | Description                                          | Enforcement |
+|----------------|-----------|------------------------------------------------------|-------------|
+| `enabled`      | `boolean` | Enable knowledge_embedding training method.          | Job creation refuses with `method_disabled` when `false`. |
+| `sequence_len` | `number`  | Maximum sequence length for embedding training data. | Written to the generated config as `sequence_len`. |
 
 #### corrective_sft
 
-| Field          | Type      | Description                                          |
-|----------------|-----------|------------------------------------------------------|
-| `enabled`      | `boolean` | Enable corrective supervised fine-tuning method.     |
-| `sequence_len` | `number`  | Maximum sequence length for SFT training data.       |
+| Field          | Type      | Description                                          | Enforcement |
+|----------------|-----------|------------------------------------------------------|-------------|
+| `enabled`      | `boolean` | Enable corrective supervised fine-tuning method.     | Job creation refuses with `method_disabled` when `false`. |
+| `sequence_len` | `number`  | Maximum sequence length for SFT training data.       | Written to the generated config as `sequence_len`. |
 
 #### weighted_kto
 
-| Field               | Type               | Description                                                           |
-|---------------------|--------------------|-----------------------------------------------------------------------|
-| `enabled`           | `boolean`          | Enable weighted Kahneman-Tversky Optimization method.                 |
-| `reward_range`      | `[number, number]` | Min/max reward values (e.g. `[-3, 3]`).                               |
-| `magnitude_weights` | `Record<int, float>` | Weight multiplier per absolute reward magnitude. Keys are integers. |
+| Field               | Type               | Description                                                           | Enforcement |
+|---------------------|--------------------|-----------------------------------------------------------------------|-------------|
+| `enabled`           | `boolean`          | Enable weighted Kahneman-Tversky Optimization method.                 | Job creation refuses with `method_disabled` when `false`. |
+| `reward_range`      | `[number, number]` | Min/max reward values (e.g. `[-3, 3]`).                               | Validated on `POST /v1/data/feedback` (the inference Data API). |
+| `magnitude_weights` | `Record<int, float>` | Per-absolute-reward multiplier. Keys are integers. | Applied as the Axolotl dataset **sampling fraction** for the matching bucket, clamped to 1.0 when above it: the trainer's `weight` subsamples a dataset (`gt=0.0, le=1.0`) and is not a loss weight. Buckets default to 1.0, so nothing is dropped unless a profile asks for it; `dataset/manifest.json` records requested, applied and clamped values (#230). |
+
+:::note[What `weighted_kto` means today]
+`weighted_kto` is a registered strategy **name** with no implementing plugin: queueing a job with it fails
+with `strategy_unavailable` naming the registered plugins rather than running anything. `reward_range` and
+`magnitude_weights` are live because the inference Data API and the SFT export read them respectively;
+`enabled` for `weighted_kto` therefore gates a job type that cannot succeed on its own. The KTO loss path
+and its per-sample weighting are the substance of that strategy, tracked in #196.
+:::
 
 ```yaml
 training:

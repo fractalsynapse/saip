@@ -75,6 +75,86 @@ describe('P4 config materialization', () => {
     expect(yaml).not.toMatch(/^flash_attention:/m)
   })
 
+  it('training.methods.<strategy> sits between the profile block and adapter params (#230)', () => {
+    // `saip.yaml` declares `training.methods.corrective_sft.sequence_len: 4096`. Until it is read, a
+    // measured VRAM number describes Axolotl's default sequence length while the committed config says
+    // 4096 — a figure whose configuration is wrong.
+    const withMethod = buildAxolotlConfig({
+      job: job(), adapter: adapters[0], dataDir: '/app/data', datasets: BUCKETS,
+      config: { ...profileConfig, training: { ...profileConfig.training, sequence_len: 2048, methods: { corrective_sft: { enabled: true, sequence_len: 4096 } } } },
+    })
+    expect(withMethod).toMatch(/^sequence_len: 4096$/m)
+
+    // A method block must not resurrect a key the profile deliberately omitted.
+    const noTop = buildAxolotlConfig({
+      job: job(), adapter: adapters[0], dataDir: '/app/data', datasets: BUCKETS,
+      config: { ...profileConfig, training: { methods: { corrective_sft: { enabled: true, sequence_len: 4096 } } } },
+    })
+    expect(noTop).toMatch(/^sequence_len: 4096$/m)
+
+    // Other strategies' method blocks must not leak into this job.
+    const wrongMethod = buildAxolotlConfig({
+      job: job(), adapter: adapters[0], dataDir: '/app/data', datasets: BUCKETS,
+      config: { ...profileConfig, training: { sequence_len: 2048, methods: { knowledge_embedding: { enabled: true, sequence_len: 8192 } } } },
+    })
+    expect(wrongMethod).toMatch(/^sequence_len: 2048$/m)
+    expect(wrongMethod).not.toMatch(/8192/)
+
+    // Adapter params still override the method block; job params override everything.
+    const overridden = buildAxolotlConfig({
+      job: job({ params: { sequence_len: 1024 } }), dataDir: '/app/data', datasets: BUCKETS,
+      adapter: { ...adapters[0], training: { strategy: 'corrective_sft', data_scopes: [], params: { sequence_len: 2048 } } },
+      config: { ...profileConfig, training: { methods: { corrective_sft: { enabled: true, sequence_len: 4096 } } } },
+    })
+    expect(overridden).toMatch(/^sequence_len: 1024$/m)
+    const adapterWins = buildAxolotlConfig({
+      job: job(), dataDir: '/app/data', datasets: BUCKETS,
+      adapter: { ...adapters[0], training: { strategy: 'corrective_sft', data_scopes: [], params: { sequence_len: 2048 } } },
+      config: { ...profileConfig, training: { methods: { corrective_sft: { enabled: true, sequence_len: 4096 } } } },
+    })
+    expect(adapterWins).toMatch(/^sequence_len: 2048$/m)
+  })
+
+  it('training.methods.<strategy> sits between the profile block and adapter params (#230)', () => {
+    // `saip.yaml` declares `training.methods.corrective_sft.sequence_len: 4096`. Until it is read, a
+    // measured VRAM figure describes Axolotl's default sequence length while the committed config says
+    // 4096 — a number whose configuration is wrong, which is the thing the 12 GB line cannot survive.
+    const withMethod = buildAxolotlConfig({
+      job: job(), adapter: adapters[0], dataDir: '/app/data', datasets: BUCKETS,
+      config: { ...profileConfig, training: { ...profileConfig.training, sequence_len: 2048, methods: { corrective_sft: { enabled: true, sequence_len: 4096 } } } },
+    })
+    expect(withMethod).toMatch(/^sequence_len: 4096$/m)
+
+    // A method block must work even when the profile has no top-level sequence_len.
+    const noTop = buildAxolotlConfig({
+      job: job(), adapter: adapters[0], dataDir: '/app/data', datasets: BUCKETS,
+      config: { ...profileConfig, training: { methods: { corrective_sft: { enabled: true, sequence_len: 4096 } } } },
+    })
+    expect(noTop).toMatch(/^sequence_len: 4096$/m)
+
+    // Another strategy's method block must not leak into this job.
+    const wrongMethod = buildAxolotlConfig({
+      job: job(), adapter: adapters[0], dataDir: '/app/data', datasets: BUCKETS,
+      config: { ...profileConfig, training: { sequence_len: 2048, methods: { knowledge_embedding: { enabled: true, sequence_len: 8192 } } } },
+    })
+    expect(wrongMethod).toMatch(/^sequence_len: 2048$/m)
+    expect(wrongMethod).not.toMatch(/8192/)
+
+    // Adapter params override the method block; job params override everything.
+    const adapterWins = buildAxolotlConfig({
+      job: job(), dataDir: '/app/data', datasets: BUCKETS,
+      adapter: { ...adapters[0], training: { strategy: 'corrective_sft', data_scopes: [], params: { sequence_len: 2048 } } },
+      config: { ...profileConfig, training: { methods: { corrective_sft: { enabled: true, sequence_len: 4096 } } } },
+    })
+    expect(adapterWins).toMatch(/^sequence_len: 2048$/m)
+    const jobWins = buildAxolotlConfig({
+      job: job({ params: { sequence_len: 1024 } }), dataDir: '/app/data', datasets: BUCKETS,
+      adapter: { ...adapters[0], training: { strategy: 'corrective_sft', data_scopes: [], params: { sequence_len: 2048 } } },
+      config: { ...profileConfig, training: { methods: { corrective_sft: { enabled: true, sequence_len: 4096 } } } },
+    })
+    expect(jobWins).toMatch(/^sequence_len: 1024$/m)
+  })
+
   it('learning_rate is always present, resolved profile → adapter params → job params', () => {
     // Axolotl requires this field; a config without it fails only after the model has loaded.
     const base = buildAxolotlConfig({ job: job(), adapter: adapters[0], config: {}, dataDir: '/app/data', datasets: BUCKETS })

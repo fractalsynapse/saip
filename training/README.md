@@ -109,25 +109,57 @@ sees what was asked, and it is never itself a target.
 
 #### How weights survive a trainer that cannot read them
 
-**The per-turn weight is quantized, deliberately.**
-Axolotl weights **datasets**, not rows: each `datasets: [{path, type, weight}]` entry carries one scalar,
-and a `weight` field inside a JSONL row is ignored. Rather than drop the magnitude, the export splits
-targets into three files and gives each a weight:
+**The per-turn weight is quantized, and `weight` does not mean what it looks like.**
 
-| File | Condition | Dataset weight |
-|---|---|---|
-| `corrective_sft.strong.jsonl` | `|reward| ≥ 2` | `1.0` |
-| `corrective_sft.moderate.jsonl` | `1 ≤ |reward| < 2` | `0.6` |
-| `corrective_sft.light.jsonl` | `|reward| < 1` | `0.3` |
+Axolotl's dataset entry declares `weight: float | None, gt=0.0, le=1.0`, described in the installed
+schema as *"Sampling weight for dataset mixing… the dataset is shuffled and subsampled to
+(weight * dataset_size) examples."* It is a **sampling fraction**, not a loss weight, and there is no
+per-row or per-turn loss weighting in the SFT path. A per-turn `weight` field inside a JSONL row is
+carried by our export and ignored by the trainer.
 
-The exact per-turn value, label and provenance stay in the row and in `dataset/manifest.json`, so nothing
-measured is lost — only the granularity the trainer cannot express is approximated. A custom preprocessor
-could restore per-row weights; that would put an Axolotl patch under SAIP's ownership, and every image
-bump would have to re-verify it.
+**The lesson, recorded because it was merged before it was understood:** #229 read that field as a loss
+weight and shipped bucket defaults of 1.0 / 0.6 / 0.3. Under the real semantics those numbers did not
+"trust weak corrections less" — they *randomly deleted* 40% of the moderate rows and 70% of the light
+ones. Nothing failed: the unit tests asserted our own numbers, the hermetic loop never asks Axolotl to
+subsample, and the acceptance corpus is four rows, so the loss was invisible until a real run passed a
+declared `1.5` and pydantic rejected it for exceeding `le=1.0`. A silent data-loss bug was caught only by
+its neighbour crashing.
+
+What the export does now:
+
+| Bucket | Condition | Default `weight` | Meaning |
+|---|---|---|---|
+| `corrective_sft.strong.jsonl` | `\|reward\| ≥ 2` | `1.0` | every row used |
+| `corrective_sft.moderate.jsonl` | `1 ≤ \|reward\| < 2` | `1.0` | every row used |
+| `corrective_sft.light.jsonl` | `\|reward\| < 1` | `1.0` | every row used |
+
+Defaults never discard data. `training.methods.weighted_kto.magnitude_weights` may still be declared, and
+is applied only as a sampling fraction within `(0, 1]`; a value above 1 is clamped to 1.0 rather than
+dropped, because Axolotl cannot upweight and the strongest corrections must not be the ones that vanish.
+`dataset/manifest.json` records `weights` (applied), `weights_requested` (as declared), `weights_clamped`
+and `weights_semantics`, so a dataset always states what its numbers mean. Per-turn loss weighting requires
+a custom Axolotl preprocessor and remains open in #196.
 
 Rows are Alpaca-shaped (`instruction` / `input` / `output`) because that is the single-turn SFT
 preprocessor this worker registers; the preceding turns of the conversation are carried in
 `instruction`, which keeps the context rule intact inside a format that has no conversation field.
+#### Every emitted key must exist in Axolotl's schema
+
+`tests/axolotl-schema.test.ts` loads `fixtures/axolotl-config-fields.json` — 418 field names read from
+inside the training image (`pnpm --filter @saip/training dump-worker-schema`, stamped with the image,
+its digest and the axolotl/transformers/torch versions) — and fails if the generated config emits a key
+Axolotl does not declare.
+
+This exists because three such keys shipped at once: `r` and `target_modules` (Axolotl calls them `lora_r`
+and `lora_target_modules`, and ignores the others), and `hf_token_env`, which nothing in the trainer reads.
+The first two surfaced as `NoMatchingPeftModuleError` about thirty seconds after a real model had loaded —
+the most expensive possible place to discover a name typo — and the third would have been mirrored into a
+bucket and replicated to cloud storage as live configuration forever. A key that is valid YAML but
+undeclared is not a configuration error; it is a silent no-op.
+
+Regenerate the fixture deliberately when the worker image changes; the guard compares against the snapshot
+rather than reaching for a running container, so CI stays hermetic.
+
 #### Determinism is a contract, not a hope
 
 Two exports over identical storage must produce **byte-identical** JSONL. Concretely: rows sorted by

@@ -1,26 +1,27 @@
 # Acceptance B — real corrective_sft run on the RTX 3080
 
-Run: 2026-11-28T18:48:41.183Z · driver: `training/scripts/hardware-run.ts`
+Run: 2026-11-28T20:17:06.140Z · driver: `training/scripts/hardware-run.ts`
 
 | Field | Value |
 |---|---|
-| Job | `train-20261128-mx0rjice-sxjd` |
+| Job | `train-20261128-mx0up7o0-n7el` |
 | Outcome | succeeded |
 | Wall clock | 31s |
-| **Peak VRAM** | **13758 MiB** (sampled every 2s from inside the worker, n=15) |
+| **Peak VRAM** | **14315 MiB** (sampled every 2s from inside the worker, n=15) |
 | Dataset | 4 rows, sha256 `df0859e422594583…` |
-| Config | `jobs/train-20261128-mx0rjice-sxjd/axolotl.yaml` |
-| Artifact | `/home/adrian/Projects/saip/var/adapter-output/train-20261128-mx0rjice-sxjd` base `Qwen/Qwen3.5-4B` |
+| Sequence length | `4096` — read from `training.methods.<strategy>` (#230); a peak without its configuration is not a measurement |
+| Config | `jobs/train-20261128-mx0up7o0-n7el/axolotl.yaml` |
+| Artifact | `/home/adrian/Projects/saip/var/adapter-output/train-20261128-mx0up7o0-n7el` base `Qwen/Qwen3.5-4B` |
 | Promoted version | 1 |
 | Error | none |
 
 ## History
 
 ```
-2026-11-28T18:48:07.070Z  queued
-2026-11-28T18:48:09.851Z  running
-2026-11-28T18:48:35.008Z  succeeded
-        exit 0; artifact at /home/adrian/Projects/saip/var/adapter-output/train-20261128-mx0rjice-sxjd
+2026-11-28T20:16:32.016Z  queued
+2026-11-28T20:16:34.802Z  running
+2026-11-28T20:17:00.928Z  succeeded
+        exit 0; artifact at /home/adrian/Projects/saip/var/adapter-output/train-20261128-mx0up7o0-n7el
 ```
 
 ## Run log (tail)
@@ -33,74 +34,83 @@ Run: 2026-11-28T18:48:41.183Z · driver: `training/scripts/hardware-run.ts`
 ```
 <!-- analysis: preserved across runs -->
 
-## Outcome: MET — a real `corrective_sft` run trained on the 3080 and promoted its adapter
+## Outcome: MET twice — and the second run invalidated a mechanism the first one proved
 
-Job `train-20261128-mx0rjice-sxjd`, 2026-11-28T18:48Z. Queued → running → **succeeded** in 25 s of worker
-execution, promoted as `adapters/coding/v000001`, artifact `adapter_model.safetensors` **84,972,248 bytes**
-(81 MiB LoRA, r=16 on 7 target modules), verified by reading the object back from the bucket and
-comparing bytes.
+Two successful hardware runs on the RTX 3080 Laptop, both promoting `adapters/coding/v000001`:
 
-**Stack that actually ran** (`saip-axolotl:worker-2026-11-28`, built from `training/Dockerfile.worker`):
+| Run | `sequence_len` | Device peak | Idle desktop baseline | Job-attributable peak | Outcome |
+|---|---|---|---|---|---|
+| `train-20261128-mx0rjice-sxjd` (18:48Z) | **unset — Axolotl's default** | 13,758 MiB | 2,866 MiB | ≈ 10.9 GiB | succeeded, promoted |
+| `train-20261128-mx0up7o0-n7el` (20:17Z) | **4096, from `training.methods`** | 14,315 MiB | 3,368 MiB | ≈ 11.2 GiB | succeeded, promoted |
 
-| Component | Version | How established |
-|---|---|---|
-| axolotl | 0.21.2.dev0 @ `de8549a` | installed from commit, imported in build probe |
-| transformers | **5.22.0** | registers `qwen3_5`; 4.46.1/4.57.6/5.20.1 do not |
-| torch | 2.14.1+cu130 | matches the base image's CUDA 13.0 runtime |
-| GPU / driver | RTX 3080 Laptop 16384 MiB, driver 595.99.02, sm_86 | queried inside the container |
+Both: seed over HTTP with bearer auth → scope resolution → bucketed export (4 trained rows, 4 rejected
+excluded, `sha256 df0859e42259…`) → container-scoped config → `docker exec` → ~25 s of training →
+`adapter_model.safetensors` **84,972,248 bytes** → promoted with byte-exact read-back.
 
-**VRAM.** Device-wide peak **13,758 MiB** (n=15 samples at 2 s intervals, sampled from inside the worker).
-Idle device usage in the same session after the run: **2,866 MiB** (the desktop). So the training process
-itself peaked around **10,892 MiB ≈ 10.6 GiB**. Both numbers are recorded because they answer different
-questions: 13,758 is what the card held; 10,892 is what the job cost.
+The baseline is quoted as a range because it was re-measured between runs and moved 502 MiB; a single
+subtrahend presented as "the job's peak" would be false precision. The two rows also differ in *what they
+measured*, which is why the first figure cannot stand in for the second: nothing read
+`training.methods.<strategy>.sequence_len` before #230, so run 1 trained at Axolotl's default context
+length while `saip.yaml` said 4096.
 
-**Dataset.** 8 rated turns in, **4 trained targets** (all landed in `corrective_sft.strong.jsonl`, w=1) and
-**4 rejected rows excluded** from the config and kept in `rejected.jsonl`. `sha256 df0859e42259…` covers
-the trained bytes only.
+**Stack** (`saip-axolotl:worker-2026-11-28`, built from `training/Dockerfile.worker`): Axolotl 0.21.2.dev0
+@ `de8549a`, transformers **5.22.0**, torch 2.14.1+cu130, driver 595.99.02, sm_86. Candidate versions were
+tested inside containers, not read off changelogs: 4.46.1 / 4.57.6 / 5.20.1 all reject `qwen3_5`; 5.24.1
+supports it but Axolotl 0.21.1 imports `BloomPreTrainedModel`, which 5.24 removed.
 
-## What the 12 GB line can and cannot claim from this
+## The 12 GB line: answered, with the answer's limits named
 
-`corrective_sft` cost ~10.9 GiB of process memory at **axolotl's default sequence length**, which is what
-the generated config actually used — see the caveat below. On that measurement the training phase fits
-inside a 12 GB budget on this card alongside a ~2.9 GiB desktop, and train/serve must be sequential
-phases rather than simultaneous (a bf16 4B load plus this peak exceeds 16 GB).
+At the profile's own 4096-token configuration, the training phase peaked at **≈11.2 GiB of process
+memory**, which fits a 12 GiB budget. On a headless instance (no compositor holding ~3 GiB) the device
+would read ≈11.4 GiB for this job. So the first branch of the acceptance — "a profile demonstrably
+completes within 12 GB" — is met **for the training phase**, and train/serve must be sequential phases:
+14,315 MiB device peak against 16,384 MiB total leaves no room to hold an AWQ engine simultaneously.
 
-This does **not** close the 12 GB line, because the profile's intended `sequence_len: 4096` was not in
-force, and because serving was not exercised with this adapter.
+What this does **not** license saying:
 
-## Caveats, stated rather than smoothed over
+- **This is not a long-context measurement.** The corpus is 4 short conversations. `sequence_len: 4096`
+  sets the ceiling; it does not fill it. Activation memory scales with actual tokens, so a corpus of
+  genuinely long turns would peak higher, and nothing here bounds that. The number describes the
+  mechanism at the configured limit, not a worst case.
+- One adapter, one dataset, one card, one run. The variance between runs is unknown (both were 31 s and
+  within ~560 MiB of device peak, which is encouraging but is n=2).
+- "Peak" is a 2-second poll, so a shorter spike between samples is invisible.
 
-1. **`training.methods.<strategy>.sequence_len` is not wired.** `saip.yaml` declares 4096 for
-   `corrective_sft`; `buildAxolotlConfig` reads only the top-level `training.sequence_len`, which the
-   profile does not set, so the generated config omitted it and axolotl used its own default. A
-   documented knob the pipeline ignores is the exact class of defect this project keeps having to
-   chase, and the measured number above must not be read as a 4096-token measurement. Filed as #230.
-2. **"→ served" is proven only through the bucket, not through vLLM.** The adapter trained against the
-   **bf16** `Qwen/Qwen3.5-4B` checkpoint, while `model.base` serves an **AWQ 4-bit** build. A LoRA whose
-   target modules were fitted to bf16 linears is not validly loadable onto that quantized graph, so
-   promoting it does not mean the gateway can answer with it. Making §B's last step real needs either
-   merging the adapter into bf16 weights and serving that (≈8 GiB weights + KV, feasible at 16 GB but not
-   alongside training) or aligning `model.base` with the trained base. Deliberately not asserted here.
-3. **One promoted version, one dataset of 4 rows.** This proves the mechanism executes and the artifact
-   is real; it says nothing yet about whether the adapter changes behaviour in a measurable way. The
-   goal's "measurably better" bar remains open.
+## The bug the second run caught, in the report's own words
 
-## Bugs this run found, all fixed on this stack
+Run 1 promoted successfully with bucket weights 1.0 / 0.6 / 0.3, which #229 had implemented believing
+Axolotl's dataset `weight` was a loss weight. The installed schema says otherwise — `gt=0.0, le=1.0`,
+*"the dataset is shuffled and subsampled to (weight * dataset_size) examples"* — so those defaults had been
+**randomly deleting 40% of moderate and 70% of light corrections**, and every check above the hardware was
+green while doing it. Run 2 only surfaced it because wiring `magnitude_weights` produced a declared `1.5`
+that pydantic rejected outright. A silently lossy default was discovered by its neighbour crashing.
 
-| Defect | Why no test caught it |
+Fixed: every bucket defaults to 1.0 (no row discarded), a declared fraction in (0,1] is honoured, and
+values above 1 are clamped to 1.0 rather than dropped — the strongest signal must never be the one that
+vanishes. `dataset/manifest.json` now records `weights`, `weights_requested`, `weights_clamped` and
+`weights_semantics` so a dataset states what its numbers mean. Per-turn loss weighting remains impossible
+without a custom Axolotl preprocessor and is open in #196.
+
+## Bugs this hardware run found that no fixture could (#227–#231, #230)
+
+| Defect | Why nothing caught it |
 |---|---|
-| `dataset:` written as a host path | unit test passed `dataDir: '/app/data'`, making host and container identical (#227) |
-| `axolotl train` — no console script; `docker exec` runs no login shell | only a real container exercises it (#228) |
-| composition test ran real `docker` against any live container | host-dependent unit test (#227) |
-| driver polled without its bearer token, read 401 as "not finished" | harness, not product |
-| generated config's `r` / `target_modules` ignored by axolotl | keys valid as YAML, meaningless to the trainer; `NoMatchingPeftModuleError` only after the model loaded |
-| `learning_rate` absent | axolotl requires it; failed after ~20 s of loading |
-| `output_dir` pointed into the job volume, not the adapter volume | training succeeded and promotion reported `no_artifact` |
-| worker outputs unreadable by the host (`nobody:nogroup 0600`) | host-run API cannot hash what it cannot open |
-| `StorageProvider.get()` UTF-8-decodes; promotions could not verify binary adapters | the contract test asserted only that `get` returned a string |
-| `hf_token_env` written, mirrored, replicated — read by nothing | a dead key in an otherwise plausible config |
-| `-e HF_HUB_TOKEN` forwarded a name huggingface_hub never reads | gated downloads would have failed confusingly |
-| loop e2e trained with an ASCII fake artifact | the text fixture could not fail on the binary path (#230 follow-up: the shim now writes non-UTF-8 bytes) |
+| `dataset:` written as a host path | unit test passed `dataDir: '/app/data'`, making host and container identical |
+| `docker exec … axolotl train` — no console script, no login shell | only a real container exercises argv |
+| Composition test invoked real `docker` against any live container | started an actual job from a unit test |
+| Driver polled without its bearer token | read 401 as "not finished", spun to the 45-minute timeout |
+| `r` / `target_modules` / `hf_token_env` — valid YAML, undeclared keys | `NoMatchingPeftModuleError` ~30 s after loading; the token key was simply dead |
+| Required `learning_rate` never emitted | failed validation after the model had loaded |
+| `output_dir` in the job volume, not the adapter volume | a **successful** run reported `no_artifact` |
+| Worker outputs `nobody:nogroup 0600` | the host API cannot hash what it cannot open |
+| `StorageProvider.get()` decoded UTF-8 | binary adapters could never round-trip; the contract test asserted only `typeof … === 'string'` |
+| Dataset `weight` read as a loss weight | deleted rows silently; asserted only against our own constants |
+| `training.methods` read by nothing | a documented control (`enabled: false`) that never refused a job |
+
+The pattern is consistent and worth stating for the next reader: every one of these was invisible because
+some layer was asserting against a value **it had chosen itself** — a fixture `dataDir`, a text "adapter",
+an injected middleware, our own weight constants, a config file nobody re-read. None of them required
+cleverness to fix; all of them required actually crossing the boundary once.
 
 ## Reproducing
 
@@ -108,6 +118,10 @@ force, and because serving was not exercised with this adapter.
 mkdir -p var/training-data var/adapter-output var/model-cache
 docker compose -f training/docker-compose.hardware.yml build axolotl-worker   # first time only
 docker compose -f training/docker-compose.hardware.yml up -d axolotl-worker
-SAIP_R2_ENDPOINT=… SAIP_R2_BUCKET=… SAIP_R2_ACCESS_KEY_ID=… SAIP_R2_SECRET_ACCESS_KEY=… \
+pnpm --filter @saip/training serve-s3 &                      # prints its own endpoint; there is no --port
+SAIP_R2_ENDPOINT=<printed> SAIP_R2_BUCKET=<bucket> \
+  SAIP_R2_ACCESS_KEY_ID=<id> SAIP_R2_SECRET_ACCESS_KEY=<secret> \
   pnpm --filter @saip/training hardware-run
 ```
+
+Anything after the marker above survives the next run; the tables regenerate, the findings do not.

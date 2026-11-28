@@ -145,6 +145,47 @@ describe('dataset export', () => {
     expect(rejected!.weight, 'rejected rows carry no loss weight').toBeUndefined()
   })
 
+  it('no row is ever discarded: default weights keep every bucket intact (#230)', async () => {
+    // The bug this pins: #229 read Axolotl's dataset `weight` as a loss weight and shipped 1.0/0.6/0.3.
+    // In the installed schema that field is a SAMPLING FRACTION ("the dataset is shuffled and subsampled
+    // to (weight * dataset_size) examples"), so those defaults deleted 40% and 70% of the weaker
+    // corrections. Defaults must never lose data.
+    const st = await corpusStrongWeak()
+    const out = await exportDataset({ job: job(), storage: st, strategies: [await pluginFor()] })
+    const targets = out.files.filter((f) => f.role === 'target')
+    expect(targets.length).toBeGreaterThan(0)
+    for (const f of targets) expect(f.weight, `bucket ${f.key} would be subsampled`).toBe(1)
+    const manifest = JSON.parse((await st.get(out.key))!)
+    expect(manifest.weights_semantics).toMatch(/sampling fraction/)
+    // Every resolved weight is 1.0 — including buckets with no rows, which is the point: the numbers
+    // never imply a subsample.
+    expect(Object.values(manifest.weights).every((w: number) => w === 1)).toBe(true)
+    expect(manifest.weights_clamped).toEqual([])
+  })
+
+  it('a declared fraction in (0,1] is honoured, and a value above 1 is clamped, never dropped', async () => {
+    const st = await corpusStrongWeak()
+    // magnitude 3 -> 1.5 is invalid in Axolotl (le=1.0) and was the crash the real run surfaced.
+    const out = await exportDataset({
+      job: job(), storage: st, strategies: [await pluginFor()],
+      magnitudeWeights: { 1: 0.3, 2: 1.0, 3: 1.5 },
+    })
+    // Asserted on the resolved table rather than on which buckets this fixture happens to populate:
+    // the mapping is the contract, and a test that depends on bucket occupancy breaks when the corpus
+    // changes shape for unrelated reasons.
+    const manifest0 = JSON.parse((await st.get(out.key))!)
+    expect(manifest0.weights.strong, 'the strongest signal must never be the one that disappears').toBe(1)
+    expect(manifest0.weights.light).toBe(0.3)
+    expect(manifest0.weights.moderate).toBe(1)
+
+    const manifest = JSON.parse((await st.get(out.key))!)
+    expect(manifest.weights_requested.strong).toBe(1.5)
+    expect(manifest.weights_clamped).toContain('strong')
+    // The manifest states what the numbers mean, so a reader cannot infer loss weighting from them.
+    expect(manifest.weights_semantics).toMatch(/sampling fraction/)
+  })
+
+
   it('buckets carry the weights that stand in for per-turn magnitude', async () => {
     const storage2 = await corpusStrongWeak()
     const out = await exportDataset({ job: job(), storage: storage2, strategies: [await pluginFor()] })

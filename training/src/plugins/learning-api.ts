@@ -30,6 +30,11 @@ export interface LearningApiConfig {
    * behind it is how a job gets accepted, queued, and then fails for want of a dataset (#196b).
    */
   registeredStrategies?: string[]
+  /**
+   * `training.methods` from the deployment config. Only `enabled` is read here; the training block keys
+   * are consumed by the config generator, and `weighted_kto.reward_range` by the inference Data API.
+   */
+  methods?: Record<string, { enabled?: boolean }>
   /** Installed strategy plugins, used by the export path and by the default name list. */
   strategies?: TrainingStrategyPlugin[]
   /** Resolve a caller id to their default training adapter (users[].adapters.training). */
@@ -53,6 +58,8 @@ export class LearningApiService extends Service {
 
   private adapters: AdapterDefinition[]
   private strategies: string[]
+  /** Read-only view of `training.methods`; only `enabled` is consulted here. */
+  private methods?: Record<string, { enabled?: boolean }>
   private defaultAdapterFor: (callerId?: string) => string | undefined
   private authMiddleware?: MiddlewareHandler<any>
   private plugins: TrainingStrategyPlugin[]
@@ -69,6 +76,7 @@ export class LearningApiService extends Service {
     this.adapters = config.adapters ?? []
     this.plugins = config.strategies ?? []
     this.strategies = config.registeredStrategies ?? this.plugins.map((p) => p.name)
+    this.methods = config.methods
     this.defaultAdapterFor = config.defaultAdapterFor ?? (() => undefined)
     this.authMiddleware = config.authMiddleware
     this.storageRef = config.storage
@@ -125,6 +133,18 @@ export class LearningApiService extends Service {
         return c.json({ error: { code: result.error.code, message: result.error.message } }, result.error.status as 404 | 422)
       }
       const job = result.job
+      // `training.methods.<strategy>.enabled` is enforced here, not merely recorded (#230). Before this,
+      // an operator could set `corrective_sft: { enabled: false }` in saip.yaml and the gateway would
+      // queue jobs for it regardless — a control that reads as enforced while doing nothing, which is
+      // the #225 shape (a documented guarantee with no gate behind it) arriving in configuration.
+      // Checked after linkage resolution so the strategy is the final one, inherited or explicit.
+      const method = this.methods?.[job.strategy]
+      if (method && method.enabled === false) {
+        return c.json(
+          { error: { code: 'method_disabled', message: `training method "${job.strategy}" is disabled in this deployment's configuration (training.methods.${job.strategy}.enabled: false)` } },
+          422,
+        )
+      }
       const at = new Date().toISOString()
       const record: LearningJobRecord = {
         id: newJobId(),

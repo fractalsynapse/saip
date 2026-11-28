@@ -1,6 +1,17 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Fixed
+- `corrective_sft` dataset buckets no longer discard rows. #229 treated Axolotl's dataset `weight` as a loss weight and shipped bucket defaults 1.0 / 0.6 / 0.3; the installed schema defines it as a **sampling fraction** (`gt=0.0, le=1.0`, "the dataset is shuffled and subsampled to (weight * dataset_size) examples"), so those defaults randomly deleted 40% of moderate and 70% of light corrections. Every bucket now defaults to 1.0, a declared fraction in (0,1] is honoured, and a value above 1 (e.g. the profile's `magnitude_weights[3]: 1.5`) is clamped rather than dropped — the previous clamp-free path was what made a real run fail validation outright. `dataset/manifest.json` records `weights`, `weights_requested`, `weights_clamped` and `weights_semantics` (#230).
+
+### Added
+- `training.methods.<strategy>.enabled` is enforced: a strategy disabled in the profile is refused at `POST /v1/learning/jobs` with `422 method_disabled`, and no job record is created. The section was documented in `reference/configuration.md` and read by nothing (#230).
+- Generated Axolotl configs honour `training.methods.<strategy>.*` (notably `sequence_len: 4096`, which `saip.yaml` has always declared) with precedence profile → method → `adapters[].training.params` → job params; `pnpm --filter @saip/training dump-worker-schema` captures the trainer's schema and `tests/axolotl-schema.test.ts` fails on any emitted key Axolotl does not declare — the guard that would have caught `r`, `target_modules` and `hf_token_env` without a GPU (#230).
+
+### Changed
+- `corrective_sft` dataset bucket weights come from `training.methods.weighted_kto.magnitude_weights` when the profile declares them; `dataset/manifest.json` records `weights` and `weights_source` (`profile` or `default`) so a dataset says which numbers shaped it (#230).
+- The documented public param `epochs` maps to Axolotl's `num_epochs`. Previously both were written-or-ignored depending on spelling: the reference pages and the training tutorial say `epochs`, the trainer declares only `num_epochs`, so a tutorial-following run silently trained at the upstream epoch default (#230).
+
 ### Added
 - `training/Dockerfile.worker`: a repo-owned Axolotl image (Axolotl @ `de8549a`, transformers 5.22.0 on `pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime`, pinned by digest and commit) that can actually load the base model the platform trains against. Both compose files now build from it instead of pulling `winglian/axolotl:main-latest`, whose transformers 4.46.1 rejects `model_type: qwen3_5` (#197b).
 - `pnpm --filter @saip/training hardware-run` completed its first real run: 25 s of training on an RTX 3080, an 84,972,248-byte adapter, promoted as `adapters/coding/v000001`, with device-wide peak 13,758 MiB against a 2,866 MiB idle baseline (#197).

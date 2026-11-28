@@ -1,0 +1,125 @@
+/**
+ * The generated Axolotl config must only contain keys Axolotl declares (#230).
+ *
+ * Why this exists rather than one more paragraph of prose in the README: three keys shipped that the
+ * trainer silently ignores — `r` and `target_modules` (Axolotl's fields are `lora_r` and
+ * `lora_target_modules`) and `hf_token_env` (read by nothing anywhere). Two of them produced
+ * `NoMatchingPeftModuleError` roughly thirty seconds after a real model had loaded. A key that is valid
+ * YAML but undeclared fails no build, no lint, and no existing test: it is a configuration value that
+ * quietly does nothing, and in this pipeline that meant a LoRA that adapted nothing.
+ *
+ * The fixture is a snapshot of `AxolotlInputConfig.model_fields` captured from inside the training image
+ * (`pnpm --filter @saip/training dump-worker-schema`), so the check compares our output against the
+ * consumer's real schema while staying hermetic in CI. The fixture's provenance block is asserted too —
+ * a field list whose source is unknown cannot be reviewed, and a truncated capture would make the guard
+ * pass on almost nothing.
+ */
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { buildAxolotlConfig } from '../src/lib/axolotl-config.js'
+import type { LearningJobRecord } from '@saip/shared'
+
+const fixture = JSON.parse(
+  readFileSync(join(import.meta.dirname, '..', 'fixtures', 'axolotl-config-fields.json'), 'utf8'),
+) as {
+  captured_at: string; image: string; axolotl: string; transformers: string
+  field_count: number; fields: string[]
+}
+
+const job = (over: Partial<LearningJobRecord> = {}): LearningJobRecord => ({
+  id: 'train-20261128-schema-0001', caller: 'adrian', adapter: 'coding', strategy: 'corrective_sft',
+  data_scopes: ['sessions', 'feedback'], params: {}, inherited: { strategy: true, data_scopes: true },
+  status: 'queued', history: [], created_at: '2026-11-28T00:00:00Z', updated_at: '2026-11-28T00:00:00Z',
+  ...over,
+})
+
+const adapters = [{ name: 'coding', base: 'Qwen/Qwen3.5-4B', training: { strategy: 'corrective_sft', data_scopes: ['sessions'] } }]
+const buckets = [{ key: 'jobs/j/dataset/corrective_sft.strong.jsonl', sha256: 'a', records: 2, weight: 1, role: 'target' as const }]
+
+/**
+ * Top-level config keys only.
+ *
+ * Sub-keys of `datasets:` (`path`, `type`, `weight`) are excluded deliberately: they belong to Axolotl's
+ * dataset-entry schema (`AxolotlDatasetEntry`), not to the top-level config the fixture snapshots, and
+ * validating them against the wrong schema is how a guard starts failing on correct output — which, in
+ * practice, is how guards get deleted. The dataset entry keys are asserted by name in the runner suite.
+ */
+function emittedKeys(yaml: string): string[] {
+  return [...new Set(
+    yaml.split('\n')
+      .filter((l) => /^[a-z_][a-z0-9_]*:/.test(l))
+      .map((l) => l.split(':')[0]),
+  )]
+}
+
+describe('the generated config speaks Axolotl\'s schema', () => {
+  it('the fixture is a real capture, not a stub', () => {
+    expect(fixture.fields.length).toBeGreaterThan(100)
+    expect(fixture.field_count).toBe(fixture.fields.length)
+    // Provenance, because an unsourced field list is unfalsifiable.
+    expect(fixture.image).toMatch(/axolotl/)
+    expect(fixture.axolotl).toMatch(/^\d/)
+    expect(fixture.transformers).toMatch(/^\d/)
+    expect(fixture.captured_at).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    // The keys this pipeline depends on must be present in the snapshot, or the snapshot is wrong.
+    for (const k of ['base_model', 'datasets', 'learning_rate', 'lora_r', 'lora_target_modules', 'attn_implementation', 'sequence_len', 'output_dir', 'num_epochs']) {
+      expect(fixture.fields, `fixture missing ${k}`).toContain(k)
+    }
+  })
+
+  it('every emitted key is declared by the trainer', () => {
+    const yaml = buildAxolotlConfig({
+      job: job({ params: { num_epochs: 2 } }),
+      adapter: { ...adapters[0], training: { ...adapters[0].training, params: { warmup_ratio: 0.1 } } },
+      config: { training: { sequence_len: 4096, precision: 'bf16' }, adapter: { default_rank: 16, default_alpha: 32, target_modules: ['q_proj'] } },
+      dataDir: '/app/data',
+      datasets: buckets,
+    })
+    const unknown = emittedKeys(yaml).filter((k) => !fixture.fields.includes(k))
+    expect(unknown, `Axolotl ignores these keys: ${unknown.join(', ')}`).toEqual([])
+  })
+
+  it('the datasets entries carry the keys the trainer expects', () => {
+    // The excluded-by-design case above, checked where it does apply.
+    const yaml = buildAxolotlConfig({ job: job(), adapter: adapters[0], config: {}, dataDir: '/app/data', datasets: buckets })
+    expect(yaml).toMatch(/- path: /)
+    expect(yaml).toMatch(/type: alpaca/)
+    expect(yaml).toMatch(/weight: /)
+  })
+
+  it('names the keys the old generator got wrong, so they cannot come back', () => {
+    const yaml = buildAxolotlConfig({
+      job: job(), adapter: adapters[0],
+      config: { adapter: { default_rank: 16, target_modules: ['q_proj'] } },
+      dataDir: '/app/data', datasets: buckets,
+    })
+    const keys = emittedKeys(yaml)
+    expect(keys).toContain('lora_r')
+    expect(keys).toContain('lora_target_modules')
+    expect(keys).not.toContain('r')
+    expect(keys).not.toContain('target_modules')
+    expect(keys).not.toContain('hf_token_env')
+  })
+
+  it('translates the documented `epochs` into the trainer\'s `num_epochs`', () => {
+    // `epochs` is what api-training.mdx and the tutorial document; Axolotl declares only `num_epochs`.
+    // Without the alias every tutorial run silently trained at the upstream default epoch count.
+    const aliased = buildAxolotlConfig({ job: job({ params: { epochs: 5 } }), adapter: adapters[0], config: {}, dataDir: '/app/data', datasets: buckets })
+    expect(aliased).toMatch(/^num_epochs: 5$/m)
+    expect(aliased).not.toMatch(/^epochs:/m)
+    // The trainer's own name still works, and an undeclared name still fails.
+    const direct = buildAxolotlConfig({ job: job({ params: { num_epochs: 7 } }), adapter: adapters[0], config: {}, dataDir: '/app/data', datasets: buckets })
+    expect(direct).toMatch(/^num_epochs: 7$/m)
+    expect(() => buildAxolotlConfig({ job: job({ params: { epoch_count: 3 } }), adapter: adapters[0], config: {}, dataDir: '/app/data', datasets: buckets })).toThrow(/epoch_count/)
+  })
+
+  it('rejects a job param that Axolotl does not declare, instead of writing a silent no-op', () => {
+    // Today `params` are spread into the config unchecked: a typo (`lora_rank`) produces a config that
+    // trains with the default rank and no indication anything was ignored. The most expensive kind of
+    // failure — the run completes and the number is about a different experiment than the one recorded.
+    expect(() => buildAxolotlConfig({
+      job: job({ params: { lora_rank: 32 } }), adapter: adapters[0], config: {}, dataDir: '/app/data', datasets: buckets,
+    })).toThrow(/lora_rank/)
+  })
+})

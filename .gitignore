@@ -52,3 +52,5 @@ cli/.build-provenance/
 # Docker CLI state redirected into the workspace for sandboxed builds.
 /.dockerhome/
 /.build.log
+# Scratch output from a locally started storage stand-in.
+/.standin.out
