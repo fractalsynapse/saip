@@ -12,7 +12,8 @@
     "clean": "rm -rf dist",
     "loop-e2e": "tsx scripts/loop-e2e.ts",
     "serve-s3": "tsx scripts/serve-s3.ts",
-    "hardware-run": "tsx scripts/hardware-run.ts"
+    "hardware-run": "tsx scripts/hardware-run.ts",
+    "dump-worker-schema": "tsx scripts/dump-axolotl-schema.ts"
   },
   "dependencies": {
     "@saip/shared": "workspace:*",

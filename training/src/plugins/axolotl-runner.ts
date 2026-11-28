@@ -43,7 +43,10 @@ export type RunCommand = (command: string, args: string[], opts: { env?: Record<
 export interface AxolotlRunnerConfig {
   storage: StorageProvider
   adapters?: AdapterDefinition[]
-  config?: { training?: Record<string, unknown>; adapter?: { default_rank?: number; default_alpha?: number; target_modules?: string[] } }
+  config?: {
+    training?: Record<string, unknown> & { methods?: Record<string, Record<string, unknown>> }
+    adapter?: { default_rank?: number; default_alpha?: number; target_modules?: string[] }
+  }
   /** Directory that the worker mounts as /app/data. */
   dataDir?: string
   /** Directory that the worker mounts as /app/output (the `adapter-output` volume). */
@@ -60,6 +63,21 @@ export interface AxolotlRunnerConfig {
   run?: RunCommand
   /** Injectable strategy plugins; defaults to what this build ships. */
   strategies?: TrainingStrategyPlugin[]
+}
+
+/**
+ * `training.methods.weighted_kto.magnitude_weights` — the per-|reward| multipliers the platform already
+ * documents. The export turns them into dataset weights because Axolotl cannot weight rows; when the
+ * profile declares none, the documented defaults apply and the manifest records which source was used.
+ */
+function magnitudeWeightsFrom(config?: { training?: { methods?: Record<string, Record<string, unknown>> } }): Record<string, number> | undefined {
+  const w = config?.training?.methods?.weighted_kto?.magnitude_weights
+  if (!w || typeof w !== 'object') return undefined
+  const out: Record<string, number> = {}
+  for (const [k, v] of Object.entries(w as Record<string, unknown>)) {
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v
+  }
+  return Object.keys(out).length ? out : undefined
 }
 
 const LOG_TAIL_CHARS = 3000
@@ -141,7 +159,11 @@ export class AxolotlRunnerService extends Service {
     // P2–P3 dataset
     let dataset
     try {
-      dataset = await exportDataset({ job: running, storage: this.cfg.storage, strategies: this.strategies, mirrorDir: dataDir })
+      dataset = await exportDataset({
+        job: running, storage: this.cfg.storage, strategies: this.strategies, mirrorDir: dataDir,
+        // The profile's declared magnitude weights, when present — see lib/dataset-export.ts.
+        magnitudeWeights: magnitudeWeightsFrom(this.cfg.config),
+      })
     } catch (e) {
       const code = /no strategy plugin/.test((e as Error).message) ? 'unknown_strategy' : 'no_dataset_rows'
       await this.store.transition(job.id, 'failed', { error: { code, message: (e as Error).message } }, tail(e))

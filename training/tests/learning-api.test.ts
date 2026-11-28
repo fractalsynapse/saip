@@ -14,16 +14,57 @@ const composite = (name: string): AdapterDefinition => ({
   composite: { gain: 1, merge: 'weighted_linear', components: [{ adapter: 'a', weight: 1 }, { adapter: 'b', weight: 1 }] },
 })
 
-async function boot() {
+async function boot(methods?: Record<string, { enabled: boolean }>) {
   const ctx = new Context() as any
   await ctx.plugin(LearningApiService as any, {
     storage: await seededStore(),
+    methods,
     adapters: [leaf('northstar-project'), composite('agent')],
     registeredStrategies: ['corrective_sft'],
     defaultAdapterFor: () => 'northstar-project',
   })
   return ctx.learningApi.app
 }
+
+describe('training.methods.<strategy>.enabled is enforced, not decorative (#230)', () => {
+  it('a method switched off refuses job creation with a named code', async () => {
+    // Before #230 nothing read `enabled`: `saip.yaml` could declare `corrective_sft: { enabled: false }`
+    // and the gateway queued the job anyway. A control that reads as enforced and is not is the #225
+    // class of defect in configuration clothing.
+    const app = await boot({ corrective_sft: { enabled: false } })
+    const res = await app.request('/v1/learning/jobs', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ adapter: 'northstar-project' }),
+    })
+    expect(res.status).toBe(422)
+    const body = await res.json()
+    expect(body.error.code).toBe('method_disabled')
+    expect(body.error.message).toMatch(/corrective_sft/)
+    expect(body.job, 'a refused job must not exist as a record').toBeUndefined()
+    const list = await (await app.request('/v1/learning/jobs')).json()
+    expect((list.jobs ?? []).length).toBe(0)
+  })
+
+  it('enabled: true and an absent methods block both allow the job', async () => {
+    for (const methods of [{ corrective_sft: { enabled: true } }, undefined]) {
+      const app = await boot(methods)
+      const res = await app.request('/v1/learning/jobs', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ adapter: 'northstar-project' }),
+      })
+      expect(res.status, `methods=${JSON.stringify(methods)}`).toBe(202)
+    }
+  })
+
+  it('refuses only the disabled strategy', async () => {
+    const app = await boot({ weighted_kto: { enabled: false }, corrective_sft: { enabled: true } })
+    const res = await app.request('/v1/learning/jobs', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ adapter: 'northstar-project' }),
+    })
+    expect(res.status).toBe(202)
+  })
+})
 
 describe('Learning API HTTP contract', () => {
   it('POST /v1/learning/jobs inherits linkage and returns 202', async () => {

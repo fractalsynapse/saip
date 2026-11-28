@@ -23,6 +23,7 @@ import { stringify } from 'yaml'
 import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
 import { containerOutputPath, containerPath, hostPath, jobRelPath } from './workspace.js'
 import { findSecretParam } from './job-store.js'
+import { AXOLOTL_FIELDS, AXOLOTL_SCHEMA } from './axolotl-fields.js'
 import type { DatasetFile } from './dataset-export.js'
 
 export interface AxolotlConfigInput {
@@ -60,6 +61,37 @@ export function datasetPathInWorkspace(jobId: string, strategy: string): string 
 /** Conventional LoRA learning rate; overridable at profile, adapter or job level. */
 export const DEFAULT_LEARNING_RATE = 0.0002
 
+/**
+ * SAIP's public param vocabulary → Axolotl's field names.
+ *
+ * `epochs` is what the Learning API reference, the adapter-definitions page and the training tutorial
+ * all document, and it is not an Axolotl field: the trainer declares `num_epochs` and ignores anything
+ * else. Translating here keeps the documented interface honest instead of quietly dropping the operator's
+ * intent; renaming the public surface would have meant rewriting user-facing docs to describe a
+ * third party's spelling.
+ *
+ * The trainer's own names always pass through unaliased — `num_epochs` in a job param is valid, and the
+ * test below pins which form produced which line.
+ */
+export const PARAM_ALIASES: Readonly<Record<string, string>> = {
+  epochs: 'num_epochs',
+}
+
+/**
+ * Reject a key the trainer would silently drop.
+ *
+ * The error names the entrance it came from, because the fix differs: a job param is a one-off
+ * experiment typo, an adapter param is committed configuration affecting every job for that adapter.
+ */
+function assertKnownField(key: string, origin: string): void {
+  if (!AXOLOTL_FIELDS.has(key)) {
+    throw new AxolotlConfigError(
+      `unknown_field: ${origin} "${key}" is not a field Axolotl declares (${AXOLOTL_SCHEMA.fields.length} known, captured ${AXOLOTL_SCHEMA.capturedAt} from ${AXOLOTL_SCHEMA.image}); it would be written into the config and ignored by the trainer`,
+      'config_failed',
+    )
+  }
+}
+
 export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   const { job, adapter, config, datasets: opts_datasets } = input
   void input.dataDir // retained on the input type for callers that mirror; the config never embeds it
@@ -74,7 +106,14 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
     )
   }
 
-  const training = config.training ?? {}
+  // `training.methods.<strategy>` sits between the profile-wide `training` block and the adapter's own
+  // params: the profile's per-method settings describe THIS job's strategy, so they must win over the
+  // generic block while still yielding to adapter/job intent. Nothing read this section before #230,
+  // which is how `saip.yaml` could declare `sequence_len: 4096` for a run that used Axolotl's default.
+  const methods = (config.training?.methods ?? {}) as Record<string, Record<string, unknown>>
+  const methodBlock = methods[job.strategy] ?? {}
+  const { methods: _alsoUnused, ...trainingBase } = config.training ?? {}
+  const training = { ...trainingBase, ...methodBlock }
   const defaults = config.adapter ?? {}
   // `adapters[].training.params` are the strategy defaults for jobs targeting that adapter, so they sit
   // between the profile and an explicit job param — the same precedence the record defines.
@@ -143,8 +182,22 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   }
 
   // Adapter defaults next, then job params last: the operator's explicit override for one experiment.
-  for (const [k, v] of Object.entries(adapterParams)) doc[k] = v
-  for (const [k, v] of Object.entries(job.params ?? {})) doc[k] = v
+  //
+  // Both are checked against the field names the training image declares. Axolotl does not reject
+  // unknown keys — it ignores them — so a typo'd param (`lora_rank` for `lora_r`) previously produced a
+  // config that trained at the default and a job record claiming otherwise. Refusing is the only way an
+  // ignored key becomes visible; the same reason `r` and `target_modules` had to be renamed by hand
+  // after a real run failed 30 seconds in (#230).
+  for (const [k, v] of Object.entries(adapterParams)) {
+    const mapped = PARAM_ALIASES[k] ?? k
+    assertKnownField(mapped, 'adapters[].training.params')
+    doc[mapped] = v
+  }
+  for (const [k, v] of Object.entries(job.params ?? {})) {
+    const mapped = PARAM_ALIASES[k] ?? k
+    assertKnownField(mapped, 'job params')
+    doc[mapped] = v
+  }
 
   // Guard the one case the redaction rule at the API could not see: a value-shaped param that
   // survived because its *name* was innocuous would still be written into a cloud object.

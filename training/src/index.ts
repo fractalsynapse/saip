@@ -170,6 +170,10 @@ export async function createApp(opts: CreateAppOptions = {}) {
     storage,
     adapters: registryAdapters,
     strategies: plugins,
+    // `training.methods` from the loaded profile, so `enabled: false` is a gate rather than a comment.
+    // Read from `fileConfig` here at the composition root: the API takes the config the deployment has,
+    // not a second copy resolved elsewhere (#230).
+    ...(fileConfig?.training?.methods ? { methods: fileConfig.training.methods as Record<string, { enabled?: boolean }> } : {}),
     ...(opts.registeredStrategies ? { registeredStrategies: opts.registeredStrategies } : {}),
     defaultAdapterFor,
     authMiddleware,

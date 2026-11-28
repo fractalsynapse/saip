@@ -271,6 +271,10 @@ async function main(): Promise<number> {
   if (cfgText.includes(repoRoot)) throw new Error('config embeds a host path the worker cannot read')
   log('config is container-scoped and readable at the path the runner passes')
 
+  // #230's point: a VRAM number without the configuration that produced it is not a measurement.
+  const cfgSequenceLen = /sequence_len:\s*(\d+)/.exec(cfgText)?.[1] ?? '(unset: Axolotl default)'
+  log(`config sequence_len=${cfgSequenceLen}`)
+
   // 5. Watch it, sampling VRAM the whole time.
   let done = false
   let final: any = null
@@ -306,6 +310,7 @@ async function main(): Promise<number> {
     `| Wall clock | ${seconds}s |`,
     `| **Peak VRAM** | **${peakMiB} MiB** (sampled every 2s from inside the worker, n=${samples.length}) |`,
     `| Dataset | ${final.dataset?.records ?? '?'} rows, sha256 \`${String(final.dataset?.sha256).slice(0, 16)}…\` |`,
+    `| Sequence length | \`${cfgSequenceLen}\` — read from \`training.methods.<strategy>\` (#230); a peak without its configuration is not a measurement |`,
     `| Config | \`${final.config?.key}\` |`,
     `| Artifact | \`${final.artifact?.prefix}\` base \`${final.artifact?.base_model}\` |`,
     `| Promoted version | ${final.version ?? 'none'} |`,
