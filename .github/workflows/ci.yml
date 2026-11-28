@@ -52,6 +52,16 @@ jobs:
       - name: Test training
         run: pnpm --filter @saip/training test
 
+      # The loop, end to end. Everything above builds and unit-tests parts; 105 training tests pass
+      # while `node training/dist/index.js` does not even bind a port, and every suite composes ONE
+      # gateway in ONE process. The loop is three processes agreeing through a bucket, so this is the
+      # only gate that can see a key name, an index shape, or a volume path disagree between them —
+      # it is how the mirror/layout mismatch and the unbound port were found (goals file §A "Loop e2e",
+      # epic #64 B4). Runs hermetically: no GPU, no Docker, no cloud credentials.
+      - name: Learning loop e2e (hermetic)
+        timeout-minutes: 6
+        run: pnpm --filter @saip/training loop-e2e
+
       - name: Typecheck & build cli
         run: pnpm --filter @saip/cli build
 
