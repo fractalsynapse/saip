@@ -131,10 +131,24 @@ export class AdapterLoaderService extends Service {
     if (!rawManifest) {
       throw new AdapterLoadError(`no manifest at ${prefix}manifest.json — the promotion did not complete`, 'adapter_unavailable')
     }
-    const manifest = JSON.parse(rawManifest) as { files?: Array<{ name: string; sha256: string; size?: number }> }
+    const manifest = JSON.parse(rawManifest) as { files?: Array<{ name?: string; sha256?: string; size?: number } | string> }
     const files = manifest.files ?? []
     if (!files.length) {
       throw new AdapterLoadError(`manifest at ${prefix} has no file list`, 'adapter_manifest_invalid')
+    }
+
+    // `r2-sync` wrote `files` as a bare string array until #233 made it `{name, sha256, size}`. An old
+    // promotion therefore parses to entries with no digest, and "no digest" must not quietly become "skip
+    // verification" — that is the exact silent-degradation shape this file exists to refuse. The loader
+    // names the promotion and what is missing so the operator re-promotes rather than trusting a
+    // hashless manifest.
+    const entries = files.map((f) => (typeof f === 'string' ? { name: f, sha256: undefined } : f))
+    const unhashed = entries.filter((f) => !f.sha256).map((f) => f.name)
+    if (unhashed.length) {
+      throw new AdapterLoadError(
+        `${prefix}manifest.json predates per-file hashes (${unhashed.join(', ')}); re-promote this version before serving it — the loader will not materialize bytes it cannot verify`,
+        'adapter_manifest_invalid',
+      )
     }
 
     const dir = gatewayAdapterPath(adapter, version, this.cacheDir)
@@ -150,7 +164,7 @@ export class AdapterLoaderService extends Service {
     }
     const written: string[] = []
 
-    for (const f of files) {
+    for (const f of entries as Array<{ name: string; sha256: string; size?: number }>) {
       // Bytes, not text: an adapter is a .safetensors file, and the storage layer's text read would
       // corrupt it — the exact defect #231 had to fix before promotion could verify at all.
       const body = await this.storage.getBytes(`${prefix}${f.name}`)

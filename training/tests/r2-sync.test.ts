@@ -71,6 +71,28 @@ describe('first promotion', () => {
     expect(Buffer.from(back!).equals(Buffer.from(weights)), 'the bucket holds different bytes than the artifact').toBe(true)
   })
 
+  it('the manifest describes each file with the hash that was verified', async () => {
+    // #233: the serving side reads this list to materialize and re-verify an adapter. It used to be a
+    // bare `string[]` of names — the promotion verified bytes and discarded the evidence, so the loader
+    // guessed a shape and asked the bucket for `adapters/…/undefined`. The loop caught it; this pins it
+    // at the writer, where a shape change should be noticed.
+    const dir = artifactDir()
+    const { sync, storage } = await boot(new MemoryStorage(), dir)
+    await sync.promote({ adapter: NAME, job_id: 'j-shape', path: dir })
+    const manifest = JSON.parse((await storage.get(`adapters/${NAME}/v000001/manifest.json`))!)
+    expect(Array.isArray(manifest.files)).toBe(true)
+    expect(manifest.files.length).toBeGreaterThan(0)
+    for (const f of manifest.files) {
+      expect(typeof f.name).toBe('string')
+      expect(f.sha256).toMatch(/^[0-9a-f]{64}$/)
+      expect(Number.isInteger(f.size)).toBe(true)
+      // The hash must be of the stored object, not a placeholder — recompute from the bucket.
+      const stored = await storage.getBytes(`adapters/${NAME}/v000001/${f.name}`)
+      const { createHash } = await import('node:crypto')
+      expect(createHash('sha256').update(Buffer.from(stored!)).digest('hex')).toBe(f.sha256)
+    }
+  })
+
   it('uploads adapter_config.json, adapter_model.safetensors and manifest.json under adapters/<name>/v<N>/', async () => {
     const { sync } = await boot(storage, dir)
     const result = await sync.promote({ adapter: NAME, job_id: 'train-20261125-a-1', path: dir, records: 412, base_model: 'Qwen/Qwen3.5-4B' })

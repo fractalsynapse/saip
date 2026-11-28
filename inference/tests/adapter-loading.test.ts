@@ -226,6 +226,26 @@ describe('an adapter that cannot be served is an error, never a base-model answe
     expect(err.message).toContain('lora_magnitude_vector')
   })
 
+  it('a manifest without per-file hashes is refused, never verified less strictly', async () => {
+    // Promotions written before #233 stored `files` as a bare string array. Treating a missing digest
+    // as "skip the check" would be the silent-degradation failure this loader exists to prevent, so it
+    // refuses and names what is missing instead.
+    await promote(storage, 'coding', 1, LORA_FILES)
+    const legacy = JSON.parse((await storage.get('adapters/coding/v000001/manifest.json'))!)
+    legacy.files = legacy.files.map((f: any) => f.name)
+    await storage.put('adapters/coding/v000001/manifest.json', JSON.stringify(legacy))
+    const app = await boot()
+    const res = await app.request('/v1/chat/completions', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'coding@1', messages: [{ role: 'user', content: 'x' }] }),
+    })
+    expect(res.status).toBe(502)
+    const err = (await res.json()).error
+    expect(err.code).toBe('adapter_manifest_invalid')
+    expect(err.message).toMatch(/predates per-file hashes/)
+    expect(backend.loaded).toHaveLength(0)
+  })
+
   it('an unpromoted adapter name is refused, and nothing is loaded', async () => {
     // `general` is a trainable adapter with no promotion in this bucket. The resolver refuses it rather
     // than quietly serving the base checkpoint under an adapter's name, and the loader never reaches the
