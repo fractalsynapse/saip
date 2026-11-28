@@ -255,12 +255,55 @@ feedback becomes `{ role, content, weight: |reward|/3, label: reward > 0 ? 'corr
 { session_id, message_id } }`. Messages without feedback enter only as context, never as weighted signal — the
 learning-loop doc's "situated experience carries the ground truth" rule, in code.
 
+> **Amended 2026-11-28, before implementation. The row rule above is correct as a *representation* of the
+> signal and wrong as a *training target*, and implementing it literally would invert the loop's purpose.
+> `explanation/learning-loop.mdx:81` already says the right thing — negative turns are "masked (labels set to
+> -100) or replaced with corrected responses" — so this record paragraph, not the explanation, is what was
+> inconsistent, and the record defers to it here.**
+>
+> `reward < 0` marks the assistant's **wrong** answer. The feedback record carries a note in `feedback_text`,
+> not a replacement completion — nothing in the Data API stores what the user meant instead. So an SFT row
+> built from a negative turn trains the model to reproduce the mistake, and `weight = |reward|/3` makes a
+> 3-of-3 confidence *maximal*: the strongest correction becomes the strongest instruction to be wrong. The
+> sign survives as a label, but an Alpaca-shaped SFT preprocessor has no notion of a label and applies no
+> sign, so the two facts cannot both travel through that format.
+>
+> What `corrective_sft` therefore emits:
+> - **Targets** — turns with `reward > 0`, weighted by magnitude (confirmation that a behaviour is right is
+>   the only positive supervision the platform actually holds today).
+> - **Context** — unrated turns, present so the model sees what was asked, never a target. Unchanged.
+> - **Rejected** — turns with `reward < 0`, written to `jobs/<id>/dataset/rejected.jsonl` and **excluded from
+>   every dataset the trainer reads**. This is the input a preference/KTO strategy needs (`chosen`/`rejected`
+>   pairs) once one exists; §P2's data model already carries it, the loss function does not exist yet.
+>
+> Refusing to train on negatives is the conservative reading, and it is reversible: when a replacement-answer
+> field lands, corrective SFT gains real positive supervision from the correction instead of only from
+> confirmation. Silently weighting a wrong answer because a formula said so is not.
+
 **P3 Dataset export (#196).** Canonical JSONL, records sorted by `(created_at, id)`, written to
 `jobs/<id>/dataset/corrective_sft.jsonl` **and** mirrored to the `training-data` volume at `jobs/<id>/` — the
 volume is the handoff that `training/docker-compose.yml:31`'s comment has been promising since it was written
 ("the API triggers jobs via shared volume"). The manifest carries `sha256` + record count; **the determinism
 contract is two consecutive exports over identical storage produce byte-identical JSONL.** That test must be
 shown to fail on an intentionally unordered export — a hash that can never differ is not a check.
+
+> **Amended 2026-11-28: one file is not enough, because Axolotl weights whole datasets, not rows.**
+> Measured against `winglian/axolotl:main-latest`, `validate_config` rejects a bare `dataset:` key
+> ("either datasets or pretraining_dataset is required") and each entry in
+> `datasets: [{path, type, weight}]` carries a single scalar weight. A per-turn `weight` field in the JSONL is
+> simply not read. So the export writes:
+> - `corrective_sft.strong.jsonl` (`weight 1.0`) — targets with |reward| ≥ 2
+> - `corrective_sft.moderate.jsonl` (`weight 0.6`) — |reward| in [1, 2)
+> - `corrective_sft.light.jsonl` (`weight 0.3`) — |reward| < 1
+> - `rejected.jsonl` — written and mirrored for provenance and for a future preference strategy; never listed
+>   in the generated config's `datasets`
+> Rows are Alpaca-shaped (`instruction` / `input` / `output`), the only preprocessor this image registers for
+> single-turn SFT, with the conversation carried in `instruction` so the context rule from §P2 still holds.
+> Magnitudes quantize into three buckets: a per-row weight the trainer cannot express is worth less than a
+> bucket it can, provided the original value is kept — which is why `weight`, `label`, `reward` and
+> `provenance` stay in the row and in `manifest.json`. The job's `dataset.sha256` covers the canonical
+> concatenation of the trained buckets in fixed order, so the determinism contract is unchanged in kind;
+> `manifest.json` also records each file's own hash, count and weight.
 
 **P4 Config materialization (#197).** Merge, in precedence order: `saip.yaml` `training:` block (precision
 bf16, sequence_len 2048, gradient_checkpointing, adamw_bnb_8bit — `saip.yaml:71-74`), `adapter:` block (rank 16,

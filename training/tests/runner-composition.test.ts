@@ -24,8 +24,14 @@ const adapters = [
 
 async function bootDefault() {
   const storage = new MemoryStorage()
-  await storage.put('sessions/s1/conversation.jsonl', '{"role":"assistant","content":"x","id":"m1","created_at":"2026-01-01T00:00:00Z"}\n')
-  await storage.put('feedback/f1.json', JSON.stringify({ id: 'f1', session_id: 's1', message_id: 'm1', reward: -2, created_at: '2026-01-02T00:00:00Z' }))
+  // A praised turn (trainable) and a condemned one (must not be): the default executor is expected to
+  // reach the worker boundary, and an export with no positive turn would correctly stop earlier.
+  await storage.put('sessions/s1/conversation.jsonl', [
+    { id: 'm1', role: 'assistant', content: 'good answer', created_at: '2026-01-01T00:00:00Z' },
+    { id: 'm2', role: 'assistant', content: 'bad answer', created_at: '2026-01-01T00:00:01Z' },
+  ].map((m) => JSON.stringify(m)).join('\n') + '\n')
+  await storage.put('feedback/f1.json', JSON.stringify({ id: 'f1', session_id: 's1', message_id: 'm1', reward: 2, created_at: '2026-01-02T00:00:00Z' }))
+  await storage.put('feedback/f2.json', JSON.stringify({ id: 'f2', session_id: 's1', message_id: 'm2', reward: -3, created_at: '2026-01-02T00:00:01Z' }))
   const dataDir = mkdtempSync(join(tmpdir(), 'saip-comp-data-'))
   const outputDir = mkdtempSync(join(tmpdir(), 'saip-comp-out-'))
   const ctx = await createApp({
@@ -79,6 +85,13 @@ describe('training composition root installs the pipeline', () => {
     // P3/P4 happened for real before the worker was reached: dataset + config bytes are in storage
     // and mirrored into the volume directory the worker would mount.
     expect(record.dataset?.sha256).toMatch(/^[0-9a-z]{64}$/)
+    // Trained buckets exist and the rejected sidecar is present but unweighted.
+    const files = record.dataset?.files ?? []
+    expect(files.some((f: any) => f.role === 'target' && f.weight > 0)).toBe(true)
+    expect(files.some((f: any) => f.role === 'rejected')).toBe(true)
+    expect(readdirSync(join(dataDir, 'jobs', id, 'dataset')).sort()).toEqual(
+      expect.arrayContaining(['manifest.json', 'rejected.jsonl']),
+    )
     expect(record.config?.sha256).toMatch(/^[0-9a-z]{64}$/)
     expect(readdirSync(join(dataDir, 'jobs', id))).toEqual(expect.arrayContaining(['axolotl.yaml', 'dataset']))
   })

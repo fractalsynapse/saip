@@ -199,6 +199,8 @@ async function main(): Promise<number> {
         messages: [
           { id: 'm1', role: 'user', content: 'how do I undo a rebase?', created_at: '2026-11-27T01:00:00Z' },
           { id: 'm2', role: 'assistant', content: 'git push --force', created_at: '2026-11-27T01:00:01Z' },
+          { id: 'm3', role: 'user', content: 'and the safe way?', created_at: '2026-11-27T01:00:06Z' },
+          { id: 'm4', role: 'assistant', content: 'git rebase --abort', created_at: '2026-11-27T01:00:08Z' },
         ],
       }),
     })
@@ -211,7 +213,16 @@ async function main(): Promise<number> {
       body: JSON.stringify({ session_id: sid, message_id: 'm2', reward: -3, confidence: 1, feedback_text: 'wrong: never force-push' }),
     })
     if (feedback.status !== 201) throw new Error(`feedback seed failed: ${feedback.status} ${feedback.text}`)
-    log('ok: feedback stored')
+
+    // The praised turn is the one that becomes a target. A corpus of only complaints is real experience
+    // too, and #196's export now refuses it rather than fine-tuning on the mistake — which is exactly
+    // what this script did before that fix: it "passed" by training on `git push --force`.
+    const praise = await http(`http://127.0.0.1:${inferencePort}/v1/data/feedback`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ session_id: sid, message_id: 'm4', reward: 3, confidence: 1, feedback_text: 'correct: abort is the safe undo' }),
+    })
+    if (praise.status !== 201) throw new Error(`praise seed failed: ${praise.status} ${praise.text}`)
+    log('ok: feedback stored (one condemned turn, one praised)')
 
     // Corpus must be visible to training before the job can be queued.
     await record('training resolves the seeded corpus', async () => {
@@ -235,15 +246,47 @@ async function main(): Promise<number> {
 
     // The dataset must be a real, deterministic artifact rather than a claim.
     const storage = new R2StorageProvider({ endpoint: fake.baseUrl, bucket, accessKeyId: FAKE_ACCESS_KEY, secretAccessKey: FAKE_SECRET_KEY })
-    const dataset = await storage.get(rec.dataset.key)
-    if (!dataset) throw new Error('dataset missing from the bucket')
-    const recomputed = createHash('sha256').update(dataset, 'utf8').digest('hex')
-    if (recomputed !== rec.dataset.sha256) throw new Error(`dataset hash mismatch: record says ${rec.dataset.sha256}, bytes are ${recomputed}`)
-    if (!/"label":"corrected"/.test(dataset)) throw new Error(`feedback did not reach the dataset:\n${dataset}`)
-    log(`ok: dataset sha256 verified over the wire (${rec.dataset.records} records)`)
+    const manifestRaw = await storage.get(rec.dataset.key)
+    if (!manifestRaw) throw new Error('dataset manifest missing from the bucket')
+    const manifest = JSON.parse(manifestRaw)
+    const trainedKeys = manifest.files.filter((f: any) => f.role === 'target').map((f: any) => f.key)
+    const rejectedKeys = manifest.files.filter((f: any) => f.role === 'rejected').map((f: any) => f.key)
+    if (!trainedKeys.length) throw new Error('export produced no trained dataset files')
+    if (!rejectedKeys.length) throw new Error('the condemned turn was not preserved as rejected.jsonl')
+
+    // Checked on `output`, not on the raw file text: a condemned turn legitimately survives inside a
+    // later row's `instruction` as masked context (that is what learning-loop.mdx means by masking),
+    // but it must never be the completion the model is trained to produce. Testing the whole line
+    // would fail on correct behaviour — which is exactly what happened on the first run of this check.
+    const trainedRows: any[] = []
+    for (const k of trainedKeys) {
+      for (const line of (await storage.get(k))!.trim().split('\n')) trainedRows.push(JSON.parse(line))
+    }
+    const outputs = trainedRows.map((r) => r.output)
+    if (!outputs.includes('git rebase --abort')) throw new Error('the praised answer is not a training target')
+    if (outputs.includes('git push --force')) {
+      throw new Error('the condemned answer is a training target — the sign inversion this format exists to prevent')
+    }
+    if (!trainedRows.every((r) => r.label === 'correct')) throw new Error('a non-positive row became a target')
+    if (!trainedRows.some((r) => r.instruction.includes('git push --force'))) {
+      throw new Error('context was dropped: the praised row no longer shows what was asked before it')
+    }
+    const rejectedBody = (await Promise.all(rejectedKeys.map((k: string) => storage.get(k)))).join('')
+    if (!rejectedBody.includes('git push --force')) throw new Error('rejected.jsonl does not retain the condemned answer')
+
+    // The recorded hash covers exactly the trained buckets, in the order the config lists them.
+    const digest = createHash('sha256')
+    for (const k of trainedKeys) digest.update((await storage.get(k))!, 'utf8')
+    if (digest.digest('hex') !== rec.dataset.sha256) {
+      throw new Error(`dataset sha256 does not describe the trained bytes: record ${rec.dataset.sha256}`)
+    }
+    if (manifest.records !== rec.dataset.records) throw new Error('manifest and record disagree on row count')
+    log(`ok: ${trainedKeys.length} trained bucket(s) + rejected sidecar; hash verified over the wire`)
 
     const cfg = await storage.get(rec.config.key)
     if (!cfg || !cfg.includes('Qwen/Qwen3.5-4B')) throw new Error('materialized config missing or wrong base')
+    if (!cfg.includes('datasets:')) throw new Error('config has no datasets list; axolotl rejects it')
+    if (cfg.includes('rejected.jsonl')) throw new Error('config lists the rejected sidecar as trainable data')
     if (cfg.includes(FAKE_SECRET_KEY)) throw new Error('secret value leaked into the stored config')
     log('ok: axolotl config materialized with the declared base, no secret values')
 

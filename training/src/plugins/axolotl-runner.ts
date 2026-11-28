@@ -143,6 +143,9 @@ export class AxolotlRunnerService extends Service {
       config = await materializeConfig({
         job: running, adapter, config: this.cfg.config ?? {}, dataDir, storage: this.cfg.storage, mirrorDir: dataDir,
         hfTokenName: process.env.SAIP_HF_TOKEN ? 'SAIP_HF_TOKEN' : undefined,
+        // Only the trained buckets. The rejected sidecar exists in the export but must never appear
+        // here: listing it would feed the model its own mistakes as the answer to imitate.
+        datasets: dataset.files.filter((f) => f.role === 'target'),
       })
     } catch (e) {
       const code = (e as { code?: string }).code ?? 'config_failed'

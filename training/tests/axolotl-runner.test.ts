@@ -12,7 +12,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest'
 import { Context } from 'cordis'
-import { mkdtempSync, writeFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, existsSync, readdirSync, mkdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MemoryStorage, type LearningJobRecord, type StorageProvider } from '@saip/shared'
@@ -32,6 +32,12 @@ const profileConfig = {
   adapter: { default_rank: 16, default_alpha: 32, target_modules: ['q_proj', 'k_proj', 'v_proj', 'o_proj', 'gate_proj', 'up_proj', 'down_proj'] },
 }
 
+/** Two trained buckets, as `exportDataset` would return them. */
+const BUCKETS = [
+  { key: 'jobs/j1/dataset/corrective_sft.strong.jsonl', sha256: 'a'.repeat(64), records: 3, weight: 1, role: 'target' as const },
+  { key: 'jobs/j1/dataset/corrective_sft.moderate.jsonl', sha256: 'b'.repeat(64), records: 1, weight: 0.6, role: 'target' as const },
+]
+
 const job = (over: Partial<LearningJobRecord> = {}): LearningJobRecord => ({
   id: 'train-20261125-run-0001', caller: 'adrian', adapter: 'coding', strategy: 'corrective_sft',
   data_scopes: ['sessions', 'feedback'], params: {}, inherited: { strategy: true, data_scopes: true },
@@ -46,7 +52,7 @@ describe('P4 config materialization', () => {
     // and still be green. #197b's real run caught it: axolotl found no dataset.
     const yaml = buildAxolotlConfig({
       job: job({ params: { epochs: 5, sequence_len: 1024 } }),
-      adapter: adapters[0], config: profileConfig, dataDir: '/srv/saip/training-data',
+      adapter: adapters[0], config: profileConfig, dataDir: '/srv/saip/training-data', datasets: BUCKETS,
     })
     expect(yaml).not.toMatch(/\/srv\/saip/)
     expect(yaml).toMatch(/output_dir: \/app\/data\/jobs\//)
@@ -57,17 +63,21 @@ describe('P4 config materialization', () => {
     expect(yaml).toMatch(/r:\s*16/)
     expect(yaml).toMatch(/lora_alpha:\s*32/)
     expect(yaml).toMatch(/q_proj/)
-    expect(yaml).toMatch(/dataset:\s*\/app\/data\/jobs\/train-20261125-run-0001\/dataset\/corrective_sft\.jsonl/)
+    // A list, not one path: Axolotl weights datasets, and the export splits by reward magnitude.
+    expect(yaml).toMatch(/datasets:/)
+    expect(yaml).toContain('path: /app/data/jobs/train-20261125-run-0001/dataset/corrective_sft.strong.jsonl')
+    expect(yaml).toContain('type: alpaca')
+    expect(yaml).toContain('weight: 0.6')
   })
 
   it('references the HF token by NAME only — never a value', () => {
-    const yaml = buildAxolotlConfig({ job: job(), adapter: adapters[0], config: profileConfig, dataDir: '/app/data', hfTokenName: 'SAIP_HF_TOKEN' })
+    const yaml = buildAxolotlConfig({ job: job(), adapter: adapters[0], config: profileConfig, dataDir: '/app/data', hfTokenName: 'SAIP_HF_TOKEN', datasets: BUCKETS })
     expect(yaml).toMatch(/SAIP_HF_TOKEN/)
     expect(yaml).not.toMatch(/hf_[A-Za-z0-9]{20,}/)
   })
 
   it('a leaf without a base fails as no_base_model rather than borrowing model.base', () => {
-    expect(() => buildAxolotlConfig({ job: job({ adapter: 'orphan' }), adapter: adapters[1], config: profileConfig, dataDir: '/app/data' }))
+    expect(() => buildAxolotlConfig({ job: job({ adapter: 'orphan' }), adapter: adapters[1], config: profileConfig, dataDir: '/app/data', datasets: BUCKETS }))
       .toThrow(/no_base_model|base/)
   })
 
@@ -75,7 +85,7 @@ describe('P4 config materialization', () => {
     const storage: StorageProvider = new MemoryStorage()
     await storage.put(`jobs/${job().id}/dataset/corrective_sft.jsonl`, '{"role":"user"}\n')
     const dir = mkdtempSync(join(tmpdir(), 'saip-mirror-'))
-    const out = await materializeConfig({ job: job(), adapter: adapters[0], config: profileConfig, storage, mirrorDir: dir })
+    const out = await materializeConfig({ job: job(), adapter: adapters[0], config: profileConfig, storage, mirrorDir: dir, datasets: BUCKETS })
     const stored = await storage.get(`jobs/${job().id}/axolotl.yaml`)
     expect(stored).toBeTruthy()
     expect(out.sha256).toMatch(/^[0-9a-f]{64}$/)
@@ -98,8 +108,18 @@ describe('P5/P6 runner lifecycle', () => {
 
   beforeEach(async () => {
     storage = new MemoryStorage()
-    await storage.put('sessions/s1/conversation.jsonl', '{"role":"assistant","content":"x","id":"m1","created_at":"2026-01-01T00:00:00Z"}\n')
-    await storage.put('feedback/f1.json', JSON.stringify({ id: 'f1', session_id: 's1', message_id: 'm1', reward: -3, created_at: '2026-01-02T00:00:00Z' }))
+    // One praised turn and one condemned one. The condemned turn is what makes these assertions
+    // mean something: if the exporter trained on it, every lifecycle test below would still pass
+    // while teaching the model to reproduce the mistake (#196 P2 amendment).
+    await storage.put('sessions/s1/conversation.jsonl', [
+      '{"role":"user","content":"how do I undo?","id":"m0","created_at":"2025-12-31T00:00:00Z"}',
+      '{"role":"assistant","content":"git rebase --abort","id":"m1","created_at":"2026-01-01T00:00:00Z"}',
+      '{"role":"user","content":"and to drop a commit?","id":"m2","created_at":"2026-01-01T00:01:00Z"}',
+      '{"role":"assistant","content":"just force push","id":"m3","created_at":"2026-01-01T00:02:00Z"}',
+    ].join('\n') + '\n')
+    await storage.put('sessions/s1/manifest.json', JSON.stringify({ id: 's1' }))
+    await storage.put('feedback/f1.json', JSON.stringify({ id: 'f1', session_id: 's1', message_id: 'm1', reward: 3, created_at: '2026-01-02T00:00:00Z' }))
+    await storage.put('feedback/f2.json', JSON.stringify({ id: 'f2', session_id: 's1', message_id: 'm3', reward: -3, created_at: '2026-01-02T00:01:00Z' }))
     // Seeded the way the API writes it, history included, so the assertions below read as real.
     await storage.put('jobs/train-20261125-run-0001.json', JSON.stringify(job({ history: [{ at: '2026-01-01T00:00:00Z', status: 'queued' }] })))
     await storage.put('jobs/_index.json', JSON.stringify({ jobs: { 'train-20261125-run-0001': { status: 'queued', adapter: 'coding', strategy: 'corrective_sft', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' } } }))
@@ -204,7 +224,7 @@ describe('the volume and the worker agree on the layout (#197b)', () => {
 
     const storage: StorageProvider = new MemoryStorage()
     await storage.put('sessions/s1/conversation.jsonl', '{"role":"assistant","content":"x","id":"m1","created_at":"2026-01-01T00:00:00Z"}\n')
-    await storage.put('feedback/f1.json', JSON.stringify({ id: 'f1', session_id: 's1', message_id: 'm1', reward: -2, created_at: '2026-01-02T00:00:00Z' }))
+    await storage.put('feedback/f1.json', JSON.stringify({ id: 'f1', session_id: 's1', message_id: 'm1', reward: 2, created_at: '2026-01-02T00:00:00Z' }))
     const { exportDataset } = await import('../src/lib/dataset-export.js')
     const { CorrectiveSftService } = await import('../src/plugins/strategy-corrective-sft.js')
     const ctx = new Context()
@@ -215,6 +235,7 @@ describe('the volume and the worker agree on the layout (#197b)', () => {
     })
     const cfg = await materializeConfig({
       job: job({ id }), adapter: adapters[0], config: profileConfig, storage, mirrorDir: dataDir,
+      datasets: dataset.files.filter((f) => f.role === 'target'),
     })
 
     // The bug this pins: the gateway wrote <dataDir>/<id>/… while the runner told the worker
@@ -228,6 +249,19 @@ describe('the volume and the worker agree on the layout (#197b)', () => {
     // A docker shim resolving the container path against the host must land on the mirrored file.
     const resolved = containerConfig.replace(CONTAINER_DATA_ROOT, dataDir)
     expect(existsSync(resolved)).toBe(true)
+
+    // Stronger form of the same guarantee, for every dataset the config names: each container-side
+    // path must resolve onto a file that actually exists on the host. A single hardcoded path check
+    // would pass while bucket 2 pointed at nothing.
+    const rendered = readFileSync(resolved, 'utf8')
+    const paths = [...rendered.matchAll(/^\s*- path: (.+)$/gm)].map((m) => m[1])
+    expect(paths.length).toBeGreaterThan(0)
+    for (const container of paths) {
+      expect(existsSync(container.replace(CONTAINER_DATA_ROOT, dataDir)),
+        `config names a file the worker cannot open: ${container}`).toBe(true)
+    }
+    // Rejected rows stay out of the trainer's reach entirely.
+    expect(rendered).not.toMatch(/rejected\.jsonl/)
   })
 })
 
@@ -248,12 +282,19 @@ describe('secret scan over everything the job writes', () => {
     const ctx = new Context()
     await ctx.plugin(CorrectiveSftService, {})
     const dataset = await exportDataset({ job: j, storage, strategies: [(ctx as any).correctiveSft], mirrorDir: dir })
-    const cfg = await materializeConfig({ job: j, adapter: adapters[0], config: profileConfig, storage, mirrorDir: dir, hfTokenName: 'SAIP_HF_TOKEN' })
+    const cfg = await materializeConfig({
+      job: j, adapter: adapters[0], config: profileConfig, storage, mirrorDir: dir,
+      hfTokenName: 'SAIP_HF_TOKEN', datasets: dataset.files.filter((f) => f.role === 'target'),
+    })
     const record = await store.get(j.id)
+    // The scan covers every bucket the trainer will read, not one aggregate file: a secret that
+    // leaked into bucket 2 only would otherwise pass.
+    expect(dataset.files.length).toBeGreaterThan(0)
 
     const { scanForSecrets } = await import('../src/lib/secret-scan.js')
+    const trained = Object.fromEntries(await Promise.all(dataset.files.map(async (f) => [f.key, (await storage.get(f.key)) ?? ''])))
     const hits = scanForSecrets(
-      { dataset: await storage.get(dataset.key)!, config: await storage.get(cfg.key)!, record: JSON.stringify(record) },
+      { ...trained, config: await storage.get(cfg.key)!, record: JSON.stringify(record) },
       [secret],
     )
     expect(hits).toEqual([])

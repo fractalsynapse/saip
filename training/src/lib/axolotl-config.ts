@@ -22,6 +22,7 @@ import { join } from 'node:path'
 import { stringify } from 'yaml'
 import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
 import { containerPath, hostPath, jobRelPath } from './workspace.js'
+import type { DatasetFile } from './dataset-export.js'
 
 export interface AxolotlConfigInput {
   job: LearningJobRecord
@@ -34,6 +35,12 @@ export interface AxolotlConfigInput {
   }
   /** Directory the worker sees as /app/data. Defaults to the mount in training/docker-compose.yml. */
   dataDir?: string
+  /**
+   * Trained dataset files from `exportDataset`, in bucket order. Required: Axolotl's validator
+   * rejects a config with no `datasets` entry, and weights whole datasets rather than rows — which is
+   * why the export partitions by reward magnitude instead of writing a single file.
+   */
+  datasets: DatasetFile[]
   /** Name of the env var holding the HF token. Recorded as a name; the value is never read here. */
   hfTokenName?: string
 }
@@ -51,7 +58,7 @@ export function datasetPathInWorkspace(jobId: string, strategy: string): string 
 }
 
 export function buildAxolotlConfig(input: AxolotlConfigInput): string {
-  const { job, adapter, config } = input
+  const { job, adapter, config, datasets: opts_datasets } = input
   void input.dataDir // retained on the input type for callers that mirror; the config never embeds it
 
   if (!adapter.base) {
@@ -72,11 +79,15 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   const doc: Record<string, unknown> = {
     base_model: adapter.base,
     adapter: 'lora',
-    // Container path, deliberately NOT `dataDir`: this file is read by the worker inside the
-    // container, where the volume is mounted at /app/data. #197b's first version wrote the host path
-    // here, so a real run found no dataset — invisible to the unit test because that test passed
-    // dataDir='/app/data', making host and container paths identical.
-    dataset: containerPath(job.id, `dataset/${job.strategy}.jsonl`),
+    // Entries carry the container-side path (the worker opens them) plus the bucket weight.
+    // Rejected rows are deliberately absent: the export writes them to `rejected.jsonl` for provenance
+    // and for a future preference strategy, and listing one here would train the model on its own
+    // mistakes at full weight.
+    datasets: opts_datasets.map((d) => ({
+      path: containerPath(job.id, `dataset/${d.key.split('/').pop()}`),
+      type: 'alpaca',
+      weight: d.weight,
+    })),
     output_dir: containerPath(job.id, 'output'),
     ...(training.precision ? { bf16: training.precision === 'bf16', fp16: training.precision === 'fp16' } : {}),
     ...(training.sequence_len !== undefined ? { sequence_len: training.sequence_len } : {}),

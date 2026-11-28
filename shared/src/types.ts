@@ -140,7 +140,19 @@ export interface LearningJobRecord {
   inherited: { strategy: boolean; data_scopes: boolean }
   status: LearningJobStatus
   error?: { code: string; message: string }
-  dataset?: { key: string; sha256: string; records: number; format: string }
+  /**
+   * P3 output. `sha256` is the determinism proof: it covers the canonical concatenation of the
+   * trained bucket files, while `files` keeps each bucket's own hash, record count and loss weight.
+   * A rejected sidecar may appear in `files` with `role: 'rejected'` and no weight — it is written for
+   * provenance and is never listed in the generated Axolotl config.
+   */
+  dataset?: {
+    key: string
+    sha256: string
+    records: number
+    format: string
+    files?: Array<{ key: string; sha256: string; records: number; weight?: number; role: 'target' | 'rejected' }>
+  }
   config?: { key: string; sha256: string }
   artifact?: { prefix: string; base_model: string }
   /** Assigned at promotion ONLY; links back via the adapters index. */

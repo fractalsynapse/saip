@@ -16,11 +16,16 @@ export async function seededStore(
   const sessions = opts.sessions ?? 1
   const feedback = opts.feedback ?? 1
   for (let i = 1; i <= sessions; i++) {
-    await storage.put(`sessions/s${i}/conversation.jsonl`, JSON.stringify({ role: 'user', content: `turn ${i}` }) + '\n')
+    // An assistant turn is required: a fixture of questions alone now (correctly) refuses to export,
+    // because corrective SFT has no target to learn from.
+    await storage.put(`sessions/s${i}/conversation.jsonl`, [
+      { id: `m${i}u`, role: 'user', content: `turn ${i}`, created_at: `2026-01-0${i}T00:00:00Z` },
+      { id: `m${i}a`, role: 'assistant', content: `answer ${i}`, created_at: `2026-01-0${i}T00:00:01Z` },
+    ].map((m) => JSON.stringify(m)).join('\n') + '\n')
     await storage.put(`sessions/s${i}/manifest.json`, JSON.stringify({ id: `s${i}` }))
   }
   for (let i = 1; i <= feedback; i++) {
-    await storage.put(`feedback/f${i}.json`, JSON.stringify({ id: `f${i}`, session_id: 's1', message_id: 'm1', reward: 2, created_at: '2026-01-01T00:00:00Z' }))
+    await storage.put(`feedback/f${i}.json`, JSON.stringify({ id: `f${i}`, session_id: `s${i}`, message_id: `m${i}a`, reward: 3, created_at: '2026-01-01T00:01:00Z' }))
   }
   await storage.put('feedback/_index.json', JSON.stringify({ records: {} }))
   for (const [k, v] of Object.entries(extra)) await storage.put(k, v)
