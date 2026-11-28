@@ -6,11 +6,20 @@
 
 import { Service } from 'cordis'
 import { Hono } from 'hono'
+import type { MiddlewareHandler } from 'hono'
 import type { StorageProvider } from '../lib/backends.js'
 
+/**
+ * Feedback ingestion config.
+ *
+ * `authMiddleware` gates `/v1/data/feedback`: a reward record is a supervised signal, so an anonymous
+ * write is a way to steer any future adapter. Optional for the same reason as the sibling plugins —
+ * direct-instantiation tests — never omitted in production construction.
+ */
 export interface DataFeedbackConfig {
   storage: StorageProvider
   rewardRange?: [number, number]
+  authMiddleware?: MiddlewareHandler<any>
 }
 interface FeedbackEntry { id: string; session_id: string; message_id?: string; reward: number; confidence?: number; dimensions?: Record<string, number>; feedback_text?: string; created_at: string }
 
@@ -25,6 +34,9 @@ export class DataFeedbackService extends Service {
 
   constructor(ctx: any, private cfg: DataFeedbackConfig) {
     super(ctx, 'dataFeedback')
+    // Guard the subtree, not the exact path (same lesson as #197a: Hono's exact-path `use()`
+    // leaves deeper routes open). These records are what a training job reads.
+    if (this.cfg.authMiddleware) (this.app as any).use('/v1/data/feedback/*', this.cfg.authMiddleware)
     this.app.post('/v1/data/feedback', (c) => this.create(c))
     this.app.get('/v1/data/feedback', (c) => this.list(c))
   }

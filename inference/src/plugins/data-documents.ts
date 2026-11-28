@@ -7,6 +7,7 @@
 
 import { Service } from 'cordis'
 import { Hono } from 'hono'
+import type { MiddlewareHandler } from 'hono'
 import { createHash } from 'node:crypto'
 import type { StorageProvider } from '../lib/backends.js'
 import { selectKnowledgeObject, type LibraryDefinition, type LibraryIndex, type LibraryManifest } from '@saip/shared'
@@ -25,6 +26,8 @@ function inLibrary(entry: DocIndexEntry, filter?: LibraryDefinition['filter']): 
 }
 
 export interface DataDocumentsConfig {
+  /** Gates the `/v1/data/documents` subtree; see the note on the sibling plugins. */
+  authMiddleware?: MiddlewareHandler<any>
   storage: StorageProvider
   /**
    * Declared libraries to materialize as `libraries/<name>/manifest.json` (#196, epic #64 B3).
@@ -85,6 +88,9 @@ export class DataDocumentsService extends Service {
     this.ready = this.materializeLibraries().catch((e: Error) => {
       process.stderr.write(`[saip-inference] WARNING: libraries not materialized: ${e.message}\n`)
     })
+    // Guard the subtree, not the exact path (same lesson as #197a: Hono's exact-path `use()`
+    // leaves deeper routes open). These records are what a training job reads.
+    if (this.cfg.authMiddleware) (this.app as any).use('/v1/data/documents/*', this.cfg.authMiddleware)
     this.app.post('/v1/data/documents', (c) => this.create(c))
     this.app.get('/v1/data/documents', (c) => this.list(c))
     this.app.delete('/v1/data/documents/:id', (c) => this.remove(c))

@@ -7,10 +7,21 @@
 
 import { Service } from 'cordis'
 import { Hono } from 'hono'
+import type { MiddlewareHandler } from 'hono'
 import type { StorageProvider } from '../lib/backends.js'
 import type { Message } from '../lib/config.js'
 
-export interface DataSessionsConfig { storage: StorageProvider }
+/**
+ * Session ingestion config.
+ *
+ * `authMiddleware` gates the whole `/v1/data/sessions` subtree. It is optional only so unit tests can
+ * exercise the handler logic directly; `createApp()` always supplies one, because these records are the
+ * training corpus and an open write path is an open poisoning path.
+ */
+export interface DataSessionsConfig {
+  storage: StorageProvider
+  authMiddleware?: MiddlewareHandler<any>
+}
 interface SessionEntry { id: string; caller: string; adapter_id: string; started_at: string; message_count: number; artifact_count: number }
 
 declare module 'cordis' {
@@ -24,6 +35,9 @@ export class DataSessionsService extends Service {
 
   constructor(ctx: any, private cfg: DataSessionsConfig) {
     super(ctx, 'dataSessions')
+    // Guard the subtree, not the exact path (same lesson as #197a: Hono's exact-path `use()`
+    // leaves deeper routes open). These records are what a training job reads.
+    if (this.cfg.authMiddleware) (this.app as any).use('/v1/data/sessions/*', this.cfg.authMiddleware)
     this.app.post('/v1/data/sessions', (c) => this.create(c))
     this.app.get('/v1/data/sessions', (c) => this.list(c))
     this.app.get('/v1/data/sessions/:id', (c) => this.getOne(c))

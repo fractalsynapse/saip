@@ -21,6 +21,21 @@ Every mutating/serving route (chat, systemone, data) is protected by a pluggable
 - Send `Authorization: Bearer <token>`; the token maps to a caller identity via named secrets.
 - The resolved caller selects their configured adapter automatically.
 - **Fail-closed:** unless `security.dev_mode` is explicitly `true`, a request without a valid bearer token is rejected with `401`. There is no silent fallback to an anonymous/default user on protected routes.
+
+Protected route groups on this gateway:
+
+| Prefix | Why it is protected |
+|---|---|
+| `/v1/chat/completions` | Inference on your adapters and, with `?record=true`, writes the session corpus. |
+| `/v1/systemone/*` | Same engine access under a different contract. |
+| `/v1/data/sessions/*` | Conversation transcripts. |
+| `/v1/data/feedback/*` | Reward records — unauthenticated writes are a way to steer any future adapter. |
+| `/v1/data/documents/*` | Knowledge corpus, same reasoning. |
+
+`GET /health` is intentionally public so a liveness probe needs no credential. The Data API prefixes
+were **not** guarded before #196 landed its intake protections: `GET /v1/data/sessions` returned
+transcripts and `POST /v1/data/feedback` accepted writes anonymously while chat correctly returned
+`401`. Each plugin now mounts the bearer guard on its own subtree.
 - `GET /health` stays public for liveness checks.
 
 :::note[Development]
