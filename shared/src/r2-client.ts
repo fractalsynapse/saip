@@ -193,11 +193,21 @@ export class R2StorageProvider {
   }
 
   async get(key: string): Promise<string | undefined> {
+    const bytes = await this.getBytes(key)
+    return bytes === undefined ? undefined : Buffer.from(bytes).toString('utf8')
+  }
+
+  /**
+   * Exact bytes, no decode. Binary objects (a promoted `.safetensors` adapter) cannot round-trip
+   * through `get`, which UTF-8-decodes; verifying an upload against a lossy read is how a promotion
+   * reports `verify_failed` for bytes that were actually stored correctly.
+   */
+  async getBytes(key: string): Promise<Uint8Array | undefined> {
     const res = await this.send('GET', this.keyPath(key))
     // 404 is the only failure that means "absent". Everything else is a fault, and mapping a
     // fault to undefined is how a bucket outage reads as an empty corpus.
     if (res.status === 404) return undefined
-    return await res.text()
+    return new Uint8Array(await res.arrayBuffer())
   }
 
   /**

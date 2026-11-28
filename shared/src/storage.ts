@@ -23,8 +23,16 @@ import { R2StorageProvider } from './r2-client.js'
 /** Object storage: four operations, keys are opaque, prefixes are string boundaries. */
 export interface StorageProvider {
   put(key: string, body: string | Uint8Array): Promise<void>
-  /** `undefined` when the key does not exist — a missing object is not an error. */
+  /**
+   * `undefined` when the key does not exist — a missing object is not an error.
+   *
+   * Text only, by contract: this decodes as UTF-8 and is for JSON/JSONL. Reading a binary object
+   * through it is lossy, which is why {@link getBytes} exists — a LoRA adapter is `.safetensors`, and
+   * the first promotion of a real one failed verification against its own bytes.
+   */
   get(key: string): Promise<string | undefined>
+  /** The object's exact bytes. Use for anything that is not UTF-8 text — weights, images, archives. */
+  getBytes(key: string): Promise<Uint8Array | undefined>
   /** Keys under `prefix`, lexicographically sorted. Paginates internally: never partial. */
   list(prefix: string): Promise<string[]>
   /** true if a key existed and was removed. */
@@ -75,12 +83,18 @@ export class StorageSelectionError extends Error {
  * contract has to be tested against a provider that has to page.
  */
 export class MemoryStorage implements StorageProvider {
-  private readonly map = new Map<string, string>()
+  // Bytes, always: a Map of strings would utf8-decode an uploaded adapter and hand back something that
+  // is not what was stored. `get` decodes on demand, so text callers are unaffected.
+  private readonly map = new Map<string, Buffer>()
 
   async put(key: string, body: string | Uint8Array): Promise<void> {
-    this.map.set(key, typeof body === 'string' ? body : Buffer.from(body).toString('utf8'))
+    this.map.set(key, typeof body === 'string' ? Buffer.from(body, 'utf8') : Buffer.from(body))
   }
   async get(key: string): Promise<string | undefined> {
+    const buf = this.map.get(key)
+    return buf === undefined ? undefined : buf.toString('utf8')
+  }
+  async getBytes(key: string): Promise<Uint8Array | undefined> {
     return this.map.get(key)
   }
   async list(prefix: string): Promise<string[]> {

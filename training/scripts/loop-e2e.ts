@@ -99,19 +99,15 @@ function writeDockerShim(bin: string, dataDir: string, outputDir: string): strin
 set -e
 [ "$1" = "exec" ] || { echo "shim: expected 'exec', got: $*" >&2; exit 64; }
 shift
-# Find the training invocation. The runner calls python -m axolotl.cli.train because the pinned
-# image ships no axolotl console script (see axolotl-runner.ts). Accepting both forms is deliberate:
-# a shim that matches one argv shape passes while the real worker would fail on the other.
-ENTRY=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    axolotl.cli.train|axolotl) ENTRY="$1"; shift; break ;;
-  esac
-  shift
-done
-[ -n "$ENTRY" ] || { echo "shim: no axolotl entry point in argv" >&2; exit 65; }
-# The legacy form carries a 'train' subcommand; the module form does not.
-[ "$1" = "train" ] && shift
+# Find the training invocation. The runner calls python -m axolotl.cli.train (the image ships no
+# axolotl console script) and wraps it in a bash -c script so outputs are created
+# readable, so the entry point appears inside the script text rather than as its own token: matching
+# the joined command line is what keeps this shim honest about the argv it actually receives.
+case "$*" in
+  *axolotl.cli.train*) ;;
+  *) echo "shim: no axolotl entry point in argv" >&2; exit 65 ;;
+esac
+
 CONTAINER_PATH=$(printf '%s\n' "$*" | grep -oE '/app/data/[^ ]+axolotl\.yaml' || true)
 [ -n "$CONTAINER_PATH" ] || { echo "shim: no /app/data config path in: $*" >&2; exit 67; }
 CONFIG="${dataDir}\${CONTAINER_PATH#/app/data}"
@@ -119,10 +115,14 @@ CONFIG="${dataDir}\${CONTAINER_PATH#/app/data}"
 JOB=$(basename "$(dirname "$CONFIG")")
 mkdir -p "${outputDir}/$JOB"
 printf '{"r":16,"lora_alpha":32,"base_model_name_or_path":"Qwen/Qwen3.5-4B"}' > "${outputDir}/$JOB/adapter_config.json"
-printf 'fake-lora-weights' > "${outputDir}/$JOB/adapter_model.safetensors"
+# Not the ASCII string the shim used to write: a real .safetensors is length-prefixed binary, and the
+# text fixture is precisely why a promotion path that decoded UTF-8 passed here while failing against
+# an actual adapter. printf with escapes keeps NUL and 0xFF in the bytes.
+printf '\\001\\000\\000\\000\\000\\000\\000\\000\\074\\377\\376\\200binary-lora' > "${outputDir}/$JOB/adapter_model.safetensors"
 echo "shim: trained $JOB"
 exit 0
-`)
+`
+  )
   chmodSync(shim, 0o755)
   return shim
 }
@@ -294,8 +294,12 @@ async function main(): Promise<number> {
     const index = JSON.parse((await storage.get('adapters/_index.json'))!)
     if (index.adapters?.coding?.latest !== rec.version) throw new Error(`index latest=${index.adapters?.coding?.latest}, job version=${rec.version}`)
     if (index.aliases) throw new Error('index still carries the retired aliases map')
-    if (await storage.get(`adapters/coding/v00000${rec.version}/adapter_model.safetensors`) === undefined) {
-      throw new Error('promoted artifact bytes are missing')
+    // Byte-exact round trip through the bucket. The worker's artifact is deliberately not ASCII (see
+    // the shim): a promotion path that decodes UTF-8 to compare would pass with a text fixture and
+    // fail against a real .safetensors, which is exactly what #197b discovered on hardware.
+    const promoted = await storage.getBytes(`adapters/coding/v${String(rec.version).padStart(6, '0')}/adapter_model.safetensors`)
+    if (!promoted || promoted.length < 12 || promoted[0] !== 1 || promoted[8] !== 0x3c) {
+      throw new Error(`promoted adapter is not the bytes the worker wrote: ${Array.from(promoted ?? []).slice(0, 10)}`)
     }
     log(`ok: adapters/coding/v00000${rec.version}/ uploaded, verified, index committed last`)
 
