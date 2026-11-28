@@ -52,8 +52,7 @@ export function datasetPathInWorkspace(jobId: string, strategy: string): string 
 
 export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   const { job, adapter, config } = input
-  // Host directory that backs the worker's /app/data. Default matches the compose mount.
-  const dataDir = input.dataDir ?? '/app/data'
+  void input.dataDir // retained on the input type for callers that mirror; the config never embeds it
 
   if (!adapter.base) {
     // Not falling back to `model.base`: that is the *serving* checkpoint, which on this platform is a
@@ -73,7 +72,11 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   const doc: Record<string, unknown> = {
     base_model: adapter.base,
     adapter: 'lora',
-    dataset: `${dataDir.replace(/\/$/, '')}/${datasetPathInWorkspace(job.id, job.strategy)}`,
+    // Container path, deliberately NOT `dataDir`: this file is read by the worker inside the
+    // container, where the volume is mounted at /app/data. #197b's first version wrote the host path
+    // here, so a real run found no dataset — invisible to the unit test because that test passed
+    // dataDir='/app/data', making host and container paths identical.
+    dataset: containerPath(job.id, `dataset/${job.strategy}.jsonl`),
     output_dir: containerPath(job.id, 'output'),
     ...(training.precision ? { bf16: training.precision === 'bf16', fp16: training.precision === 'fp16' } : {}),
     ...(training.sequence_len !== undefined ? { sequence_len: training.sequence_len } : {}),
