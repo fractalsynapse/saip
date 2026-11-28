@@ -1,6 +1,7 @@
 # Goal — Close the Loop, End-to-End, Driven by DeepSeek Harness
 
-**Status:** DRAFT for discussion (2026-11-25). Binding contract: `docs/superpowers/plans/2026-11-05-close-the-loop.md`
+**Status:** in progress (updated 2026-11-28) — §A is landed except the live-R2 rung and the composite
+recompile trigger; §B–§D not started. Binding contract: `docs/superpowers/plans/2026-11-05-close-the-loop.md`
 — where this file and that record disagree, the record wins. Epics #63/#64; tasks #196–#198 (critical),
 #199–#200 explicitly out (Non-goals). Closure criterion: Epic #64 **B4**.
 
@@ -22,21 +23,41 @@ harness that already drives real work is the source of the experience the platfo
       startup naming `SAIP_R2_BUCKET`; memory storage only by explicit opt-in, announced loudly at boot.
       Contract suite green against Memory, FakeS3 (SigV4 canonical-request asserts, 2,500-key pagination
       canary), and live R2 behind an opt-in tag. (#198)
-- [ ] **Jobs** — `jobs/<id>.json` persisted before the queued event fires; boot-time `running` records become
+      **Still open:** the live tier exists (`shared/tests/live-r2.test.ts`, `pnpm --filter @saip/shared live-r2`,
+      PR #221) but has never run against a real bucket — no credentials in this checkout, and live R2 was scoped
+      to acceptance C. Skipped is reported as skipped.
+- [x] **Jobs** — `jobs/<id>.json` persisted before the queued event fires; boot-time `running` records become
       `failed { code: 'interrupted' }`; ids collision-free across restarts; `GET /v1/learning/jobs/:id`
       refuses unauthenticated reads (route-level 401 test lands BEFORE the route). (#197)
-- [ ] **Dataset** — `corrective_sft` plugin joins sessions × feedback on the real keys (`session_id`,
+      Landed: PRs #209, #214. Reverting the auth mount to the exact path turns 3 tests red, and emitting the
+      event before the write fails the write-ahead assertion.
+- [x] **Dataset** — `corrective_sft` plugin joins sessions × feedback on the real keys (`session_id`,
       `message_id`, reward ∈ [-3,3], confidence); no-feedback messages are context only, never weighted.
       Two exports over identical storage are **byte-identical**; an unordered-export canary proves the check. (#196)
-- [ ] **Runner** — `docker exec axolotl-worker axolotl train …/axolotl.yaml`; exit 0 with an empty output
+      Landed: PRs #212, #215. The canary is `unsortForCanary` asserting the hash CHANGES while the record count
+      does not; unrated messages are emitted with no `weight` and no `label`, and an export whose rows carry no
+      feedback throws instead of writing a context-only dataset.
+- [x] **Runner** — `docker exec axolotl-worker axolotl train …/axolotl.yaml`; exit 0 with an empty output
       directory is `failed { no_artifact }`; lifecycle transitions append to `history`. Secret-value scan
       over dataset + config + job record passes. (#197)
-- [ ] **Promotion** — `r2Sync` uploads `adapters/<name>/v<N>/`, verifies each object by read-back, writes
+      Landed: PR #214. Verified against a `docker` shim on the spawned PATH, not a real container — the worker
+      image and the real `docker exec` boundary are acceptance B.
+- [x] **Promotion** — `r2Sync` uploads `adapters/<name>/v<N>/`, verifies each object by read-back, writes
       `adapters/_index.json` **last**; mid-upload failure leaves `latest` pointing at valid bytes only. (#198)
+      Landed: PR #217. Write order asserted against recorded writes; the injected mid-upload failure asserts
+      `latest` unchanged and no `versions['2']`; `rollback` re-points without deleting history.
 - [ ] **Serve** — production `VersionSource` reads the R2 index; `@latest` resolves the promoted version;
       composites recompile; vLLM serves through the existing multi-LoRA slots. (#196/#197/#198 consumers)
-- [ ] **Loop e2e** — hermetic test (seed → queue → export → stub-train → promote → serve @latest) green in
+      **Still open:** the composite recompile trigger. `@latest` resolution and the production `VersionSource`
+      landed in #217, and the loop e2e proves a leaf promotion reaches a fresh gateway, but nothing yet emits a
+      recompile for composites whose components changed — the compile plugin has a working `VersionSource` and no
+      caller waking it.
+- [x] **Loop e2e** — hermetic test (seed → queue → export → stub-train → promote → serve @latest) green in
       CI with no GPU, no network sidecar, no cloud credentials. Epic #64 B4 ticked. (R7)
+      Landed: PRs #220, #222. `training/scripts/loop-e2e.ts` spawns both built gateway artifacts as processes
+      against the in-process S3 fake; the CI step `Learning loop e2e (hermetic)` passed on `ubuntu-latest` in run
+      46158895214, including a restarted gateway resolving `coding@latest` from the bucket and a second promotion
+      to v2.
 
 ### B. Real hardware on this machine
 
