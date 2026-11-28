@@ -11,7 +11,8 @@
     "test": "vitest run",
     "clean": "rm -rf dist",
     "loop-e2e": "tsx scripts/loop-e2e.ts",
-    "serve-s3": "tsx scripts/serve-s3.ts"
+    "serve-s3": "tsx scripts/serve-s3.ts",
+    "hardware-run": "tsx scripts/hardware-run.ts"
   },
   "dependencies": {
     "@saip/shared": "workspace:*",
