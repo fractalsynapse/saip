@@ -79,10 +79,23 @@ harness that already drives real work is the source of the experience the platfo
       `training/Dockerfile.worker` (Axolotl @ `de8549a`, transformers 5.22.0 — 4.46.1, 4.57.6 and 5.20.1
       each reject `qwen3_5`; torch 2.14.1+cu130 on a matching CUDA 13 base), and the export writes magnitude
       buckets because Axolotl weights datasets, not rows.
-      **This box stays unticked because the final rung is not proven.** The adapter trained against the
-      **bf16** `Qwen/Qwen3.5-4B`, while `model.base` serves an **AWQ 4-bit** build; a LoRA fitted to bf16
-      linears is not validly loadable onto that graph. §B ends "→ served", and getting there needs a
-      merge-then-serve path or a base-alignment decision — not another run of the same thing.
+      **This box stays unticked because the final rung is not yet wired — and an earlier revision of this
+      note explained that with a claim that was wrong.** I wrote that a bf16-trained LoRA "is not validly
+      loadable" onto the AWQ base and suggested merge-then-serve. Both are false, and contradicted by this
+      repo's own reference, which I had not re-read before asserting it:
+      `reference/hardware-profiles.md` states **"Train on the BF16 base, serve the adapter on the AWQ base.
+      This direction is proven by vLLM's own CI"** (its `tests/lora/test_quant_model.py` serves a Qwen3-AWQ
+      base with two adapters), records **AWQ + multi-LoRA as the supported combination**, and notes the
+      inference stack sets `VLLM_ALLOW_RUNTIME_LORA_UPDATING: "True"` precisely so the gateway can swap
+      adapters **without a restart** — which is the platform's intent, not something to design around.
+      QLoRA is deliberately *not* the path (`unsloth` advises against 4-bit training on Qwen3.5; the same
+      page says to fine-tune bf16 and quantize after), so merge-then-serve would have destroyed the runtime
+      switching this exists to provide.
+      What §B's last rung actually lacks is wiring, not a decision: nothing in `inference/` ever calls
+      vLLM's `/v1/load_lora_adapter` (grepped: zero references), so a promoted adapter reaches the bucket
+      and `@latest` resolves, but never becomes a model name the engine will answer for. Also open: the
+      engine must see adapter bytes on a path it can read, and the name it registers under must match the
+      gateway's `coding@N` convention.
 - [x] **12 GB fit attempt:** either a profile (sequence or split train/serve phases) demonstrably completes
       within 12 GB, or a written finding states the measured floor with numbers and what must be excluded
       to reach it. Either outcome closes this line — silence closes nothing.
