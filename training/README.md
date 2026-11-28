@@ -248,6 +248,34 @@ The `docker` shim is deliberate. The runner's entire contract with the worker is
 exit code, and an output directory, so a shim exercises the same boundary; if the runner ever passes a
 path the worker cannot read, the shim fails and the job lands in `training_failed`.
 
+## Hardware acceptance tier (goal file §B)
+
+The hermetic loop above proves the plumbing. Proving it on the card is a separate, documented run,
+because the containerized API cannot reach the Docker daemon and live R2 credentials were scoped to
+acceptance C:
+
+```bash
+mkdir -p var/training-data var/adapter-output var/model-cache
+docker compose -f training/docker-compose.hardware.yml up -d axolotl-worker
+
+# one storage truth, three processes
+pnpm --filter @saip/training serve-s3            # prints "<endpoint> <bucket>"
+
+SAIP_STORAGE= SAIP_R2_ENDPOINT=<endpoint> SAIP_R2_BUCKET=<bucket> \
+SAIP_R2_ACCESS_KEY_ID=… SAIP_R2_SECRET_ACCESS_KEY=… \
+node inference/dist/index.js                      # seed sessions + feedback here
+
+SAIP_R2_ENDPOINT=<endpoint> SAIP_R2_BUCKET=<bucket> … \
+SAIP_TRAINING_DATA_DIR=$PWD/var/training-data \
+SAIP_ADAPTER_OUTPUT_DIR=$PWD/var/adapter-output \
+SAIP_TRAINING_RUN=1 node training/dist/index.js   # claims, exports, trains, promotes
+```
+
+`training/docker-compose.hardware.yml` exists because a host process cannot write into a Docker
+*named* volume by path: the acceptance run needs the gateway's writes and the worker's reads to be the
+same directory, which is what binds them. VRAM is sampled from the host during the run and recorded as
+a profile row in `docs/reports/`, not recalled from memory.
+
 ## Configuration
 
 Service-specific settings live under the `training:` key in `saip.yaml`. See
