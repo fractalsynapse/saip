@@ -22,7 +22,11 @@
  * the volume layout are wrong. `training/tests/axolotl-runner.test.ts` covers the lifecycle states
  * with an injected executor; this covers the processes.
  *
- * Usage: pnpm -r build && node training/dist/scripts/loop-e2e.js   (or: npx tsx training/scripts/loop-e2e.ts)
+ * Usage: pnpm -r build && pnpm --filter @saip/training loop-e2e
+ *
+ * It runs through `tsx`, not from `dist/`: this package's tsconfig compiles the `src` tree only, so
+ * `scripts/` is never emitted and a `dist/scripts/...` path would not exist. The gate that matters is
+ * that the two built gateway artifacts are what get spawned — the script is a driver, not a module.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'

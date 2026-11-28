@@ -220,7 +220,9 @@ services:
 ## The loop, run as a program
 
 `pnpm --filter @saip/training loop-e2e` (after `pnpm -r build`) executes the whole learning loop against
-an in-process S3-shaped endpoint, with **no GPU, no cloud credentials and no network sidecar**:
+an in-process S3-shaped endpoint, with **no GPU, no cloud credentials and no network sidecar**. CI runs
+it as the `Learning loop e2e (hermetic)` step of the `Build & Test Packages` job, so this cannot regress
+silently:
 
 ```
 seed session + feedback  →  queue corrective_sft  →  export dataset + materialize config
