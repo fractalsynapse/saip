@@ -16,7 +16,15 @@
 # The container name is pinned because that is the string the runner execs into.
 services:
   axolotl-worker:
-    image: winglian/axolotl:main-latest
+    # Built from training/Dockerfile.worker: axolotl main + transformers 5.22 (registers qwen3_5) on a
+    # torch/CUDA pair that matches the image. The old pin, winglian/axolotl:main-latest, is axolotl
+    # 0.5.0 with transformers 4.46.1 — it cannot load the base model SAIP serves, and the runner's
+    # `docker exec` found no axolotl console script inside it at all.
+    # Build once before `up -d`: docker compose -f training/docker-compose.hardware.yml build axolotl-worker
+    image: saip-axolotl:worker-2026-11-28
+    build:
+      context: ..
+      dockerfile: training/Dockerfile.worker
     container_name: axolotl-worker
     runtime: nvidia
     env_file:

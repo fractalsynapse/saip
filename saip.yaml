@@ -123,6 +123,15 @@ adapters:
     training:
       strategy: corrective_sft
       data_scopes: [sessions, feedback]
+      # Defaults for jobs targeting this adapter (README: adapters[].training.params). Axolotl requires
+      # learning_rate; the batch sizes and checkpointing exist to fit a 4B bf16 LoRA alongside the
+      # desktop's ~3 GiB of existing VRAM on a 16 GB card — measured, not assumed (#197b).
+      params:
+        learning_rate: 0.0002
+        num_epochs: 1
+        batch_size: 1
+        micro_batch_size: 1
+        gradient_checkpointing: true
 
   # Composite user adapter: weights per component + overall gain.
   # Compiled offline (ΔW = Σ wᵢ·ΔWᵢ, then ×gain) into one named artifact.

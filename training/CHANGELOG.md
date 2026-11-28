@@ -1,6 +1,18 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Added
+- `training/Dockerfile.worker`: a repo-owned Axolotl image (Axolotl @ `de8549a`, transformers 5.22.0 on `pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime`, pinned by digest and commit) that can actually load the base model the platform trains against. Both compose files now build from it instead of pulling `winglian/axolotl:main-latest`, whose transformers 4.46.1 rejects `model_type: qwen3_5` (#197b).
+- `pnpm --filter @saip/training hardware-run` completed its first real run: 25 s of training on an RTX 3080, an 84,972,248-byte adapter, promoted as `adapters/coding/v000001`, with device-wide peak 13,758 MiB against a 2,866 MiB idle baseline (#197).
+
+### Fixed
+- The generated config emitted `r`, `target_modules` and `hf_token_env`, none of which Axolotl's schema declares: `lora_r`/`lora_target_modules` are the real names, and the silent ignoring of the others produced `NoMatchingPeftModuleError` after the model had already loaded. `hf_token_env` was read by nothing at all (#197b).
+- `learning_rate` was never emitted, though Axolotl's schema requires it — resolved now from profile → `adapters[].training.params` → job params, with a documented default (#197b).
+- `output_dir` pointed inside the job volume (`/app/data/jobs/<id>/output`) while the harvest reads the adapter volume, so a successful training run reported `no_artifact` (#197b).
+- Worker outputs arrived `nobody:nogroup 0600`, unreadable by the host-run API that has to hash them; the training exec now sets `umask 0022` and chmods the output directory, both inside the container where the permission exists (#197b).
+- `r2-sync` promotion verified binary adapters against a UTF-8-decoded read, so a real `.safetensors` could never match its own bytes; verification now uses `StorageProvider.getBytes`, added to the contract (#197b). verified binary adapters against a UTF-8-decoded read, so a real `.safetensors` could never match its own bytes. Verification now uses `StorageProvider.getBytes` (#197b).
+- `-e HF_HUB_TOKEN` forwarded a name `huggingface_hub` does not read; the token now travels as `HF_TOKEN`, by name, so the value never enters argv (#197b).
+
 ### Fixed
 - The worker invocation `docker exec axolotl-worker axolotl train <cfg>` never started a process: `winglian/axolotl:main-latest` ships the `axolotl` module with no console script, and `docker exec` runs no login shell so the image's conda env is not on `PATH`. The runner now passes that `PATH` explicitly and calls `python -m axolotl.cli.train <cfg>`, both verified by executing them in the container (#197b).
 - `tests/runner-composition.test.ts` was not hermetic: it invoked the real `docker` binary against whatever container the developer happened to have running, and on a machine where `axolotl-worker` existed it began an actual training run from a unit test (and blew the timeout). The test pins a container name that cannot exist, so it exercises the default executor without depending on the host (#197b).

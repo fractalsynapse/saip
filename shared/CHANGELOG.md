@@ -1,6 +1,9 @@
 # Changelog — @saip/shared
 
 ## [Unreleased]
+### Fixed
+- `StorageProvider` could write bytes but only read text: `get` UTF-8-decodes, so a binary object (a promoted `.safetensors` adapter) could not round-trip and verification failed against bytes that had uploaded correctly. Added `getBytes`, implemented for `MemoryStorage`, `R2StorageProvider` and `NamespacedStorage`; `MemoryStorage` now stores bytes internally rather than decoding on write. The contract suite's "accepts bytes" case previously asserted only that `get` returned a string and so could not fail on lossy storage — it now requires byte equality through `getBytes` (#197).
+
 ### Added
 - `AdapterIndex` now describes the promoted-lineage shape (`{ adapters: { name: { latest, versions } } }`) with `AdapterLineage` and `AdapterVersionEntry`; the `aliases` field is gone because `@latest` is derived (#198b).
 

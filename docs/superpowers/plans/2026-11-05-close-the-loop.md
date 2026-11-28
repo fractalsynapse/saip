@@ -322,8 +322,10 @@ secret appears in dataset bytes, axolotl.yaml, or the job record.
 > (`-e PATH=/root/miniconda3/envs/py3.11/bin:… python -m axolotl.cli.train <cfg>`), and this line is
 > kept as the shape of the stage, not the literal argv.
 >
-> **Two further conflicts with reality, found running P5 against the image on 2026-11-28, unresolved
-> because they need a decision rather than a patch:**
+> **Two further conflicts with reality, found running P5 against the image on 2026-11-28. Both are now
+> resolved: the first by `training/Dockerfile.worker` (decided and landed the same day), the second by the
+> bucketed export in §P3's amendment. Kept because they are the reason the image and dataset shapes are
+> what they are.**
 >
 > 1. **The image cannot load the pinned base model.** `winglian/axolotl:main-latest` carries
 >    transformers 4.46.1 / torch 2.3.1+cu121 (measured in the container; current transformers is 5.24.1).
@@ -431,3 +433,34 @@ mechanically from merged PRs at that RC, not from memory.
 
 ---
 *Authored 2026-11-05 for #201. Binding for #196–#200; where an issue and this record disagree, update the issue in the open — this file is the one both sides check against.*
+
+## P5 addendum (2026-11-28): the worker image SAIP now owns
+
+The record's P5 assumed a usable upstream Axolotl image. There was none for this model. Measured inside
+`winglian/axolotl:main-latest` and then in candidates:
+
+| transformers | `qwen3_5` registered? | with the image's torch 2.3.1? |
+|---|---|---|
+| 4.46.1 (image default) | no | — |
+| 4.57.6 | no | — |
+| 5.20.1 (Axolotl 0.21.1 pin) | no | — |
+| 5.22.0 (Axolotl main pin) | **yes** | requires torch ≥ 2.6 |
+| 5.24.1 | yes | Axolotl 0.21.1 imports `BloomPreTrainedModel`, removed in 5.24 |
+
+`training/Dockerfile.worker` therefore pins, by digest and commit rather than tag:
+
+- base `pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime` @ `sha256:3c0b174a…` — chosen so the image's own
+  torch **is** the one Python imports; a cuda12.8 base plus a venv that resolved torch 2.14.1+cu130 gave
+  transformers lazy-import failures that looked like library bugs,
+- Axolotl @ `de8549a4406327ab5311f7187a8afaa232645487` (main, 2026-11-20; PyPI still publishes only 0.9.2),
+- `transformers==5.22.0`.
+
+A PEP 668 venv with `--system-site-packages` keeps the image's torch instead of letting Axolotl's
+resolver replace the distro's, and the build asserts the outcome: torch has CUDA support, `qwen3_5` is in
+`CONFIG_MAPPING`, and `axolotl.cli.train` plus `axolotl.utils.config` import. What the build **cannot**
+assert is that a GPU exists — `docker build` does not expose one — so device visibility is checked at run
+time by `hardware-run`, which samples the worker's own `nvidia-smi`.
+
+Verified end to end on an RTX 3080 Laptop (driver 595.99.02, sm_86): a 25-second `corrective_sft` LoRA run
+producing an 84,972,248-byte adapter, promoted with byte-exact read-back. See
+`docs/reports/2026-11-28-acceptance-b.md`.

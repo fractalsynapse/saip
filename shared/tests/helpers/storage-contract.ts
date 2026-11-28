@@ -43,11 +43,24 @@ export function contractSuite(label: string, make: Make): void {
       } finally { await close?.() }
     })
 
-    it('accepts bytes', async () => {
+    it('stores bytes exactly, and says so rather than approximating', async () => {
       const { provider, close } = await make()
       try {
-        await provider.put('knowledge/bin/source.pdf', new Uint8Array([0, 1, 2, 250, 251, 252]))
+        // Not ASCII in disguise: 0xFF/0xFE and lone continuation bytes are invalid UTF-8, so a
+        // provider that decodes on write and re-encodes on read cannot reproduce them. This case
+        // previously asserted only that `get` returned a string — an assertion that passed while the
+        // bytes were being replaced, and it is why a real `.safetensors` promotion failed verify
+        // against bytes that had in fact been uploaded correctly.
+        const raw = new Uint8Array([0, 1, 2, 0xef, 0xbb, 0xbf, 250, 251, 252, 255, 254, 128, 65])
+        await provider.put('knowledge/bin/source.pdf', raw)
+
+        const back = await provider.getBytes('knowledge/bin/source.pdf')
+        expect(back, 'binary object did not survive the round trip').toBeDefined()
+        expect(Buffer.from(back!).equals(Buffer.from(raw))).toBe(true)
+
+        // And the lossy door stays labelled: `get` is a text read, documented as such.
         expect(typeof await provider.get('knowledge/bin/source.pdf')).toBe('string')
+        expect((await provider.getBytes('knowledge/bin/absent.bin'))).toBeUndefined()
       } finally { await close?.() }
     })
 

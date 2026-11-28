@@ -31,6 +31,10 @@ export class NamespacedStorage implements StorageProvider {
     return await this.inner.get(this.in(key))
   }
 
+  async getBytes(key: string): Promise<Uint8Array | undefined> {
+    return await this.inner.getBytes(this.in(key))
+  }
+
   async list(prefix = ''): Promise<string[]> {
     const keys = await this.inner.list(this.in(prefix))
     return keys.map((k) => this.out(k)).sort()

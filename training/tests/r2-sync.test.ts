@@ -22,10 +22,10 @@ import { R2SyncService } from '../src/plugins/r2-sync.js'
 
 const NAME = 'coding'
 
-function artifactDir(files: Record<string, string> = {}) {
+function artifactDir(files: Record<string, string | Uint8Array> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'saip-art-'))
   const base = { 'adapter_config.json': '{"r":16,"base_model_name_or_path":"Qwen/Qwen3.5-4B"}', 'adapter_model.safetensors': 'weights-bytes' }
-  for (const [n, body] of Object.entries({ ...base, ...files })) writeFileSync(join(dir, n), body)
+  for (const [n, body] of Object.entries({ ...base, ...files })) writeFileSync(join(dir, n), body as string)
   return dir
 }
 
@@ -53,6 +53,22 @@ describe('first promotion', () => {
   beforeEach(async () => {
     storage = new MemoryStorage()
     dir = artifactDir()
+  })
+
+  it('promotes a real binary adapter without altering its bytes', async () => {
+    // What the text fixture above could not catch: `.safetensors` is a length-prefixed binary format
+    // whose header alone contains NULs, so a promotion path that decodes UTF-8 to compare produces a
+    // verification failure for a file that uploaded correctly. The first promotion of an actual LoRA
+    // (#197b) failed exactly here, after a successful training run.
+    const weights = new Uint8Array([8, 0, 0, 0, 0, 0, 0, 0, 0x7b, 0x22, 0xef, 0xbb, 0xbf, 0xff, 0xfe, 0x00])
+    const storage = new MemoryStorage()
+    const dir = artifactDir({ 'adapter_model.safetensors': weights })
+    const { sync } = await boot(storage, dir)
+    await sync.promote({ adapter: NAME, job_id: 'train-bin-1', path: dir })
+
+    const back = await storage.getBytes('adapters/coding/v000001/adapter_model.safetensors')
+    expect(back, 'weights missing from the bucket').toBeDefined()
+    expect(Buffer.from(back!).equals(Buffer.from(weights)), 'the bucket holds different bytes than the artifact').toBe(true)
   })
 
   it('uploads adapter_config.json, adapter_model.safetensors and manifest.json under adapters/<name>/v<N>/', async () => {
@@ -151,8 +167,11 @@ describe('failure leaves the previous version valid (Review Focus #9)', () => {
     const storage = new MemoryStorage()
     const dir = artifactDir()
     const { sync } = await boot(storage, dir)
-    const originalGet = storage.get.bind(storage)
-    ;(storage as any).get = async (key: string) => (key.endsWith('adapter_model.safetensors') ? 'corrupted' : await originalGet(key))
+    // Corrupt the BYTE read: verification compares bytes, and stubbing the text `get` would only
+    // prove the old, lossy path was being consulted.
+    const original = storage.getBytes.bind(storage)
+    ;(storage as any).getBytes = async (key: string) =>
+      key.endsWith('adapter_model.safetensors') ? new Uint8Array([1, 2, 3]) : await original(key)
     await expect(sync.promote({ adapter: NAME, job_id: 'j9', path: dir })).rejects.toThrow(/verify|read-back|mismatch/i)
     const index = await storage.get('adapters/_index.json')
     expect(index ? JSON.parse(index).adapters.coding.latest : undefined).toBeUndefined()

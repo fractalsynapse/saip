@@ -64,9 +64,31 @@ harness that already drives real work is the source of the experience the platfo
 - [ ] The full loop executes a **real** `corrective_sft` training on the RTX 3080 16 GB: dataset → Axolotl
       → adapter → R2 → served, with measured peak VRAM recorded (a #53-style profile row, written down,
       not recalled).
+      **Attempted twice on 2026-11-28; the second attempt trained and promoted.** Driver
+      `pnpm --filter @saip/training hardware-run`; evidence `docs/reports/2026-11-28-acceptance-b.md`.
+      Proven on this card: seed over HTTP with bearer auth → scope resolution → bucketed export (4 trained
+      rows, 4 rejected excluded, `sha256 df0859e42259…`) → container-scoped config → `docker exec` into a
+      repo-owned worker → **25 s of real Axolotl training** → `adapter_model.safetensors`
+      **84,972,248 bytes** → promoted as `adapters/coding/v000001` with byte-exact read-back verification.
+      Device-wide peak **13,758 MiB**; idle desktop baseline **2,866 MiB** in the same session, so the job
+      itself cost ≈ **10.9 GiB**.
+      Both blockers that stopped the first attempt are resolved and recorded in §3: the worker is now
+      `training/Dockerfile.worker` (Axolotl @ `de8549a`, transformers 5.22.0 — 4.46.1, 4.57.6 and 5.20.1
+      each reject `qwen3_5`; torch 2.14.1+cu130 on a matching CUDA 13 base), and the export writes magnitude
+      buckets because Axolotl weights datasets, not rows.
+      **This box stays unticked because the final rung is not proven.** The adapter trained against the
+      **bf16** `Qwen/Qwen3.5-4B`, while `model.base` serves an **AWQ 4-bit** build; a LoRA fitted to bf16
+      linears is not validly loadable onto that graph. §B ends "→ served", and getting there needs a
+      merge-then-serve path or a base-alignment decision — not another run of the same thing.
 - [ ] **12 GB fit attempt:** either a profile (sequence or split train/serve phases) demonstrably completes
       within 12 GB, or a written finding states the measured floor with numbers and what must be excluded
       to reach it. Either outcome closes this line — silence closes nothing.
+      **Partly measured, not closed.** The training phase cost ≈10.9 GiB, which fits a 12 GB budget at the
+      sequence length actually in force — and that was **Axolotl's default, not the profile's
+      `training.methods.corrective_sft.sequence_len: 4096`**, because the generator reads only
+      `training.sequence_len` and the profile sets neither (#230). Train and serve also cannot be
+      simultaneous in 16 GB, so the split-phase half of this line is still open. Re-measure after #230;
+      a number quoted without the configuration that produced it is the failure this file keeps naming.
 
 ### C. Cloud durability (real R2)
 

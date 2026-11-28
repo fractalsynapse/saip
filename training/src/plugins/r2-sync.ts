@@ -102,11 +102,16 @@ export class R2SyncService extends Service {
 
     // 2. verify each object by reading it back, before anything can reference it
     for (const [file, buf] of bodies) {
-      const back = await this.storage.get(`${prefix}${file}`)
+      // Bytes, not `get`: this comparison is about whether the object stored is the object we wrote,
+      // and `get` decodes UTF-8. A `.safetensors` adapter is not valid UTF-8, so the round trip
+      // differed for every real promotion even though the upload itself was correct — the failure said
+      // "does not match the bytes uploaded" while the bytes were fine. The hermetic loop never saw it
+      // because its fake artifact is the ASCII string `fake-lora-weights`.
+      const back = await this.storage.getBytes(`${prefix}${file}`)
       if (back === undefined) {
         throw new PromotionError(`verify_failed: ${prefix}${file} is not readable after upload`, 'promotion_failed')
       }
-      if (Buffer.from(back, 'utf8').compare(buf) !== 0) {
+      if (Buffer.from(back).compare(buf) !== 0) {
         throw new PromotionError(`verify_failed: ${prefix}${file} does not match the bytes uploaded`, 'promotion_failed')
       }
     }

@@ -21,13 +21,15 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
 import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
-import { containerPath, hostPath, jobRelPath } from './workspace.js'
+import { containerOutputPath, containerPath, hostPath, jobRelPath } from './workspace.js'
+import { findSecretParam } from './job-store.js'
 import type { DatasetFile } from './dataset-export.js'
 
 export interface AxolotlConfigInput {
   job: LearningJobRecord
   /** The resolved leaf adapter; `base` is what Axolotl trains against. */
-  adapter: Pick<AdapterDefinition, 'name' | 'base'>
+  /** `training` is read for `params` (the adapter-level defaults between profile and job params). */
+  adapter: Pick<AdapterDefinition, 'name' | 'base'> & Partial<Pick<AdapterDefinition, 'training'>>
   /** The relevant halves of the loaded saip.yaml (profile-resolved training block + adapter block). */
   config: {
     training?: Record<string, unknown>
@@ -41,8 +43,6 @@ export interface AxolotlConfigInput {
    * why the export partitions by reward magnitude instead of writing a single file.
    */
   datasets: DatasetFile[]
-  /** Name of the env var holding the HF token. Recorded as a name; the value is never read here. */
-  hfTokenName?: string
 }
 
 export class AxolotlConfigError extends Error {
@@ -56,6 +56,9 @@ export class AxolotlConfigError extends Error {
 export function datasetPathInWorkspace(jobId: string, strategy: string): string {
   return `${jobRelPath(jobId)}/dataset/${strategy}.jsonl`
 }
+
+/** Conventional LoRA learning rate; overridable at profile, adapter or job level. */
+export const DEFAULT_LEARNING_RATE = 0.0002
 
 export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   const { job, adapter, config, datasets: opts_datasets } = input
@@ -73,6 +76,26 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
 
   const training = config.training ?? {}
   const defaults = config.adapter ?? {}
+  // `adapters[].training.params` are the strategy defaults for jobs targeting that adapter, so they sit
+  // between the profile and an explicit job param — the same precedence the record defines.
+  const adapterParams = (adapter.training?.params ?? {}) as Record<string, unknown>
+  // Job params are screened at the API, but `adapters[].training.params` comes from the committed
+  // config and never passes through it — so an operator adding `params: {token: …}` there would publish
+  // a credential into a bucket that replication sends to cloud storage. Same rule, applied at the other
+  // entrance, named so the fix is obvious.
+  const adapterSecret = findSecretParam(adapterParams)
+  if (adapterSecret) {
+    throw new AxolotlConfigError(
+      `config_failed: adapters[].training.params must not contain "${adapterSecret}" — the materialized config is mirrored into the job bucket; reference secrets by name; the worker gets its Hugging Face credential from the container environment, never from this file`,
+      'config_failed',
+    )
+  }
+
+  // Axolotl's schema requires exactly two fields: `base_model` (above) and `learning_rate`. Nothing in
+  // saip.yaml supplied the latter, so the first real run died with `learning_rate: Field required`
+  // after ~20 seconds of model loading. The default is the conventional LoRA figure and is named here
+  // rather than buried in a template, so a profile that means something else says so explicitly.
+  const learningRate = training.learning_rate ?? adapterParams.learning_rate ?? DEFAULT_LEARNING_RATE
 
   // Built as an ordered object, then serialized: field order is part of byte-determinism, and YAML
   // emitted from a spread of unknowns would make two runs of the same job differ.
@@ -88,18 +111,39 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
       type: 'alpaca',
       weight: d.weight,
     })),
-    output_dir: containerPath(job.id, 'output'),
+    // The adapter-output volume, not the job workspace: the runner harvests host
+    // <SAIP_ADAPTER_OUTPUT_DIR>/<jobId>, so writing inside /app/data produced a trained adapter that
+    // the harvest could not find and the job reported `no_artifact` after a successful 112-second run.
+    output_dir: containerOutputPath(job.id),
+    learning_rate: learningRate,
+    // The image ships no flash-attention kernel (it would have to be compiled against this exact
+    // torch/cuda pair), so the generated config asks for SDPA explicitly instead of letting axolotl
+    // resolve a backend that is absent. Field name and value verified against the installed schema:
+    // `attn_implementation`, canonical values include `sdpa` (see training/Dockerfile.worker).
+    // A profile can override it via `training.attn_implementation`.
+    attn_implementation: (training.attn_implementation as string) ?? 'sdpa',
     ...(training.precision ? { bf16: training.precision === 'bf16', fp16: training.precision === 'fp16' } : {}),
     ...(training.sequence_len !== undefined ? { sequence_len: training.sequence_len } : {}),
     ...(training.gradient_checkpointing !== undefined ? { gradient_checkpointing: training.gradient_checkpointing } : {}),
     ...(training.optimizer ? { optimizer: training.optimizer } : {}),
-    ...(defaults.default_rank !== undefined ? { r: defaults.default_rank } : {}),
+    // Key names are axolotl's, not the platform's. Verified against the installed schema
+    // (`AxolotlInputConfig.model_fields`): axolotl knows `lora_r` / `lora_alpha` /
+    // `lora_target_modules`, and silently IGNORES `r` and `target_modules`. That is not a cosmetic
+    // difference — with `target_modules` the LoRA injection raised
+    // `NoMatchingPeftModuleError` only after ~30 s of model loading, and with `r` the rank would have
+    // quietly fallen back to axolotl's own default. The profile keeps its vocabulary
+    // (`adapter.default_rank` / `target_modules`); this is where it becomes the trainer's.
+    ...(defaults.default_rank !== undefined ? { lora_r: defaults.default_rank } : {}),
     ...(defaults.default_alpha !== undefined ? { lora_alpha: defaults.default_alpha } : {}),
-    ...(defaults.target_modules ? { target_modules: defaults.target_modules } : {}),
-    ...(input.hfTokenName ? { hf_token_env: input.hfTokenName } : {}),
+    ...(defaults.target_modules ? { lora_target_modules: defaults.target_modules } : {}),
+    // No token reference here on purpose. Axolotl has no `hf_token_env` field, so the previous line was
+    // written, mirrored, replicated — and ignored by every consumer. The credential reaches training
+    // through the container environment instead (`docker exec -e HF_TOKEN`, forwarded by name by
+    // AxolotlRunnerService), which is where huggingface_hub actually looks.
   }
 
-  // Job params last: they are the operator's explicit override for one experiment.
+  // Adapter defaults next, then job params last: the operator's explicit override for one experiment.
+  for (const [k, v] of Object.entries(adapterParams)) doc[k] = v
   for (const [k, v] of Object.entries(job.params ?? {})) doc[k] = v
 
   // Guard the one case the redaction rule at the API could not see: a value-shaped param that
