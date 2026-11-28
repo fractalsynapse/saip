@@ -99,11 +99,19 @@ function writeDockerShim(bin: string, dataDir: string, outputDir: string): strin
 set -e
 [ "$1" = "exec" ] || { echo "shim: expected 'exec', got: $*" >&2; exit 64; }
 shift
-# Drop flags and the container name until the axolotl invocation.
-while [ $# -gt 0 ] && [ "$1" != "axolotl" ]; do shift; done
-[ "$1" = "axolotl" ] || { echo "shim: no axolotl in: $*" >&2; exit 65; }
-shift
-[ "$1" = "train" ] || { echo "shim: expected 'train', got: $1" >&2; exit 66; }
+# Find the training invocation. The runner calls python -m axolotl.cli.train because the pinned
+# image ships no axolotl console script (see axolotl-runner.ts). Accepting both forms is deliberate:
+# a shim that matches one argv shape passes while the real worker would fail on the other.
+ENTRY=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    axolotl.cli.train|axolotl) ENTRY="$1"; shift; break ;;
+  esac
+  shift
+done
+[ -n "$ENTRY" ] || { echo "shim: no axolotl entry point in argv" >&2; exit 65; }
+# The legacy form carries a 'train' subcommand; the module form does not.
+[ "$1" = "train" ] && shift
 CONTAINER_PATH=$(printf '%s\n' "$*" | grep -oE '/app/data/[^ ]+axolotl\.yaml' || true)
 [ -n "$CONTAINER_PATH" ] || { echo "shim: no /app/data config path in: $*" >&2; exit 67; }
 CONFIG="${dataDir}\${CONTAINER_PATH#/app/data}"
