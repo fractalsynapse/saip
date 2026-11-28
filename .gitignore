@@ -45,3 +45,6 @@ cli/.build-provenance/
 # node-gyp / npx caches for the native node-pty build (#154)
 .gyp-cache/
 .npm-cache/
+
+# Hardware acceptance tier scratch: bind-mounted volumes for the local worker.
+/var/

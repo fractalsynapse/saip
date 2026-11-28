@@ -10,7 +10,8 @@
     "start": "node dist/index.js",
     "test": "vitest run",
     "clean": "rm -rf dist",
-    "loop-e2e": "tsx scripts/loop-e2e.ts"
+    "loop-e2e": "tsx scripts/loop-e2e.ts",
+    "serve-s3": "tsx scripts/serve-s3.ts"
   },
   "dependencies": {
     "@saip/shared": "workspace:*",

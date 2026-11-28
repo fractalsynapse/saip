@@ -6,6 +6,9 @@
 - `tests/runner-composition.test.ts` was not hermetic: it invoked the real `docker` binary against whatever container the developer happened to have running, and on a machine where `axolotl-worker` existed it began an actual training run from a unit test (and blew the timeout). The test pins a container name that cannot exist, so it exercises the default executor without depending on the host (#197b).
 
 ### Added
+- `docker-compose.hardware.yml` and `scripts/serve-s3.ts` for the hardware acceptance tier (goal file §B): bind-mounted worker volumes so a host-run API and the container see the same job workspace, and a standalone S3-shaped endpoint that gives three separate processes one storage truth. The stand-in prints its own caveat — objects are in memory, so it is not the durability tier (#197).
+
+### Added
 - `plugins/r2-sync.ts` (#198b): `promote()` (upload → read-back verify → manifest → index last) and `rollback(name, version)`, wired to `learning/adapter-trained` by the composition root, with the assigned version recorded on the job and a failed promotion marking the job `failed`.
 
 - `lib/axolotl-config.ts`, `lib/secret-scan.ts`, `plugins/axolotl-runner.ts`: P4–P6 of the pipeline — config materialization with documented precedence, a single-flight runner over `docker exec` with `worker_unavailable` / `training_failed` / `no_artifact`, and a scan of dataset/config/record bytes against real secret values. Installed by `createApp()`; the runner does not start itself, because awake/sleep decides when the card is theirs (#197b).
