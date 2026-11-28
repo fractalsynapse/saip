@@ -22,7 +22,22 @@ export function jobRelPath(jobId: string): string {
 
 /** The path handed to `docker exec … axolotl train <path>`. */
 export function containerPath(jobId: string, file: string): string {
-  return `${CONTAINER_DATA_ROOT}/${jobRelPath(jobId)}/${file}`.replace(/\\/g, '/')
+  return `${CONTAINER_DATA_ROOT}/${jobRelPath(jobId)}/${file}`.replace(/\\/g, '/')}
+
+/**
+ * Where the worker writes finished adapters: the `adapter-output` volume, NOT the job workspace.
+ *
+ * These are two different mounts with two different lifetimes. A job workspace is reproducible clutter
+ * that `jobs/` cleanup can delete; a promoted adapter is the artifact the platform keeps. Axolotl's
+ * `output_dir` must therefore live here — the runner harvests host `<SAIP_ADAPTER_OUTPUT_DIR>/<jobId>`
+ * (see `AxolotlRunnerService.outputFor`), and a config that wrote to `/app/data/jobs/...` produced an
+ * adapter the host could see but the harvest could not find (#197b's first real run finished training
+ * and reported `no_artifact` for exactly this reason).
+ */
+export const CONTAINER_OUTPUT_ROOT = '/app/output'
+
+export function containerOutputPath(jobId: string): string {
+  return `${CONTAINER_OUTPUT_ROOT}/${jobId}`.replace(/\\/g, '/')
 }
 
 /** The same file as seen from the host directory mounted as the volume. */

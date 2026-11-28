@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
 import { JobStore } from '../lib/job-store.js'
 import { materializeConfig } from '../lib/axolotl-config.js'
-import { containerPath } from '../lib/workspace.js'
+import { containerOutputPath, containerPath } from '../lib/workspace.js'
 import { exportDataset } from '../lib/dataset-export.js'
 import type { TrainingStrategyPlugin } from '../lib/strategy.js'
 import { CorrectiveSftService, asPlugin } from './strategy-corrective-sft.js'
@@ -50,6 +50,12 @@ export interface AxolotlRunnerConfig {
   outputDir?: string
   /** Container name executing the training. */
   container?: string
+  /**
+   * `PATH` to force inside the container. Leave unset for images that declare their own environment —
+   * `docker exec` inherits image `ENV`, which is the correct mechanism. Set it only for third-party
+   * images that do not put their training interpreter on the default `PATH`.
+   */
+  workerPath?: string
   /** Injectable execution; defaults to spawning `docker`. */
   run?: RunCommand
   /** Injectable strategy plugins; defaults to what this build ships. */
@@ -59,12 +65,17 @@ export interface AxolotlRunnerConfig {
 const LOG_TAIL_CHARS = 3000
 
 /**
- * The worker image's training environment. `docker exec` starts with the image's default `PATH`, which
- * is not the conda env that holds torch/axolotl, and the image ships no `axolotl` console script — so
- * the runner passes this explicitly and calls the module. Verified by executing it, not by reading the
- * image docs (`training/README.md` records the check).
+ * History, because it explains the shape of the command below.
+ *
+ * The runner used to hardcode `/root/miniconda3/envs/py3.11/bin:…` because `winglian/axolotl:main-latest`
+ * puts torch/axolotl in a conda env that `docker exec` does not activate, and ships no `axolotl` console
+ * script at all. That workaround is gone: the SAIP worker image (`training/Dockerfile.worker`) declares
+ * `ENV PATH=/opt/axolotl/bin:$PATH`, so `docker exec` inherits it and the image — not the caller — owns
+ * its own environment. An operator pointing at a different image can still set `workerPath`.
+ *
+ * `python -m axolotl.cli.train <cfg>` remains, because that is axolotl's entry point; there is no
+ * `axolotl train` subcommand to call.
  */
-const WORKER_PATH = '/root/miniconda3/envs/py3.11/bin:/usr/local/bin:/usr/bin:/bin'
 
 export class AxolotlRunnerService extends Service {
   static readonly provide = 'axolotlRunner'
@@ -142,7 +153,6 @@ export class AxolotlRunnerService extends Service {
     try {
       config = await materializeConfig({
         job: running, adapter, config: this.cfg.config ?? {}, dataDir, storage: this.cfg.storage, mirrorDir: dataDir,
-        hfTokenName: process.env.SAIP_HF_TOKEN ? 'SAIP_HF_TOKEN' : undefined,
         // Only the trained buckets. The rejected sidecar exists in the export but must never appear
         // here: listing it would feed the model its own mistakes as the answer to imitate.
         datasets: dataset.files.filter((f) => f.role === 'target'),
@@ -170,15 +180,35 @@ export class AxolotlRunnerService extends Service {
     //     interpolate our path and the runner's argv stays a plain argv vector.
     const args = [
       'exec',
-      '-e', `PATH=${WORKER_PATH}`,
+      ...(this.cfg.workerPath ? ['-e', `PATH=${this.cfg.workerPath}`] : []),
       '-e', 'HF_HOME=/root/.cache/huggingface',
       container,
-      'python', '-m', 'axolotl.cli.train',
+      // Outputs must be readable by the API process that later harvests and hashes them. The worker
+      // runs as root and the adapter it produced landed `nobody:nogroup 0600` on the bind mount: that
+      // run trained for 112 seconds and then reported `no_artifact`. `umask 0022` covers files created
+      // with default permissions, the trailing `chmod` covers whatever a library wrote with an
+      // explicit mode, and both have to happen inside the container — the host process has no
+      // permission to repair files it does not own.
+      //
+      // Paths are passed as positional parameters, never interpolated into the script text, so the
+      // shell here stays injection-safe: `bash -c <literal> _ <config> <output>`.
+      'bash', '-c',
+      'umask 0022; python -m axolotl.cli.train "$1"; rc=$?; chmod -R a+rX "$2" 2>/dev/null; exit $rc',
+      '_',
       this.containerConfigPath(job.id),
+      containerOutputPath(job.id),
     ]
-    if (process.env.SAIP_HF_TOKEN) args.splice(2, 0, '-e', 'HF_HUB_TOKEN')
+    // Forward BY NAME: `docker exec -e HF_TOKEN` copies the value from the client environment, so the
+    // secret never enters argv (visible in `ps`, and in the job's recorded command). The name matters
+    // too — huggingface_hub reads `HF_TOKEN` (falling back to `HUGGING_FACE_HUB_TOKEN`); the previous
+    // `HF_HUB_TOKEN` was read by nothing, so gated checkpoints failed with a confusing auth error
+    // while the config claimed a token was supplied.
+    if (process.env.SAIP_HF_TOKEN) args.splice(2, 0, '-e', 'HF_TOKEN')
     const env: Record<string, string> = {}
-    if (process.env.SAIP_HF_TOKEN) env.HF_HUB_TOKEN = process.env.SAIP_HF_TOKEN
+    // `docker exec -e NAME` reads the value from the *client* process env, which is this process, so
+    // the pair above is sufficient; setting it here keeps the injection seam honest for tests that
+    // replace `run` and assert on env instead of argv.
+    if (process.env.SAIP_HF_TOKEN) env.HF_TOKEN = process.env.SAIP_HF_TOKEN
 
     let result: RunResult
     try {

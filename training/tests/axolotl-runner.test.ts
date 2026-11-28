@@ -55,12 +55,13 @@ describe('P4 config materialization', () => {
       adapter: adapters[0], config: profileConfig, dataDir: '/srv/saip/training-data', datasets: BUCKETS,
     })
     expect(yaml).not.toMatch(/\/srv\/saip/)
-    expect(yaml).toMatch(/output_dir: \/app\/data\/jobs\//)
+    // Harvest reads host <SAIP_ADAPTER_OUTPUT_DIR>/<jobId> = container /app/output/<jobId>.
+    expect(yaml).toMatch(/^output_dir: \/app\/output\/train-20261125-run-0001$/m)
     expect(yaml).toMatch(/base_model:\s*Qwen\/Qwen3\.5-4B/)
     expect(yaml).toMatch(/sequence_len:\s*1024/)     // job params win over the profile block
     expect(yaml).toMatch(/gradient_checkpointing:\s*true/)
     expect(yaml).toMatch(/optimizer:\s*adamw_bnb_8bit/)
-    expect(yaml).toMatch(/r:\s*16/)
+    expect(yaml).toMatch(/lora_r:\s*16/)
     expect(yaml).toMatch(/lora_alpha:\s*32/)
     expect(yaml).toMatch(/q_proj/)
     // A list, not one path: Axolotl weights datasets, and the export splits by reward magnitude.
@@ -68,12 +69,62 @@ describe('P4 config materialization', () => {
     expect(yaml).toContain('path: /app/data/jobs/train-20261125-run-0001/dataset/corrective_sft.strong.jsonl')
     expect(yaml).toContain('type: alpaca')
     expect(yaml).toContain('weight: 0.6')
+    // The image installs no flash-attention kernel, so the config must name a backend that exists.
+    // Verified against the installed axolotl schema: `attn_implementation`, value `sdpa`.
+    expect(yaml).toMatch(/attn_implementation: sdpa/)
+    expect(yaml).not.toMatch(/^flash_attention:/m)
   })
 
-  it('references the HF token by NAME only — never a value', () => {
-    const yaml = buildAxolotlConfig({ job: job(), adapter: adapters[0], config: profileConfig, dataDir: '/app/data', hfTokenName: 'SAIP_HF_TOKEN', datasets: BUCKETS })
-    expect(yaml).toMatch(/SAIP_HF_TOKEN/)
+  it('learning_rate is always present, resolved profile → adapter params → job params', () => {
+    // Axolotl requires this field; a config without it fails only after the model has loaded.
+    const base = buildAxolotlConfig({ job: job(), adapter: adapters[0], config: {}, dataDir: '/app/data', datasets: BUCKETS })
+    expect(base).toMatch(/learning_rate: 0.0002/)  // documented default when nothing configures it
+
+    const fromProfile = buildAxolotlConfig({
+      job: job(), adapter: adapters[0], dataDir: '/app/data', datasets: BUCKETS,
+      config: { ...profileConfig, training: { learning_rate: 0.00005 } },
+    })
+    expect(fromProfile).toMatch(/learning_rate: (5e-5|5\.0e-5|0\.00005)/)
+
+    const adapterWins = buildAxolotlConfig({
+      job: job(), dataDir: '/app/data', datasets: BUCKETS, config: { ...profileConfig, training: { learning_rate: 0.00005 } },
+      adapter: { ...adapters[0], training: { strategy: 'corrective_sft', data_scopes: [], params: { learning_rate: 0.0003, num_epochs: 2 } } },
+    })
+    expect(adapterWins).toMatch(/learning_rate: 0.0003/)
+    expect(adapterWins).toMatch(/num_epochs: 2/)
+
+    const jobWins = buildAxolotlConfig({
+      job: job({ params: { learning_rate: 0.001 } }), dataDir: '/app/data', datasets: BUCKETS,
+      config: profileConfig, adapter: { ...adapters[0], training: { strategy: 'corrective_sft', data_scopes: [], params: { learning_rate: 0.0003 } } },
+    })
+    expect(jobWins).toMatch(/learning_rate: 0.001/)
+    // A secret-shaped adapter param fails closed and names the key. Job params are screened at the
+    // API; `adapters[].training.params` never passes through it, and the config it feeds is mirrored
+    // into a bucket that replication sends to cloud storage — so the same rule has to apply here too.
+    expect(() => buildAxolotlConfig({
+      job: job(), dataDir: '/app/data', datasets: BUCKETS, config: profileConfig,
+      adapter: { ...adapters[0], training: { strategy: 'corrective_sft', data_scopes: [], params: { token: 'shhh' } } },
+    })).toThrow(/adapters\[\]\.training\.params must not contain "token"/)
+  })
+
+  it('carries no credential and no dead key — the token travels in the container environment', () => {
+    // Axolotl has no `hf_token_env` field, so the key this generator used to emit was mirrored into the
+    // job bucket, replicated to cloud storage, and ignored by everything that read it. The real channel
+    // is `docker exec -e HF_TOKEN` (asserted in the lifecycle block below).
+    const yaml = buildAxolotlConfig({ job: job(), adapter: adapters[0], config: profileConfig, dataDir: '/app/data', datasets: BUCKETS })
+    expect(yaml).not.toMatch(/hf_token|SAIP_HF_TOKEN/i)
     expect(yaml).not.toMatch(/hf_[A-Za-z0-9]{20,}/)
+  })
+
+  it('emits the key names axolotl actually reads', () => {
+    // `r` and `target_modules` are axolotl-ignored: the first falls back to an upstream default and the
+    // second produced NoMatchingPeftModuleError after the model had already loaded.
+    const yaml = buildAxolotlConfig({ job: job(), adapter: adapters[0], config: profileConfig, dataDir: '/app/data', datasets: BUCKETS })
+    expect(yaml).toMatch(/lora_r: 16/)
+    expect(yaml).toMatch(/lora_target_modules:/)
+    expect(yaml).toMatch(/- q_proj/)
+    expect(yaml).not.toMatch(/^target_modules:/m)
+    expect(yaml).not.toMatch(/^r:/m)
   })
 
   it('a leaf without a base fails as no_base_model rather than borrowing model.base', () => {
@@ -97,11 +148,15 @@ describe('P4 config materialization', () => {
 describe('P5/P6 runner lifecycle', () => {
   let storage: MemoryStorage
 
-  async function runner(run: (cmd: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>, outDir: string) {
+  async function runner(
+    run: (cmd: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>,
+    outDir: string,
+    extra: Record<string, unknown> = {},
+  ) {
     const ctx = new Context()
     await ctx.plugin(AxolotlRunnerService, {
       storage, adapters, config: profileConfig, dataDir: mkdtempSync(join(tmpdir(), 'saip-data-')),
-      outputDir: outDir, run,
+      outputDir: outDir, run, ...extra,
     })
     return (ctx as any).axolotlRunner
   }
@@ -172,6 +227,65 @@ describe('P5/P6 runner lifecycle', () => {
     await r.runNext()
     const rec = JSON.parse((await storage.get('jobs/train-20261125-run-0001.json'))!)
     expect(rec.error.code).toBe('worker_unavailable')
+  })
+
+  it('the worker command is axolotl\'s real entry point, with no invented arguments', async () => {
+    const outDir = mkdtempSync(join(tmpdir(), 'saip-argv-'))
+    let seen: { cmd: string; args: string[] } | null = null
+    const r = await runner(async (cmd, args) => { seen = { cmd, args }; return { code: 0, stdout: '', stderr: '' } }, outDir)
+    await r.runNext()
+    expect(seen).toBeTruthy()
+    const { cmd, args } = seen as unknown as { cmd: string; args: string[] }
+    expect(cmd).toBe('docker')
+    expect(args[0]).toBe('exec')
+    // `axolotl train` does not exist in any image we use: the entry point is the module, and the
+    // config is positional. This is the assertion that would have failed before the real run.
+    // The invocation lives inside the wrapper script now, so it is asserted as text: the module form,
+    // not a console script that does not exist in the image.
+    const script = args.join(' ')
+    expect(script).toMatch(/python -m axolotl\.cli\.train/)
+    expect(script).not.toMatch(/\baxolotl train\b/)
+    // The wrapper is `bash -c <literal> _ <config> <output>`; the paths are positional, so no value is
+    // interpolated into the script text.
+    expect(args).toContain('bash')
+    expect(args.at(-3)).toBe('_')
+    expect(args.at(-2)).toMatch(/^\/app\/data\/jobs\/train-20261125-run-0001\/axolotl\.yaml$/)
+    expect(args.at(-1)).toBe('/app/output/train-20261125-run-0001')
+    expect(args.join(' ')).toMatch(/umask 0022/)
+    expect(args.join(' ')).toMatch(/chmod -R a\+rX/)
+    // No PATH override by default: docker exec inherits the image's own ENV, and the SAIP worker
+    // image declares it. Forcing one is opt-in for third-party images.
+    expect(args.some((a) => a.startsWith('PATH=')), 'runner must not guess the image environment').toBe(false)
+  })
+
+  it('forwards the HF token by name so the value never enters argv', async () => {
+    const outDir = mkdtempSync(join(tmpdir(), 'saip-tok-'))
+    let args: string[] = []
+    process.env.SAIP_HF_TOKEN = 'hf_SUPERSECRETVAlUE_0123456789abcdef'
+    try {
+      const r = await runner(async (_c, a) => { args = a; return { code: 0, stdout: '', stderr: '' } }, outDir)
+      await r.runNext()
+    } finally {
+      delete process.env.SAIP_HF_TOKEN
+    }
+    expect(args).toContain('-e')
+    // By name only — no `=` — because docker forwards the client's value without it reaching the
+    // process command line, and the name must be the one huggingface_hub reads.
+    expect(args).toContain('HF_TOKEN')
+    expect(args.some((a) => a.includes('hf_SUPERSECRETVAlUE'))).toBe(false)
+    expect(args.some((a) => a.includes('HF_HUB_TOKEN'))).toBe(false)
+  })
+
+  it('workerPath is honoured for images that do not declare their environment', async () => {
+    const outDir = mkdtempSync(join(tmpdir(), 'saip-argv2-'))
+    let args: string[] = []
+    const r = await runner(async (_cmd, a) => { args = a; return { code: 0, stdout: '', stderr: '' } }, outDir, {
+      container: 'some-third-party-worker', workerPath: '/opt/conda/envs/train/bin:/usr/bin',
+    })
+    await r.runNext()
+    expect(args).toContain('-e')
+    expect(args.some((a) => a === 'PATH=/opt/conda/envs/train/bin:/usr/bin')).toBe(true)
+    expect(args).toContain('some-third-party-worker')
   })
 
   it('runs only one job at a time — the second claim sees nothing to do', async () => {
@@ -284,7 +398,7 @@ describe('secret scan over everything the job writes', () => {
     const dataset = await exportDataset({ job: j, storage, strategies: [(ctx as any).correctiveSft], mirrorDir: dir })
     const cfg = await materializeConfig({
       job: j, adapter: adapters[0], config: profileConfig, storage, mirrorDir: dir,
-      hfTokenName: 'SAIP_HF_TOKEN', datasets: dataset.files.filter((f) => f.role === 'target'),
+      datasets: dataset.files.filter((f) => f.role === 'target'),
     })
     const record = await store.get(j.id)
     // The scan covers every bucket the trainer will read, not one aggregate file: a secret that

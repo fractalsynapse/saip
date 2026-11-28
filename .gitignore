@@ -48,3 +48,7 @@ cli/.build-provenance/
 
 # Hardware acceptance tier scratch: bind-mounted volumes for the local worker.
 /var/
+
+# Docker CLI state redirected into the workspace for sandboxed builds.
+/.dockerhome/
+/.build.log
