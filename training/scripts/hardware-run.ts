@@ -31,6 +31,28 @@ import { join } from 'node:path'
 
 const repoRoot = join(import.meta.dirname, '..', '..')
 const dataDir = join(repoRoot, 'var', 'training-data')
+
+/**
+ * Acceptance B runs under production-shaped auth, not dev mode.
+ *
+ * `saip.yaml` ships `api_tokens: []` with `dev_mode: false`, which means every protected route answers
+ * 401 — correct, and exactly the property #225 established for the Data API after this driver was first
+ * written. A run that set `dev_mode: true` to get around that would have proven the pipeline while
+ * skipping the intake controls the loop depends on, so the driver configures a real caller instead and
+ * carries the bearer on every request.
+ */
+const TOKEN_CALLER = 'adrian'
+const TOKEN_VALUE = `hw-${Date.now().toString(36)}-acceptance-b`
+const RUN_CONFIG = (() => {
+  const src = readFileSync(join(repoRoot, 'saip.yaml'), 'utf8').replace(
+    'api_tokens: []',
+    `api_tokens:\n    - caller: ${TOKEN_CALLER}\n      token_secret: SAIP_HW_TOKEN`,
+  )
+  const dir = mkdtempSync(join(tmpdir(), 'saip-hw-'))
+  const p = join(dir, 'saip.yaml')
+  writeFileSync(p, src)
+  return p
+})()
 const outputDir = join(repoRoot, 'var', 'adapter-output')
 const reportPath = join(repoRoot, 'docs', 'reports', '2026-11-28-acceptance-b.md')
 
@@ -58,7 +80,11 @@ async function http(url: string, init?: RequestInit): Promise<{ status: number; 
   return { status: res.status, body }
 }
 
-const json = (method: string, body: unknown): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+const json = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN_VALUE}` },
+  body: JSON.stringify(body),
+})
 
 interface SeedMessage { id: string; role: 'user' | 'assistant'; content: string; created_at: string }
 interface SeedSession { caller: string; adapter_id: string; messages: SeedMessage[]; feedback: Array<{ message_id: string; reward: number; confidence?: number; note: string }> }
@@ -121,7 +147,13 @@ const CORPUS: SeedSession[] = [
 function start(entry: string, args: string[], env: Record<string, string>, tag: string, capture?: string): ChildProcess {
   const child = spawn(process.execPath, [entry, ...args], {
     cwd: repoRoot,
-    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', SAIP_CONFIG: join(repoRoot, 'saip.yaml'), ...env },
+    env: {
+      PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '',
+      SAIP_CONFIG: RUN_CONFIG, SAIP_HW_TOKEN: TOKEN_VALUE,
+      SAIP_ENV_FILE: join(tmpdir(), 'saip-hw-none.env'),
+      SAIP_SECRETS_FILE: join(tmpdir(), 'saip-hw-absent.json'),
+      ...env,
+    },
   })
   let out = ''
   const onData = (c: Buffer): void => {
@@ -166,6 +198,12 @@ async function main(): Promise<number> {
     SAIP_R2_ENDPOINT: R2_ENDPOINT, SAIP_R2_BUCKET: R2_BUCKET,
     SAIP_R2_ACCESS_KEY_ID: R2_ACCESS, SAIP_R2_SECRET_ACCESS_KEY: R2_SECRET,
   }, 'inference')
+
+  // /health is the one intentionally public route; if it ever requires a token, liveness probes break
+  // silently, so the run asserts it is open.
+  const healthOpen = await http('http://127.0.0.1:8711/health')
+  if (healthOpen.status !== 200) throw new Error(`/health should be public, got ${healthOpen.status}`)
+  log('/health public as documented')
 
   const up = async (port: number): Promise<boolean> => {
     for (let i = 0; i < 60; i++) {
