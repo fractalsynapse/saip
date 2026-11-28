@@ -61,6 +61,12 @@ export interface DatasetExportOptions {
   strategies: TrainingStrategyPlugin[]
   /** Directory mirroring the worker's `/app/data`, e.g. `SAIP_TRAINING_DATA_DIR`. */
   mirrorDir?: string
+  /**
+   * `training.methods.weighted_kto.magnitude_weights`: per-reward-magnitude multipliers from the
+   * deployment config. Axolotl weights whole datasets, so these become the bucket weights; when absent
+   * the documented defaults apply and the manifest says so rather than leaving the source ambiguous (#230).
+   */
+  magnitudeWeights?: Record<string | number, number>
   /** Test-only: reverse row order to prove the determinism check can fail. */
   unsortForCanary?: boolean
 }
@@ -70,11 +76,60 @@ export interface DatasetExportOptions {
  * accepts, and an arbitrary number of near-identical files would buy nothing but complexity.
  * Thresholds are on `weight = |reward| / 3`, so they read as reward magnitudes of 2 and 1.
  */
-const BUCKETS: Array<{ name: string; weight: number; min: number }> = [
-  { name: 'strong', weight: 1.0, min: 2 / 3 },
-  { name: 'moderate', weight: 0.6, min: 1 / 3 },
-  { name: 'light', weight: 0.3, min: 0 },
+const BUCKETS: Array<{ name: string; min: number }> = [
+  { name: 'strong', min: 2 / 3 },
+  { name: 'moderate', min: 1 / 3 },
+  { name: 'light', min: 0 },
 ]
+
+/**
+ * What Axolotl's dataset `weight` actually is, learned the hard way (#230).
+ *
+ * The installed schema (`axolotl/utils/schemas/datasets.py`) declares `weight: float | None`,
+ * `gt=0.0, le=1.0`, described as: *"Sampling weight for dataset mixing… when set, the dataset is shuffled
+ * and subsampled to (weight * dataset_size) examples."* It is a **sampling fraction**, not a loss weight.
+ *
+ * #229 read it as the latter and shipped bucket weights 1.0 / 0.6 / 0.3, which did not "trust weak
+ * corrections less" — it randomly deleted 40% of the moderate rows and 70% of the light ones. With the
+ * small corpora this platform produces (the acceptance corpus is 4 rows), that is most of a signal
+ * vanishing, and no test noticed because the hermetic loop never asks Axolotl to subsample. The real
+ * run only failed because a declared magnitude of 1.5 exceeded `le=1.0`; the silently-lossy defaults
+ * would have "succeeded".
+ *
+ * So: default is 1.0 for every bucket — keep every positively-rated row, which is the conservative
+ * reading and never loses data. A profile may still declare a fraction in (0, 1] to deliberately
+ * subsample a bucket. Values above 1 are clamped to 1.0 rather than dropped, because Axolotl cannot
+ * upweight, and the strongest corrections must never be the ones that disappear. What the profile asked
+ * for, what was applied, and what the number means are all recorded in the manifest, so a dataset can
+ * never again imply a weighting mechanism that the trainer does not have. Per-turn loss weighting needs a
+ * custom Axolotl preprocessor and remains open in #196.
+ */
+function resolveWeights(declared?: Record<string | number, number>): {
+  applied: Record<string, number>
+  requested: Record<string, number>
+  clamped: string[]
+} {
+  const rep: Record<string, number> = { strong: 3, moderate: 2, light: 1 }
+  const applied: Record<string, number> = {}
+  const requested: Record<string, number> = {}
+  const clamped: string[] = []
+  for (const b of BUCKETS) {
+    const raw = declared?.[rep[b.name]] ?? declared?.[String(rep[b.name])]
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+      requested[b.name] = raw
+      if (raw > 1) {
+        applied[b.name] = 1
+        clamped.push(b.name)
+      } else {
+        applied[b.name] = raw
+      }
+    } else {
+      requested[b.name] = 1
+      applied[b.name] = 1
+    }
+  }
+  return { applied, requested, clamped }
+}
 
 /** Alpaca row plus the audit fields the preprocessor ignores. */
 interface AlpacaRow {
@@ -150,6 +205,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
     throw new Error(`no strategy plugin registered for "${opts.job.strategy}" — available: ${opts.strategies.map((s) => s.name).join(', ') || 'none'}`)
   }
 
+  const { applied: weights, requested: weightsRequested, clamped: weightsClamped } = resolveWeights(opts.magnitudeWeights)
   const rows = await plugin.build({ storage: opts.storage, job: opts.job })
   const ordered = opts.unsortForCanary ? [...rows].reverse() : [...rows].sort(compareRows)
   const { targets, rejected } = shape(ordered)
@@ -167,7 +223,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
     const body = rowsIn.map(alpacaLine).join('\n') + '\n'
     const key = `${dir}/corrective_sft.${bucket.name}.jsonl`
     written.set(key, body)
-    files.push({ key, sha256: createHash('sha256').update(body, 'utf8').digest('hex'), records: rowsIn.length, weight: bucket.weight, role: 'target' })
+    files.push({ key, sha256: createHash('sha256').update(body, 'utf8').digest('hex'), records: rowsIn.length, weight: weights[bucket.name], role: 'target' })
     digest.update(body)
     totalTargets += rowsIn.length
   }
@@ -195,6 +251,13 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
       records: totalTargets,
       format: plugin.format,
       strategy: plugin.name,
+      // Which numbers shaped this dataset, and from where — so a training run can be attributed to a
+      // profile after that profile has changed.
+      weights,
+      // Named explicitly so this manifest can never be read as claiming a loss-weighting mechanism.
+      weights_semantics: 'axolotl dataset sampling fraction in (0,1]; 1.0 keeps every row',
+      weights_requested: weightsRequested,
+      weights_clamped: weightsClamped,
       files,
       rejected_records: rejected.length,
       created_at: new Date().toISOString(),

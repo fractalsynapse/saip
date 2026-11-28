@@ -287,14 +287,33 @@ volume is the handoff that `training/docker-compose.yml:31`'s comment has been p
 contract is two consecutive exports over identical storage produce byte-identical JSONL.** That test must be
 shown to fail on an intentionally unordered export — a hash that can never differ is not a check.
 
-> **Amended 2026-11-28: one file is not enough, because Axolotl weights whole datasets, not rows.**
+> **Amended 2026-11-28, then corrected the same day: one file is not enough, but `weight` is not a loss
+> weight.** The first version of this note said Axolotl "weights whole datasets, not rows" and proposed
+> bucket weights 1.0 / 0.6 / 0.3. Half of that was wrong in a way that mattered. In the installed schema
+> (`axolotl/utils/schemas/datasets.py`) the field is `weight: float | None` with `gt=0.0, le=1.0`,
+> described as *"Sampling weight for dataset mixing… the dataset is shuffled and subsampled to
+> (weight * dataset_size) examples."* So 0.6 and 0.3 were not weaker emphasis — they **discarded 40% and
+> 70% of those rows at random**. #229 shipped that. It survived unit tests (which asserted our own
+> numbers), the hermetic loop (which never asks Axolotl to subsample) and CI, and was only exposed when a
+> real run passed a declared magnitude of 1.5 and pydantic rejected it for exceeding `le=1.0`.
+>
+> Corrected §P3, now verified against a run that trained: buckets remain (multiple files are still
+> required, since a single file cannot express per-row intent), but **every bucket defaults to weight
+> `1.0` — no row is dropped by default**. A profile may declare a fraction in `(0, 1]` to subsample
+> deliberately; values above 1 are clamped to 1.0, never dropped, because Axolotl cannot upweight and the
+> strongest corrections must not be the ones that vanish. `dataset/manifest.json` records `weights`,
+> `weights_requested`, `weights_clamped` and `weights_semantics` so a dataset states what its numbers
+> mean. Per-turn loss weighting is not expressible without a custom Axolotl preprocessor and stays open
+> in #196 — the honest statement is that magnitude currently shapes *provenance and bucketing*, not the
+> loss. The failure pattern to keep: an inherited field whose name suggests one thing and whose schema
+> does another, read from its name instead of from the consumer's definition.
 > Measured against `winglian/axolotl:main-latest`, `validate_config` rejects a bare `dataset:` key
 > ("either datasets or pretraining_dataset is required") and each entry in
 > `datasets: [{path, type, weight}]` carries a single scalar weight. A per-turn `weight` field in the JSONL is
 > simply not read. So the export writes:
 > - `corrective_sft.strong.jsonl` (`weight 1.0`) — targets with |reward| ≥ 2
-> - `corrective_sft.moderate.jsonl` (`weight 0.6`) — |reward| in [1, 2)
-> - `corrective_sft.light.jsonl` (`weight 0.3`) — |reward| < 1
+> - `corrective_sft.moderate.jsonl` (weight `1.0` unless the profile declares a fraction) — |reward| in [1, 2)
+> - `corrective_sft.light.jsonl` (weight `1.0` unless the profile declares a fraction) — |reward| < 1
 > - `rejected.jsonl` — written and mirrored for provenance and for a future preference strategy; never listed
 >   in the generated config's `datasets`
 > Rows are Alpaca-shaped (`instruction` / `input` / `output`), the only preprocessor this image registers for
@@ -464,3 +483,26 @@ time by `hardware-run`, which samples the worker's own `nvidia-smi`.
 Verified end to end on an RTX 3080 Laptop (driver 595.99.02, sm_86): a 25-second `corrective_sft` LoRA run
 producing an 84,972,248-byte adapter, promoted with byte-exact read-back. See
 `docs/reports/2026-11-28-acceptance-b.md`.
+
+## P4 addendum (2026-11-28): the profile's training block is the control, and its keys are checked
+
+Two gaps found while turning §P4 into a run that trains, not a run that merely completes:
+
+1. **Nothing read `training.methods`.** `saip.yaml` has declared `corrective_sft.sequence_len: 4096` and
+   `enabled: true` since well before this record existed, and `reference/configuration.md` documented them.
+   No code in any package read the section (only `weighted_kto.reward_range` was wired, into the inference
+   Data API). Consequences: a deployment could disable a method and keep queueing jobs for it, and the first
+   hardware VRAM figure was measured at Axolotl's default sequence length while the profile said 4096.
+   `learning-api` now refuses with `422 method_disabled` from the loaded profile, and `buildAxolotlConfig`
+   merges `training.methods.<strategy>` with precedence profile → method → adapter params → job params.
+2. **Unknown config keys are refused, not written.** Axolotl's validator ignores undeclared keys, which is
+   why `r`, `target_modules` and `hf_token_env` survived review and CI: three keys that did nothing, one of
+   them a credential reference the trainer never looked up. `training/fixtures/axolotl-config-fields.json`
+   is a provenance-stamped capture of `AxolotlInputConfig.model_fields` from inside the training image
+   (418 fields; axolotl 0.21.2.dev0, transformers 5.22.0, image `saip-axolotl@sha256:c128efa3…`),
+   regenerated with `pnpm --filter @saip/training dump-worker-schema`. Emitted keys and job/adapter params
+   are checked against it; SAIP's documented `epochs` is an explicit alias for `num_epochs` rather than a
+   key that gets dropped.
+
+The general rule this installs: a configuration key is only a control if something reads it, and the way to
+prove that is to read the consumer's own schema rather than to re-read our documentation of it.
