@@ -1,6 +1,10 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Fixed
+- The worker invocation `docker exec axolotl-worker axolotl train <cfg>` never started a process: `winglian/axolotl:main-latest` ships the `axolotl` module with no console script, and `docker exec` runs no login shell so the image's conda env is not on `PATH`. The runner now passes that `PATH` explicitly and calls `python -m axolotl.cli.train <cfg>`, both verified by executing them in the container (#197b).
+- `tests/runner-composition.test.ts` was not hermetic: it invoked the real `docker` binary against whatever container the developer happened to have running, and on a machine where `axolotl-worker` existed it began an actual training run from a unit test (and blew the timeout). The test pins a container name that cannot exist, so it exercises the default executor without depending on the host (#197b).
+
 ### Added
 - `plugins/r2-sync.ts` (#198b): `promote()` (upload → read-back verify → manifest → index last) and `rollback(name, version)`, wired to `learning/adapter-trained` by the composition root, with the assigned version recorded on the job and a failed promotion marking the job `failed`.
 

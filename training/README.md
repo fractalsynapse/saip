@@ -171,7 +171,7 @@ fact:
 | P1 scope resolution | member keys (at queue time, see the Learning API) | `empty_scope`, `unknown_scope`, `library_not_found` |
 | P2–P3 dataset export | `jobs/<id>/dataset/<strategy>.jsonl` + manifest | `no_dataset_rows` |
 | P4 config materialization | `jobs/<id>/axolotl.yaml`, mirrored to `<data-dir>/jobs/<id>/` | `no_base_model`, `config_failed` |
-| P5 execution | `docker exec axolotl-worker axolotl train /app/data/jobs/<id>/axolotl.yaml` | `worker_unavailable`, `training_failed` |
+| P5 execution | `docker exec -e PATH=<worker env> axolotl-worker python -m axolotl.cli.train /app/data/jobs/<id>/axolotl.yaml` | `worker_unavailable`, `training_failed` |
 | P6 validation | `adapter_config.json` + `adapter_model.safetensors` present and non-zero | `no_artifact` |
 | P7 promotion | `adapters/<name>/v<N>/` + index (see #198b) | `promotion_failed` |
 
@@ -181,6 +181,14 @@ adapter's `base` checkpoint → the job's own `params`. The output paths point a
 the Hugging Face token is referenced **by name** (`SAIP_HF_TOKEN`) and injected into the worker's
 environment at execution — it never appears in the stored YAML bytes. A scan test asserts that no
 configured secret value appears in the dataset, the config, or the job record.
+
+:::note[The literal command differs from the design record]
+`winglian/axolotl:main-latest` has the `axolotl` module but no `axolotl` console script, and
+`docker exec` does not start a login shell, so the image's conda environment is not on `PATH`. The
+runner therefore passes `PATH` explicitly and calls `python -m axolotl.cli.train <config>` — axolotl's
+entry point takes the config positionally. Both facts were established by running them, and the record
+is annotated accordingly.
+:::
 
 **Why the runner shells out instead of polling a marker.** A previous design had the worker notice a
 file and report back through another file. That is a second, invisible state machine between two

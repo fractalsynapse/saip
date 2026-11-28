@@ -61,6 +61,8 @@ export interface CreateAppOptions {
   env?: NodeJS.ProcessEnv
   /** Defaults to the env → encrypted-store chain. */
   secrets?: SecretsProvider
+  /** Worker container name for `docker exec`. Tests pin a name that cannot exist. */
+  container?: string
   security?: SecurityConfig
   adapters?: any[]
   registeredStrategies?: string[]
@@ -194,6 +196,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     config: fileConfig ?? {},
     dataDir: (opts.env ?? process.env).SAIP_TRAINING_DATA_DIR,
     outputDir: (opts.env ?? process.env).SAIP_ADAPTER_OUTPUT_DIR,
+    container: opts.container,
     strategies: plugins,
   })
 
