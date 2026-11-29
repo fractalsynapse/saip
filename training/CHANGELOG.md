@@ -1,6 +1,13 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Added
+- `CompositeMergeService` + `training/scripts/merge_lora.py`: the merge backend §A's Serve rung was missing (#245). `POST`-style orchestration executes inside the training worker (already holding torch/peft/safetensors, already reached via `docker exec`), merges `weighted_linear` LoRAs by rank concatenation — exact, since `Σ wᵢsᵢ·BᵢAᵢ = [B₁…Bₙ]·[A₁';…;Aₙ']` — and publishes through the same `adapters/<name>/vNNNNNN/` layout the serving side loads, with bytes → manifest (per-file `sha256`) → index last. Verified on real artifacts from #231: two rank-16 adapters merged to rank 32 across 128 modules, worst relative error 2.24e-3 (bf16 rounding) against `gain·Σ wᵢsᵢ·(Bᵢ@Aᵢ)` recomputed independently.
+
+### Fixed
+- `CompilePlan` moved to `@saip/shared` rather than being redefined in `training`: inference plans it, training executes it, and two hand-written copies of a cross-package shape is the mistake #233 was paid for.
+- The merge's first real run reproduced #240's ownership trap — output landed `0600 root` on the bind mount and the host upload got EACCES. The exec now runs under `umask 0022` with a trailing `chmod -R a+rX`, paths positional rather than interpolated, asserted by the command-shape test.
+
 ### Changed
 - The promotion manifest's `files` entry is now structured — `{ name, sha256, size }` per file — instead of a bare array of names. `r2-sync` verified every object's bytes and then discarded the evidence; the serving side (#233) needs it to prove the engine loads exactly what was promoted. Pinned by a new test that recomputes each hash from the bucket (#233).
 

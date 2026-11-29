@@ -1,6 +1,9 @@
 # Changelog — @saip/shared
 
 ## [Unreleased]
+### Added
+- `CompilePlan` in the shared types: the composite plan that `inference` produces and `training` executes now has one definition (#245). A contract spanning two packages cannot live in either one's internals — #233 shipped a manifest whose shape the reader and the writer each imagined independently.
+
 ### Fixed
 - `StorageProvider` could write bytes but only read text: `get` UTF-8-decodes, so a binary object (a promoted `.safetensors` adapter) could not round-trip and verification failed against bytes that had uploaded correctly. Added `getBytes`, implemented for `MemoryStorage`, `R2StorageProvider` and `NamespacedStorage`; `MemoryStorage` now stores bytes internally rather than decoding on write. The contract suite's "accepts bytes" case previously asserted only that `get` returned a string and so could not fail on lossy storage — it now requires byte equality through `getBytes` (#197).
 

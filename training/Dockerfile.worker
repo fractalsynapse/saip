@@ -121,6 +121,15 @@ print("axolotl", getattr(axolotl, "__version__", "unknown"), "entry point and co
 PY
 EOS
 
+# The composite merge backend (#245). Copied into the image rather than mounted from the repo: the
+# training gateway reaches this container only through `docker exec`, so a script it needs must be part of
+# the artifact — otherwise a host path assumption reproduces #197b's `dataset:` bug (a path that exists
+# outside and nowhere inside).
+COPY training/scripts/merge_lora.py /usr/local/bin/saip-merge-lora.py
+RUN chmod 0755 /usr/local/bin/saip-merge-lora.py \
+    # Same standard as the version probe below: run it, don't trust that it parses.
+    && python /usr/local/bin/saip-merge-lora.py --help >/dev/null
+
 WORKDIR /app
 # The container idles; the training API executes into it (`docker exec axolotl-worker …`), which is the
 # contract lib/workspace.ts and hardware-run.ts both depend on.

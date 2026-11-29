@@ -261,3 +261,23 @@ export interface UserEntry {
 
 /** Platform mode */
 export type PlatformMode = 'awake' | 'asleep' | 'down'
+
+/**
+ * A composite compile plan: which promoted adapter versions combine into which composite, and how.
+ *
+ * Declared in shared rather than in the gateway that first produced it (#244) because two packages now
+ * need the identical shape: `inference` plans and reports staleness, `training` executes the merge and
+ * records the composition. The previous arrangement — a plan type inside `inference/src/lib` — meant the
+ * executor would have to define its own copy, which is how a producer and a consumer drift on field names.
+ * #233 paid for exactly that with a manifest whose shape each side had imagined.
+ */
+export interface CompilePlan {
+  /** Composite adapter name, without version. */
+  name: string
+  gain: number
+  /** Merge algorithm. Only `weighted_linear` has an executor today; others must be refused, not degraded. */
+  merge: string
+  /** Base checkpoint every component must share; a mismatch makes the composite meaningless. */
+  base?: string
+  components: Array<{ id: string; version: number; weight: number }>
+}
