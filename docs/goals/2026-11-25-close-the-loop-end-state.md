@@ -2,7 +2,7 @@
 
 **Status:** in progress (updated 2026-11-28) — §A is landed except the live-R2 rung and the composite
 recompile trigger; **§B is closed on real hardware through the `→ served` rung** (`hardware-run` +
-`serve-proof`, reports in `docs/reports/`); §C not started (blocked on bucket credentials); §D partially landed — the isolated harness container exists (#242), the bridge and the real-session demo do not. Whether the loop *improves* an answer is
+`serve-proof`, reports in `docs/reports/`); §C not started (blocked on bucket credentials); §D partially landed — the isolated harness container exists (#242) and the session bridge ships (#252); the harness-side closed-loop demo does not. Whether the loop *improves* an answer is
 still unmeasured and belongs to §D, not §B. Binding contract:
 `docs/superpowers/plans/2026-11-05-close-the-loop.md`
 — where this file and that record disagree, the record wins. Epics #63/#64; tasks #196–#198 (critical),
@@ -185,10 +185,38 @@ harness that already drives real work is the source of the experience the platfo
       that its inference treats an unrecognized endpoint "as though it were OpenAI itself, which is wrong
       for most OpenAI-compatible gateways": usage and finish-reason support are `true` only because #238 made
       the gateway send `stream_options.include_usage` and forward the engine's real `finish_reason`.
-- [ ] **Bridge:** one command exports a finished dsh session — messages, tool activity, artifacts summary,
+- [x] **Bridge:** one command exports a finished dsh session — messages, tool activity, artifacts summary,
       the human's corrections as feedback records (reward/confidence) — into the Data API, producing valid
       `sessions/<id>/` + `feedback/` records. Raw experience preserved unchanged; the trainer decides what
       becomes training data, the bridge never does.
+      **Closed 2026-11-29** by `saip bridge dsh` (#252). Measured against a real 1.8 MB archive
+      (`session.v4.jsonl.zstd`): **533 messages** — 5 user, 251 assistant, 277 tool — with 250 assistant
+      turns carrying `tool_calls`, **277/277** tool results carrying `tool_call_id`, tool arguments kept as
+      raw JSON strings, reasoning retained on 251 turns and typed separately from answer text, and 533
+      unique ids identical across two runs. The running gateway returned `sess-20261129-001` with
+      `message_count: 533`, readable through `GET /v1/data/sessions/:id`; a captured POST confirmed
+      1,443,026 bytes arriving under `Authorization: Bearer …` with the token value absent from the
+      command's own output.
+
+      Two departures from the line's wording, both deliberate and recorded:
+      - *Artifacts summary.* §D asks for one; the bridge exports each event's `meta` (turn, step, usage,
+        timestamps, tool name, `sourceEventSeqs`) rather than inventing an `artifacts` field, because the
+        dsh archive has no artifact index of its own and a summarised field would be the bridge editorialising
+        about content it does not understand. Issue #252 tracks whether a real artifact enumeration is worth
+        adding once §D's storage tier exists.
+      - *Corrections are input, never inference.* No `--corrections` file means the session exports with
+        **zero** feedback records, reported as a normal outcome. #233 established that a negative-reward turn
+        is excluded from SFT targets, so an automatic sign would delete dataset rows on the bridge's opinion.
+        A correction naming a `message_id` the export does not contain is refused and reported — posting it
+        would create an orphan the strategy's `session_id` + `message_id` join can never resolve.
+
+      What this exposed, and why it stayed in the record: the fixture I wrote from a glance at the format
+      used `data.callId`, while the real archive nests `data.message.toolCallId`. My fixture tests passed
+      while the live export produced **277 tool messages with no `tool_call_id` at all**. That is #233's
+      imagined manifest and #244's injected registry a third time — a fixture is a claim about a format, and
+      a wrong claim makes every test above it decorative. Related: my first two canaries mutated `src` while
+      the test executes `dist/bin.js`, so they measured a stale artifact and reported false confidence;
+      compiled-CLI verification requires a rebuild before any mutation can be trusted.
 - [ ] **Closed-loop demo, harness-side:** one iteration end-to-end from dsh-originated experience:
       correction → job → real train → promote → serve → the same task re-run in dsh against the new adapter.
       A written report shows both transcripts' relevant turns and the feedback delta. (Operator-observed
