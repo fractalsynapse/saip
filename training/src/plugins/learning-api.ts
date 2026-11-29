@@ -41,6 +41,16 @@ export interface LearningApiConfig {
   defaultAdapterFor?: (callerId?: string) => string | undefined
   /** Optional auth middleware applied to the whole jobs subtree (fail-closed enforcement). */
   authMiddleware?: MiddlewareHandler<any>
+  /**
+   * Composite merge executor, injected rather than reached through the context so the dependency is
+   * declared — Cordis throws on an undeclared property read, which is what caught the same mistake in
+   * #244's route. Absent means the compile endpoint answers 503 by name, never "ok" without a backend.
+   */
+  compositeMerge?: { merge(plan: unknown): Promise<unknown>; available: boolean }
+  /** Adapter registry, needed to resolve a composite's declared components when the caller omits them. */
+  registryAdapters?: import('@saip/shared').AdapterDefinition[]
+  /** Storage for index reads (component versions resolve at call time, #247's lesson). */
+  indexStorage?: import('@saip/shared').StorageProvider
 }
 
 declare module 'cordis' {
@@ -62,6 +72,9 @@ export class LearningApiService extends Service {
   private methods?: Record<string, { enabled?: boolean }>
   private defaultAdapterFor: (callerId?: string) => string | undefined
   private authMiddleware?: MiddlewareHandler<any>
+  private mergeSvc?: { merge(plan: unknown): Promise<unknown>; available: boolean }
+  private registryAdapters?: import('@saip/shared').AdapterDefinition[]
+  private indexStorage?: import('@saip/shared').StorageProvider
   private plugins: TrainingStrategyPlugin[]
   readonly store: JobStore
   /**
@@ -79,6 +92,9 @@ export class LearningApiService extends Service {
     this.methods = config.methods
     this.defaultAdapterFor = config.defaultAdapterFor ?? (() => undefined)
     this.authMiddleware = config.authMiddleware
+    this.mergeSvc = config.compositeMerge
+    this.registryAdapters = config.registryAdapters
+    this.indexStorage = config.indexStorage
     this.storageRef = config.storage
     this.store = new JobStore(config.storage)
     this.ready = this.store.sweepInterrupted().then(() => undefined)
@@ -101,6 +117,58 @@ export class LearningApiService extends Service {
     // every persisted job — adapter, strategy, dataset hash, params — to anonymous readers
     // (design record §2.5). tests/job-routes-auth.test.ts is the guard.
     if (this.authMiddleware) (app as any).use('/v1/learning/jobs/*', this.authMiddleware)
+    // Same subtree rule for the compile surface (#245), and it matters more here: a compile executes
+    // tensor arithmetic in the worker container and writes a new adapter version, so an anonymous
+    // caller could spend GPU time and move `default-agent@latest` — a mutation, not a read. Mounting
+    // the guard on the prefix rather than the exact path is the lesson #197a already paid for; any
+    // route added under /v1/learning/compiles later is covered without anyone remembering.
+    if (this.authMiddleware) (app as any).use('/v1/learning/compiles*', this.authMiddleware)
+
+    // Compile on demand (#245): a composite whose components moved while the gateway was down, or an
+    // operator retuning merge weights without retraining anything.
+    app.post('/v1/learning/compiles', async (c) => {
+      if (!this.mergeSvc) {
+        return c.json({ error: { code: 'merge_unavailable', message: 'no composite merge service is installed in this gateway' } }, 503)
+      }
+      const body = await c.req.json().catch(() => null) as { name?: string; components?: Array<{ adapter: string; version?: number; weight: number }>; gain?: number } | null
+      if (!body?.name) return c.json({ error: { code: 'invalid_request', message: 'name is required' } }, 400)
+      const def = (this.registryAdapters ?? []).find((a) => a.name === body.name)
+      if (!def?.composite) {
+        // Composites are derived; leaves are trained. A request against a leaf is a category error, not
+        // something to attempt and fail deeper.
+        return c.json({ error: { code: 'not_composite', message: `adapter "${body.name}" is not a composite; composites are compiled, leaves are trained` } }, 404)
+      }
+      const declared = def.composite
+      const wanted = body.components?.length
+        ? body.components.map((x) => ({ id: x.adapter, version: x.version, weight: x.weight }))
+        : (declared.components ?? []).map((x: any) => ({ id: x.adapter, version: undefined as number | undefined, weight: x.weight }))
+      // Resolve latest from the index at call time — a stored snapshot would compile versions that no
+      // longer exist, the same class as #247's stale status surface.
+      let index: any = { adapters: {} }
+      if (this.indexStorage) {
+        try { index = JSON.parse((await this.indexStorage.get('adapters/_index.json')) ?? '{"adapters":{}}') } catch { /* index outage surfaces as merge_component_missing below */ }
+      }
+      const components: Array<{ id: string; version: number; weight: number }> = []
+      for (const w of wanted) {
+        const version = w.version ?? index.adapters?.[w.id]?.latest
+        if (version === undefined) {
+          return c.json({ error: { code: 'merge_component_missing', message: `component "${w.id}" has no promoted version in the index` } }, 422)
+        }
+        components.push({ id: w.id, version, weight: w.weight })
+      }
+      try {
+        const out = await this.mergeSvc.merge({
+          name: body.name, gain: body.gain ?? declared.gain ?? 1, merge: declared.merge ?? 'weighted_linear',
+          base: def.base, components,
+        }) as { artifactId: string; version: number; composition: unknown; files: unknown }
+        return c.json({ artifact_id: out.artifactId, adapter: body.name, version: out.version, composition: out.composition, files: out.files }, 201)
+      } catch (e) {
+        const err = e as { code?: string; message: string }
+        const code = err.code ?? 'merge_failed'
+        const status = code === 'merge_worker_unavailable' ? 503 : code === 'merge_unsupported' || code === 'merge_component_missing' ? 422 : 502
+        return c.json({ error: { code, message: err.message } }, status as 422 | 502 | 503)
+      }
+    })
 
     app.get('/v1/learning/strategies', (c) => {
       return c.json({ strategies: this.strategies })

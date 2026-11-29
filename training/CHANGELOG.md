@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 ### Added
+- **A leaf promotion now recompiles the composites that use it** (#245, design record §P8 addendum). `training/src/lib/composite-trigger.ts` resolves affected composites from the registry, reads each component's promoted version from the index at call time, and invokes `CompositeMergeService` — chained from the existing `learning/adapter-trained` handler, so no watcher or timer is needed and a composite publish never re-enters the chain. `POST /v1/learning/compiles` requests a merge on demand (explicit components or index-resolved), returns the artifact id with its `composition` and per-file `sha256`, and is mounted behind the bearer guard on the subtree like every other write surface (#225's rule).
+- `CompositeMergeService` is installed by `createApp()`, with a `mergeRun` seam mirroring the runner's `run` — without it, the promotion chain could only be exercised by shelling out to a live container, which is exactly why the bug below hid.
+
+### Fixed
+- **The promotion chain could stop silently mid-way.** `store.annotate()` threw for a job record that did not exist, and the composite recompile written after it never ran; the rejection landed in a `void` promise and nothing was logged. Observed directly: `coding` advanced to `v000002` and no composite was ever compiled, while nine unit tests on the trigger helper stayed green. Bookkeeping failure is now logged and cannot strand the chain, and a promotion failure whose job record is unwritable logs both reasons instead of vanishing (#245).
+- The composite recompile's own failures are reported per composite (`WARNING: N composite(s) failed to recompile: name(code)`) rather than swallowed, and one broken composite no longer blocks its siblings.
+
+### Added
 - `CompositeMergeService` + `training/scripts/merge_lora.py`: the merge backend §A's Serve rung was missing (#245). `POST`-style orchestration executes inside the training worker (already holding torch/peft/safetensors, already reached via `docker exec`), merges `weighted_linear` LoRAs by rank concatenation — exact, since `Σ wᵢsᵢ·BᵢAᵢ = [B₁…Bₙ]·[A₁';…;Aₙ']` — and publishes through the same `adapters/<name>/vNNNNNN/` layout the serving side loads, with bytes → manifest (per-file `sha256`) → index last. Verified on real artifacts from #231: two rank-16 adapters merged to rank 32 across 128 modules, worst relative error 2.24e-3 (bf16 rounding) against `gain·Σ wᵢsᵢ·(Bᵢ@Aᵢ)` recomputed independently.
 
 ### Fixed

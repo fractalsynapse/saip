@@ -14,6 +14,8 @@ import { LearningApiService } from './plugins/learning-api.js'
 import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sft.js'
 import { AxolotlRunnerService } from './plugins/axolotl-runner.js'
 import { R2SyncService } from './plugins/r2-sync.js'
+import { CompositeMergeService } from './plugins/composite-merge.js'
+import { triggerCompositeRecompile } from './lib/composite-trigger.js'
 import type { TrainingStrategyPlugin } from './lib/strategy.js'
 import { TrainingServerService } from './plugins/server.js'
 import { createMiddleware } from 'hono/factory'
@@ -70,6 +72,13 @@ export interface CreateAppOptions {
   users?: Array<{ id: string; adapters: { inference?: string; training?: string } }>
   defaultAdapterFor?: (callerId?: string) => string | undefined
   monitoring?: MonitoringProvider
+  /**
+   * Injects the `docker exec` implementation for the composite merge, mirroring the runner's `run` seam.
+   * Tests use it to avoid a live container; production leaves it undefined. Without a seam here the only
+   * way to exercise the promotion chain in a test was to actually shell out to docker — which is precisely
+   * why #245's broken chain went unnoticed by every unit test that existed.
+   */
+  mergeRun?: (cmd: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>
 }
 
 /**
@@ -170,6 +179,9 @@ export async function createApp(opts: CreateAppOptions = {}) {
     storage,
     adapters: registryAdapters,
     strategies: plugins,
+    compositeMerge: (ctx as any).compositeMerge,
+    registryAdapters,
+    indexStorage: storage,
     // `training.methods` from the loaded profile, so `enabled: false` is a gate rather than a comment.
     // Read from `fileConfig` here at the composition root: the API takes the config the deployment has,
     // not a second copy resolved elsewhere (#230).
@@ -208,16 +220,76 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // caller remembering to invoke it. A failed promotion is written to the job record: an adapter
   // that trained but never reached the bucket must be visible as failed, not as succeeded.
   await ctx.plugin(R2SyncService, { storage })
+/** Composites are never triggers; this makes the one-step rule explicit at the call site too. */
+function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }>, name: string): boolean {
+  return !!adapters.find((a) => a.name === name)?.composite
+}
+
+  // Composite compilation (#245). Installed next to the promotion path because both need storage and the
+  // same dataDir contract; the executor reaches the worker container the same way AxolotlRunnerService does.
+  await ctx.plugin(CompositeMergeService, {
+    storage,
+    dataDir: (opts.env ?? process.env).SAIP_TRAINING_DATA_DIR,
+    container: opts.container,
+    ...(opts.mergeRun ? { run: opts.mergeRun } : {}),
+  })
+
   ctx.on('learning/adapter-trained', (payload: { adapter: string; job_id: string; path: string }) => {
     void (ctx as any).r2Sync
       .promote({ adapter: payload.adapter, job_id: payload.job_id, path: payload.path })
       // A version assignment is not a status change — the job already succeeded — so it is recorded
       // with annotate rather than appending a second `succeeded` row to history.
-      .then((r: { version: number }) => (ctx as any).learningApi.store.annotate(payload.job_id, { version: r.version }))
+      .then(async (r: { version: number }) => {
+        // Order matters. The composite recompile is the loop's continuation; the version annotation is
+        // bookkeeping on a job record. When the first threw, the second never ran and the promotion
+        // silently stopped propagating — observed in #245's verification, where `coding` advanced to
+        // v000002 and no composite was ever compiled. Record-keeping failures are logged, not allowed to
+        // swallow the chain.
+        try {
+          await (ctx as any).learningApi.store.annotate(payload.job_id, { version: r.version })
+        } catch (e) {
+          process.stderr.write(
+            `[saip-training] WARNING: promoted ${payload.adapter} to v${r.version} but could not annotate job ` +
+            `${payload.job_id} (${(e as Error).message}); the adapter is published and usable\n`,
+          )
+        }
+
+        // §P8 addendum: a leaf landing is the trigger for recompiling the composites that use it.
+        // Deliberately non-fatal to the loop — a broken composite must leave the leaf promoted and
+        // visible in the log, because silence here is how #244's inert compiler stayed unnoticed.
+        if (!targetIsComposite(registryAdapters, payload.adapter)) {
+          try {
+            const res = await triggerCompositeRecompile({
+              svc: (ctx as any).compositeMerge, storage, adapters: registryAdapters, promoted: payload.adapter,
+              log: (m: string) => process.stderr.write(`[saip-training] ${m}\n`),
+            })
+            if (res.failed.length) {
+              process.stderr.write(
+                `[saip-training] WARNING: ${res.failed.length} composite(s) failed to recompile: ` +
+                `${res.failed.map((f: { name: string; code: string }) => `${f.name}(${f.code})`).join(', ')}\n`,
+              )
+            }
+          } catch (e) {
+            process.stderr.write(`[saip-training] WARNING: composite recompile errored: ${(e as Error).message}\n`)
+          }
+        }
+      })
       .catch(async (e: Error) => {
-        await (ctx as any).learningApi.store.transition(payload.job_id, 'failed', {
-          error: { code: (e as { code?: string }).code ?? 'promotion_failed', message: e.message },
-        }, e.message)
+        try {
+          await (ctx as any).learningApi.store.transition(payload.job_id, 'failed', {
+            error: { code: (e as { code?: string }).code ?? 'promotion_failed', message: e.message },
+          }, e.message)
+        } catch (recordError) {
+          // The failure must be visible even when the job record it belongs to cannot be updated.
+          // `void promise.catch(...)` swallowed exactly this: a promotion that rejected before any
+          // `jobs/<id>.json` existed (or against a storage outage) left no trace in the log and no
+          // status on the record — an adapter that trained and never reached the bucket, reported as
+          // nothing at all. Silent loss is the failure mode every rule in this file is fighting.
+          process.stderr.write(
+            `[saip-training] ERROR: promotion failed for job ${payload.job_id} (${(e as Error).message})` +
+            ` and the job record could not be updated (${(recordError as Error).message}); the artifact is unpublished\n`,
+          )
+        }
       })
   })
   // The HTTP surface. Constructing it binds nothing — `start()` does — so tests that only assert on

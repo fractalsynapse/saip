@@ -450,6 +450,81 @@ List feedback records.
 
 ---
 
+## Composites and recompilation (#244, #245)
+
+The training gateway is where composites are **built**; the inference gateway is where they are **reported**
+(`GET /v1/adapters` on that service answers whether a composite is `current`, `stale`, `never_compiled` or
+`unresolvable`). The split is recorded in the design record §P8 addendum: planning needs the registry and
+version view that inference owns, execution needs the worker container and promotion ordering that training
+owns.
+
+### Automatic
+
+When a leaf adapter promotion succeeds, `learning/adapter-trained` fires and the composition root compiles
+every composite whose `components` include that adapter. Nothing external has to ask for it, and no timer
+polls the index.
+
+A compiled composite is published with the same ordering as a trained one — bytes, then a manifest with
+per-file `sha256`, then `adapters/_index.json` **last** — and its index entry carries a `composition` record
+(`gain`, `merge`, and each component's exact `id`/`version`/`weight`). That record is what inference compares
+against to decide `current` vs `stale`; without it a composite would read `never_compiled` forever, which is
+how #247's freshness lesson reappears at a different layer.
+
+The chain terminates in one step by construction: publishing a composite does not emit
+`learning/adapter-trained`, so a composite promotion cannot re-trigger itself.
+
+### On demand
+
+`POST /v1/learning/compiles` requests a merge explicitly — for a composite whose components moved while the
+gateway was down, or to rebuild after changing a weight in `saip.yaml`.
+
+#### Request Body
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | `string` | Yes | Composite adapter name as declared in `adapters[]` with a `composite:` block. |
+| `components` | `object[]` | No | Explicit `[{ adapter, version, weight }]`. Omitted means: resolve each declared component to its promoted `latest` from the index. |
+| `gain` | `number` | No | Overrides `composite.gain` from the registry. |
+
+Only `weighted_linear` is implemented. A composite declaring `ties` or `dare` returns
+`422 merge_unsupported` rather than quietly using a different algorithm — producing the wrong adapter with a
+success code is the failure mode this repository keeps paying for (#230, #233, #239).
+
+#### Response `201 Created`
+
+```json
+{
+  "artifact_id": "default-agent@000001",
+  "adapter": "default-agent",
+  "version": 1,
+  "composition": {
+    "gain": 1.25, "merge": "weighted_linear",
+    "components": [ { "id": "general", "version": 1, "weight": 1 }, { "id": "coding", "version": 5, "weight": 0.7 } ]
+  },
+  "files": [ { "name": "adapter_config.json", "sha256": "…", "size": 633 },
+             { "name": "adapter_model.safetensors", "sha256": "…", "size": 84972504 } ]
+}
+```
+
+#### Failure codes
+
+| Status | Code | Meaning |
+|---|---|---|
+| `404` | `not_composite` | The named adapter has no `composite:` block; composites are derived, leaves are trained. |
+| `422` | `merge_unsupported` | `merge` is not `weighted_linear`. |
+| `422` | `merge_component_missing` | A component has no promoted artifact at the named version. |
+| `502` | `merge_failed` | The worker's merge script exited non-zero; its stderr tail is preserved. |
+| `502` | `merge_artifact_missing` | The script exited 0 but produced no adapter files — never published to the index. |
+| `503` | `merge_worker_unavailable` | The worker container is not reachable. |
+
+Merging runs in the worker container, not in this process: the gateway composes a command, the container
+does the tensor arithmetic, and the gateway verifies and publishes what comes back through the bind-mounted
+volume. Exactness is worth stating because a rank-concatenated LoRA is **not an approximation** —
+`Σ wᵢ·sᵢ·(BᵢAᵢ) = [B₁…Bₙ]·[A₁';…;Aₙ']` with each `Aᵢ'` folded to `wᵢ·sᵢ·gain·Aᵢ`, so the merged adapter
+reproduces the combined delta up to storage rounding. Measured on two real rank-16 adapters from the #197b
+hardware run: merged rank 32, 128 modules, worst relative error **2.24e-3** against an independent
+recomputation.
+
 ## Error Responses
 
 All endpoints return standard HTTP error codes with a JSON body:
