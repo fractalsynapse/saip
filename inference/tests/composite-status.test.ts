@@ -111,6 +111,34 @@ describe('GET /v1/adapters reports composite state (#244)', () => {
     expect(agent.state, 'a promoted component did not mark the composite stale').toBe('stale')
   })
 
+  it('notices a promotion on its own, with no manual refresh and no restart (#244)', async () => {
+    /**
+     * The case the earlier staleness test cheated on: it called `refreshVersions()` explicitly, so it
+     * proved the function existed rather than that the product notices. Verified live on a running gateway
+     * against a real bucket — `GET /v1/adapters` reported `coding@2` after the index had moved to
+     * `coding@3`, and would have stayed wrong until a restart, because the production version source
+     * refreshes only when a name *misses* and a composite plan never misses.
+     *
+     * A status surface that reports last-known state as if it were current is the same lie as #239's
+     * dropped tools: plausible output, wrong facts.
+     */
+    const { app, storage } = await boot({ general: 7, coding: 12 })
+    const before = await (await app.request('/v1/adapters')).json()
+    expect(before.adapters.find((a: any) => a.name === 'coding').latest).toBe(12)
+
+    // Promote, without touching the gateway process.
+    await storage.put('adapters/coding/v000013/manifest.json', JSON.stringify({ adapter: 'coding', version: 13, files: [] }))
+    const idx = JSON.parse((await storage.get('adapters/_index.json'))!)
+    idx.adapters.coding.latest = 13
+    idx.adapters.coding.versions['13'] = {}
+    await storage.put('adapters/_index.json', JSON.stringify(idx))
+
+    const after = await (await app.request('/v1/adapters')).json()
+    expect(after.adapters.find((a: any) => a.name === 'coding').latest,
+      'the status surface served a cached version as if it were current').toBe(13)
+    expect(after.adapters.find((a: any) => a.name === 'default-agent').components.find((c: any) => c.id === 'coding').version).toBe(13)
+  })
+
   it('reports an unresolvable composite rather than omitting it', async () => {
     // general promoted, coding never trained: planCompile fails, and the operator still needs to see
     // which composite is broken and why instead of finding a short list.

@@ -53,8 +53,15 @@ export class ApiCoreService extends Service {
     //   never_compiled   resolvable plan, no artifact yet
     //   unresolvable     cannot even plan (a component was never promoted, base mismatch)
     // Conflating "never compiled" with "stale" tells an operator to re-run something that never ran.
-    this.app.get('/v1/adapters', (c) => {
+    this.app.get('/v1/adapters', async (c) => {
       const compiler = (this.ctx as any).adapterCompiler
+      // Re-read the index before reporting, or this endpoint serves boot-time state forever and calls it
+      // current. The production version source refreshes lazily only on a name *miss*, and a composite
+      // plan resolves successfully from its cache — so without this call a promotion is invisible until
+      // restart, which was confirmed against a live bucket: `coding@3` in the index, `coding@2` reported
+      // (#244). One extra index read per status request is the right cost for the surface being truthful;
+      // it is not on the chat path.
+      await compiler.refreshVersions?.()
       return c.json({
         object: 'list',
         adapters: adapters.map((a) => {
