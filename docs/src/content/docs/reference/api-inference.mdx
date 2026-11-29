@@ -136,6 +136,52 @@ curl -X POST http://localhost:8000/v1/chat/completions \
   }'
 ```
 
+## GET /v1/adapters
+
+Composite-aware status. `GET /v1/models` is the OpenAI-compatible list (id per adapter); this is the
+operational view, and it exists because §A's "composites recompile" needed to be **observable** before it
+could be trusted (#244).
+
+```json
+{
+  "object": "list",
+  "adapters": [
+    { "name": "coding", "id": "coding", "object": "model", "scope": "domain", "composite": false, "latest": 12 },
+    { "name": "default-agent", "id": "default-agent", "object": "model", "scope": "user", "composite": true,
+      "state": "stale", "gain": 1.25, "merge": "weighted_linear",
+      "components": [ { "id": "general", "version": 7, "weight": 1 },
+                      { "id": "coding", "version": 13, "weight": 0.7 } ] }
+  ]
+}
+```
+
+`state` for a composite:
+
+| Value | Meaning | Operator action |
+|---|---|---|
+| `current` | a compiled artifact exists whose recorded `composition` matches the components as they resolve now | none |
+| `stale` | a compiled artifact exists but a component promoted since | compile |
+| `never_compiled` | the plan resolves, no artifact has been produced | compile |
+| `unresolvable` | planning fails (`error.code`, e.g. `unresolved_version` for a component never promoted, `base_mismatch`) | fix the registry or promote the component |
+| `no_compiler` | the compiler is not installed in this context | deployment defect |
+
+`latest` on a leaf is the same value the chat path resolves, passed through the composition root rather than
+re-derived here — a second definition of "latest" is how an alias ends up disagreeing with the version it
+names.
+
+Staleness is evaluated against the index the gateway last read; call `adapterCompiler.refreshVersions()` (or
+wait for the lazy refresh a `@latest` miss triggers) so a promotion that arrived after boot is seen. A
+composite whose plan already resolved would otherwise never miss, and so would never notice.
+
+## POST /v1/adapters/:name/compile
+
+Requests a compile for one composite. The plan is resolved first, so a bad registry answers `422` with the
+planning error. **With no merge backend installed in the build — the current state, tracked as #244 part B —
+this returns `501 compile_backend_missing`** and names the gap in the message, rather than returning a
+success that produced nothing. A composite that merely looks compiled is the same class of defect as
+#233's unregistered adapter and #239's dropped tools: the response says one thing and the system did
+another.
+
 ## GET /v1/models
 
 Lists available adapters for the authenticated caller.
@@ -501,6 +547,7 @@ All endpoints return standard HTTP error codes with a JSON body:
 | `502`  | `adapter_manifest_invalid` | A promotion manifest exists but names no files. |
 | `503`  | `adapter_unavailable` | The named adapter version has no manifest in the bucket (unpromoted, stale pin, or an interrupted promotion) (#233). |
 | `503`  | `adapter_incomplete` | The manifest lists an object that the bucket does not have yet — replication still in flight (#233). |
+| `502`  | `compile_backend_missing` | A composite was asked to compile but no merge backend is installed in this build. The response names what is absent instead of returning a success that produced nothing (#244). |
 | `503`  | `adapter_cache_unwritable` | The gateway cannot write its adapter cache mount; check the `/app/adapters` volume (#233). |
 | `503`  | `adapter_load_unsupported` | The configured backend cannot register LoRA at runtime (a non-HTTP `VllmBackend` without `loadLora`) (#233). |
 | `504`  | `backend_timeout`     | The engine did not answer within `SAIP_VLLM_TIMEOUT_MS`.       |

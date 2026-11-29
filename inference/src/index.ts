@@ -72,7 +72,7 @@ export interface CreateAppOptions {
 async function makeLatestVersion(
   storage: StorageProvider,
   override?: (name: string) => number | undefined,
-): Promise<(name: string) => number | undefined> {
+): Promise<LatestVersionFn> {
   if (override) return override
   let lineages: Record<string, { latest: number }> = {}
   let loaded = false
@@ -94,7 +94,7 @@ async function makeLatestVersion(
   // "when a new adapter version is trained and promoted, the alias updates atomically ... and
   // the next request uses it without any client-side change".
   await load()
-  return (name: string) => {
+  const fn = (name: string) => {
     // `latest` is a number in the index; the six-digit padded form is an id-rendering concern of the
     // chat path, not something the source should be re-parsing out of a string.
     const resolved = lineages[name]?.latest
@@ -107,6 +107,19 @@ async function makeLatestVersion(
     }
     return undefined
   }
+  // Exposed so a staleness check can force a re-read. The lazy path above only refreshes when a name
+  // *misses*, but a composite plan resolves successfully from the cached snapshot and would otherwise
+  // never notice that a component promoted — which is the whole question #244 asks.
+  ;(fn as LatestVersionFn).refresh = load
+  ;(fn as LatestVersionFn).compositions = () => (lineages as Record<string, any>)
+  return fn as LatestVersionFn
+}
+
+/** The `latestVersion` function, widened with the refresh handle the composite trigger needs. */
+type LatestVersionFn = ((name: string) => number | undefined) & {
+  refresh?: () => Promise<void>
+  /** Compiled composites keyed by adapter name, from the same index read. */
+  compositions?: () => Record<string, any>
 }
 
 /**
@@ -173,7 +186,30 @@ export async function createApp(opts: CreateAppOptions = {}) {
   }
 
   await ctx.plugin(MetricsService, { provider: opts.monitoring })
-  await ctx.plugin(AdapterCompilerService)
+  // The compiler was previously installed with no arguments at all, which made it inert: its defaults are
+  // an empty adapter list and a version source that answers `undefined`, so `plan()` returned
+  // `unknown_adapter` for every composite while the pure-function tests (which inject both) stayed green.
+  // `makeLatestVersion`'s own docstring claims this slot is served — it is, now, with the same registry and
+  // index the chat path uses (#244).
+  await ctx.plugin(AdapterCompilerService, {
+    adapters: config.adapters,
+    // The refresh handle rides on the function itself, so the compiler can force a re-read for
+    // staleness checks instead of seeing boot-time versions forever.
+    versions: {
+      latestVersion,
+      refresh: latestVersion.refresh,
+      // The composition recorded for a compiled composite, if one exists. Read from the same index load
+      // as `latestVersion` so a promotion and the composition it invalidates are seen together (#244).
+      // `composition` rides on the *version entry* (reference/adapter-manifest.md), not the lineage, so
+      // it is read through the latest pointer — the same indirection that makes `@latest` atomic.
+      compositionOf: (name: string) => {
+        const lineage = latestVersion.compositions?.()[name]
+        if (!lineage?.versions) return undefined
+        const entry = lineage.versions[String(lineage.latest)] ?? Object.values(lineage.versions).at(-1)
+        return (entry as any)?.composition
+      },
+    },
+  })
   // Adapter serving (#233): wrap the engine so any request naming a promoted adapter guarantees it has
   // been registered with the engine first. Installed before ApiChat/ApiSystemOne so both get the
   // guarded backend, and it degrades to the plain engine when no promotion exists — the base model must
@@ -194,7 +230,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
   await ctx.plugin(UserResolverService, { users: config.users })
   await ctx.plugin(AuthService, { security: config.security, secrets: (ctx as any).secrets })
   const authMiddleware = (ctx as any).auth.require()
-  await ctx.plugin(ApiCoreService, { modelBase: config.model.base, adapters: config.adapters })
+  await ctx.plugin(ApiCoreService, { modelBase: config.model.base, adapters: config.adapters, latest: (name: string) => latestVersion(name) })
   await ctx.plugin(ApiChatService, { users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })
   await ctx.plugin(ApiSystemOneService, { enabled: config.inference.systemone.enabled, users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })
   await ctx.plugin(SessionCollectorService, { storage })
