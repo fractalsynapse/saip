@@ -151,10 +151,39 @@ export class HttpVllmBackend implements VllmBackend {
     clearTimeout(timer)
     if (!res.ok) {
       const detail = await res.text().catch(() => '')
+      // A refusal is not automatically a failure. The gateway's "already registered" memory is per
+      // process while the engine's is per engine lifetime, so every gateway restart against a live
+      // engine re-sends a registration vLLM answers with 400 `has already been loaded` — and treating
+      // that as fatal would make #234's loader break serving on the restart it exists to survive (#240).
+      //
+      // Resolved by asking the engine which models it actually serves, not by matching its error text:
+      // vendor wording is not an interface and can change without warning. If the name is listed, the
+      // desired state already holds and the load succeeded for every purpose. If it is not, the original
+      // refusal stands and its message is preserved, because a real rejection (DoRA, embed/lm_head, no
+      // free slot) points at the compiler and must stay legible.
+      if (await this.servesModel(name)) return
       throw new VllmBackendError(
         `engine refused to load "${name}" from ${localPath}: HTTP ${res.status} ${detail.slice(0, 240)}`.trim(),
         { kind: 'backend_error', status: res.status },
       )
+    }
+  }
+
+  /**
+   * Is `name` among the models the engine currently serves?
+   *
+   * Deliberately conservative: an unreachable list endpoint returns false, so a transient failure can
+   * only ever turn into the original refusal rather than a false "it is loaded after all".
+   */
+  private async servesModel(name: string): Promise<boolean> {
+    try {
+      const res = await this.fetchImpl(`${this.base}/models`, { method: 'GET' })
+      if (!res.ok) return false
+      const body = await res.json().catch(() => null)
+      const ids: string[] = Array.isArray(body?.data) ? body.data.map((m: any) => String(m?.id ?? '')) : []
+      return ids.includes(name)
+    } catch {
+      return false
     }
   }
 
@@ -187,7 +216,19 @@ export class HttpVllmBackend implements VllmBackend {
       model: parsed.model ?? req.model,
       choices: parsed.choices.map((ch, i) => ({
         index: ch?.index ?? i,
-        message: { role: ch?.message?.role ?? 'assistant', content: ch?.message?.content ?? '' },
+        // Rebuilt field by field from the engine's message, preserving what a tool-calling turn needs.
+        // The previous version kept only `role` and `content`, coercing a null content to '' — so a real
+        // vLLM `finish_reason: tool_calls` response reached the caller with the calls deleted, and the
+        // agent could not see what it had been asked to do. Found on hardware: the unit fakes returned
+        // a message object directly and so never exercised this projection (#239).
+        message: {
+          role: ch?.message?.role ?? 'assistant',
+          // `null` is meaningful: an assistant turn that only called tools has no text.
+          content: ch?.message?.content ?? null,
+          ...(ch?.message?.tool_calls !== undefined ? { tool_calls: ch.message.tool_calls } : {}),
+          ...(ch?.message?.tool_call_id !== undefined ? { tool_call_id: ch.message.tool_call_id } : {}),
+          ...(ch?.message?.name !== undefined ? { name: ch.message.name } : {}),
+        },
         finish_reason: ch?.finish_reason ?? 'stop',
       })),
       usage: parsed.usage ?? { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
@@ -295,7 +336,14 @@ export class HttpVllmBackend implements VllmBackend {
         const res = await this.fetchImpl(`${this.base}/chat/completions`, {
           method: 'POST',
           headers,
-          body: JSON.stringify(payload),
+          // vLLM omits token usage from a stream unless the caller asks for the final
+          // `usage` chunk (`stream_options.include_usage`). Without it every streamed generation
+          // reported no token counts, which the session recorder and any cost view then stored as
+          // zero rather than unknown. Only sent when streaming, because non-stream responses
+          // already carry usage.
+          body: JSON.stringify(payload.stream
+            ? { ...payload, stream_options: { include_usage: true } }
+            : payload),
           signal: controller.signal,
         })
         clearTimeout(timer)

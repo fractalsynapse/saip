@@ -64,6 +64,33 @@ OpenAI-compatible chat completion endpoint. Automatically selects the caller's c
 | `top_p`          | `number`   | No       | Nucleus sampling threshold.                                      |
 | `stream`         | `boolean`  | No       | If `true`, response is SSE. Default `false`.                     |
 | `stop`           | `string \| string[]` | No | Stop sequences.                                        |
+| `tools`          | `Tool[]` | No | OpenAI function-tool definitions, forwarded to the engine unchanged (#239). |
+| `tool_choice`    | `"auto" \| "none" \| "required" \| object` | No | Selection policy for `tools`; ignored when `tools` is absent, and rejected with `400 unsupported_option` when `tools` is absent but a policy demands one (#239). |
+
+#### Messages
+
+`messages` entries are OpenAI-shaped and are passed through so a tool-calling conversation can be replayed (#239):
+
+| Field | Type | Notes |
+|---|---|---|
+| `role` | `"system" \| "user" \| "assistant" \| "tool"` | |
+| `content` | `string \| null` | `null` is legal on an assistant message that only made tool calls. |
+| `tool_calls` | `object[]` | On an assistant message: the calls the model asked for. Replayed verbatim on later turns. |
+| `tool_call_id` | `string` | On a `role: "tool"` message: which call this result answers. |
+
+An assistant reply that used tools appears in the non-streaming envelope as
+`choices[].message.tool_calls`, and the streaming path forwards the engine's `tool_calls`
+fragments (including `index` and `arguments` deltas) without reassembling them — reassembly belongs
+to the client, which is also where it happens for OpenAI itself.
+
+:::note[Why this is documented at all]
+Before #239 the route read only `model`, `messages`, `temperature`, `max_tokens`, `top_p`, `stop` and
+`stream`. A request carrying `tools` returned HTTP 200 with prose describing a tool the model was never
+offered — no error, no echo, nothing to tell the caller its instruction was discarded. Silent dropping of
+a request field is the failure this repository keeps meeting (#230's config keys, #231's text-only
+storage read, #233's `local_path`), so the rule now stated here is the one the implementation follows:
+**a field the platform cannot honour is refused with a named error, never accepted and ignored.**
+:::
 
 ### Response (non-streaming)
 

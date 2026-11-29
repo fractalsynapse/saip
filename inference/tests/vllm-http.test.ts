@@ -224,6 +224,141 @@ describe('HttpVllmBackend.stream', () => {
   })
 })
 
+describe('streaming usage and truncation (#238)', () => {
+  /**
+   * vLLM only emits a final usage chunk on a stream when the request carries
+   * `stream_options: { include_usage: true }`. Nothing in SAIP sent it, so every streamed
+   * generation reported no token counts — which the harness needs for cost/telemetry and the gateway's
+   * own session recording already claims to store. Asserted on the wire because the parse side was
+   * already tested and this half was simply absent.
+   */
+  it('asks the engine for usage in the stream', async () => {
+    const base = await start(async (_req, _raw, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.end('data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+    })
+    const backend = new HttpVllmBackend({ baseUrl: base })
+    for await (const _c of backend.stream!({ model: 'coding@000001', messages: [{ role: 'user', content: 'x' }], stream: true } as any)) { /* drain */ }
+    const sent = requests[requests.length - 1].body
+    expect(sent.stream).toBe(true)
+    expect(sent.stream_options).toEqual({ include_usage: true })
+    await backend.close?.()
+  })
+
+  it('passes a usage-only final chunk through instead of dropping it', async () => {
+    // vLLM's usage chunk has no choices; a parser that requires delta/choices silently loses the counts.
+    const frames = [
+      'data: {"id":"c1","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\n',
+      'data: {"id":"c1","choices":[],"usage":{"prompt_tokens":11,"completion_tokens":5,"total_tokens":16}}\n\n',
+      'data: [DONE]\n\n',
+    ]
+    const base = await start(async (_req, _raw, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      for (const f of frames) res.write(f)
+      res.end()
+    })
+    const backend = new HttpVllmBackend({ baseUrl: base })
+    const seen: any[] = []
+    for await (const c of backend.stream!({ model: 'coding', messages: [{ role: 'user', content: 'x' }], stream: true } as any)) seen.push(c)
+    expect(seen.some((c) => c.usage?.total_tokens === 16), `usage chunk dropped: ${JSON.stringify(seen.map((c) => Object.keys(c)))}`).toBe(true)
+    await backend.close?.()
+  })
+})
+
+describe('the response projection preserves tool calls (#239)', () => {
+  /**
+   * `chat()` rebuilds each choice field by field. The first version kept only role/content, so a real
+   * vLLM tool response arrived with `finish_reason: tool_calls` and the calls themselves gone — observed
+   * on hardware, invisible in every unit test because the fakes returned a finished message object and
+   * skipped this projection entirely. Testing the parser, not the route, is what closes that gap.
+   */
+  it('keeps tool_calls and a null content from the engine', async () => {
+    const base = await start(json({
+      id: 'chatcmpl-t', object: 'chat.completion', created: 1, model: 'coding@000002',
+      choices: [{ index: 0, message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_time', arguments: '{}' } }] }, finish_reason: 'tool_calls' }],
+      usage: { prompt_tokens: 268, completion_tokens: 27, total_tokens: 295 },
+    }))
+    const backend = new HttpVllmBackend({ baseUrl: base })
+    const res = await backend.chat({ model: 'coding@000002', messages: [{ role: 'user', content: 'time?' }] })
+    const msg = res.choices[0].message as any
+    expect(msg.tool_calls, 'the engine offered tool calls and the projection dropped them').toHaveLength(1)
+    expect(msg.tool_calls[0].function.name).toBe('get_time')
+    expect(msg.content, 'null content must stay null, not become an empty string').toBeNull()
+    expect(res.choices[0].finish_reason).toBe('tool_calls')
+    await backend.close?.()
+  })
+
+  it('preserves a tool result message identity when replaying history', async () => {
+    // Outbound direction: the request body is serialized wholesale, but a tool result must survive the
+    // route's own message handling too — asserted here so a future "normalization" cannot strip it.
+    const base = await start(json(CHAT_OK))
+    const backend = new HttpVllmBackend({ baseUrl: base })
+    await backend.chat({
+      model: 'coding@000002',
+      messages: [
+        { role: 'user', content: 'x' } as any,
+        { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'f', arguments: '{}' } }] } as any,
+        { role: 'tool', tool_call_id: 'c1', content: 'ok' } as any,
+      ],
+    })
+    const sent = requests[requests.length - 1].body
+    expect(sent.messages[1].tool_calls).toHaveLength(1)
+    expect(sent.messages[2].tool_call_id).toBe('c1')
+    expect(sent.messages[1].content).toBeNull()
+    await backend.close?.()
+  })
+})
+
+describe('loadLora idempotence (#240)', () => {
+  /**
+   * The gateway remembers what it registered per **process**; vLLM remembers per **engine lifetime**.
+   * Those two states diverge every time the gateway restarts while the engine keeps running — the
+   * normal sequence after `saip sleep`/`awake`, a config change, or a crash-restart. The loader then
+   * re-sends a registration the engine answers with HTTP 400 `has already been loaded`, and the naive
+   * "engine refused" path fails every subsequent request for a adapter that is in fact loaded and usable.
+   *
+   * Confirmed against the live engine during #238's verification: a manual `/v1/load_lora_adapter`
+   * followed by a gateway request produced exactly that 400. Resolution is by the engine's own model
+   * list, not by matching its error text, because vendor message wording is not an interface.
+   */
+  it('treats an already-loaded adapter as success when the engine lists it', async () => {
+    let calls = 0
+    const base = await start(async (req, _raw, res) => {
+      calls++
+      if ((req.url ?? '').endsWith('/load_lora_adapter')) {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: "The lora adapter 'coding@000002' has already been loaded." } }))
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'coding@000002' }, { id: 'saip-instruct' }] }))
+    })
+    const backend = new HttpVllmBackend({ baseUrl: base })
+    await expect(backend.loadLora!('coding@000002', '/adapters/coding/v000002')).resolves.toBeUndefined()
+    expect(calls, 'the model list was not consulted, so refusal was decided from the error alone').toBeGreaterThanOrEqual(2)
+    await backend.close?.()
+  })
+
+  it('still fails when the engine refused AND does not list the adapter', async () => {
+    const base = await start(async (req, _raw, res) => {
+      if ((req.url ?? '').endsWith('/load_lora_adapter')) {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: 'lora_magnitude_vector is unsupported LoRA weight' } }))
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'saip-instruct' }] }))
+    })
+    const backend = new HttpVllmBackend({ baseUrl: base })
+    let caught: VllmBackendError | undefined
+    try { await backend.loadLora!('bad@000001', '/adapters/bad/v000001') } catch (e) { caught = e as VllmBackendError }
+    expect(caught?.kind).toBe('backend_error')
+    // The engine's reason survives, because that one points at the compiler.
+    expect(caught?.message).toContain('lora_magnitude_vector')
+    await backend.close?.()
+  })
+})
+
 describe('loadLora request shape (#233)', () => {
   /**
    * The wire contract, asserted rather than assumed.
