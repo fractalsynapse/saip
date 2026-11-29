@@ -2,7 +2,7 @@
 
 **Status:** in progress (updated 2026-11-28) — §A is landed except the live-R2 rung and the composite
 recompile trigger; **§B is closed on real hardware through the `→ served` rung** (`hardware-run` +
-`serve-proof`, reports in `docs/reports/`); §C–§D not started. Whether the loop *improves* an answer is
+`serve-proof`, reports in `docs/reports/`); §C not started (blocked on bucket credentials); §D partially landed — the isolated harness container exists (#242), the bridge and the real-session demo do not. Whether the loop *improves* an answer is
 still unmeasured and belongs to §D, not §B. Binding contract:
 `docs/superpowers/plans/2026-11-05-close-the-loop.md`
 — where this file and that record disagree, the record wins. Epics #63/#64; tasks #196–#198 (critical),
@@ -146,6 +146,24 @@ harness that already drives real work is the source of the experience the platfo
 
 - [ ] dsh profile patch declares a provider whose models are the gateway's **adapter aliases**; one dsh
       session completes a real SAIP-repo task served by the `coding` adapter through the gateway.
+      **Half landed (#242, 2026-11-28).** The first clause is satisfied: `harness/profile/cordis.patch.yml`
+      declares SAIP's gateway as a `llm-pi-ai` provider whose models are `coding` / `general` /
+      `default-agent` — the aliases `GET /v1/models` reports and the router resolves through
+      `adapters/_index.json`, so a newly promoted adapter is the harness's model with no config edit. The
+      container builds, its assertions execute, and its state lives in a project-local `dsh-home` volume
+      (verified: host `~/.dsh` untouched). Getting there overturned three plausible assumptions, each found
+      by running the CLI rather than reading docs: a profile is a pnpm workspace, not a patch file;
+      `dsh plugin add @deepseek-ai/dsh-base` is **refused** by dsh as version-incompatible with the CLI; and
+      the 337 needed bundles already ship inside the CLI, so they resolve from there.
+      **The second clause is not met, and this box stays unticked because of it:** no real task has been
+      completed through the adapter. That needs the bridge below plus a live gateway session, and #239's tool
+      passthrough (unmerged when the container landed, now in) was itself a precondition — before it, the
+      gateway silently dropped `tools`/`tool_choice` and deleted `tool_calls` from responses, so a harness
+      wired here could not have functioned.
+      Every `compat` switch in that patch is measured rather than defaulted, because the pinned harness warns
+      that its inference treats an unrecognized endpoint "as though it were OpenAI itself, which is wrong
+      for most OpenAI-compatible gateways": usage and finish-reason support are `true` only because #238 made
+      the gateway send `stream_options.include_usage` and forward the engine's real `finish_reason`.
 - [ ] **Bridge:** one command exports a finished dsh session — messages, tool activity, artifacts summary,
       the human's corrections as feedback records (reward/confidence) — into the Data API, producing valid
       `sessions/<id>/` + `feedback/` records. Raw experience preserved unchanged; the trainer decides what
