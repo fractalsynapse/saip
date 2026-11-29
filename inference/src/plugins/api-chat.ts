@@ -34,6 +34,11 @@ interface ChatBody {
   top_p?: number
   stop?: string | string[]
   stream?: boolean
+  tools?: unknown[]
+  tool_choice?: unknown
+  presence_penalty?: number
+  frequency_penalty?: number
+  seed?: number
 }
 
 const pad = (n: number) => String(n).padStart(6, '0')
@@ -76,6 +81,18 @@ export class ApiChatService extends Service {
     if (!Array.isArray(body.messages) || body.messages.length === 0) {
       return c.json({ error: { message: 'messages is required', code: 'invalid_request' } }, 400)
     }
+    // `tool_choice` without `tools` cannot be honoured by anything downstream — there is no tool to
+    // choose — and the pre-#239 behaviour was worse than an error: the request was accepted, the field
+    // dropped, and the model answered in prose about a tool it was never given. A caller that asked for
+    // a tool call would read that as the model declining. Refusing names the problem instead.
+    if (body.tool_choice !== undefined && (body.tools === undefined || !body.tools.length)) {
+      return c.json({
+        error: {
+          message: 'tool_choice requires a non-empty tools array',
+          code: 'unsupported_option',
+        },
+      }, 400)
+    }
 
     // Prefer the authenticated principal (set by auth middleware); fall back to
     // the raw bearer only when no auth provider is attached.
@@ -104,6 +121,13 @@ export class ApiChatService extends Service {
       max_tokens: body.max_tokens,
       top_p: body.top_p,
       stop: body.stop,
+      // Forwarded only when the caller sent them, so an absent field stays absent rather than becoming
+      // an explicit null the engine may read as "no tools" instead of "unspecified" (#239).
+      ...(body.tools !== undefined ? { tools: body.tools } : {}),
+      ...(body.tool_choice !== undefined ? { tool_choice: body.tool_choice } : {}),
+      ...(body.presence_penalty !== undefined ? { presence_penalty: body.presence_penalty } : {}),
+      ...(body.frequency_penalty !== undefined ? { frequency_penalty: body.frequency_penalty } : {}),
+      ...(body.seed !== undefined ? { seed: body.seed } : {}),
     }
 
     if (body.stream && this.cfg.vllm.stream) {
@@ -150,8 +174,26 @@ export class ApiChatService extends Service {
     }
     if (body.stream) {
       // Backend without streaming: synthesize one chunk + [DONE].
+      //
+      // The synthesized chunk must carry what the engine actually reported, not a plausible default.
+      // Hardcoding `finish_reason: 'stop'` made a `max_tokens` truncation look like a clean completion
+      // over SSE while the same request over JSON reported `length` — one answer, two endings depending
+      // on transport, and the streaming caller is the one that gets misled (#238). Dropping `usage` had
+      // the same shape: a consumer accounting tokens read zero instead of unknown.
       c.header('Content-Type', 'text/event-stream'); c.header('Cache-Control', 'no-cache')
-      const chunk = { id: resp.id, object: 'chat.completion.chunk', created: resp.created, model: resp.model, choices: [{ index: 0, delta: { role: 'assistant', content: resp.choices[0]?.message.content ?? '' }, finish_reason: 'stop' }] }
+      const chunk = {
+        id: resp.id,
+        object: 'chat.completion.chunk',
+        created: resp.created,
+        model: resp.model,
+        choices: [{
+          index: 0,
+          delta: { role: 'assistant', content: resp.choices[0]?.message.content ?? '' },
+          // Real reason when the engine gave one; `stop` only as the genuine default for a complete answer.
+          finish_reason: resp.choices[0]?.finish_reason ?? 'stop',
+        }],
+        ...(resp.usage ? { usage: resp.usage } : {}),
+      }
       return c.body(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`)
     }
     // Wrap the backend result in the OpenAI chat.completion envelope.

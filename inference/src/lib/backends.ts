@@ -29,6 +29,18 @@ export interface VllmChatRequest {
   max_tokens?: number
   top_p?: number
   stop?: string | string[]
+  /**
+   * OpenAI function-tool definitions, passed through to the engine unchanged (#239). Shaped as
+   * `unknown[]` on purpose: SAIP is a proxy here, and restating vLLM's tool schema would create a second
+   * definition to keep in sync while rejecting fields this gateway does not consume.
+   */
+  tools?: unknown[]
+  /** Selection policy for `tools` (`"auto" | "none" | "required"` or a forced-call object). */
+  tool_choice?: unknown
+  /** Sampling penalties and seed a caller may set; forwarded when present (#239). */
+  presence_penalty?: number
+  frequency_penalty?: number
+  seed?: number
 }
 
 export interface VllmChatResponse {

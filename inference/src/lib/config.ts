@@ -12,9 +12,24 @@ import { loadYamlConfig } from '@saip/shared'
 import type { AdapterDefinition, LibraryDefinition, UserEntry, ApiTokenConfig, StorageConfig } from '@saip/shared'
 import type { ProfileMap } from '@saip/shared'
 
+/**
+ * An OpenAI-shaped chat message, passed through so a tool-calling conversation can be replayed (#239).
+ *
+ * `content` is nullable because an assistant turn that only invoked tools legitimately carries no text.
+ * `tool_calls` / `tool_call_id` / `name` exist so an agent's own history survives a round trip: without
+ * them a caller could send a second turn, but not its first, and §D's harness — whose whole purpose is
+ * multi-step work — could not run against this gateway at all. Extra fields the model produced are
+ * preserved rather than reshaped; the session collector already stringifies the whole object.
+ */
 export interface Message {
   role: string
-  content: string
+  content: string | null
+  /** Function calls the assistant asked for; forwarded verbatim in both directions. */
+  tool_calls?: unknown[]
+  /** On a `role: "tool"` message: which call this result answers. */
+  tool_call_id?: string
+  /** Optional participant label (e.g. a named tool result); OpenAI-compatible, preserved. */
+  name?: string
 }
 
 export interface SecurityConfig {

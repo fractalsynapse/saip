@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 ### Added
+- `POST /v1/chat/completions` accepts and forwards `tools` and `tool_choice`, and `messages` carry `tool_calls`, `tool_call_id`, `name` and a nullable `content` — in both directions, so an agent can replay its own tool history (#239). Verified on real vLLM 0.31.0: a `tool_choice: required` request returned `finish_reason: tool_calls` with the call name and arguments intact, and a follow-up turn containing the tool result let the model answer from it. Before this, a harness (a tool-calling agent by nature) could not run against SAIP at all — the fields were dropped and the model wrote prose about a tool it was never offered.
+- `stream_options: { include_usage: true }` is sent on streamed requests, and a usage-only final chunk (`choices: []`) is preserved rather than dropped (#238).
+- `loadLora` resolves an engine refusal against `GET /v1/models`: an adapter the engine already lists is success, not an error. The gateway remembers registrations per process while vLLM remembers per engine lifetime, so every gateway restart against a live engine previously turned a working adapter into `502 adapter_load_refused` (#240).
+
+### Fixed
+- The chat response projection discarded `message.tool_calls` and coerced a null `content` to `''`, so a genuine tool response reached the caller as `finish_reason: tool_calls` with the calls deleted. Every unit test missed it because the fakes returned a finished message object and skipped the projection entirely — it took a real engine to show up (#239).
+- The synthesized-stream fallback (backend without `stream()`) hardcoded `finish_reason: 'stop'` and dropped `usage`, so a `max_tokens` truncation reported a clean stop over SSE and the truth over JSON — one answer, two endings depending on transport (#238).
+- A request setting `tool_choice` with no `tools` is refused with `400 unsupported_option` instead of being accepted and ignored (#239).
+
+### Added
 - Promoted adapters are now actually served (#233): `AdapterLoaderService` materializes `adapters/<name>/vNNNNNN/*` from the bucket into the shared `adapter-cache` volume, verifies every file against the promotion manifest's `sha256`, and registers it with the engine via `POST /v1/load_lora_adapter` using the engine's own path and the zero-padded model name (`coding@000012`). One registration per version per process, because `max_loras` slots are finite. Until this, a request naming an adapter was answered by base weights — the loop promoted into the bucket and nothing downstream ever read it.
 - `VllmBackend.loadLora` seam and `HttpVllmBackend` implementation; typed `adapter_*` failures (`502`/`503`) that never degrade to a base-model answer.
 
