@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 ### Added
+- Composite state is now observable: `GET /v1/adapters` reports each composite's resolved components with concrete versions and a `state` of `current` / `stale` / `never_compiled` / `unresolvable` / `no_compiler`, and `POST /v1/adapters/:name/compile` accepts a compile request. §A's "composites recompile" was previously unobservable in either direction — nothing reported staleness, so a promotion left `default-agent` stranded silently (#244).
+
+### Fixed
+- The adapter compiler was installed with no configuration at all: `ctx.plugin(AdapterCompilerService)` with empty defaults meant `plan()` returned `unknown_adapter` for every composite, while unit tests that injected a registry and version source stayed green. `createApp()` now passes the loaded registry and the production `VersionSource` — which `inference/src/index.ts`'s own docstring had claimed was already wired to the compiler since #217 (#244).
+- Staleness could never be detected: `isStale` existed with a docstring saying "used to trigger recompilation on promotion" and no caller, and `VersionSource` had no way to report a composite's previously compiled `composition` or to be refreshed on demand. Both added, so a promoted component flips a composite from `current` to `stale` without a restart (#244).
+- A compile request with no merge backend now returns `501 compile_backend_missing` naming what is absent, instead of throwing an unhandled `no compiler backend configured` that surfaced as a bare 500 (#244 part B is still open: tensor merging is genuinely unimplemented, and the route says so rather than implying otherwise).
+
+### Added
 - `POST /v1/chat/completions` accepts and forwards `tools` and `tool_choice`, and `messages` carry `tool_calls`, `tool_call_id`, `name` and a nullable `content` — in both directions, so an agent can replay its own tool history (#239). Verified on real vLLM 0.31.0: a `tool_choice: required` request returned `finish_reason: tool_calls` with the call name and arguments intact, and a follow-up turn containing the tool result let the model answer from it. Before this, a harness (a tool-calling agent by nature) could not run against SAIP at all — the fields were dropped and the model wrote prose about a tool it was never offered.
 - `stream_options: { include_usage: true }` is sent on streamed requests, and a usage-only final chunk (`choices: []`) is preserved rather than dropped (#238).
 - `loadLora` resolves an engine refusal against `GET /v1/models`: an adapter the engine already lists is success, not an error. The gateway remembers registrations per process while vLLM remembers per engine lifetime, so every gateway restart against a live engine previously turned a working adapter into `502 adapter_load_refused` (#240).
