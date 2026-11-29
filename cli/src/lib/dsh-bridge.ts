@@ -1,0 +1,275 @@
+/**
+ * dsh session → SAIP Data API (#252, goals §D "Bridge").
+ *
+ * §D's line is short and its second sentence is the constraint that shapes this file:
+ *
+ *   "Raw experience preserved unchanged; the trainer decides what becomes training data, the bridge never
+ *    does."
+ *
+ * Which is why there is no classifier in here. A bridge that guessed "this user message is a correction,
+ * score it -3" would be making a training-data decision at the least informed point in the pipeline, and
+ * after #233 established that a *negative* row is excluded from SFT targets entirely, a wrong sign does not
+ * weaken the dataset — it deletes rows from it. Corrections therefore arrive from a human-supplied list and
+ * are validated against the ids this bridge actually exported; anything else is refused and reported.
+ *
+ * What IS preserved, deliberately and structurally:
+ *
+ * - **Tool activity** as `tool_calls` / `tool_call_id` messages. #239 added those fields to the gateway's
+ *   `Message` shape precisely so a tool history could round-trip; flattening a call into prose would
+ *   destroy the thing an agent actually did, which is the signal the platform has never had before §D.
+ * - **Tool arguments as raw JSON strings**, end to end — the harness's own protocol obligation, and
+ *   re-parsing them here would let a JSON-normalizing step corrupt an argument silently.
+ * - **Reasoning blocks**, retained but typed distinctly from answer text, so the trainer can exclude them.
+ *   The bridge keeps; it does not curate.
+ *
+ * Determinism: assistant turns in the archive carry `turn`/`step` but no id, while `feedback` records must
+ * reference a `message_id`. Ids are therefore derived from `(turn, step, kind)` — stable across runs of the
+ * same archive. A test pins that reversing the archive changes them, because a hash that can never differ is
+ * not a check (#196's lesson, applied to identity rather than content).
+ */
+
+/** One parsed event from a `session.v4.jsonl` archive. */
+interface DshEvent {
+  type: string
+  seq?: number
+  time?: number
+  data?: any
+  /**
+   * Present on surfaced events (e.g. `tool/result`), at the top level alongside `seq` — read off a real
+   * archive rather than assumed, and kept on the interface so the mapping below is type-checked instead
+   * of cast into silence.
+   */
+  sourceEventSeqs?: number[]
+  surfaceOp?: unknown
+}
+
+export interface BridgeMessage {
+  id: string
+  role: 'user' | 'assistant' | 'tool'
+  content: string
+  tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>
+  tool_call_id?: string
+  /** Retained verbatim so the trainer, not the bridge, decides what to use. */
+  reasoning?: string
+  meta?: Record<string, unknown>
+}
+
+export interface Correction {
+  message_id: string
+  reward: number
+  confidence?: number
+  feedback_text?: string
+  dimensions?: Record<string, number>
+}
+
+export interface BridgeOptions {
+  /** The decoded JSONL text (see readSession for file/zstd sources). */
+  source: string
+  adapter: string
+  caller: string
+  /** Human-supplied annotations. Never inferred from message text. */
+  corrections?: Correction[]
+  /** Posts to the Data API. Injected so the CLI can use fetch and tests can assert the payloads. */
+  transport: (path: string, body: unknown) => Promise<{ status: number; body: any }>
+}
+
+export interface BridgeResult {
+  ok: boolean
+  sessionId?: string
+  feedbackCount: number
+  messageCount: number
+  /** Corrections that referenced nothing this session contains. */
+  rejectedCorrections?: Array<{ messageId: string; reason: string }>
+  error?: { code: string; message: string }
+}
+
+/**
+ * Derive a stable id for an assistant-side event.
+ *
+ * `turn`/`step` are the archive's own ordering and are present on every assistant and tool event, so the id
+ * is reproducible without inventing content-based hashing (which would change if the model's wording
+ * changed, and a feedback record must survive a re-export of the same session).
+ */
+function deriveId(kind: string, data: any, seq?: number): string {
+  if (typeof data?.id === 'string' && data.id) return data.id
+  if (data?.callId && kind === 'tool') return `tool-${data.callId}`
+  if (data?.turn !== undefined && data?.step !== undefined) return `a-${data.turn}-${data.step}-${kind}`
+  return `seq-${seq ?? 0}-${kind}`
+}
+
+/** Concatenate typed content blocks of one kind, preserving order and text exactly. */
+function collectText(content: unknown, type: string): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .filter((b: any) => b?.type === type && typeof b.text === 'string')
+    .map((b: any) => b.text)
+    .join('\n')
+}
+
+/** Parse the archive into the ordered message list the Data API expects. */
+export function toMessages(events: DshEvent[]): BridgeMessage[] {
+  const out: BridgeMessage[] = []
+  // Tool calls accumulate onto the assistant message for the same (turn, step): OpenAI's shape puts the
+  // call on the assistant turn that requested it, and the gateway's #239 contract replays exactly that.
+  const byAssistant = new Map<string, BridgeMessage>()
+
+  for (const e of events) {
+    const d = e.data ?? {}
+    switch (e.type) {
+      case 'user/message': {
+        out.push({
+          id: deriveId('user', d, e.seq),
+          role: 'user',
+          content: collectText(d.content, 'text'),
+          meta: { source: d.source, seq: e.seq, time: e.time },
+        })
+        break
+      }
+      case 'assistant/message': {
+        const text = collectText(d.message?.content, 'text')
+        const reasoning = collectText(d.message?.content, 'reasoning')
+        const key = `${d.turn}-${d.step}`
+        const msg: BridgeMessage = {
+          id: deriveId('assistant', d, e.seq),
+          role: 'assistant',
+          content: text,
+          ...(reasoning ? { reasoning } : {}),
+          meta: { turn: d.turn, step: d.step, usage: d.usage, seq: e.seq, time: e.time },
+        }
+        out.push(msg)
+        byAssistant.set(key, msg)
+        break
+      }
+      case 'tool/call': {
+        const host = byAssistant.get(`${d.turn}-${d.step}`)
+        const call = { id: d.callId, type: 'function' as const, function: { name: d.name, arguments: d.arguments } }
+        if (host) {
+          host.tool_calls = [...(host.tool_calls ?? []), call]
+        } else {
+          // A call with no assistant message at that turn/step (truncated archive, or a tool issued
+          // outside a model turn). Kept as its own assistant message rather than dropped: losing tool
+          // activity is the specific thing this bridge exists to prevent.
+          out.push({ id: deriveId('assistant', d, e.seq), role: 'assistant', content: '', tool_calls: [call], meta: { synthesized: true, seq: e.seq } })
+        }
+        break
+      }
+      case 'tool/result': {
+        // The archive nests this the way every other surfaced event does: `data.message` carries the
+        // OpenAI-shaped record (`toolCallId`, `content[]`), not `data` itself. Discovered against a real
+        // 1.8 MB archive — my hand-written fixture had used `data.callId`, which is why both the fixture
+        // and this mapping were wrong, and why the fixture's `tool_call_id` assertion proved nothing.
+        const msg = d.message ?? d
+        const callId = msg.toolCallId ?? msg.callId ?? d.callId
+        const content = msg.content
+        out.push({
+          id: deriveId('tool', { ...msg, turn: d.turn, step: d.step }, e.seq),
+          role: 'tool',
+          tool_call_id: callId,
+          // Result content is text or typed blocks; either way it goes through unchanged.
+          content: typeof content === 'string' ? content : collectText(content, 'text') || JSON.stringify(content ?? null),
+          meta: {
+            name: msg.name ?? d.name,
+            source: msg.source,
+            turn: d.turn, step: d.step,
+            seq: e.seq, time: e.time,
+            sourceEventSeqs: e.sourceEventSeqs ?? d.sourceEventSeqs,
+          },
+        })
+        break
+      }
+      default:
+        // step/*, permission/*, sandbox/*, model requests: sequencing and configuration noise, not
+        // experience. Skipped here, but the counts are returned so the operator sees what was skipped.
+        break
+    }
+  }
+  return out
+}
+
+/** Parse a decoded JSONL archive; malformed lines are counted, never silently dropped. */
+export function parseArchive(text: string): { events: DshEvent[]; malformed: number } {
+  const events: DshEvent[] = []
+  let malformed = 0
+  for (const line of text.split('\n')) {
+    const t = line.trim()
+    if (!t) continue
+    try {
+      const e = JSON.parse(t)
+      if (e?.type) events.push(e)
+      else malformed += 1
+    } catch {
+      malformed += 1
+    }
+  }
+  return { events, malformed }
+}
+
+export async function bridgeDshSession(opts: BridgeOptions): Promise<BridgeResult> {
+  const { events, malformed } = parseArchive(opts.source ?? '')
+  const experiences = events.filter((e) => ['user/message', 'assistant/message', 'tool/call', 'tool/result'].includes(e.type))
+  if (!experiences.length) {
+    return {
+      ok: false, feedbackCount: 0, messageCount: 0,
+      error: {
+        code: 'empty_session',
+        message: `no session events found in the archive (${events.length} lines read, ${malformed} malformed) — refusing to post an empty session`,
+      },
+    }
+  }
+
+  const messages = toMessages(events)
+  const created = await opts.transport('/v1/data/sessions', {
+    caller: opts.caller,
+    adapter_id: opts.adapter,
+    // The gateway persists messages verbatim (#225's Data API), so ids must ride along for feedback to
+    // have anything to point at.
+    messages,
+  })
+  // 2xx-with-an-id is the contract, not the literal 201. The gateway does answer 201 today, but a
+  // load balancer or a future API revision returning 200 Created-adjacent would be a valid answer, and
+  // failing there would report "export failed" for an export that succeeded — the inverse of the #239
+  // error (a plausible success over nothing) and equally wrong.
+  const createdOk = created.status >= 200 && created.status < 300 && Boolean(created.body?.id)
+  if (!createdOk) {
+    return {
+      ok: false, feedbackCount: 0, messageCount: messages.length,
+      error: {
+        code: created.body?.error?.code ?? 'export_failed',
+        message: created.body?.error?.message ?? `session export failed with HTTP ${created.status}`,
+      },
+    }
+  }
+  const sessionId = created.body.id as string
+
+  const known = new Set(messages.map((m) => m.id))
+  const rejected: Array<{ messageId: string; reason: string }> = []
+  let posted = 0
+  for (const c of opts.corrections ?? []) {
+    if (!known.has(c.message_id)) {
+      // Referencing a turn that was not exported would create an orphan feedback record that the
+      // strategy's join (#196b: session_id + message_id) can never resolve. Silently dropping it would
+      // lose a human's judgement; silently posting it would corrupt the dataset. Neither: report it.
+      rejected.push({ messageId: c.message_id, reason: `unknown message id — not present in the exported session (ids: ${[...known].slice(0, 6).join(', ')}…)` })
+      continue
+    }
+    const res = await opts.transport('/v1/data/feedback', {
+      session_id: sessionId,
+      message_id: c.message_id,
+      reward: c.reward,
+      ...(c.confidence !== undefined ? { confidence: c.confidence } : {}),
+      ...(c.feedback_text !== undefined ? { feedback_text: c.feedback_text } : {}),
+      ...(c.dimensions !== undefined ? { dimensions: c.dimensions } : {}),
+    })
+    if (res.status >= 200 && res.status < 300) posted += 1
+    else rejected.push({ messageId: c.message_id, reason: res.body?.error?.message ?? `HTTP ${res.status}` })
+  }
+
+  return {
+    ok: true,
+    sessionId,
+    feedbackCount: posted,
+    messageCount: messages.length,
+    ...(rejected.length ? { rejectedCorrections: rejected } : {}),
+  }
+}

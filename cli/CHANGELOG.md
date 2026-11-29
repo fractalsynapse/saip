@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 ### Added
+- `saip bridge dsh` exports a finished harness session into the Data API (#252, goals §D): user and assistant turns verbatim, tool activity preserved as `tool_calls`/`tool_call_id` messages with raw JSON arguments, reasoning retained but typed separately, and human-supplied corrections posted as feedback records. Accepts an archive path or a session id (searched under `$DSH_HOME/sessions`, else `~/.dsh/sessions`), decodes `session.v4.jsonl.zstd` via `zstd` (`SAIP_ZSTD_BIN` to override), and supports `--dry-run` and `--json`. The bridge **never infers a reward** — no corrections file means the session exports with zero feedback records, and a correction naming a message that was not exported is refused and reported rather than dropped or posted as an orphan. Its bearer token is a secret *name* resolved through the existing accessor; an unresolvable name exits non-zero having sent nothing, with no anonymous fallback.
+
+### Changed
+- `bridge` joins `status`, `profiles`, `ssh` and `config` in `STRUCTURED_COMMANDS`, so `--json` yields one block record per fact instead of the dispatcher's `not_structured` refusal.
+
+### Added
 - `vitest.config.ts` wires `tools/vitest/env-isolation.ts` as a setup file, and `tests/env-isolation.test.ts` proves the isolation both clears the ambient `SAIP_*` set and actually loaded (#138)
 - `--config <path>` / `--env <path>` global options that bind `SAIP_CONFIG` / `SAIP_ENV_FILE` before anything resolves a path, accepted before or after the command, refused with the path named when it does not exist (#149)
 - `tests/global-flags.test.ts` — 9 cases at the level a user observes them (which file `status` interpolated, what the wizard names as a source, flag-beats-env, missing-path refusal, both flag positions, help listing); `tests/json-parse-level.test.ts` gains the record-attribution case (#149)
