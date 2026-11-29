@@ -49,12 +49,33 @@ harness that already drives real work is the source of the experience the platfo
       `adapters/_index.json` **last**; mid-upload failure leaves `latest` pointing at valid bytes only. (#198)
       Landed: PR #217. Write order asserted against recorded writes; the injected mid-upload failure asserts
       `latest` unchanged and no `versions['2']`; `rollback` re-points without deleting history.
-- [ ] **Serve** — production `VersionSource` reads the R2 index; `@latest` resolves the promoted version;
+- [x] **Serve** — production `VersionSource` reads the R2 index; `@latest` resolves the promoted version;
       composites recompile; vLLM serves through the existing multi-LoRA slots. (#196/#197/#198 consumers)
-      **Still open:** the composite recompile trigger. `@latest` resolution and the production `VersionSource`
-      landed in #217, and the loop e2e proves a leaf promotion reaches a fresh gateway, but nothing yet emits a
-      recompile for composites whose components changed — the compile plugin has a working `VersionSource` and no
-      caller waking it.
+      **Closed 2026-11-28.** Each clause carries its own evidence rather than inheriting the box's:
+      - *production `VersionSource`* — #217 reads `adapters/_index.json`, and #247 made it re-read on the
+        status path so a promotion after boot is visible without a restart (observed live: `coding@4 → 5` in
+        the same running gateway).
+      - *`@latest` resolves* — #222's hermetic loop restarts the gateway and resolves `coding@000001` from the
+        bucket alone; #236 confirmed it against real vLLM.
+      - *composites recompile* — #250. A leaf promotion triggers the merge; the worker produces
+        `default-agent@000001` at rank 32 = 16+16 across 128 modules, exact to 2.24e-3 against an independent
+        recomputation, published bytes → manifest (`sha256`) → index last with the `composition` record.
+      - *vLLM serves through multi-LoRA slots* — the engine logged `Loaded new LoRA adapter: name
+        'default-agent@000001'` and answered `model: default-agent@000001` through the gateway at HTTP 200
+        with bearer auth, alongside the leaf `coding@000002` served in #236.
+
+      Two corrections this closure depends on, both recorded rather than smoothed: `merge_lora.py` copied
+      the first component's `target_modules`, so a merged adapter's **loadability was argument-order
+      dependent** and vLLM rejected it with `Missing required configuration fields` — now the sorted union,
+      with a refusal instead of a guess when a component omits it. And #250's own chain initially died
+      silently: `store.annotate()` threw for an absent job record and the recompile after it never ran,
+      while nine unit tests on the helper stayed green — the fourth instance of testing a function instead
+      of a chain (#233, #244, #245, #250).
+
+      **The evidence is honestly bounded**: the engine's `_lora_expand_kernel` line proves LoRA arithmetic
+      executed for the *leaf* adapter; for the composite, that engine had already compiled the kernels, so
+      the composite's proof is a loader-accepted config, a registered name, and a served completion — not a
+      re-issued kernel log borrowed from another run.
 - [x] **Loop e2e** — hermetic test (seed → queue → export → stub-train → promote → serve @latest) green in
       CI with no GPU, no network sidecar, no cloud credentials. Epic #64 B4 ticked. (R7)
       Landed: PRs #220, #222. `training/scripts/loop-e2e.ts` spawns both built gateway artifacts as processes
