@@ -135,7 +135,10 @@ export class HttpVllmBackend implements VllmBackend {
           accept: 'application/json',
           ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
         },
-        body: JSON.stringify({ lora_name: name, local_path: localPath }),
+        // `lora_path`, not `local_path`: the live engine rejects the latter with
+        // `{loc: 'body.lora_path', msg: 'Field required'}`. Verified against vLLM 0.31.0 itself rather than
+        // from memory or docs prose — which is the whole point of #233's hardware step finding this.
+        body: JSON.stringify({ lora_name: name, lora_path: localPath }),
         signal: controller.signal,
       })
     } catch (err) {

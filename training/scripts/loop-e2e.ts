@@ -34,6 +34,7 @@ import { mkdtempSync, writeFileSync, chmodSync, readFileSync, mkdirSync } from '
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { R2StorageProvider } from '@saip/shared'
 import { startFakeS3, FAKE_ACCESS_KEY, FAKE_SECRET_KEY } from '@saip/shared/testing'
 
@@ -163,11 +164,26 @@ async function main(): Promise<number> {
     SAIP_ADAPTER_ENGINE_DIR: join(work, 'adapters'),
   }
 
-  const inferencePort = 8701
-  const trainingPort = 8702
-  // Distinct, not `inferencePort + 1`: that was the training port, and the restarted
-  // gateway died on EADDRINUSE looking like a serving bug.
-  const restartedPort = 8703
+  // Ports come from the OS rather than being fixed. They were 8701/8702/8703, and running the loop twice
+  // back to back produced a 33-second "restarted gateway serves the promoted adapter" failure that was
+  // really the previous run's sockets still in TIME_WAIT — a harness collision reporting itself as a
+  // product defect, which is the exact confusion #227 removed from the test suites and #219 is still
+  // open about. `listen(0)` asks the kernel for a free port; binding then closing leaves only a brief
+  // window, which the readiness loop below tolerates by reporting EADDRINUSE explicitly if it hits.
+  const takePort = async (label: string): Promise<number> => {
+    const srv = createServer()
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()))
+    const port = (srv.address() as AddressInfo).port
+    await new Promise<void>((r) => srv.close(() => r()))
+    if (!port) throw new Error(`could not allocate a port for ${label}`)
+    return port
+  }
+  const inferencePort = await takePort('inference gateway')
+  const trainingPort = await takePort('training gateway')
+  // Distinct from the others by construction now, which is what the old comment was working around:
+  // `inferencePort + 1` collided with the training port and the restarted gateway died on EADDRINUSE
+  // looking like a serving bug.
+  const restartedPort = await takePort('restarted gateway')
   const gateway = startProgram(join(repoRoot, 'inference', 'dist', 'index.js'), {
     ...sharedEnv, SAIP_INFERENCE_PORT: String(inferencePort), SAIP_VLLM_BASE_URL: 'http://127.0.0.1:1/v1',
   }, 'inference')
@@ -341,7 +357,10 @@ async function main(): Promise<number> {
         if ((req.url ?? '').endsWith('/load_lora_adapter')) {
           try {
             const body = JSON.parse(raw)
-            engineLoads.push({ name: body.lora_name, path: body.local_path })
+            // `lora_path` is the field vLLM 0.31.0 actually requires (verified against its own 400 on a
+            // real run, #233). Accepting either name here would hide a rename — the point of capturing it
+            // is to notice, so an absent path fails loudly in the assertion below.
+            engineLoads.push({ name: body.lora_name, path: body.lora_path })
           } catch { /* malformed registration is the loader's problem to surface */ }
           res.writeHead(200, { 'content-type': 'application/json' })
           res.end(JSON.stringify({ object: 'list', data: [] }))
@@ -364,6 +383,8 @@ async function main(): Promise<number> {
     }, 'inference-restarted')
 
     let lastServeError = ''
+    // A bind failure must not be mistaken for a slow serve: state which one happened.
+    const bindFault = (): string => (/EADDRINUSE/.test(progOut('inference-restarted')) ? 'EADDRINUSE on the chosen port (harness collision, not a serving bug)' : (progOut('inference-restarted').slice(-200) || 'no output yet'))
     // waitForWithJobReport rather than record(): a bare timeout here reads as "the gateway is slow", when
     // the usual truth since #233 is a typed adapter_* refusal the loader produced. The response body is the
     // diagnosis, so it must reach the failure message.
@@ -374,7 +395,7 @@ async function main(): Promise<number> {
       })
       if (r.status !== 200) lastServeError = `${r.status} ${r.text.slice(0, 200)}`
       return r.status === 200 && engineSeen.length > 0
-    }, async () => `last gateway response: ${lastServeError || '(no response captured)'}, registrations: ${JSON.stringify(engineLoads)}`)
+    }, async () => `last gateway response: ${lastServeError || '(no response captured)'}; registrations: ${JSON.stringify(engineLoads)}; process: ${bindFault()}`)
     if (!engineSeen.length) throw new Error(`no chat reached the fake engine; last gateway response: ${lastServeError || '(none)'}`)
     const served = engineSeen[engineSeen.length - 1]
     if (served !== `coding@00000${rec.version}`) throw new Error(`engine was asked for "${served}", expected coding@00000${rec.version}`)
