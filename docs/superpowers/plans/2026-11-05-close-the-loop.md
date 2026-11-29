@@ -398,6 +398,28 @@ the compile plugin (#23) produces a `CompilePlan` for composites whose component
 produces the compiled artifact, and `default-agent@latest` (`saip.yaml:137-140`) picks it up through the engine's
 multi-LoRA slots (`max_loras: 4`, `saip.yaml:67-69`).
 
+**P8 addendum (2026-11-28): the merge runs in the training gateway, and a leaf promotion triggers it.**
+The paragraph above says "the compile plugin produces a `CompilePlan` … the merge backend produces the
+compiled artifact" without naming a host — which is why both halves ended up stranded: the plan lived in
+`inference` with an inert installation (#244), and the executor had no owner at all (#245). The decision,
+made explicitly rather than inherited from a filename:
+
+- **Planning and staleness stay in inference** (`AdapterCompilerService`, `GET /v1/adapters`). It owns the
+  registry view and the `VersionSource`, and it is where an operator asks "is this composite current?".
+- **Execution lives in training** (`CompositeMergeService` + `training/scripts/merge_lora.py`). Training
+  already reaches the worker container by `docker exec` (P5), already owns `r2-sync` promotion ordering,
+  and the image already carries torch/peft/safetensors. An inference-side merge would need either a second
+  container relationship or tensor arithmetic in the request path — the request path being precisely what
+  inference is latency-bound on.
+- **The trigger is the promotion event training already emits.** `learning/adapter-trained` fires after a
+  leaf succeeds; the composition root's existing handler now chains a composite recompile for any composite
+  whose component list includes the promoted adapter. No watcher, no polling, no new process. A composite
+  promotion never re-emits that event, so the chain terminates after one step — worth stating because
+  "trigger on promotion" and "trigger on composite promotion" is how a loop becomes infinite.
+
+`POST /v1/adapters/:name/compile` in inference keeps its honest `501 compile_backend_missing` answer: the
+backend is genuinely absent *from that process*. The callable surface is training's, and the message says so.
+
 **P9 Re-entry.** Conversations continue against the improved adapter; the Data API keeps writing sessions and
 feedback; the next `corrective_sft` job's P1 reads them. No automated eval gate in the MVP: promotion is
 operator-observed (feedback deltas on new sessions), and the eval harness is Deferred. This is the honest shape
