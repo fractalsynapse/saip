@@ -1,0 +1,57 @@
+# SAIP gateway as a model provider for the harness (§D).
+#
+# Layout is the pinned package's own: `$DSH_HOME/profiles/<profile>/cordis.patch.yml`, provider routes
+# declared under `llm-pi-ai`'s `providers`, keyed by route name (docs/user/guide/providers.md in
+# @deepseek-ai/dsh 0.2.2-rc.5 — read, not recalled).
+#
+# WHY pi-ai AND NOT A CUSTOM ADAPTER
+#
+# The package ships a cookbook for writing an adapter, which would be the heavier path. It is unnecessary:
+# SAIP's inference gateway is an OpenAI-compatible `/v1/chat/completions` server, and the pinned harness
+# already speaks that protocol. Pointing an existing provider at the gateway keeps one integration to
+# maintain instead of a fork of an adapter that has to track the harness release cycle.
+#
+# WHY EVERY `compat` FIELD BELOW IS STATED RATHER THAN LEFT TO DEFAULTS
+#
+# The package's own docs warn that protocol inference is unsafe here: pi-ai decides these switches from the
+# provider id and base URL, and *"for an endpoint it does not recognize the detection answers as though it
+# were OpenAI itself, which is wrong for most OpenAI-compatible gateways."* SAIP's gateway is exactly such
+# an endpoint. Each value below is measured against the running gateway (vLLM 0.31.0 behind it), not
+# assumed:
+#
+#   supportsStore             false — ChatBody reads no `store`; sending one would be ignored
+#   supportsDeveloperRole     false — the route forwards `role` verbatim to vLLM, which expects `system`
+#   supportsReasoningEffort   false — not a field SAIP's route reads
+#   supportsUsageInStreaming  true  — since #238 the backend requests stream_options.include_usage, and a
+#                                     usage-only final chunk was observed from the live engine
+#   supportsFinishReason      true  — verified after #238: a max_tokens truncation arrived as `length`,
+#                                     not a fabricated `stop`
+#
+# `api: openai-completions` is the protocol name the package uses for this shape.
+
+- id: llm-pi-ai
+  config:
+    providers:
+      saip:
+        # Bearer token resolved from this environment variable name — the value is never written into a
+        # profile file, matching the platform's rule that committed configuration references secrets by
+        # name only.
+        apiKeyEnv: SAIP_GATEWAY_TOKEN
+        displayName: SAIP gateway
+        api: openai-completions
+        baseURL: http://host.docker.internal:8711/v1
+        # The models are the gateway's adapter names, which /v1/models reports and the router resolves
+        # through the R2 index: a bare name means "@latest promoted version", and `name@NNNNNN` pins one.
+        # This is what makes the harness a consumer of the learning loop rather than a bystander — a new
+        # promoted adapter is a new model here with no config edit.
+        models:
+          - id: coding
+            compat:
+              supportsStore: false
+              supportsDeveloperRole: false
+              supportsReasoningEffort: false
+              supportsUsageInStreaming: true
+              supportsFinishReason: true
+              maxTokensField: max_tokens
+          - id: general
+          - id: default-agent
