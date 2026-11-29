@@ -30,8 +30,9 @@ import deployPlugin from './commands/deploy.js'
 import profilesPlugin from './commands/profiles.js'
 import configPlugin from './commands/config.js'
 import sshPlugin from './commands/ssh.js'
+import bridgePlugin from './commands/bridge.js'
 
-const COMMAND_PLUGINS = [awakePlugin, sleepPlugin, downPlugin, statusPlugin, deployPlugin, profilesPlugin, configPlugin, sshPlugin]
+const COMMAND_PLUGINS = [awakePlugin, sleepPlugin, downPlugin, statusPlugin, deployPlugin, profilesPlugin, configPlugin, sshPlugin, bridgePlugin]
 
 /**
  * Hand commander's parse-level decisions back to the dispatcher instead of letting it exit.

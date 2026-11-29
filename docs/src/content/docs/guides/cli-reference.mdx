@@ -743,6 +743,96 @@ against a card — without changing anything.
 
 ---
 
+## `saip bridge`
+
+Export a finished **dsh** session into the platform's Data API: the messages, the tool activity, and the
+human's own corrections as feedback records. This is §D's producer role — the harness generates experience,
+SAIP receives it. Sessions are what the harness container writes under its `$DSH_HOME` volume.
+
+### Synopsis
+
+```bash
+saip bridge dsh <session-path-or-id> [adapter] [--url <url>]
+              [--token-secret <name>] [--caller <id>] [--corrections <file>] [--dry-run] [--json]
+```
+
+### Options
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--url <url>` | `SAIP_GATEWAY_URL`, else `http://127.0.0.1:$SAIP_INFERENCE_PORT` | The gateway to post to. |
+| `--token-secret <name>` | none | **Secret name** holding the bearer token. Never the value: a token on argv lands in shell history and in `ps`. |
+| `--caller <id>` | `SAIP_CALLER`, else `local` | Attribution written into the session record. |
+| `--corrections <file>` | none | JSON array or JSONL of `{message_id, reward, confidence?, feedback_text?}`. |
+| `--dry-run` | false | Parse, report, post nothing — including to `--url`. |
+| `--json` | false | JSONL records; see "How this output is shaped" above. |
+
+### Locating the session
+
+`<session-path-or-id>` is either an explicit archive path or an id searched under the harness session
+root — `$DSH_HOME/sessions`, else `~/.dsh/sessions`. A miss names the root it searched, because "not
+found" without a path is unactionable. Archives are `session.v4.jsonl.zstd`; the CLI decodes with `zstd`
+from `PATH` (override with `SAIP_ZSTD_BIN`) and **says so** when it cannot, rather than exporting nothing
+silently.
+
+### What it exports
+
+Every experience event becomes a message, in order, with its original content preserved:
+
+- user turns, verbatim;
+- assistant turns, with **`tool_calls` attached to the turn that made them** and tool results as their own
+  `role: "tool"` messages — the shape the gateway has accepted since the tool-support fix;
+- tool arguments stay **raw JSON strings**, unreparsed;
+- reasoning is retained but typed separately from answer text.
+
+Sequencing and configuration events (`step/*`, `permission/*`, `sandbox/*`) are skipped: they describe the
+harness run, not the conversation.
+
+### The bridge never infers a reward
+
+This is the command's central constraint, and it is deliberate. Corrections come only from a file you
+supply. The bridge does not classify a user message as a correction and does not assign a sign.
+
+It matters because of how the feedback is consumed: a negative-reward turn is treated as *the answer that
+was wrong* and excluded from supervised targets. A guess at that boundary does not merely weaken the
+dataset — it deletes rows from it, silently, using the bridge's opinion rather than yours.
+
+Consequences that follow:
+
+- No `--corrections` file → the session is exported and **zero** feedback records are created. That is a
+  normal outcome, and the command says so plainly instead of warning.
+- A correction naming a `message_id` that the export does not contain is **refused and reported**
+  (`correction for X not posted: unknown message id …`), never dropped and never posted as an orphan:
+  the strategy joins on `session_id` + `message_id`, so an orphan is unresolvable data.
+- A reward outside the configured `training.methods.weighted_kto.reward_range` is rejected by the gateway
+  and surfaced as a rejected correction. The session itself still exports.
+
+### Authentication
+
+The bearer token is resolved **by name** through the same secret accessor `saip config` uses. If the name
+does not resolve, the command exits non-zero having sent nothing — there is no anonymous fallback, and
+`--dry-run` contacts nothing at all.
+
+### Examples
+
+```bash
+# See what would be exported, without writing anywhere.
+saip bridge dsh session-3ab5e34c --dry-run
+
+# Export a coding session, then attach your own judgement.
+saip bridge dsh ~/.dsh/sessions/--proj--/3ab5…/session.v4.jsonl.zstd coding \
+  --token-secret SAIP_INFERENCE_TOKEN --corrections notes.json
+```
+
+`notes.json`:
+
+```json
+[
+  { "message_id": "msg_u2", "reward": -3, "confidence": 1,
+    "feedback_text": "ran the suite from the wrong workspace root" }
+]
+```
+
 ## `saip config`
 
 Manage the encrypted local secret store. Values are written to `~/.saip/secrets.enc.json` —

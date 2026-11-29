@@ -1,0 +1,191 @@
+/**
+ * The bridge as a *program* (#252).
+ *
+ * AGENTS.md: "Anything users run as a program must be tested as a program: the built/installed entry
+ * path, observed output and exit status." A green library import proves `bridgeDshSession` maps events;
+ * it does not prove `saip bridge dsh …` is reachable, that its flags parse, that a missing zstd binary
+ * produces an exit code instead of a stack trace, or that the credential rule is enforced at the boundary
+ * a human actually stands at. This file runs the built entry point through the pty/piped helpers the rest
+ * of the CLI suite uses.
+ */
+import { describe, it, expect, beforeAll } from 'vitest'
+import { existsSync, writeFileSync, mkdirSync, readFileSync, mkdtempSync, unlinkSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { spawnSync } from 'node:child_process'
+
+/** Runs the assembled program — the #76 rule, following config-init.test.ts's convention. */
+function piped(args: string[], env: Record<string, string>, cwd: string) {
+  // Hard timeout: a child that cannot reach its endpoint must not be able to hold the suite open.
+  const r = spawnSync(process.execPath, [BIN, ...args], { encoding: 'utf8', cwd, env, timeout: 25_000 })
+  return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
+}
+
+const here = dirname(fileURLToPath(import.meta.url))
+const BIN = join(here, '..', 'dist', 'bin.js')
+const FIXTURE = join(here, '..', 'fixtures', 'dsh-session.jsonl')
+const REPO_CONFIG = fileURLToPath(new URL('../../saip.yaml', import.meta.url))
+
+// Skipped when the program has not been assembled, matching config-init.test.ts's `built` gate.
+const built = existsSync(BIN)
+beforeAll(() => { if (!built) console.log('bridge program tests skipped: dist entry not built') })
+const t = built ? it : it.skip
+
+function workspace(overrides: Record<string, string> = {}) {
+  const dir = join(tmpdir(), `saip-bridge-${Math.random().toString(36).slice(2, 8)}`)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'saip.yaml'), readFileSync(REPO_CONFIG, 'utf8'))
+  return {
+    dir,
+    env: { ...process.env, SAIP_CONFIG: join(dir, 'saip.yaml'), DSH_HOME: join(dir, 'no-such-dsh'), ...overrides },
+  }
+}
+
+describe('saip bridge dsh runs as a program (#252)', () => {
+  t('is listed in --help, so the capability is discoverable', () => {
+    const w = workspace()
+    const r = piped(['--help'], w.env, w.dir)
+    expect(r.stdout).toContain('bridge')
+  })
+
+  t('--dry-run parses the archive and posts nothing', () => {
+    const w = workspace()
+    const r = piped(['bridge', 'dsh', FIXTURE, 'coding', '--dry-run', '--url', 'http://127.0.0.1:1/'], w.env, w.dir)
+    expect(r.code, r.stdout + r.stderr).toBe(0)
+    // The count proves it actually parsed; a message-less success would be the #239 shape again.
+    expect(r.stdout + r.stderr).toMatch(/would export 5 messages/)
+    expect(r.stdout + r.stderr).toMatch(/decoded via plain JSONL/)
+  })
+
+  t('--json emits one parseable object and nothing else on stdout', () => {
+    const w = workspace()
+    const r = piped(['bridge', 'dsh', FIXTURE, 'coding', '--dry-run', '--json', '--url', 'http://127.0.0.1:1/'], w.env, w.dir)
+    expect(r.code, r.stderr).toBe(0)
+    const line = r.stdout.trim().split('\n').at(-1)!
+    const record = JSON.parse(line)
+    // The renderer's contract is a Block (`kind`/`level`/`text` + `data`), not a flat object — asserting
+    // the flat shape here would be asserting what I expected rather than what json-mode emits.
+    expect(record.kind).toBe('line')
+    const parsed = record.data
+    // 7 experience events collapse to 5 messages: the tool/call rides on its assistant turn
+    // (#239's shape), so a count of 7 would mean the mapping flattened tool activity into prose.
+    expect(parsed).toMatchObject({ ok: true, dryRun: true, messages: 5, correctionsSupplied: 0 })
+    // Machine mode must not carry diagnostics (#156's defect: prose inside the JSON stream).
+    expect(r.stdout.trim().split('\n')).toHaveLength(1)
+  })
+
+  t('a missing session reports the searched root and exits non-zero', () => {
+    const w = workspace()
+    const r = piped(['bridge', 'dsh', 'session-00000000-0000-0000-0000-000000000000'], w.env, w.dir)
+    expect(r.code).not.toBe(0)
+    const out = r.stdout + r.stderr
+    expect(out).toMatch(/no session store at|no session archive matching/)
+    // Names the path it looked at, because "not found" without a root is unactionable.
+    expect(out).toContain('no-such-dsh')
+  })
+
+  t('a zstd archive without a decoder fails with the fix, not a stack trace', () => {
+    const w = workspace()
+    const fake = join(w.dir, 'fake.jsonl.zstd')
+    writeFileSync(fake, 'not really zstd')
+    const r = piped(['bridge', 'dsh', fake, '--dry-run', '--url', 'http://127.0.0.1:1/'], { ...w.env, SAIP_ZSTD_BIN: join(w.dir, 'no-such-zstd') }, w.dir)
+    expect(r.code).not.toBe(0)
+    const out = r.stdout + r.stderr
+    expect(out).toMatch(/zstd/)
+    expect(out).toMatch(/SAIP_ZSTD_BIN|decompressed/)
+    expect(out).not.toMatch(/at .*node:internal/)
+  })
+
+  // A listener run as its OWN process, not inside the test worker: an in-process http server hung this
+  // suite for 300s (a keep-alive socket kept `server.close()` from resolving, and vitest's timeout did
+  // not cut it). Spawning matches the shape already proven against the real gateway over HTTP.
+  async function listener(): Promise<{ port: number; requests: () => Array<{ path: string; auth?: string }>; stop: () => void }> {
+    const { spawn } = await import('node:child_process')
+    const file = join(tmpdir(), `saip-listener-${Math.random().toString(36).slice(2, 8)}.json`)
+    const child = spawn(process.execPath, ['-e', `
+      const http = require('http'); const fs = require('fs');
+      const log = ${JSON.stringify(file)};
+      fs.writeFileSync(log, '[]');
+      const s = http.createServer((q, r) => {
+        const prev = JSON.parse(fs.readFileSync(log, 'utf8'));
+        prev.push({ path: q.url, auth: q.headers.authorization });
+        fs.writeFileSync(log, JSON.stringify(prev));
+        let b = ''; q.on('data', c => b += c); q.on('end', () => r.end(JSON.stringify({ id: 'sess-listener' })));
+      });
+      s.listen(0, '127.0.0.1', () => console.log('PORT ' + s.address().port));
+      setTimeout(() => process.exit(0), 60000);
+    `], { stdio: ['ignore', 'pipe', 'inherit'] })
+    const port = await new Promise<number>((resolve, reject) => {
+      const to = setTimeout(() => reject(new Error('listener never reported a port')), 10_000)
+      child.stdout.on('data', (c) => { const m = /PORT (\d+)/.exec(String(c)); if (m) { clearTimeout(to); resolve(Number(m[1])) } })
+      child.on('exit', () => { clearTimeout(to); reject(new Error('listener exited early')) })
+    })
+    return {
+      port,
+      requests: () => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return [] } },
+      stop: () => { child.kill(); try { unlinkSync(file) } catch { /* gone */ } },
+    }
+  }
+
+  t('an unresolvable token secret refuses rather than posting anonymously (#225)', async () => {
+    // A canary proved this case was decorative when aimed at an unreachable URL: "the request failed" and
+    // "no request was made" look identical in the output. So the assertion observes the endpoint.
+    const srv = await listener()
+    try {
+      const w = workspace()
+      const r = piped(
+        ['bridge', 'dsh', FIXTURE, 'coding', '--token-secret', 'SAIP_BRIDGE_ABSENT', '--url', `http://127.0.0.1:${srv.port}`],
+        w.env, w.dir,
+      )
+      expect(r.code).not.toBe(0)
+      const out = r.stdout + r.stderr
+      expect(out).toContain('SAIP_BRIDGE_ABSENT')
+      expect(out).toMatch(/not resolvable|has not been unlocked/)
+      // The assertion that matters: the gateway was never contacted, anonymously or otherwise.
+      expect(srv.requests(), 'the bridge posted without a resolvable credential').toEqual([])
+    } finally { srv.stop() }
+  })
+
+  t('a resolvable token is sent as a bearer credential and never printed', async () => {
+    // The positive leg, so the refusal above is a credential rule and not a blanket failure to connect.
+    const srv = await listener()
+    try {
+      const dir = mkdtempSync(join(tmpdir(), 'saip-bridge-tok-'))
+      const env = {
+        ...process.env,
+        SAIP_CONFIG: REPO_CONFIG,
+        SAIP_BRIDGE_TOKEN: 'real-token-value',
+        SAIP_ENV_FILE: join(dir, 'none.env'),
+        SAIP_SECRETS_FILE: join(dir, 'store.json'),
+      }
+      const r = piped(
+        ['bridge', 'dsh', FIXTURE, 'coding', '--token-secret', 'SAIP_BRIDGE_TOKEN', '--url', `http://127.0.0.1:${srv.port}`],
+        env as Record<string, string>, dir,
+      )
+      expect(r.code, r.stdout + r.stderr).toBe(0)
+      const seen = srv.requests()
+      expect(seen.length, 'no request reached the gateway').toBeGreaterThan(0)
+      expect(seen[0].path).toBe('/v1/data/sessions')
+      expect(seen[0].auth).toBe('Bearer real-token-value')
+      // The value must never appear in the command's own output (#198's rule).
+      expect(r.stdout + r.stderr).not.toContain('real-token-value')
+    } finally { srv.stop() }
+  })
+
+  t('a malformed corrections file names the index and the missing field', () => {
+    const w = workspace()
+    const bad = join(w.dir, 'corrections.json')
+    writeFileSync(bad, JSON.stringify([{ message_id: 'm1', reward: -2 }, { message_id: 'm2' }]))
+    const r = piped(['bridge', 'dsh', FIXTURE, 'coding', '--corrections', bad, '--dry-run', '--url', 'http://127.0.0.1:1/'], w.env, w.dir)
+    expect(r.code).not.toBe(0)
+    expect(r.stdout + r.stderr).toMatch(/corrections\[1\].*numeric reward/)
+  })
+
+  t('never accepts a token value where a secret name belongs (usage is discoverable)', () => {
+    const w = workspace()
+    const r = piped(['bridge', '--help'], w.env, w.dir)
+    expect(r.stdout + r.stderr).toMatch(/--token-secret <name>/)
+    expect(r.stdout + r.stderr).not.toMatch(/--token </)
+  })
+})
