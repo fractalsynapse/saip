@@ -1,7 +1,10 @@
 # Goal — Close the Loop, End-to-End, Driven by DeepSeek Harness
 
 **Status:** in progress (updated 2026-11-28) — §A is landed except the live-R2 rung and the composite
-recompile trigger; §B–§D not started. Binding contract: `docs/superpowers/plans/2026-11-05-close-the-loop.md`
+recompile trigger; **§B is closed on real hardware through the `→ served` rung** (`hardware-run` +
+`serve-proof`, reports in `docs/reports/`); §C–§D not started. Whether the loop *improves* an answer is
+still unmeasured and belongs to §D, not §B. Binding contract:
+`docs/superpowers/plans/2026-11-05-close-the-loop.md`
 — where this file and that record disagree, the record wins. Epics #63/#64; tasks #196–#198 (critical),
 #199–#200 explicitly out (Non-goals). Closure criterion: Epic #64 **B4**.
 
@@ -61,41 +64,53 @@ harness that already drives real work is the source of the experience the platfo
 
 ### B. Real hardware on this machine
 
-- [ ] The full loop executes a **real** `corrective_sft` training on the RTX 3080 16 GB: dataset → Axolotl
+- [x] The full loop executes a **real** `corrective_sft` training on the RTX 3080 16 GB: dataset → Axolotl
       → adapter → R2 → served, with measured peak VRAM recorded (a #53-style profile row, written down,
       not recalled).
-      **Attempted twice on 2026-11-28; the second attempt trained and promoted.** Driver
-      `pnpm --filter @saip/training hardware-run`; evidence `docs/reports/2026-11-28-acceptance-b.md`.
-      Proven on this card: seed over HTTP with bearer auth → scope resolution → bucketed export (4 trained
-      rows, 4 rejected excluded, `sha256 df0859e42259…`) → container-scoped config → `docker exec` into a
-      repo-owned worker → **25 s of real Axolotl training** → `adapter_model.safetensors`
-      **84,972,248 bytes** → promoted as `adapters/coding/v000001` with byte-exact read-back verification.
-      Device-wide peak **14,315 MiB** at the profile's 4096-token configuration (job
-      `train-20261128-mx0up7o0-n7el`, after #230 wired `training.methods`); idle desktop baseline
-      **2,866–3,368 MiB** — so the job cost ≈ **11.2 GiB**. An earlier run at Axolotl's *default* sequence
-      length (`train-20261128-mx0rjice-sxjd`, 13,758 MiB device / ≈10.9 GiB job) is superseded as the
-      profile's number, since nothing read `sequence_len` at the time.
-      Both blockers that stopped the first attempt are resolved and recorded in §3: the worker is now
-      `training/Dockerfile.worker` (Axolotl @ `de8549a`, transformers 5.22.0 — 4.46.1, 4.57.6 and 5.20.1
-      each reject `qwen3_5`; torch 2.14.1+cu130 on a matching CUDA 13 base), and the export writes magnitude
-      buckets because Axolotl weights datasets, not rows.
-      **This box stays unticked because the final rung is not yet wired — and an earlier revision of this
-      note explained that with a claim that was wrong.** I wrote that a bf16-trained LoRA "is not validly
-      loadable" onto the AWQ base and suggested merge-then-serve. Both are false, and contradicted by this
-      repo's own reference, which I had not re-read before asserting it:
-      `reference/hardware-profiles.md` states **"Train on the BF16 base, serve the adapter on the AWQ base.
-      This direction is proven by vLLM's own CI"** (its `tests/lora/test_quant_model.py` serves a Qwen3-AWQ
-      base with two adapters), records **AWQ + multi-LoRA as the supported combination**, and notes the
-      inference stack sets `VLLM_ALLOW_RUNTIME_LORA_UPDATING: "True"` precisely so the gateway can swap
-      adapters **without a restart** — which is the platform's intent, not something to design around.
-      QLoRA is deliberately *not* the path (`unsloth` advises against 4-bit training on Qwen3.5; the same
-      page says to fine-tune bf16 and quantize after), so merge-then-serve would have destroyed the runtime
-      switching this exists to provide.
-      What §B's last rung actually lacks is wiring, not a decision: nothing in `inference/` ever calls
-      vLLM's `/v1/load_lora_adapter` (grepped: zero references), so a promoted adapter reaches the bucket
-      and `@latest` resolves, but never becomes a model name the engine will answer for. Also open: the
-      engine must see adapter bytes on a path it can read, and the name it registers under must match the
-      gateway's `coding@N` convention.
+      **Closed 2026-11-28 after two training attempts, four follow-up fixes, and a serve step that only
+      hardware could validate.** Drivers: `pnpm --filter @saip/training hardware-run` and
+      `pnpm --filter @saip/training serve-proof`. Evidence:
+      `docs/reports/2026-11-28-acceptance-b.md`, `docs/reports/2026-11-28-serve-proof.md`.
+
+      All five rungs observed on this card: seed over HTTP with bearer auth → scope resolution → bucketed
+      export (4 trained rows, 4 rejected excluded, `sha256 df0859e42259…`) → container-scoped config →
+      ~25 s of real Axolotl training → `adapter_model.safetensors` **84,972,248 bytes** →
+      `adapters/coding/v000002` promoted with byte-exact read-back → materialized and hash-verified by a
+      **fresh** gateway process, registered with vLLM 0.31.0 through `/v1/load_lora_adapter`, and served as
+      `coding@000002` (HTTP 200). The engine log shows `_lora_expand_kernel` JIT-compiling during
+      inference — proof the adapter's weights were applied, not merely registered, and a line no stub in
+      the suite could have produced.
+
+      Peak VRAM, both configurations, with the idle desktop baseline re-measured between runs rather than
+      assumed: **14,315 MiB device-wide / ≈11.2 GiB job** at the profile's `sequence_len: 4096`
+      (`train-20261128-mx0up7o0-n7el`), against **13,758 MiB / ≈10.9 GiB** from an earlier run
+      (`train-20261128-mx0rjice-sxjd`) that turned out to use Axolotl's *default* length because nothing
+      read `training.methods` until #230 — a number whose configuration was wrong, kept here as the
+      superseded reading rather than deleted.
+
+      What stopped the first attempt, resolved and recorded in §3: `winglian/axolotl:main-latest` ships
+      transformers 4.46.1 and cannot load `model_type: qwen3_5` (4.57.6 and Axolotl 0.21.1's own 5.20.1
+      pin likewise reject it; 5.24.1 registers it but Axolotl imports a class 5.24 removed).
+      `training/Dockerfile.worker` now pins Axolotl @ `de8549a` + transformers 5.22.0 on a matching CUDA 13
+      base. And Axolotl weights datasets rather than rows, so the export writes magnitude buckets — with
+      the correction from #233 that its `weight` field is a *sampling fraction*, not a loss weight, which
+      had made the original 1.0/0.6/0.3 defaults silently delete 40% and 70% of weaker rows.
+
+      **One correction stays on the record.** An earlier revision of this note claimed a bf16-trained LoRA
+      "is not validly loadable" onto the AWQ base and proposed merge-then-serve. Both were false and
+      contradicted by this repo's own `reference/hardware-profiles.md` — *"Train on the BF16 base, serve
+      the adapter on the AWQ base. This direction is proven by vLLM's own CI"* (its
+      `tests/lora/test_quant_model.py` serves a Qwen3-AWQ base with two adapters), while
+      `inference/docker-compose.yml:64` had long set `VLLM_ALLOW_RUNTIME_LORA_UPDATING` precisely so
+      adapters swap **at runtime** without a restart. Merge-then-serve would have destroyed the runtime
+      switching the platform exists to provide. The mistake was procedural: asserting a cross-component
+      limit from tensor shapes instead of reading the maintained reference that had already settled it.
+
+      **What this box does not claim:** that the adapter improves anything. At temperature 0 on one prompt
+      the served adapter produced output byte-identical to the base while its weights demonstrably
+      executed — expected for a 4-row, 1-epoch, rank-16 LoRA. The end state's "the same task, run again in
+      dsh, is measurably better" is §D's open question, not this criterion's, and §B closes without it.
+
 - [x] **12 GB fit attempt:** either a profile (sequence or split train/serve phases) demonstrably completes
       within 12 GB, or a written finding states the measured floor with numbers and what must be excluded
       to reach it. Either outcome closes this line — silence closes nothing.
