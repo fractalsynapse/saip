@@ -223,3 +223,48 @@ describe('HttpVllmBackend.stream', () => {
     await backend.close?.()
   })
 })
+
+describe('loadLora request shape (#233)', () => {
+  /**
+   * The wire contract, asserted rather than assumed.
+   *
+   * The first implementation sent `{ lora_name, local_path }`. Every unit test passed, because they all
+   * stubbed the backend — and the real vLLM 0.31.0 answered `HTTP 400 {loc: 'body.lora_path', msg: 'Field
+   * required'}` on the first hardware run. Nothing in the suite could have seen it, which is the entire
+   * argument for the serve-proof script existing. This test is the cheap permanent version of that
+   * lesson: the body's field names are part of the interface, so they are pinned at the HTTP boundary.
+   */
+  it('posts lora_name and lora_path to /v1/load_lora_adapter', async () => {
+    const received: Array<{ url: string; body: any }> = []
+    const fetchImpl = (async (url: any, init: any) => {
+      received.push({ url: String(url), body: JSON.parse(String(init.body)) })
+      return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+    }) as unknown as typeof fetch
+
+    const backend = new HttpVllmBackend({ baseUrl: 'http://127.0.0.1:9/v1', fetchImpl })
+    await backend.loadLora!('coding@000012', '/adapters/coding/v000012')
+
+    expect(received).toHaveLength(1)
+    expect(received[0].url).toBe('http://127.0.0.1:9/v1/load_lora_adapter')
+    expect(received[0].body).toEqual({ lora_name: 'coding@000012', lora_path: '/adapters/coding/v000012' })
+    // The name that was wrong, asserted absent, so it cannot come back as a "harmless alias".
+    expect(received[0].body).not.toHaveProperty('local_path')
+    await backend.close?.()
+  })
+
+  it('a 400 refusal carries the engine message and is classified as backend_error', async () => {
+    // Classification matters: `backend_error` means "the engine reached back and said no" (→ 502, look at
+    // the adapter), whereas connectivity failures must stay `backend_unavailable` (→ 503, look at the
+    // container). Collapsing them sends operators to the wrong component.
+    const fetchImpl = (async () => new Response('{"error":{"message":"unsupported LoRA weight"}}', {
+      status: 400, headers: { 'content-type': 'application/json' },
+    })) as unknown as typeof fetch
+    const backend = new HttpVllmBackend({ baseUrl: 'http://127.0.0.1:9/v1', fetchImpl })
+    let caught: VllmBackendError | undefined
+    try { await backend.loadLora!('coding@000001', '/adapters/coding/v000001') } catch (e) { caught = e as VllmBackendError }
+    expect(caught?.kind).toBe('backend_error')
+    expect(caught?.message).toContain('unsupported LoRA weight')
+    expect(caught?.status).toBe(400)
+    await backend.close?.()
+  })
+})

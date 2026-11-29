@@ -54,3 +54,6 @@ cli/.build-provenance/
 /.build.log
 # Scratch output from a locally started storage stand-in.
 /.standin.out
+# Scratch output from engine bring-up diagnostics.
+/.vllm*.log
+/.serve-proof-envfile

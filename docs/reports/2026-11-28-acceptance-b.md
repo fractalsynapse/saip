@@ -1,27 +1,27 @@
 # Acceptance B — real corrective_sft run on the RTX 3080
 
-Run: 2026-11-28T20:17:06.140Z · driver: `training/scripts/hardware-run.ts`
+Run: 2026-11-28T23:17:00.028Z · driver: `training/scripts/hardware-run.ts`
 
 | Field | Value |
 |---|---|
-| Job | `train-20261128-mx0up7o0-n7el` |
+| Job | `train-20261128-mx114kak-bj0d` |
 | Outcome | succeeded |
 | Wall clock | 31s |
-| **Peak VRAM** | **14315 MiB** (sampled every 2s from inside the worker, n=15) |
-| Dataset | 4 rows, sha256 `df0859e422594583…` |
+| **Peak VRAM** | **14914 MiB** (sampled every 2s from inside the worker, n=15) |
+| Dataset | 4 rows, sha256 `f3a4c32743ecee46…` |
 | Sequence length | `4096` — read from `training.methods.<strategy>` (#230); a peak without its configuration is not a measurement |
-| Config | `jobs/train-20261128-mx0up7o0-n7el/axolotl.yaml` |
-| Artifact | `/home/adrian/Projects/saip/var/adapter-output/train-20261128-mx0up7o0-n7el` base `Qwen/Qwen3.5-4B` |
-| Promoted version | 1 |
+| Config | `jobs/train-20261128-mx114kak-bj0d/axolotl.yaml` |
+| Artifact | `/home/adrian/Projects/saip/var/adapter-output/train-20261128-mx114kak-bj0d` base `Qwen/Qwen3.5-4B` |
+| Promoted version | 2 |
 | Error | none |
 
 ## History
 
 ```
-2026-11-28T20:16:32.016Z  queued
-2026-11-28T20:16:34.802Z  running
-2026-11-28T20:17:00.928Z  succeeded
-        exit 0; artifact at /home/adrian/Projects/saip/var/adapter-output/train-20261128-mx0up7o0-n7el
+2026-11-28T23:16:25.916Z  queued
+2026-11-28T23:16:28.687Z  running
+2026-11-28T23:16:55.664Z  succeeded
+        exit 0; artifact at /home/adrian/Projects/saip/var/adapter-output/train-20261128-mx114kak-bj0d
 ```
 
 ## Run log (tail)
@@ -32,8 +32,8 @@ Run: 2026-11-28T20:17:06.140Z · driver: `training/scripts/hardware-run.ts`
 [saip-training] Learning API listening on :8712
 
 ```
-<!-- analysis: preserved across runs -->
 
+<!-- analysis: preserved across runs -->
 ## Outcome: MET twice — and the second run invalidated a mechanism the first one proved
 
 Two successful hardware runs on the RTX 3080 Laptop, both promoting `adapters/coding/v000001`:
