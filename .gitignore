@@ -57,3 +57,4 @@ cli/.build-provenance/
 # Scratch output from engine bring-up diagnostics.
 /.vllm*.log
 /.serve-proof-envfile
+/.standin.log
