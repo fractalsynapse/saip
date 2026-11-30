@@ -291,14 +291,62 @@ describe('P5/P6 runner lifecycle', () => {
     expect(readdirSync(join(empty, 'train-20261125-run-0001')), 'nothing was promoted').toEqual([])
   })
 
-  it('a non-zero exit fails with training_failed and keeps the log tail in history', async () => {
+  it('a non-zero OOM exit fails as training_oom and keeps the log tail in history', async () => {
     const outDir = mkdtempSync(join(tmpdir(), 'saip-out2-'))
     const r = await runner(async () => ({ code: 137, stdout: '', stderr: 'CUDA out of memory\nline two\n'.repeat(40) }), outDir)
     await r.runNext()
     const rec = JSON.parse((await storage.get('jobs/train-20261125-run-0001.json'))!)
-    expect(rec.error.code).toBe('training_failed')
+    // Code expectation updated by #258, not weakened: this fixture's stderr *is* an OOM, which now has its
+    // own code because §P's single-card time-sharing makes it the expected operator error rather than a
+    // config fault. The tail guarantee below is unchanged and still enforced.
+    expect(rec.error.code).toBe('training_oom')
     expect(rec.history.at(-1).detail).toMatch(/CUDA out of memory/)
     expect(String(rec.history.at(-1).detail).length).toBeLessThan(4000)
+  })
+
+  it('error.message names the exception when the tail ends after it (#258)', async () => {
+    /**
+     * The real-world shape, observed on the 3080 during #255's demo: axolotl prints the traceback and
+     * then keeps logging, so a fixed-size tail ends on a telemetry line and the exception has already
+     * scrolled out. `history[].detail` keeps what it can, but the field a human or `saip status` reads
+     * first — `error.message` — said only "axolotl exited 1", which is why the cause took a manual
+     * re-run to find. Selecting the last exception-looking line fixes the message without pretending
+     * the tail is a complete log.
+     */
+    const outDir = mkdtempSync(join(tmpdir(), 'saip-msg-'))
+    const noisy = [
+      'loading dataset…',
+      'torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 46.00 MiB. GPU 0 has a total capacity of 15.58 GiB of which 94.06 MiB is free.',
+      `[INFO] more logging after the traceback line ${'x'.repeat(60)}`.repeat(40),
+      '[2026-11-30 06:16:46,296] [ERROR] [axolotl.telemetry.errors] Error captured in telemetry. Run ID: eecc0b23',
+    ].join('\n')
+    await (await runner(async () => ({ code: 1, stdout: '', stderr: noisy }), outDir)).runNext()
+    const rec = JSON.parse((await storage.get('jobs/train-20261125-run-0001.json'))!)
+    expect(rec.error.message, 'the message should carry the exception, not just an exit code')
+      .toMatch(/OutOfMemoryError: CUDA out of memory/)
+    expect(rec.history.at(-1).detail).toContain('telemetry')
+  })
+
+  it('an OOM failure says how to free the card instead of looking like a config bug (#258)', async () => {
+    // §P's single-card time-sharing makes OOM the *expected* operator error on a 3080 laptop: the
+    // serving engine holds most of the card. A record that calls it `training_failed`, the same code as
+    // a typo in the config, sends the operator to the wrong manual.
+    const outDir = mkdtempSync(join(tmpdir(), 'saip-oom-'))
+    await (await runner(async () => ({
+      code: 1, stdout: '',
+      stderr: 'Traceback (most recent call last):\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 46.00 MiB.\n',
+    }), outDir)).runNext()
+    const rec = JSON.parse((await storage.get('jobs/train-20261125-run-0001.json'))!)
+    expect(rec.error.code).toBe('training_oom')
+    expect(rec.error.message).toMatch(/saip sleep|stop the serving engine|free the GPU/i)
+  })
+
+  it('a non-OOM failure keeps training_failed rather than over-classifying', async () => {
+    const outDir = mkdtempSync(join(tmpdir(), 'saip-oth-'))
+    await (await runner(async () => ({ code: 2, stdout: '', stderr: 'ValueError: num_samples should be a positive integer\n' }), outDir)).runNext()
+    const rec = JSON.parse((await storage.get('jobs/train-20261125-run-0001.json'))!)
+    expect(rec.error.code).toBe('training_failed')
+    expect(rec.error.message).toMatch(/num_samples/)
   })
 
   it('an unreachable worker reports worker_unavailable instead of a fake failure', async () => {

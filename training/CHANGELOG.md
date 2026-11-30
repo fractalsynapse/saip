@@ -1,6 +1,13 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Fixed
+- **A failed training job now says why** (#258). `error.message` used to be `axolotl exited 1` while the captured output went only into `history[].detail`; the field an operator reads first was the one that explained nothing, and diagnosing §D's demo required re-running `axolotl train` by hand inside the worker. `message` now carries the last exception-looking line from the output (the traceback, not a telemetry banner that follows it), with the full tail still retained in `detail`.
+- **CUDA out-of-memory is its own code, `training_oom`, with the remedy attached** (#258). §P's single-card time-sharing makes OOM the expected outcome of training while the engine serves — previously indistinguishable, in the record, from a configuration fault. The message names `saip sleep` and the `sequence_len` / batch-size levers.
+
+### Changed
+- `api-training.mdx` documents `training_oom` / `training_failed` and states where the log tail lives, since "the reason was in the record but not where I looked" is itself the defect #258 came out of.
+
 ### Added
 - **A leaf promotion now recompiles the composites that use it** (#245, design record §P8 addendum). `training/src/lib/composite-trigger.ts` resolves affected composites from the registry, reads each component's promoted version from the index at call time, and invokes `CompositeMergeService` — chained from the existing `learning/adapter-trained` handler, so no watcher or timer is needed and a composite publish never re-enters the chain. `POST /v1/learning/compiles` requests a merge on demand (explicit components or index-resolved), returns the artifact id with its `composition` and per-file `sha256`, and is mounted behind the bearer guard on the subtree like every other write surface (#225's rule).
 - `CompositeMergeService` is installed by `createApp()`, with a `mergeRun` seam mirroring the runner's `run` — without it, the promotion chain could only be exercised by shelling out to a live container, which is exactly why the bug below hid.
