@@ -21,6 +21,7 @@ import { join } from 'node:path'
 import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
 import { JobStore } from '../lib/job-store.js'
 import { materializeConfig, resolveSequenceLen } from '../lib/axolotl-config.js'
+import { redactSecrets } from '../lib/secret-scan.js'
 import { containerOutputPath, containerPath } from '../lib/workspace.js'
 import { exportDataset } from '../lib/dataset-export.js'
 import type { TrainingStrategyPlugin } from '../lib/strategy.js'
@@ -41,6 +42,13 @@ export interface RunResult { code: number; stdout: string; stderr: string }
 export type RunCommand = (command: string, args: string[], opts: { env?: Record<string, string> }) => Promise<RunResult>
 
 export interface AxolotlRunnerConfig {
+  /**
+   * Values this deployment treats as credentials (resolved from `SCANNED_SECRET_NAMES`). Every recorded
+   * worker log tail passes through `redactSecrets` with these before it reaches the job record (#258).
+   * Supplied rather than resolved here because the runner must not become a second secrets consumer; the
+   * composition root already knows which names are in play.
+   */
+  secretValues?: Array<string | undefined>
   storage: StorageProvider
   adapters?: AdapterDefinition[]
   config?: {
@@ -127,6 +135,11 @@ export class AxolotlRunnerService extends Service {
    * Returns undefined when there is nothing to do or another job is in flight — the GPU is one card,
    * and two concurrent `axolotl train` runs on it do not both succeed.
    */
+  /** Scrub known credential values from a log tail before it is stored (#258). */
+  private redact(text: string): string {
+    return redactSecrets(text, this.cfg.secretValues ?? [])
+  }
+
   async runNext(): Promise<{ jobId: string; status: 'succeeded' | 'failed' } | undefined> {
     if (this.busy) return undefined
     const queued = await this.store.list({ status: 'queued', limit: 1 })
@@ -170,7 +183,7 @@ export class AxolotlRunnerService extends Service {
       })
     } catch (e) {
       const code = /no strategy plugin/.test((e as Error).message) ? 'unknown_strategy' : 'no_dataset_rows'
-      await this.store.transition(job.id, 'failed', { error: { code, message: (e as Error).message } }, tail(e))
+      await this.store.transition(job.id, 'failed', { error: { code, message: (e as Error).message } }, this.redact(tail(e)))
       return { jobId: job.id, status: 'failed' }
     }
 
@@ -185,7 +198,7 @@ export class AxolotlRunnerService extends Service {
       })
     } catch (e) {
       const code = (e as { code?: string }).code ?? 'config_failed'
-      await this.store.transition(job.id, 'failed', { error: { code, message: (e as Error).message } }, tail(e))
+      await this.store.transition(job.id, 'failed', { error: { code, message: (e as Error).message } }, this.redact(tail(e)))
       return { jobId: job.id, status: 'failed' }
     }
 
@@ -242,7 +255,7 @@ export class AxolotlRunnerService extends Service {
     } catch (e) {
       await this.store.transition(job.id, 'failed', {
         error: { code: 'worker_unavailable', message: `cannot reach the training worker: ${(e as Error).message}` },
-      }, tail(e))
+      }, this.redact(tail(e)))
       return { jobId: job.id, status: 'failed' }
     }
 
@@ -270,7 +283,7 @@ export class AxolotlRunnerService extends Service {
               code: 'training_failed',
               message: why ? `axolotl exited ${result.code}: ${why}` : `axolotl exited ${result.code}`,
             },
-      }, tail(result))
+      }, this.redact(tail(result)))
       return { jobId: job.id, status: 'failed' }
     }
 
@@ -281,7 +294,7 @@ export class AxolotlRunnerService extends Service {
     if (missing.length) {
       await this.store.transition(job.id, 'failed', {
         error: { code: 'no_artifact', message: `worker exited 0 but wrote no ${missing.join(' or ')}` },
-      }, tail(result))
+      }, this.redact(tail(result)))
       return { jobId: job.id, status: 'failed' }
     }
 

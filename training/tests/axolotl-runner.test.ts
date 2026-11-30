@@ -545,4 +545,75 @@ describe('secret scan over everything the job writes', () => {
     const dirty = scanForSecrets({ dataset: `token: ${secret}` }, [secret])
     expect(dirty).toEqual(['dataset'])
   })
+
+  it('a credential value in worker stderr is redacted before it reaches the record (#258)', async () => {
+    /**
+     * The test above asserts that nothing leaked, which is a claim about configuration the platform
+     * controls. This covers the case it cannot: worker stderr is third-party output, and Axolotl echoes
+     * resolved settings into its log routinely — a printed config, a telemetry warning, a traceback.
+     * Whatever lands there currently flows straight into `history[].detail`, and from there into every
+     * UI, `saip status`, and log shipper downstream of the job record.
+     *
+     * So the value is scrubbed on the way in — for diagnostic text only. The dataset/config philosophy in
+     * lib/secret-scan.ts is deliberately NOT applied there: silently rewriting training bytes would make
+     * a corpus undiagnosable later, whereas a redacted log line is exactly as useful for debugging.
+     */
+    const outDir = mkdtempSync(join(tmpdir(), 'saip-secret-'))
+    const SECRET_VALUE = 'r2-sup3r-s3cr3t-access-key-value'
+    const store2: StorageProvider = new MemoryStorage()
+    await store2.put('sessions/s1/conversation.jsonl',
+      '{"role":"assistant","content":"git rebase --abort","id":"m1","created_at":"2026-01-01T00:00:00Z"}\n')
+    await store2.put('sessions/s1/manifest.json', JSON.stringify({ id: 's1' }))
+    await store2.put('feedback/f1.json', JSON.stringify({ id: 'f1', session_id: 's1', message_id: 'm1', reward: 3, created_at: '2026-01-01T00:03:00Z' }))
+    // Seeded exactly as the API writes it, because runNext() claims from the index.
+    await store2.put('jobs/train-20261125-run-0001.json', JSON.stringify(job({ history: [{ at: '2026-01-01T00:00:00Z', status: 'queued' }] })))
+    await store2.put('jobs/_index.json', JSON.stringify({ jobs: { 'train-20261125-run-0001': { status: 'queued', adapter: 'coding', strategy: 'corrective_sft', created_at: '2026-01-01T00:00:00Z' } } }))
+    const ctx2 = new Context()
+    await ctx2.plugin(AxolotlRunnerService, {
+      storage: store2, adapters, config: profileConfig,
+      dataDir: mkdtempSync(join(tmpdir(), 'saip-secret-data-')),
+      outputDir: outDir,
+      // The deployment's own credential, supplied the way the service receives it in production.
+      secretValues: [SECRET_VALUE],
+      run: async () => ({
+        code: 1,
+        stdout: '',
+        stderr: `WARNING resolved config:\n  hf_token: ${SECRET_VALUE}\n  auth: Bearer ${SECRET_VALUE}\n`
+          + 'torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 46.00 MiB.\n',
+      }),
+    })
+    await (ctx2 as any).axolotlRunner.runNext()
+    const rec = JSON.parse((await store2.get('jobs/train-20261125-run-0001.json'))!)
+    expect(JSON.stringify(rec), 'a credential value reached the job record through the stderr tail')
+      .not.toContain(SECRET_VALUE)
+    // And the diagnosis survives: a scrubbed log must still say what failed.
+    expect(rec.error.message).toMatch(/OutOfMemoryError/)
+    expect(String(rec.history.at(-1).detail)).toContain('hf_token: [redacted]')
+  })
+
+  it('redaction leaves a non-secret log byte-identical (no silent rewriting)', async () => {
+    const { redactSecrets } = await import('../src/lib/secret-scan.js')
+    const plain = 'INFO dataset rows: 4\ntorch.OutOfMemoryError: CUDA out of memory\n'
+    expect(redactSecrets(plain, ['some-long-secret-value-123456'])).toBe(plain)
+    // A short value is not a scan target (same threshold as scanForSecrets): redacting `token: 1`
+    // would mangle ordinary configuration without protecting anything.
+    expect(redactSecrets('token: 1', ['1'])).toBe('token: 1')
+  })
+
+  it('redaction catches the shapes a worker actually prints', async () => {
+    const { redactSecrets } = await import('../src/lib/secret-scan.js')
+    const V = 'AKIAR2DEMOACCESSKEYID'
+    for (const c of [
+      `aws_access_key_id: ${V}`,
+      `Authorization: Bearer ${V}`,
+      `  hf_token = ${V}`,
+      `unrelated line before\nsecret_access_key=${V}\nafter`,
+      // A bare value with no key= prefix at all: echoed tokens appear in tracebacks this way.
+      `request failed with credential ${V}`,
+    ]) {
+      const out = redactSecrets(c, [V])
+      expect(out, `pattern not redacted: ${c}`).not.toContain(V)
+      expect(out).toContain('[redacted]')
+    }
+  })
 })

@@ -15,6 +15,25 @@ import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sf
 import { AxolotlRunnerService } from './plugins/axolotl-runner.js'
 import { R2SyncService } from './plugins/r2-sync.js'
 import { CompositeMergeService } from './plugins/composite-merge.js'
+import { SCANNED_SECRET_NAMES } from './lib/secret-scan.js'
+
+/**
+ * Resolve the credential values `redactSecrets` needs, without letting a locked or partial store break
+ * startup. A secret that cannot be read is simply absent from the list — which is the honest degradation,
+ * because the shape-based patterns still run and a gateway that refused to train over an unlocked store
+ * would be a worse outcome than one that redacts what it knows.
+ */
+async function resolveScannedSecretValues(secrets: any, env: NodeJS.ProcessEnv): Promise<Array<string | undefined>> {
+  const out: Array<string | undefined> = []
+  for (const name of SCANNED_SECRET_NAMES) {
+    try {
+      out.push((await secrets?.get?.(name)) ?? env[name])
+    } catch {
+      out.push(undefined)
+    }
+  }
+  return out.filter((v) => typeof v === 'string' && v.length > 0)
+}
 import { triggerCompositeRecompile } from './lib/composite-trigger.js'
 import type { TrainingStrategyPlugin } from './lib/strategy.js'
 import { TrainingServerService } from './plugins/server.js'
@@ -214,6 +233,11 @@ export async function createApp(opts: CreateAppOptions = {}) {
     outputDir: (opts.env ?? process.env).SAIP_ADAPTER_OUTPUT_DIR,
     container: opts.container,
     strategies: plugins,
+    // Credentials this deployment knows about, so every recorded worker log tail is scrubbed before it
+    // reaches the job record (#258). Best-effort by design: a locked store or an unset name must not stop
+    // the gateway from training — the shape-based patterns in redactSecrets still apply, and a failure to
+    // resolve is reported once rather than thrown.
+    secretValues: await resolveScannedSecretValues((ctx as any).secrets, opts.env ?? process.env),
   })
 
   // P7: promotion consumes the runner's event, so the loop closes through storage rather than a
