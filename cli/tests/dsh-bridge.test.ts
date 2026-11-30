@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
+import * as zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { join, dirname } from 'node:path'
 import { MemoryStorage } from '@saip/shared'
@@ -272,5 +273,74 @@ describe('the real gateway accepts what the bridge produces (#252)', () => {
     expect(res.ok).toBe(false)
     expect(res.error?.code).toBe('unauthorized')
     expect(res.sessionId).toBeUndefined()
+  })
+})
+
+/**
+ * Multi-frame zstd (#255).
+ *
+ * A real `dsh headless` session in the §D container decompressed to **one event** with Node's
+ * whole-buffer call and **twenty** when every frame was decoded: the archive is a sequence of independent
+ * zstd frames — one per flush — measured at 5 frames in a 17 KB file. A decoder that stops at the first
+ * frame produces a well-formed, empty-looking export: the session posts, the API accepts it, and every
+ * message is gone. Silent truncation is worse than a crash, and this is the same family as #239's dropped
+ * tools and #244's inert installation — a plausible success over missing work.
+ */
+describe('a real archive is concatenated zstd frames (#255)', () => {
+  const MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
+
+  function frame(payload: string): Buffer {
+    return zlib.zstdCompressSync(Buffer.from(payload, 'utf8'))
+  }
+
+  it('decodes every frame of a stream the whole-buffer call truncates', async () => {
+    const { decodeZstdFrames } = await import('../src/commands/bridge.js')
+    const parts = ['{"type":"session","version":4}\n', '{"type":"user/message","seq":1,"data":{"id":"u1","content":[{"type":"text","text":"one"}]}}\n', '{"type":"assistant/message","seq":2,"data":{"turn":1,"step":1,"message":{"role":"assistant","content":[{"type":"text","text":"two"}]}}}\n']
+    const joined = Buffer.concat(parts.map(frame))
+
+    // The bug, demonstrated rather than asserted: the naive call sees only frame 1.
+    const naive = zlib.zstdDecompressSync(joined).toString('utf8').trim().split('\n').length
+    expect(naive, 'the whole-buffer call should have truncated to prove the point').toBe(1)
+
+    const decoded = decodeZstdFrames(joined)
+    expect(decoded.ok).toBe(true)
+    const lines = (decoded as { text: string }).text.trim().split('\n')
+    expect(lines).toHaveLength(3)
+    expect(JSON.parse(lines[2]).type).toBe('assistant/message')
+  })
+
+  it('exports all three events end to end, not just the header', async () => {
+    const { decodeZstdFrames } = await import('../src/commands/bridge.js')
+    const parts = ['{"type":"session","version":4}\n', '{"type":"user/message","seq":1,"data":{"id":"u1","content":[{"type":"text","text":"hello"}]}}\n', '{"type":"tool/call","seq":2,"data":{"turn":1,"step":1,"callId":"c1","name":"bash","arguments":"{}"}}\n']
+    const decoded = decodeZstdFrames(Buffer.concat(parts.map(frame)))
+    let posted: any[] = []
+    const res = await bridgeDshSession({
+      source: (decoded as { text: string }).text, adapter: 'coding', caller: 'adrian',
+      transport: async (_p, body: any) => { posted = body.messages; return { status: 201, body: { id: 's' } } },
+    })
+    expect(res.ok).toBe(true)
+    expect(posted.length, 'events beyond the first frame were dropped before export').toBe(2)
+    // No assistant message preceded the call, so the mapping gives it its own (documented behaviour: a
+    // tool call is never dropped). Asserting `posted[0]` would assert a different rule than the one shipped.
+    expect(posted.some((m: any) => m.tool_calls?.length === 1), 'the tool call was lost').toBe(true)
+  })
+
+  it('a non-zstd file is an error, and a mislabelled extension still decodes', async () => {
+    const { decodeZstdFrames } = await import('../src/commands/bridge.js')
+    const bad = decodeZstdFrames(Buffer.from('{"type":"session"}\n'))
+    expect(bad.ok).toBe(false)
+    expect((bad as { error: string }).error).toMatch(/no zstd frame magic/)
+
+    // readSession keys on the magic bytes, so a `.zst`, `.zst.1` or extension-less copy of a real archive
+    // is decoded rather than parsed as text into an empty export.
+    const { readSession } = await import('../src/commands/bridge.js')
+    const { writeFileSync: w, mkdtempSync: mk } = await import('node:fs')
+    const { tmpdir: td } = await import('node:os')
+    const { join: j } = await import('node:path')
+    const dir = mk(j(td(), 'saip-magic-'))
+    const f = j(dir, 'session.copy.zst')
+    w(f, frame('{"type":"user/message","seq":1,"data":{"id":"u","content":[{"type":"text","text":"x"}]}}\n'))
+    const r = readSession(f, {} as any)
+    expect('error' in r ? r.error : r.how).toBe('node zlib (all frames)')
   })
 })
