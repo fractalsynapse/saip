@@ -2,7 +2,7 @@
 
 **Status:** in progress (updated 2026-11-28) — §A is landed except the live-R2 rung and the composite
 recompile trigger; **§B is closed on real hardware through the `→ served` rung** (`hardware-run` +
-`serve-proof`, reports in `docs/reports/`); §C not started (blocked on bucket credentials); §D partially landed — the isolated harness container exists (#242) and the session bridge ships (#252); the harness-side closed-loop demo does not. Whether the loop *improves* an answer is
+`serve-proof`, reports in `docs/reports/`); §C not started (blocked on bucket credentials); §D landed — the isolated harness container (#242), the session bridge (#252) and the harness-side closed-loop demo (#255, `docs/reports/2026-11-30-harness-loop.md`) all ship; the demo proves the loop runs end to end and explicitly claims no behavioural improvement. Whether the loop *improves* an answer is
 still unmeasured and belongs to §D, not §B. Binding contract:
 `docs/superpowers/plans/2026-11-05-close-the-loop.md`
 — where this file and that record disagree, the record wins. Epics #63/#64; tasks #196–#198 (critical),
@@ -217,10 +217,34 @@ harness that already drives real work is the source of the experience the platfo
       a wrong claim makes every test above it decorative. Related: my first two canaries mutated `src` while
       the test executes `dist/bin.js`, so they measured a stale artifact and reported false confidence;
       compiled-CLI verification requires a rebuild before any mutation can be trusted.
-- [ ] **Closed-loop demo, harness-side:** one iteration end-to-end from dsh-originated experience:
+- [x] **Closed-loop demo, harness-side:** one iteration end-to-end from dsh-originated experience:
       correction → job → real train → promote → serve → the same task re-run in dsh against the new adapter.
       A written report shows both transcripts' relevant turns and the feedback delta. (Operator-observed
       validation is the design record's honest MVP — no automated eval gate.)
+      **Closed 2026-11-30** — see `docs/reports/2026-11-30-harness-loop.md` for the full chain and both
+      verbatim answers. Each step was verified at its own boundary: dsh session `session-3706757c…` (11
+      messages) → `sessions/sess-20261130-001` with **2 `feedback/` records** on real ids → job
+      `train-20261130-mx3i6ylx-l1bk` (`corrective_sft`) → export `records: 1, truncated_records: 1,
+      skipped: 0` → `succeeded` after §P time-sharing freed the card → `adapters/_index.json` `coding: 2` →
+      engine `Loaded new LoRA adapter: name 'coding@000002'` → gateway served `coding@000002` → second
+      session `session-3c0ab4cb…` completed against it. Training was not taken on trust from a status field:
+      `global_step: 1`, `loss: 2.7867`, and the adapter hashes differently from the seeded v1
+      (`b60140238a…` vs `c4080196e5…`), so the bytes came from the run.
+
+      **What the box does not buy.** No behavioural improvement is claimed. Both runs answered correctly by
+      *reading the repository* — the task is answerable by grep, tool events went 6 → 8 rather than down, and
+      one training step on one row cannot move a qualitative outcome (§B's precedent). The corrections were
+      authored by the agent that built the pipeline, which the record permits as operator-observed
+      validation but which is not evidence about unattended user feedback. A maintainer repeating this with a
+      task that is not in the repo is the natural next step.
+
+      Two fixes were prerequisites rather than details, each with its own issue and tests: #256/#257 made the
+      harness reach the gateway at all (missing headless bundle, `agent-default-model` selection, declared
+      context window, multi-frame zstd decoding — the last was silent data loss in #252), and #260/#261 made
+      the exported row trainable (an SFT target that contained its own answer; over-long context trimmed
+      instead of the row being dropped, which had left the corpus empty). #258's `training_oom` then named
+      the GPU contention on the first attempt instead of reporting a bare exit code — the diagnosis the
+      earlier rounds kept missing.
 
 ## Non-goals (deliberately, recorded not silent)
 
