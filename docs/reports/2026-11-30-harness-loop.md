@@ -95,6 +95,32 @@ system/reminder context. #260 dropped such a row and the export was empty (`reco
 a dead loop). #261 trims the **context** instead: this run exported `records: 1, truncated_records: 1,
 skipped: 0` with `truncated: true` on the row. Without that change §D could not have completed at all.
 
+## Third leg — a task with an executable outcome, and a self-report that was wrong
+
+The two legs above answer a question. To cover the goal file's phrasing *"one dsh session completes a real
+SAIP-repo task served by the `coding` adapter"* with something harder to satisfy by reading, a third session
+was asked to **run the bridge's own test file and report the pass count**:
+
+> In this repository, run the CLI unit tests for the dsh bridge (the file `cli/tests/dsh-bridge.test.ts`)
+> using the local vitest binary, then report the exact number of tests that passed. Do not edit anything.
+
+`session-cdfb10b7-77d6-476b-9fbb-abd7f5e7cd4d`, 12 tool events — it executed the suite rather than describing
+it, which is the point. Its final answer, however, was wrong:
+
+> The output clearly shows: 17 total tests, with **16 passed and 1 failed**.
+
+Run directly on the same tree, the same command reports **`Tests 17 passed (17)`** and
+`Test Files 1 passed (1)`. Nothing failed. The model misread its own captured output.
+
+This is recorded rather than quietly dropped for three reasons. It is the clearest evidence in this run that
+**a harness transcript's claims need checking against the system** — the same rule this goal has applied to
+adapters, exports and CI, now returning a finding about the harness itself. It bounds what the demo can
+support: the loop moved a real executed task end to end, and the agent's self-report on it was inaccurate, so
+"the adapter improved answers" would be unmeasurable here even if the answer text had changed. And it
+suggests a cheap, real check for §D later — a task whose expected result is machine-verifiable, so the loop
+can be judged on outcome rather than prose. No such gate exists, and §D's wording forbids inventing one as an
+eval gate; this is about verifying a report, not scoring a model.
+
 ## Limits and open items
 
 - No automated eval gate and no claim of measured improvement, per §D's own wording.

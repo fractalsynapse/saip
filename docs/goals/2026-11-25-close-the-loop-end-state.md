@@ -165,7 +165,7 @@ harness that already drives real work is the source of the experience the platfo
 
 ### D. dsh as the experience producer (Hermes replaced)
 
-- [ ] dsh profile patch declares a provider whose models are the gateway's **adapter aliases**; one dsh
+- [x] dsh profile patch declares a provider whose models are the gateway's **adapter aliases**; one dsh
       session completes a real SAIP-repo task served by the `coding` adapter through the gateway.
       **Half landed (#242, 2026-11-28).** The first clause is satisfied: `harness/profile/cordis.patch.yml`
       declares SAIP's gateway as a `llm-pi-ai` provider whose models are `coding` / `general` /
@@ -176,11 +176,20 @@ harness that already drives real work is the source of the experience the platfo
       by running the CLI rather than reading docs: a profile is a pnpm workspace, not a patch file;
       `dsh plugin add @deepseek-ai/dsh-base` is **refused** by dsh as version-incompatible with the CLI; and
       the 337 needed bundles already ship inside the CLI, so they resolve from there.
-      **The second clause is not met, and this box stays unticked because of it:** no real task has been
-      completed through the adapter. That needs the bridge below plus a live gateway session, and #239's tool
-      passthrough (unmerged when the container landed, now in) was itself a precondition — before it, the
-      gateway silently dropped `tools`/`tool_choice` and deleted `tool_calls` from responses, so a harness
-      wired here could not have functioned.
+      **The second clause landed 2026-11-30**, closing the gap this note recorded. Three sessions ran through
+      the `coding` adapter against a live gateway: `session-3706757c…` and `session-3c0ab4cb…` answered a
+      repo question before and after retraining, and `session-cdfb10b7…` executed a task — `12` tool events,
+      running the bridge's own vitest file and returning a count. See
+      `docs/reports/2026-11-30-harness-loop.md`. The precondition this note named was real: #239's tool
+      passthrough had to merge first, because before it the gateway dropped `tools`/`tool_choice` and deleted
+      `tool_calls`, so no harness could have functioned here at all. Getting the sessions to run took #256
+      and #257 — the container mounted no headless bundle, declared a provider nothing selected, sent
+      `max_tokens=128000` into a 65,536 window, and its archives are concatenated zstd frames that #252's
+      decoder was truncating to one.
+      **The last session also misreported its own test run** (claimed 16 passed / 1 failed; the same command
+      executed directly gives 17 passed / 0 failed), which is reported in full rather than omitted: it bounds
+      the demo, and it is the strongest argument in this file for verifying harness claims against the system
+      instead of reading the transcript.
       Every `compat` switch in that patch is measured rather than defaulted, because the pinned harness warns
       that its inference treats an unrecognized endpoint "as though it were OpenAI itself, which is wrong
       for most OpenAI-compatible gateways": usage and finish-reason support are `true` only because #238 made
