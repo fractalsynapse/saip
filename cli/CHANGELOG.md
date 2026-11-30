@@ -1,6 +1,13 @@
 # Changelog — @saip/cli
 
 ## [Unreleased]
+### Fixed
+- **The §D harness declared its gateway provider and never selected it.** `dsh --profile saip headless "<task>"` produced no output, wrote no session and sent no request — while the *default* profile at least failed loudly (`llm-deepseek: no API key for provider route "deepseek"`). The patch named the `saip` provider with no `defaultModel`, so nothing told the harness to use it. Adding `defaultModel: coding` changed the outcome behaviourally: the gateway then received a chat request and vLLM answered 200 (#255).
+- **A rebuilt harness image silently ran a stale profile.** `docker-compose.yml` mounts the named volume `saip-dsh-home` at `/root/.dsh`, and Docker seeds a named volume from the image **only on first creation** — so a profile change baked into a new image reached no existing container, and the container looked healthy. The profile now bakes to `/opt/saip/profile` and `saip-dsh-boot.sh` syncs it into place at every start; sessions and archives stay volume-owned. Found by checking what the running container actually had after a rebuild: zero copies of the new key (#255).
+
+### Added
+- `cli/tests/harness-profile.test.ts` pins both: selection present in the patch, profile baked outside the mount point, boot sync that heals a disagreeing volume without deleting session data, and no credential values in committed config. Canaries confirm each fails when the fix is removed.
+
 ### Added
 - `saip bridge dsh` exports a finished harness session into the Data API (#252, goals §D): user and assistant turns verbatim, tool activity preserved as `tool_calls`/`tool_call_id` messages with raw JSON arguments, reasoning retained but typed separately, and human-supplied corrections posted as feedback records. Accepts an archive path or a session id (searched under `$DSH_HOME/sessions`, else `~/.dsh/sessions`), decodes `session.v4.jsonl.zstd` via `zstd` (`SAIP_ZSTD_BIN` to override), and supports `--dry-run` and `--json`. The bridge **never infers a reward** — no corrections file means the session exports with zero feedback records, and a correction naming a message that was not exported is refused and reported rather than dropped or posted as an orphan. Its bearer token is a secret *name* resolved through the existing accessor; an unresolvable name exits non-zero having sent nothing, with no anonymous fallback.
 

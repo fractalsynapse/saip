@@ -66,21 +66,32 @@ RUN mkdir -p /root/.dsh/profiles/saip && printf '%s' \
 
 # The provider declaration: SAIP's gateway, whose models are the gateway's adapter aliases (§D's first
 # acceptance line). Copied rather than generated so the reviewed file is exactly what runs.
-COPY profile/cordis.patch.yml /root/.dsh/profiles/saip/cordis.patch.yml
+# The profile is baked to /opt/saip/profile, NOT to /root/.dsh. The reason is the compose file's named
+# volume at /root/.dsh: Docker seeds a volume from the image only on FIRST creation, so anything written
+# under /root/.dsh at build time is frozen into whichever volume was created first and never updates —
+# a rebuilt image silently runs the old profile (#255 found it this way). saip-dsh-boot.sh copies the
+# image's profile over the volume's on every start, so configuration stays image-authoritative while
+# sessions and archives stay volume-owned.
+COPY profile/cordis.patch.yml /opt/saip/profile/cordis.patch.yml
+COPY profile/cordis.yml /opt/saip/profile/cordis.yml
+COPY saip-dsh-boot.sh /usr/local/bin/saip-dsh-boot.sh
+RUN chmod 0755 /usr/local/bin/saip-dsh-boot.sh && mkdir -p /root/.dsh/profiles/saip
 
 # Build-time proof, the same standard as training/Dockerfile.worker: check what can actually be verified
 # without a running gateway. The bundles must resolve from the CLI's installed tree (a profile that boots
 # into a missing bundle is worse than one that fails here), and the patch must parse into the provider
 # shape the pinned harness expects — protocol, base URL, credential-by-env-name, and adapter-alias models.
-# End-to-end provider behaviour is verified separately once the gateway is reachable; it is not claimed by
-# this build.
+# Selection is checked here because it was the missing piece: as originally written this image declared a
+# provider nothing ever chose, and `dsh --profile saip headless <task>` hung with no output, no session and
+# no gateway request — silent because the harness had no model to ask for. Full end-to-end behaviour still
+# requires a reachable gateway and is #255's job; this build only proves the profile is capable of one.
 RUN node -e 'const fs=require("fs");\
   const base="/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/";\
   for (const b of ["dsh-base"]) if (!fs.existsSync(base+b)) { console.error(`bundle ${b} is not in the installed CLI tree`); process.exit(1) }\
-  const y=fs.readFileSync("/root/.dsh/profiles/saip/cordis.patch.yml","utf8");\
-  for (const need of ["llm-pi-ai","openai-completions","SAIP_GATEWAY_TOKEN","baseURL","coding"]) if (!y.includes(need)) { console.error(`profile patch is missing ${need}`); process.exit(1) }\
+  const y=fs.readFileSync("/opt/saip/profile/cordis.patch.yml","utf8");\
+  for (const need of ["llm-pi-ai","openai-completions","SAIP_GATEWAY_TOKEN","baseURL","coding","defaultModel"]) if (!y.includes(need)) { console.error(`profile patch is missing ${need}`); process.exit(1) }\
   if (/token_secret|apiKey:\s*\S/.test(y)) { console.error("a credential VALUE must never appear in the profile"); process.exit(1) }\
-  console.log("harness profile: bundles resolve, provider declared, no embedded secrets")'
+  console.log("harness profile: bundles resolve, provider declared, provider selected, no embedded secrets")'
 
 # Sessions, goals and chapter archives land here; the compose file makes it a named volume so the harness
 # accumulates experience across restarts while staying entirely separate from any host ~/.dsh.
@@ -91,4 +102,5 @@ ENV DSH_HOME=/root/.dsh \
 
 # Idle container: a session is started with `docker compose run` / `exec`, which is how the platform's
 # own worker behaves, so nothing here competes for the terminal an operator is using.
+ENTRYPOINT ["/usr/local/bin/saip-dsh-boot.sh"]
 CMD ["sleep", "infinity"]

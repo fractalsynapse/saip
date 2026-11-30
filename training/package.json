@@ -14,7 +14,8 @@
     "serve-s3": "tsx scripts/serve-s3.ts",
     "hardware-run": "tsx scripts/hardware-run.ts",
     "dump-worker-schema": "tsx scripts/dump-axolotl-schema.ts",
-    "serve-proof": "tsx scripts/serve-proof.ts"
+    "serve-proof": "tsx scripts/serve-proof.ts",
+    "harness-loop": "tsx scripts/harness-loop.ts"
   },
   "dependencies": {
     "@saip/shared": "workspace:*",

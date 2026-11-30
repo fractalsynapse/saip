@@ -102,3 +102,31 @@ real task, not a scripted prompt) without being able to edit the checkout it is 
 - **The behavioural delta is unmeasured.** Running a task before and after a training round is §D's third
   line and the goal's "measurably better" claim. #233 recorded one prompt where the served adapter produced
   output identical to the base, which is expected for a 4-row corpus and is not evidence either way.
+
+## Rebuilding after a profile change
+
+`saip-dsh-home` is a named volume mounted at `/root/.dsh`, and Docker populates a named volume from the
+image **only the first time the volume is created**. A rebuilt image therefore does not change the profile
+an existing container uses — which is how #255's missing `defaultModel` stayed invisible: the image was
+fixed, the container was healthy, and `dsh --profile saip headless` still sent no request.
+
+The boot entrypoint (`saip-dsh-boot.sh`) closes that gap by copying the image's profile from
+`/opt/saip/profile` into the volume on every start, and logging when the volume's copy was stale. It
+touches only the profile directory; sessions, goals and chapter archives remain volume-owned and are never
+deleted.
+
+If you would rather reset experience as well:
+
+```bash
+docker compose -f harness/docker-compose.yml down -v   # destroys stored sessions
+```
+
+## What is proven, and what is not
+
+Proven by `cli/tests/harness-profile.test.ts` and the image build check: the profile resolves its bundles,
+declares the gateway provider, **selects** a model on it, and commits no credential values.
+
+**Not** proven here: that a full harness session improves an answer after retraining. That is §D's
+closed-loop demo (#255) and it needs a running gateway, a GPU and two sessions. `dsh headless` currently
+does not terminate inside this container even with a selected model, so the demo remains open; the earlier
+state was worse than "unverified" — the harness could not reach the gateway at all.

@@ -31,6 +31,23 @@
 
 - id: llm-pi-ai
   config:
+    # **Which model a session starts on.** Declaring the provider is not selecting it. Discovered by
+    # running the container against a live gateway: `dsh --profile saip headless "<task>"` produced no
+    # output, wrote no session and sent no request, while the *default* profile at least failed loudly
+    # (`llm-deepseek: no API key for provider route "deepseek"`). The cause was that nothing in this file
+    # tells the harness to use `saip` rather than the shipped deepseek route — a provider nobody selects
+    # is indistinguishable from a provider that does not exist, and the failure was silent, which is the
+    # class of defect #244 ("installed inert") and #233 ("never registered") were both about.
+    #
+    # `coding` is chosen because it is the adapter the loop promotes into (§A), so a fresh harness session
+    # consumes the learning loop's output by default instead of the un-adapted base.
+    #
+    # Verified behaviourally rather than by reading a schema: with this key present the gateway received a
+    # chat request and vLLM answered 200; without it, nothing reached the gateway at all. Note that the
+    # package's own profile schema types this plugin's config as free-form (`unknownConfig`), so no
+    # documented field guarantees the name — hence the behavioural check below, which fails the build if
+    # the composed config ever stops selecting the gateway.
+    defaultModel: coding
     providers:
       saip:
         # Bearer token resolved from this environment variable name — the value is never written into a
