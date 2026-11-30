@@ -123,6 +123,70 @@ describe('dataset export', () => {
     expect(rows.some((r) => r.instruction.includes('how do I rebase?'))).toBe(true)
   })
 
+  it('an SFT target never contains its own answer inside the instruction (#255)', async () => {
+    /**
+     * Found in §D's first real loop run, on untouched exported data: `instruction ends with output` was
+     * **true** for the row built from a completed dsh session (`train-20261130-mx2vgxb9-hxsx`, 70,025-char
+     * instruction ending in the 183-char answer). `shape()` built the row as
+     * `instruction: render() + row.content`, where `render()` is the accumulated context — so the target
+     * turn was appended to its own prompt before being pushed into `context` a second time as history.
+     *
+     * Training that teaches copying: the answer is already on screen, so the loss rewards reproducing the
+     * prompt rather than producing the response, and the signal the strategy exists to capture — that a
+     * human rated *this* answer — is destroyed. Nothing in the existing folding test noticed, because it
+     * only asserted the earlier question was present.
+     */
+    const out = await exportDataset({ job: job(), storage, strategies: [await pluginFor()] })
+    for (const f of out.files.filter((x) => x.role === 'target')) {
+      const rows = (await storage.get(f.key))!.trim().split('\n').map((l) => JSON.parse(l))
+      for (const r of rows) {
+        expect(r.instruction.endsWith(r.output), `instruction leaks its own output in ${f.key}`).toBe(false)
+        expect(r.instruction, 'instruction contains the full answer text').not.toContain(r.output)
+      }
+    }
+    // The question must still survive; this is not a licence to drop context.
+    const first = out.files.find((f) => f.role === 'target')!
+    const rows = (await storage.get(first.key))!.trim().split('\n').map((l) => JSON.parse(l))
+    expect(rows.some((r) => r.instruction.includes('how do I rebase?'))).toBe(true)
+  })
+
+  it('a row longer than sequence_len is reported, not silently dropped (#255)', async () => {
+    /**
+     * The loop's other failure mode. §D's exported instruction was 70,025 characters against the profile's
+     * `sequence_len: 4096`; axolotl filtered the sample silently and died with
+     * `ValueError: num_samples should be a positive integer value, but got num_samples=0` — an empty
+     * DataLoader, with no line in the log naming the cause or the row. Proven by experiment: replacing the
+     * instruction with a 53-character one made training start immediately
+     * (`trainable params: 21,233,664 || trainable%: 0.4656`).
+     *
+     * The strategy, not the bridge, owns this decision: §D forbids the bridge from curating, and the
+     * trainer already decides what becomes a target. It must say what it did.
+     */
+    // Built on the strong/weak corpus, whose first rated turn has no preceding context: its instruction is
+    // empty, while the second accumulates the first. A budget between the two keeps one row and cuts one,
+    // so the assertion is about reporting — not about hitting the empty-corpus guard (its own test below).
+    const corpus = await corpusStrongWeak()
+    const out = await exportDataset({
+      job: { id: 'train-20261125-sw-0001', adapter: 'coding', strategy: 'corrective_sft', data_scopes: ['sessions', 'feedback'] } as any,
+      storage: corpus, strategies: [await pluginFor()], maxInstructionChars: 1,
+    })
+    expect(out.skipped?.length ?? 0, 'an over-length row was exported anyway').toBeGreaterThan(0)
+    expect(out.skipped![0].reason).toMatch(/too long|sequence_len/i)
+    expect(out.skipped![0].chars).toBeGreaterThan(1)
+    expect(out.records, 'kept rows must still be exported').toBeGreaterThan(0)
+  })
+
+  it('dropping every row still refuses rather than exporting an empty dataset', async () => {
+    // The main fixture's rated turns all carry a preceding user turn, so a budget of 1 skips every one.
+    // The pair to the case above: skipping must not quietly turn a corpus into nothing and hand the
+    // trainer an empty file — #228's P6 rule, at the data layer.
+    await expect(exportDataset({
+      job: { id: 'train-20261125-sw-0002', adapter: 'coding', strategy: 'corrective_sft', data_scopes: ['sessions', 'feedback'] } as any,
+      storage, strategies: [await pluginFor()], maxInstructionChars: 1,
+    }))
+      .rejects.toThrow(/no positively-rated turns/)
+  })
+
   it('a negatively-rated turn is written to rejected.jsonl and never trained on', async () => {
     const out = await exportDataset({ job: job(), storage, strategies: [await pluginFor()] })
     const rejected = out.files.find((f) => f.role === 'rejected')

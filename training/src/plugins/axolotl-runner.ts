@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
 import { JobStore } from '../lib/job-store.js'
-import { materializeConfig } from '../lib/axolotl-config.js'
+import { materializeConfig, resolveSequenceLen } from '../lib/axolotl-config.js'
 import { containerOutputPath, containerPath } from '../lib/workspace.js'
 import { exportDataset } from '../lib/dataset-export.js'
 import type { TrainingStrategyPlugin } from '../lib/strategy.js'
@@ -163,6 +163,10 @@ export class AxolotlRunnerService extends Service {
         job: running, storage: this.cfg.storage, strategies: this.strategies, mirrorDir: dataDir,
         // The profile's declared magnitude weights, when present — see lib/dataset-export.ts.
         magnitudeWeights: magnitudeWeightsFrom(this.cfg.config),
+        // The same `sequence_len` the config generator writes below, resolved through the same helper:
+        // filtering rows against a different limit than the trainer uses would recreate #230's drift
+        // (a declared key nothing read) on the data side instead of the config side (#255).
+        maxInstructionChars: resolveSequenceLen(this.cfg.config ?? {}, running, adapter),
       })
     } catch (e) {
       const code = /no strategy plugin/.test((e as Error).message) ? 'unknown_strategy' : 'no_dataset_rows'

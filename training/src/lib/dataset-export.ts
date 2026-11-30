@@ -53,6 +53,12 @@ export interface DatasetExportResult {
   format: string
   files: DatasetFileEntry[]
   mirror?: string
+  /**
+   * Rows dropped before export, each with its length and the limit that removed it (#255). Written into the
+   * manifest too, so the job record alone explains a `num_samples=0` instead of an operator having to
+   * reproduce the training command inside the worker container to learn why.
+   */
+  skipped?: Array<{ message_id: string; chars: number; limit: number; reason: string }>
 }
 
 export interface DatasetExportOptions {
@@ -69,6 +75,13 @@ export interface DatasetExportOptions {
   magnitudeWeights?: Record<string | number, number>
   /** Test-only: reverse row order to prove the determinism check can fail. */
   unsortForCanary?: boolean
+  /**
+   * Character budget for a row's `instruction`, from the resolved `sequence_len` (#255). A row over it is
+   * dropped **and reported**: axolotl filters over-length samples silently and then dies with
+   * `num_samples=0`, which cost §D's first real loop run its whole diagnosis, because the log said only
+   * `axolotl exited 1`. Omitting this keeps today's behaviour and the manifest stays honest either way.
+   */
+  maxInstructionChars?: number
 }
 
 /**
@@ -161,12 +174,18 @@ function alpacaLine(row: AlpacaRow): string {
  * Context turns (no label) are never targets; they accumulate into the next target's `instruction` so
  * the model still sees what was asked. Rejected turns are emitted separately and excluded from training.
  */
-function shape(rows: StrategyRow[]): { targets: Map<string, AlpacaRow[]>; rejected: AlpacaRow[] } {
+function shape(rows: StrategyRow[], maxInstructionChars?: number): { targets: Map<string, AlpacaRow[]>; rejected: AlpacaRow[]; skipped: Array<{ message_id: string; chars: number; limit: number; reason: string }> } {
   const targets = new Map<string, AlpacaRow[]>(BUCKETS.map((b) => [b.name, []]))
   const rejected: AlpacaRow[] = []
+  const skipped: Array<{ message_id: string; chars: number; limit: number; reason: string }> = []
   const context: string[] = []
 
   for (const row of rows) {
+    // Only *preceding* turns are context. `render()` used to be followed by `row.content`, which put the
+    // target's own answer inside its instruction (`instruction.endsWith(output)` was true on the first
+    // real §D export, at 70,025 chars). Training on that rewards copying the prompt instead of producing
+    // the response, and destroys the very signal the strategy exists to capture — the fact that a human
+    // rated this answer. The answer still reaches the model exactly once, as the target `output`.
     const render = (): string => (context.length ? `${context.join('\n')}\nquestion: ` : '')
     if (row.role !== 'assistant') {
       context.push(`${row.role}: ${row.content}`)
@@ -177,8 +196,9 @@ function shape(rows: StrategyRow[]): { targets: Map<string, AlpacaRow[]>; reject
       context.push(`assistant: ${row.content}`)
       continue
     }
+    const instruction = render()
     const alpaca: AlpacaRow = {
-      instruction: render() + row.content,
+      instruction,
       input: '',
       output: row.content,
       created_at: row.created_at,
@@ -192,11 +212,25 @@ function shape(rows: StrategyRow[]): { targets: Map<string, AlpacaRow[]>; reject
       context.push(`assistant: ${row.content}`)
       continue
     }
+    // Length policy (#255): axolotl drops over-`sequence_len` samples with no log line at all, so a
+    // 70,025-char instruction surfaced as `num_samples=0` three layers away from its cause. Dropping here
+    // is the trainer's decision to make — the bridge may not curate, but this layer defines targets — and
+    // it is recorded rather than silent.
+    if (maxInstructionChars && alpaca.instruction.length > maxInstructionChars) {
+      skipped.push({
+        message_id: row.provenance?.message_id ?? '(unknown)',
+        chars: alpaca.instruction.length,
+        limit: maxInstructionChars,
+        reason: `instruction of ${alpaca.instruction.length} chars exceeds sequence_len budget ${maxInstructionChars}; the trainer would drop it without a log line`,
+      })
+      context.push(`assistant: ${row.content}`)
+      continue
+    }
     const bucket = BUCKETS.find((b) => (row.weight ?? 0) >= b.min) ?? BUCKETS[BUCKETS.length - 1]
     targets.get(bucket.name)!.push(alpaca)
     context.push(`assistant: ${row.content}`)
   }
-  return { targets, rejected }
+  return { targets, rejected, skipped }
 }
 
 export async function exportDataset(opts: DatasetExportOptions): Promise<DatasetExportResult> {
@@ -208,7 +242,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
   const { applied: weights, requested: weightsRequested, clamped: weightsClamped } = resolveWeights(opts.magnitudeWeights)
   const rows = await plugin.build({ storage: opts.storage, job: opts.job })
   const ordered = opts.unsortForCanary ? [...rows].reverse() : [...rows].sort(compareRows)
-  const { targets, rejected } = shape(ordered)
+  const { targets, rejected, skipped } = shape(ordered, opts.maxInstructionChars)
 
   const dir = `jobs/${opts.job.id}/dataset`
   const files: DatasetFileEntry[] = []
@@ -260,6 +294,10 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
       weights_clamped: weightsClamped,
       files,
       rejected_records: rejected.length,
+      // Rows this layer removed and why (#255). Without it, an export that produced *fewer* rows than the
+      // corpus contains is indistinguishable from one that produced all of them, and the trainer's
+      // downstream `num_samples=0` names neither the row nor the limit.
+      skipped,
       created_at: new Date().toISOString(),
     },
     null,
@@ -284,5 +322,6 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
     mirror = baseDir
   }
 
-  return { key: manifestKey, sha256, records: totalTargets, format: plugin.format, files, mirror }
+  return { key: manifestKey, sha256, records: totalTargets, format: plugin.format, files, mirror,
+    ...(skipped.length ? { skipped } : {}) }
 }
