@@ -771,9 +771,12 @@ saip bridge dsh <session-path-or-id> [adapter] [--url <url>]
 
 `<session-path-or-id>` is either an explicit archive path or an id searched under the harness session
 root — `$DSH_HOME/sessions`, else `~/.dsh/sessions`. A miss names the root it searched, because "not
-found" without a path is unactionable. Archives are `session.v4.jsonl.zstd`; the CLI decodes with `zstd`
-from `PATH` (override with `SAIP_ZSTD_BIN`) and **says so** when it cannot, rather than exporting nothing
-silently.
+found" without a path is unactionable. Archives are `session.v4.jsonl.zstd`. Decoding is **built in**
+(Node's `zlib`), and the format is detected by content rather than extension: a harness archive is a
+sequence of independent zstd frames — one per flush — and reading only the first yields a well-formed
+export containing just the session header. Frames are located by their magic number and all decoded, so a
+copy named `.zst`, `.zst.1` or with no extension still reads correctly, and an unreadable file is an error
+instead of a zero-message success.
 
 ### What it exports
 

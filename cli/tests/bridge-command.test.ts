@@ -85,15 +85,36 @@ describe('saip bridge dsh runs as a program (#252)', () => {
     expect(out).toContain('no-such-dsh')
   })
 
-  t('a zstd archive without a decoder fails with the fix, not a stack trace', () => {
+  t('a zstd archive needs no external binary (#255)', () => {
+    // Previously this test asserted the opposite: that a missing `zstd` binary failed with instructions.
+    // That PATH dependency was itself the bug — the §D container that *writes* these archives has no zstd
+    // binary at all, so the bridge could not read a session on the machine that produces them. The CLI now
+    // decodes with Node's own zlib, so a real archive must work with `SAIP_ZSTD_BIN` pointed at nothing.
+    const w = workspace()
+    const zlib = require('node:zlib') as typeof import('node:zlib')
+    const real = join(w.dir, 'session.copy.zst')
+    writeFileSync(real, Buffer.concat([
+      zlib.zstdCompressSync(Buffer.from('{"type":"session","version":4}\n', 'utf8')),
+      zlib.zstdCompressSync(Buffer.from('{"type":"user/message","seq":1,"data":{"id":"u1","content":[{"type":"text","text":"hello"}]}}\n', 'utf8')),
+    ]))
+    const r = piped(['bridge', 'dsh', real, 'coding', '--dry-run', '--url', 'http://127.0.0.1:1/'],
+      { ...w.env, SAIP_ZSTD_BIN: join(w.dir, 'definitely-not-a-real-binary') }, w.dir)
+    expect(r.code, r.stdout + r.stderr).toBe(0)
+    expect(r.stdout + r.stderr).toMatch(/would export 1 messages/)
+    expect(r.stdout + r.stderr).toContain('node zlib (all frames)')
+  })
+
+  t('a file that only claims to be zstd is an error, not an empty export', () => {
     const w = workspace()
     const fake = join(w.dir, 'fake.jsonl.zstd')
     writeFileSync(fake, 'not really zstd')
-    const r = piped(['bridge', 'dsh', fake, '--dry-run', '--url', 'http://127.0.0.1:1/'], { ...w.env, SAIP_ZSTD_BIN: join(w.dir, 'no-such-zstd') }, w.dir)
+    const r = piped(['bridge', 'dsh', fake, '--dry-run', '--url', 'http://127.0.0.1:1/'], w.env, w.dir)
     expect(r.code).not.toBe(0)
     const out = r.stdout + r.stderr
-    expect(out).toMatch(/zstd/)
-    expect(out).toMatch(/SAIP_ZSTD_BIN|decompressed/)
+    // The honest contract: text without zstd magic IS plain JSONL, so it is parsed as such — and the parse
+    // finding no session events must be reported as a refusal, not as a successful "would export 0".
+    expect(out).toMatch(/nothing to export|no session events|cannot decode|frame magic/i)
+    expect(out).not.toMatch(/would export 0 messages/)
     expect(out).not.toMatch(/at .*node:internal/)
   })
 

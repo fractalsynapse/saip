@@ -42,11 +42,25 @@ const docker = (args: string[], timeoutMs = 60_000) =>
   spawnSync('docker', args, { encoding: 'utf8', timeout: timeoutMs })
 
 describe('the harness profile selects the gateway it declares (#255)', () => {
-  it('declares defaultModel, not only a provider', () => {
+  it('selects the provider through agent-default-model, not merely by declaring one', () => {
+    // `defaultModel` under `llm-pi-ai` was my first guess and is inert: the base bundle
+    // (examples/dsh packages/bundle/base/cordis.patch.yml) configures a separate plugin,
+    // `agent-default-model`, with `{ provider, model }`, and that is what an Agent starts from.
     const y = readFileSync(patchPath, 'utf8')
-    expect(y).toMatch(/^ {2,}defaultModel:\s*coding\s*$/m)
+    expect(y).toMatch(/- id: agent-default-model/)
+    expect(y).toMatch(/provider: saip/)
+    expect(y).toMatch(/model: coding/)
     // The model named must be one the gateway reports, or selection resolves to a phantom adapter.
     expect(y).toMatch(/- id: coding/)
+  })
+
+  it('declares a context window, or the harness over-requests and vLLM rejects the call', () => {
+    // Measured, not theorised: without these fields the harness asked for max_tokens=128000 against the
+    // 3080 profile's max_model_len=65536 and the engine answered 502 three hops from the missing number.
+    const y = readFileSync(patchPath, 'utf8')
+    for (const need of ['contextWindow: 65536', 'maxTokens: 8192']) {
+      expect(y, `the profile omits ${need}`).toContain(need)
+    }
   })
 
   it('still resolves the model list from gateway adapters, so promotions need no config edit', () => {
@@ -77,27 +91,40 @@ describe('the harness profile selects the gateway it declares (#255)', () => {
     expect(d).toContain('ENTRYPOINT ["/usr/local/bin/saip-dsh-boot.sh"]')
   })
 
-  it('the build check fails if selection is ever dropped', () => {
-    const d = readFileSync(dockerfile, 'utf8')
-    expect(d).toContain('"defaultModel"')
+  it('the build check fails if selection or the headless bundle is ever dropped', () => {
+    const docker = readFileSync(dockerfile, 'utf8')
+    expect(docker).toContain('"agent-default-model"')
+    expect(docker).toContain('"provider: saip"')
+    expect(docker).toContain('"dsh-headless"')
+    // And the profile's own bundle list must carry it: the CLI's `headless` subcommand exists in the
+    // binary regardless, so a missing bundle is silent, not a usage error.
+    expect(docker).toContain('"@deepseek-ai/dsh-headless"')
   })
 })
 
 describe.skipIf(!imageExists)('a rebuilt image reaches a container with a stale volume (#255)', () => {
-  it('heals the profile the volume froze', () => {
+  // Docker volume creation plus two container starts cannot fit vitest's 5s default; without this the
+  // test reports a timeout that looks like a product failure. Same reasoning as the `built` gate: the
+  // check is real, the environment is slow.
+  it('heals the profile the volume froze', { timeout: 120_000 }, () => {
     // Reproduce the exact condition that hid the bug: a profile file in the volume that disagrees with
     // the image, then start a container and require the image's version to win.
-    const probe = docker(['run', '--rm', '-v', 'saip-dsh-home:/root/.dsh', '--entrypoint', 'sh', 'saip-dsh:0.2.2-rc.5',
-      '-c', 'mkdir -p /root/.dsh/profiles/saip && echo "defaultModel: stale-placeholder" > /root/.dsh/profiles/saip/cordis.patch.yml; true'])
+    // A THROWAWAY volume, never `saip-dsh-home`. Writing a placeholder into the operator's real volume
+    // mutates live harness state and made this test order-dependent: it passed alone and failed under
+    // parallel load, because it and the running container contend for the same volume.
+    const vol = `saip-harness-check-${Date.now().toString(36)}`
+    docker(['volume', 'create', vol])
+    const probe = docker(['run', '--rm', '-v', `${vol}:/root/.dsh`, '--entrypoint', 'sh', 'saip-dsh:0.2.2-rc.5',
+      '-c', 'mkdir -p /root/.dsh/profiles/saip && echo "provider: stale-placeholder" > /root/.dsh/profiles/saip/cordis.patch.yml; true'])
     void probe
 
-    const name = `saip-harness-check-${Date.now().toString(36)}`
-    const up = docker(['run', '-d', '--name', name, '-v', 'saip-dsh-home:/root/.dsh', 'saip-dsh:0.2.2-rc.5', 'sleep', '30'])
+    const name = `${vol}-c`
+    const up = docker(['run', '-d', '--name', name, '-v', `${vol}:/root/.dsh`, 'saip-dsh:0.2.2-rc.5', 'sleep', '30'])
     expect(up.status, up.stderr).toBe(0)
     try {
       // Give the entrypoint a moment, then read what the running harness actually sees.
-      spawnSync('sleep', ['3'])
-      const seen = docker(['exec', name, 'grep', '-c', 'defaultModel: coding', '/root/.dsh/profiles/saip/cordis.patch.yml'])
+      spawnSync('sleep', ['6'])
+      const seen = docker(['exec', name, 'grep', '-c', 'provider: saip', '/root/.dsh/profiles/saip/cordis.patch.yml'])
       expect(seen.stdout.trim(), `the container is running a stale profile: ${seen.stdout}${seen.stderr}`)
         .not.toBe('0')
       // Sessions must be untouched by the sync — the volume still owns experience data.
@@ -105,6 +132,7 @@ describe.skipIf(!imageExists)('a rebuilt image reaches a container with a stale 
       expect(keep.stdout).toContain('DIR_OK')
     } finally {
       docker(['rm', '-f', name])
+      docker(['volume', 'rm', vol])
     }
   })
 })

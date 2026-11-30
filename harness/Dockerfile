@@ -40,6 +40,18 @@ RUN node -e 'const [maj, min] = process.versions.node.split(".").map(Number); if
 # pinned version with no second dependency graph to reconcile, and it avoids installing a plugin the vendor
 # explicitly warns is incompatible.
 #
+# `@deepseek-ai/dsh-headless` is in the list alongside `dsh-base`, and that was the actual §D blocker.
+# The `dsh headless` subcommand exists in the CLI binary regardless, so `headless --help` printed fine and
+# the command "existed" — but with only the base bundle mounted there is no headless startup registered, so
+# a run produced no stdout, no stderr, no session and **no request to the gateway**, then had to be killed.
+# Found by reading the pinned source (examples/dsh: packages/bundle/headless, name
+# `@deepseek-ai/dsh-headless`) rather than guessing from the CLI's help text: #255's first two fixes
+# (provider selection, volume healing) were real but incomplete, and the run still did nothing.
+#
+# A profile that boots and stays silent is the same failure family as #244's inert compiler and #233's
+# unregistered adapter — the surface answers, the system does nothing. The bundle list is now asserted by
+# the build check below and by cli/tests/harness-profile.test.ts.
+#
 # pnpm is still enabled, because `dsh plugin` is the supported way to add third-party plugins later (a
 # chapters or codegraph bundle, for example) and it forwards to pnpm; without it those commands fail with
 # `spawn pnpm ENOENT`.
@@ -61,7 +73,7 @@ WORKDIR /workspace
 # `profile "saip" does not exist`, which is how this was first written and found by running the CLI in the
 # built image rather than by reading the docs.
 RUN mkdir -p /root/.dsh/profiles/saip && printf '%s' \
-  '{ "name": "dsh-profile-saip", "private": true, "dsh": { "profile": { "bundles": [ "@deepseek-ai/dsh-base" ] } } }' \
+  '{ "name": "dsh-profile-saip", "private": true, "dsh": { "profile": { "bundles": [ "@deepseek-ai/dsh-base", "@deepseek-ai/dsh-headless" ] } } }' \
   > /root/.dsh/profiles/saip/package.json
 
 # The provider declaration: SAIP's gateway, whose models are the gateway's adapter aliases (§D's first
@@ -87,9 +99,9 @@ RUN chmod 0755 /usr/local/bin/saip-dsh-boot.sh && mkdir -p /root/.dsh/profiles/s
 # requires a reachable gateway and is #255's job; this build only proves the profile is capable of one.
 RUN node -e 'const fs=require("fs");\
   const base="/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/";\
-  for (const b of ["dsh-base"]) if (!fs.existsSync(base+b)) { console.error(`bundle ${b} is not in the installed CLI tree`); process.exit(1) }\
+  for (const bundle of ["dsh-base","dsh-headless"]) if (!fs.existsSync(base+bundle)) { console.error(`bundle ${bundle} is not in the installed CLI tree`); process.exit(1) }\
   const y=fs.readFileSync("/opt/saip/profile/cordis.patch.yml","utf8");\
-  for (const need of ["llm-pi-ai","openai-completions","SAIP_GATEWAY_TOKEN","baseURL","coding","defaultModel"]) if (!y.includes(need)) { console.error(`profile patch is missing ${need}`); process.exit(1) }\
+  for (const need of ["llm-pi-ai","openai-completions","SAIP_GATEWAY_TOKEN","baseURL","coding","agent-default-model","provider: saip"]) if (!y.includes(need)) { console.error(`profile patch is missing ${need}`); process.exit(1) }\
   if (/token_secret|apiKey:\s*\S/.test(y)) { console.error("a credential VALUE must never appear in the profile"); process.exit(1) }\
   console.log("harness profile: bundles resolve, provider declared, provider selected, no embedded secrets")'
 

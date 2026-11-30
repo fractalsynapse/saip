@@ -16,6 +16,7 @@
  * `ps`, which is the failure #198's design exists to prevent.
  */
 import { existsSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs'
+import { zstdDecompressSync } from 'node:zlib'
 import { spawnSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -78,26 +79,60 @@ function isDir(p: string): boolean {
  * not decompress would be the #239 failure shape (a plausible success over an absent mechanism).
  */
 export function readSession(path: string, env: NodeJS.ProcessEnv = process.env): { text: string; how: string } | { error: string } {
-  if (path.endsWith('.zstd')) {
-    const bin = env.SAIP_ZSTD_BIN ?? 'zstd'
-    const probe = spawnSync(bin, ['--version'], { encoding: 'utf8' })
-    if (probe.status !== 0) {
-      return {
-        error:
-          `${path} is zstd-compressed and "${bin}" is not runnable here (install zstd, or point the ` +
-          'bridge at a decompressed copy of session.v4.jsonl; set SAIP_ZSTD_BIN for a non-PATH binary)',
-      }
+  // Content, not extension: the archives are written as `session.v4.jsonl.zstd`, but operators copy them
+  // to `.zst`, `.zst.1`, or a scratch name, and treating a zstd file as text yields a parseable-looking
+  // zero-event export instead of an error — the silent-empty failure this command keeps having to avoid.
+  const head = readFileSync(path).subarray(0, 4)
+  if (Buffer.compare(head, Buffer.from([0x28, 0xb5, 0x2f, 0xfd])) === 0) {
+    // Node's own zstd, not a shelled-out binary. Two reasons, both learned the hard way in #255:
+    //
+    // 1. The harness container that *writes* these archives has no `zstd` binary at all (`command -v zstd`
+    //    → nothing), so a PATH dependency made the bridge unusable in precisely the environment §D runs in.
+    // 2. A session archive is **concatenated zstd frames** — measured: 5 frames in a 17 KB file, one per
+    //    flush. `zlib.zstdDecompressSync` decodes only the first, and a whole completed `dsh headless` run
+    //    came back as a single header event: an export that looks successful and has lost every message.
+    //    Framing is therefore parsed explicitly and every frame is decoded.
+    const raw = readFileSync(path)
+    const decoded = decodeZstdFrames(raw)
+    if (!decoded.ok) {
+      return { error: `cannot decode zstd frames in ${path}: ${decoded.error}` }
     }
-    const tmp = join(tmpdir(), `saip-bridge-${process.pid}.jsonl`)
-    const run = spawnSync(bin, ['-dc', path, '-o', tmp], { encoding: 'utf8' })
-    if (run.status !== 0) {
-      return { error: `zstd decode failed for ${path}: ${(run.stderr || run.stdout).trim().slice(0, 200) || `exit ${run.status}`}` }
-    }
-    try { return { text: readFileSync(tmp, 'utf8'), how: `zstd (${bin})` } } finally {
-      try { unlinkSync(tmp) } catch { /* best effort */ }
-    }
+    return { text: decoded.text, how: 'node zlib (all frames)' }
   }
   return { text: readFileSync(path, 'utf8'), how: 'plain JSONL' }
+}
+
+/**
+ * Decode a zstd stream that is actually a sequence of independent frames.
+ *
+ * Node exposes zstd only as a whole-buffer call (`zlib.zstdDecompressSync`) or a transform stream, and
+ * neither continues past the first frame here in practice; so the frame boundaries are located by their
+ * magic number (`28 B5 2F FD`, RFC 8878 §3) and each is decoded on its own. An unrecognised prefix is an
+ * error rather than a partial answer — dropping trailing events silently is the failure this exists to
+ * prevent.
+ */
+export function decodeZstdFrames(buf: Buffer): { ok: true; text: string } | { ok: false; error: string } {
+  const MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
+  const bounds: number[] = []
+  let i = 0
+  while (i < buf.length) {
+    const at = buf.indexOf(MAGIC, i)
+    if (at < 0) break
+    bounds.push(at)
+    i = at + MAGIC.length
+  }
+  if (!bounds.length) return { ok: false, error: 'no zstd frame magic found (not a zstd archive?)' }
+  if (bounds[0] !== 0) return { ok: false, error: `file does not start with a zstd frame (magic at ${bounds[0]})` }
+  const ends = [...bounds.slice(1), buf.length]
+  let out = ''
+  for (let k = 0; k < bounds.length; k++) {
+    try {
+      out += zstdDecompressSync(buf.subarray(bounds[k], ends[k])).toString('utf8')
+    } catch (e) {
+      return { ok: false, error: `frame ${k} (bytes ${bounds[k]}..${ends[k]}) failed: ${(e as Error).message}` }
+    }
+  }
+  return { ok: true, text: out }
 }
 
 /** Read a corrections file: JSON array, or JSONL of {message_id, reward, …}. */
@@ -208,7 +243,14 @@ export function createBridgePlugin(deps: BridgeDeps = {}) {
             messages: probe.messageCount, correctionsSupplied: corrections.length,
             rejectedCorrections: probe.rejectedCorrections ?? [],
           }
-          emit(`would export ${out.messages} messages, ${corrections.length} corrections (decoded via ${decoded.how})`, out)
+          // A dry run that found nothing must say so instead of printing "would export 0 messages", which
+          // reads like a successful parse of an empty session. `probe.error` already carries the reason
+          // (no events, malformed lines) because the library refuses to post an empty export.
+          if (probe.ok) {
+            emit(`would export ${out.messages} messages, ${corrections.length} corrections (decoded via ${decoded.how})`, out)
+          } else {
+            emit(`nothing to export: ${probe.error?.message ?? 'no session events'}`, { ...out, ok: false, error: probe.error }, 'error')
+          }
           if (!probe.ok) process.exitCode = 1
           return
         }
