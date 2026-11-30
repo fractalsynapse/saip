@@ -244,6 +244,8 @@ message alone.
 | `worker_unavailable` | P5 | The `axolotl-worker` container is not reachable from this process. |
 | `training_failed` | P5 | Non-zero exit; the captured tail lands in `history[].detail`. |
 | `no_artifact` | P6 | The worker exited 0 but wrote no `adapter_config.json` + `adapter_model.safetensors`. |
+| `training_oom` | §P | The captured output reports CUDA out-of-memory. Expected on a single card while the engine serves: free the GPU with `saip sleep`, or lower `training.methods.corrective_sft.sequence_len` / batch size. Distinct from `training_failed` so the remedy is not a config hunt. |
+| `training_failed` | P5 | Axolotl exited non-zero. `message` carries the last exception-looking line from its output (`torch.OutOfMemoryError: …`, `ValueError: num_samples …`); the fuller log tail is in `history[].detail`. |
 | `promotion_failed` | P7 | Upload or read-back verification failed; the previous `latest` stays valid. |
 
 Every transition appends to `history`, so a job that failed twice for different reasons shows both
@@ -285,7 +287,7 @@ the training gateway writes here.
 | `adapter`, `strategy`, `data_scopes`, `data_ids`, `params` | — | Copied verbatim from the resolved job, which is also what the API already returned; persistence does not invent a second shape |
 | `inherited` | `{ strategy: boolean, data_scopes: boolean }` | Whether each came from the adapter declaration or the request |
 | `status` | `'queued' \| 'running' \| 'succeeded' \| 'failed'` | There is no `completed` state; the runner produces `succeeded` |
-| `error` | `{ code, message }?` | Structured, e.g. `interrupted`, `no_artifact` |
+| `error` | `{ code, message }?` | Structured, e.g. `interrupted`, `no_artifact`, `training_oom` |
 | `dataset` | `{ key, sha256, records, format }?` | The `sha256` is the determinism proof for the export |
 | `config` | `{ key, sha256 }?` | Materialized `axolotl.yaml` |
 | `artifact` | `{ prefix, base_model }?` | Worker output directory |

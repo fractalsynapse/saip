@@ -243,8 +243,29 @@ export class AxolotlRunnerService extends Service {
     }
 
     if (result.code !== 0) {
+      // #258. Two separate things were wrong here. `error.message` said only "axolotl exited N", while the
+      // captured output went exclusively into `history[].detail` — so the field an operator (and `saip
+      // status`) reads first was the one that explained nothing, and #255's diagnosis required re-running
+      // the command by hand inside the worker. And a fixed-size tail is not the same as the last error:
+      // axolotl keeps logging after the traceback, so the retained window ended on a telemetry line with
+      // `torch.OutOfMemoryError` already scrolled past it.
+      const combined = `${result.stderr ?? ''}\n${result.stdout ?? ''}`
+      const why = lastException(combined)
+      const oom = /CUDA out of memory|out of memory|CUBLAS_STATUS_ALLOC_FAILED|allocat.*failed/i.test(combined)
       await this.store.transition(job.id, 'failed', {
-        error: { code: 'training_failed', message: `axolotl exited ${result.code}` },
+        error: oom
+          ? {
+              // §P's single-card time-sharing makes OOM the *expected* failure on one 3080: serving holds
+              // most of the card. Naming the remedy distinguishes it from a config typo, which is what the
+              // same code used to imply.
+              code: 'training_oom',
+              message: `training cannot fit the GPU while the engine is serving: ${why ?? 'CUDA out of memory'}`
+                + ' — stop the serving engine (saip sleep) or lower training.methods.corrective_sft.sequence_len / batch size',
+            }
+          : {
+              code: 'training_failed',
+              message: why ? `axolotl exited ${result.code}: ${why}` : `axolotl exited ${result.code}`,
+            },
       }, tail(result))
       return { jobId: job.id, status: 'failed' }
     }
@@ -273,6 +294,23 @@ export class AxolotlRunnerService extends Service {
     for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body, 'utf8')
     return dir
   }
+}
+
+/**
+ * The last exception-looking line, which is the cause; a tail is only a window.
+ *
+ * Matched per line rather than greedily across the whole log, and length-capped, because this string ends
+ * up in a UI cell. Tracebacks print the exception last, but axolotl keeps logging afterwards (telemetry,
+ * shutdown), which is exactly the case that defeated the tail alone.
+ */
+function lastException(text: string): string | undefined {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/[A-Za-z_.]*(Error|Exception):\s/?.test(lines[i])) {
+      return lines[i].length > 300 ? `${lines[i].slice(0, 300)}…` : lines[i]
+    }
+  }
+  return undefined
 }
 
 function tail(x: unknown): string {

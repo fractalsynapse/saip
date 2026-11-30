@@ -191,6 +191,6 @@ describe('built artifact is what these tests exercise', () => {
     const stale = ['src/index.ts', 'src/plugins/server.ts', 'src/plugins/learning-api.ts', 'src/plugins/axolotl-runner.ts']
       .map((f) => join(pkgRoot, f))
       .filter((f) => existsSync(f) && statSync(f).mtimeMs > statSync(entry).mtimeMs)
-    if (stale.length) throw new Error(`dist/ is older than ${stale.map(basename).join(', ')} — rebuild before testing the program`)
+    if (stale.length) throw new Error(`dist/ is older than ${stale.map((f) => basename(f)).join(', ')} — rebuild before testing the program`)
   })
 })
