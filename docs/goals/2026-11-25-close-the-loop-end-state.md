@@ -1,8 +1,13 @@
 # Goal — Close the Loop, End-to-End, Driven by DeepSeek Harness
 
-**Status:** in progress (updated 2026-11-28) — §A is landed except the live-R2 rung and the composite
-recompile trigger; **§B is closed on real hardware through the `→ served` rung** (`hardware-run` +
-`serve-proof`, reports in `docs/reports/`); §C not started (blocked on bucket credentials); §D landed — the isolated harness container (#242), the session bridge (#252) and the harness-side closed-loop demo (#255, `docs/reports/2026-11-30-harness-loop.md`) all ship; the demo proves the loop runs end to end and explicitly claims no behavioural improvement. Whether the loop *improves* an answer is
+**Status:** in progress (updated 2026-11-30) — **11 of 14 acceptance boxes ticked**, and the 3 that remain
+are all gated on one thing: §A's `Storage` rung (line 25) and both §C boxes under *"C. Cloud durability
+(real R2)"* (lines 160, 164) need real values for `SAIP_R2_BUCKET` / `SAIP_R2_ACCESS_KEY_ID` /
+`SAIP_R2_SECRET_ACCESS_KEY`, still absent from `.env` as of this update. §A is otherwise landed — the
+composite recompile trigger the earlier version of this line still listed as missing is in #250, with its
+own evidence in the Serve box below (line 60), and the merge backend is #248/#255. **§B is closed on real
+hardware through the `→ served` rung** (`hardware-run` + `serve-proof`, reports in `docs/reports/`); §C has
+not started, for the credential reason above rather than by choice; §D landed — the isolated harness container (#242), the session bridge (#252) and the harness-side closed-loop demo (#255, `docs/reports/2026-11-30-harness-loop.md`) all ship; the demo proves the loop runs end to end and explicitly claims no behavioural improvement. Whether the loop *improves* an answer is
 still unmeasured and belongs to §D, not §B. Binding contract:
 `docs/superpowers/plans/2026-11-05-close-the-loop.md`
 — where this file and that record disagree, the record wins. Epics #63/#64; tasks #196–#198 (critical),
