@@ -59,6 +59,8 @@ export interface DatasetExportResult {
    * reproduce the training command inside the worker container to learn why.
    */
   skipped?: Array<{ message_id: string; chars: number; limit: number; reason: string }>
+  /** Rows whose older context was shed to fit the budget, with the pre-trim length (#255). */
+  truncated?: Array<{ message_id: string; from: number; to: number }>
 }
 
 export interface DatasetExportOptions {
@@ -153,6 +155,8 @@ interface AlpacaRow {
   label?: string
   provenance?: Record<string, string>
   created_at: string
+  /** Set when older context was shed to fit `sequence_len` (#255). */
+  truncated?: boolean
 }
 
 function alpacaLine(row: AlpacaRow): string {
@@ -165,6 +169,10 @@ function alpacaLine(row: AlpacaRow): string {
   if (row.provenance) out.provenance = row.provenance
   if (row.weight !== undefined) out.weight = Number(row.weight.toFixed(6))
   if (row.label) out.label = row.label
+  // Explicitly carried, because this serializer is an allowlist: a field absent here is silently lost, and a
+  // dataset assembled from trimmed context would otherwise look identical to one built from the whole
+  // conversation — the manifest claiming a fidelity the rows do not have (#255).
+  if (row.truncated) out.truncated = true
   return JSON.stringify(out)
 }
 
@@ -174,10 +182,11 @@ function alpacaLine(row: AlpacaRow): string {
  * Context turns (no label) are never targets; they accumulate into the next target's `instruction` so
  * the model still sees what was asked. Rejected turns are emitted separately and excluded from training.
  */
-function shape(rows: StrategyRow[], maxInstructionChars?: number): { targets: Map<string, AlpacaRow[]>; rejected: AlpacaRow[]; skipped: Array<{ message_id: string; chars: number; limit: number; reason: string }> } {
+function shape(rows: StrategyRow[], maxInstructionChars?: number): { targets: Map<string, AlpacaRow[]>; rejected: AlpacaRow[]; skipped: Array<{ message_id: string; chars: number; limit: number; reason: string }>; trimmed: Array<{ message_id: string; from: number; to: number }> } {
   const targets = new Map<string, AlpacaRow[]>(BUCKETS.map((b) => [b.name, []]))
   const rejected: AlpacaRow[] = []
   const skipped: Array<{ message_id: string; chars: number; limit: number; reason: string }> = []
+  const trimmed: Array<{ message_id: string; from: number; to: number }> = []
   const context: string[] = []
 
   for (const row of rows) {
@@ -196,7 +205,34 @@ function shape(rows: StrategyRow[], maxInstructionChars?: number): { targets: Ma
       context.push(`assistant: ${row.content}`)
       continue
     }
-    const instruction = render()
+    // Length policy (#255): axolotl drops over-`sequence_len` samples with no log line at all, so a
+    // 70,025-char instruction surfaced as `num_samples=0` three layers away from its cause.
+    //
+    // The cut falls on the **context**, never on the signal. A dsh session's early turns legitimately carry
+    // tens of kilobytes of system instructions; the rated question and answer are what the platform learns
+    // from and are usually short. So oldest context lines are shed until the row fits — which is what makes
+    // §D trainable — and a row whose own question still busts the budget is dropped and reported rather
+    // than silently mangled. Skipping everything (my first attempt) left §D with an empty corpus: a correct
+    // refusal, but a dead loop.
+    let kept = context.slice()
+    let instruction = render()
+    let truncated = false
+    if (maxInstructionChars && instruction.length > maxInstructionChars) {
+      while (kept.length > 1 && `${kept.join('\n')}\nquestion: `.length > maxInstructionChars) kept.shift()
+      instruction = kept.length ? `${kept.join('\n')}\nquestion: ` : ''
+      truncated = true
+      trimmed.push({ message_id: row.provenance?.message_id ?? '(unknown)', from: render().length, to: instruction.length })
+    }
+    if (maxInstructionChars && instruction.length > maxInstructionChars) {
+      skipped.push({
+        message_id: row.provenance?.message_id ?? '(unknown)',
+        chars: instruction.length,
+        limit: maxInstructionChars,
+        reason: `instruction of ${instruction.length} chars exceeds sequence_len budget ${maxInstructionChars} even after shedding context; the trainer would drop it without a log line`,
+      })
+      context.push(`assistant: ${row.content}`)
+      continue
+    }
     const alpaca: AlpacaRow = {
       instruction,
       input: '',
@@ -204,6 +240,9 @@ function shape(rows: StrategyRow[], maxInstructionChars?: number): { targets: Ma
       created_at: row.created_at,
       ...(row.provenance ? { provenance: { ...row.provenance } } : {}),
       ...(row.weight !== undefined ? { weight: row.weight } : {}),
+      // Recorded so a dataset built from trimmed context is distinguishable from one built from the whole
+      // conversation — otherwise the manifest would claim a fidelity it does not have.
+      ...(truncated ? { truncated: true } : {}),
       label: row.label,
     }
     if (row.label === 'corrected') {
@@ -212,25 +251,11 @@ function shape(rows: StrategyRow[], maxInstructionChars?: number): { targets: Ma
       context.push(`assistant: ${row.content}`)
       continue
     }
-    // Length policy (#255): axolotl drops over-`sequence_len` samples with no log line at all, so a
-    // 70,025-char instruction surfaced as `num_samples=0` three layers away from its cause. Dropping here
-    // is the trainer's decision to make — the bridge may not curate, but this layer defines targets — and
-    // it is recorded rather than silent.
-    if (maxInstructionChars && alpaca.instruction.length > maxInstructionChars) {
-      skipped.push({
-        message_id: row.provenance?.message_id ?? '(unknown)',
-        chars: alpaca.instruction.length,
-        limit: maxInstructionChars,
-        reason: `instruction of ${alpaca.instruction.length} chars exceeds sequence_len budget ${maxInstructionChars}; the trainer would drop it without a log line`,
-      })
-      context.push(`assistant: ${row.content}`)
-      continue
-    }
     const bucket = BUCKETS.find((b) => (row.weight ?? 0) >= b.min) ?? BUCKETS[BUCKETS.length - 1]
     targets.get(bucket.name)!.push(alpaca)
     context.push(`assistant: ${row.content}`)
   }
-  return { targets, rejected, skipped }
+  return { targets, rejected, skipped, trimmed }
 }
 
 export async function exportDataset(opts: DatasetExportOptions): Promise<DatasetExportResult> {
@@ -242,7 +267,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
   const { applied: weights, requested: weightsRequested, clamped: weightsClamped } = resolveWeights(opts.magnitudeWeights)
   const rows = await plugin.build({ storage: opts.storage, job: opts.job })
   const ordered = opts.unsortForCanary ? [...rows].reverse() : [...rows].sort(compareRows)
-  const { targets, rejected, skipped } = shape(ordered, opts.maxInstructionChars)
+  const { targets, rejected, skipped, trimmed } = shape(ordered, opts.maxInstructionChars)
 
   const dir = `jobs/${opts.job.id}/dataset`
   const files: DatasetFileEntry[] = []
@@ -298,6 +323,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
       // corpus contains is indistinguishable from one that produced all of them, and the trainer's
       // downstream `num_samples=0` names neither the row nor the limit.
       skipped,
+      truncated_records: trimmed.length,
       created_at: new Date().toISOString(),
     },
     null,
@@ -323,5 +349,6 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
   }
 
   return { key: manifestKey, sha256, records: totalTargets, format: plugin.format, files, mirror,
-    ...(skipped.length ? { skipped } : {}) }
+    ...(skipped.length ? { skipped } : {}),
+    ...(trimmed.length ? { truncated: trimmed } : {}) }
 }
