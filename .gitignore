@@ -58,3 +58,14 @@ cli/.build-provenance/
 /.vllm*.log
 /.serve-proof-envfile
 /.standin.log
+# Demo scratch: harness session archives, generated loop configs and correction pairs.
+# Left in the tree by `git add -A` once (#255's report commit) — a 33 KB session blob and a
+# generated config have no business being tracked.
+/.leg*.zst
+/.loop*.yaml
+/.pair*.json
+/.cor*.json
+/.hs*.zst
+/.h[0-9].zst
+/.posted.json
+/.standin.log
