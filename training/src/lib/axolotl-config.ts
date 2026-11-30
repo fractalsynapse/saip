@@ -92,6 +92,32 @@ function assertKnownField(key: string, origin: string): void {
   }
 }
 
+/**
+ * The effective `sequence_len` for a job, using the same precedence the config generator writes:
+ * profile-wide `training` < `training.methods.<strategy>` < adapter params < job params.
+ *
+ * Exported so `dataset-export` can budget instruction length against the number the trainer will actually
+ * use. A second, hand-copied chain is how #230 shipped a profile key nothing read, and a dataset filtered
+ * against one limit while the config writes another would be exactly that bug in a new place.
+ */
+export function resolveSequenceLen(
+  config: Record<string, any>,
+  job: { strategy?: string; params?: Record<string, unknown> },
+  adapter?: Record<string, any>,
+): number | undefined {
+  const methods = (config.training?.methods ?? {}) as Record<string, Record<string, unknown>>
+  const methodBlock = methods[job.strategy ?? ''] ?? {}
+  const { methods: _unused, ...trainingBase } = config.training ?? {}
+  const merged = {
+    ...trainingBase,
+    ...methodBlock,
+    ...((adapter?.training?.params ?? {}) as Record<string, unknown>),
+    ...(job.params ?? {}),
+  }
+  const v = merged.sequence_len
+  return typeof v === 'number' && v > 0 ? v : undefined
+}
+
 export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   const { job, adapter, config, datasets: opts_datasets } = input
   void input.dataDir // retained on the input type for callers that mirror; the config never embeds it
