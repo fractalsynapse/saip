@@ -176,6 +176,56 @@ describe('dataset export', () => {
     expect(out.records, 'kept rows must still be exported').toBeGreaterThan(0)
   })
 
+  it('an over-long context is trimmed from the oldest turn, keeping the row trainable (#255)', async () => {
+    /**
+     * Skipping outright was my first fix and it was the wrong shape: §D's session has one rated assistant
+     * turn whose *preceding context* is 70 KB of instruction and system reminders, so "drop the row"
+     * produced an empty corpus and the loop still could not train. The decision the strategy is allowed to
+     * make is about the **context**, not the signal: keep the question and the rated answer, shed the
+     * oldest context lines until the row fits, and record that it did.
+     */
+    const corpus = new MemoryStorage() as any
+    const big = 'reminder ' + 'x'.repeat(5000)
+    await corpus.put('sessions/s9/conversation.jsonl', [
+      { id: 'u1', role: 'user', content: big, created_at: '2026-01-01T00:00:00Z' },
+      { id: 'u2', role: 'user', content: 'how do I rebase?', created_at: '2026-01-01T00:01:00Z' },
+      { id: 'a1', role: 'assistant', content: 'Use git rebase --onto.', created_at: '2026-01-01T00:02:00Z' },
+    ].map((m) => JSON.stringify(m)).join('\n') + '\n')
+    await corpus.put('sessions/s9/manifest.json', JSON.stringify({ id: 's9' }))
+    await corpus.put('feedback/s9.json', JSON.stringify({ id: 'f9', session_id: 's9', message_id: 'a1', reward: 3, created_at: '2026-01-01T00:03:00Z' }))
+
+    const out = await exportDataset({
+      job: { id: 'train-20261130-trim-0001', adapter: 'coding', strategy: 'corrective_sft', data_scopes: ['sessions', 'feedback'] } as any,
+      storage: corpus, strategies: [await pluginFor()], maxInstructionChars: 200,
+    })
+    expect(out.records, 'the row was dropped instead of trimmed').toBe(1)
+    const body = (await corpus.get(out.files.find((f) => f.role === 'target')!.key))!.trim()
+    const row = JSON.parse(body)
+    expect(row.instruction.length).toBeLessThanOrEqual(200)
+    // The question and the answer survive; the oversized system context is what goes.
+    expect(row.instruction).toContain('how do I rebase?')
+    expect(row.output).toBe('Use git rebase --onto.')
+    expect(row.truncated).toBe(true)
+    expect(out.truncated?.length).toBe(1)
+    expect(out.truncated![0].from).toBeGreaterThan(200)
+  })
+
+  it('a row whose own question exceeds the budget is skipped and reported, not silently lost', async () => {
+    // Trimming can only shed older context; if the final question alone busts the budget there is nothing
+    // left to cut, and the honest outcome is a skip with a reason (#258's rule: say what you did).
+    const corpus = new MemoryStorage() as any
+    await corpus.put('sessions/s8/conversation.jsonl', [
+      { id: 'u1', role: 'user', content: 'q ' + 'y'.repeat(900), created_at: '2026-01-01T00:00:00Z' },
+      { id: 'a1', role: 'assistant', content: 'short answer', created_at: '2026-01-01T00:01:00Z' },
+    ].map((m) => JSON.stringify(m)).join('\n') + '\n')
+    await corpus.put('sessions/s8/manifest.json', JSON.stringify({ id: 's8' }))
+    await corpus.put('feedback/s8.json', JSON.stringify({ id: 'f8', session_id: 's8', message_id: 'a1', reward: 3, created_at: '2026-01-01T00:02:00Z' }))
+    await expect(exportDataset({
+      job: { id: 'train-20261130-trim-0002', adapter: 'coding', strategy: 'corrective_sft', data_scopes: ['sessions', 'feedback'] } as any,
+      storage: corpus, strategies: [await pluginFor()], maxInstructionChars: 200,
+    })).rejects.toThrow(/no positively-rated turns/)
+  })
+
   it('dropping every row still refuses rather than exporting an empty dataset', async () => {
     // The main fixture's rated turns all carry a preceding user turn, so a budget of 1 skips every one.
     // The pair to the case above: skipping must not quietly turn a corpus into nothing and hand the
