@@ -14,9 +14,18 @@ import type { StorageProvider } from '../../src/storage.js'
 
 export type Make = () => Promise<{ provider: StorageProvider; close?: () => Promise<void> }>
 
-export function contractSuite(label: string, make: Make): void {
+/**
+ * @param opts.timeout applies to every test. A remote endpoint needs it: measured against a real bucket,
+ * one PUT costs ~817 ms and a LIST ~290 ms, so a test doing six operations cannot finish inside vitest's
+ * 5 s default — and the failure reads as a timeout, which is the kind of misleading result #258 was raised
+ * about. Callers that hit the network pass a number; the default preserves the local suites exactly.
+ */
+export interface ContractOptions { timeout?: number }
+
+export function contractSuite(label: string, make: Make, opts: ContractOptions = {}): void {
+  const test = opts.timeout === undefined ? it : (name: string, fn: () => unknown) => it(name, { timeout: opts.timeout }, fn as never)
   describe(`StorageProvider contract — ${label}`, () => {
-    it('round-trips a value and returns undefined for a key never written', async () => {
+    test('round-trips a value and returns undefined for a key never written', async () => {
       const { provider, close } = await make()
       try {
         await provider.put('knowledge/a/manifest.json', '{"id":"a"}')
@@ -25,7 +34,7 @@ export function contractSuite(label: string, make: Make): void {
       } finally { await close?.() }
     })
 
-    it('put is last-write-wins, not append', async () => {
+    test('put is last-write-wins, not append', async () => {
       const { provider, close } = await make()
       try {
         await provider.put('sessions/_index.json', 'first')
@@ -34,7 +43,7 @@ export function contractSuite(label: string, make: Make): void {
       } finally { await close?.() }
     })
 
-    it('preserves text exactly, including non-ASCII', async () => {
+    test('preserves text exactly, including non-ASCII', async () => {
       const { provider, close } = await make()
       try {
         const text = '# heading\n\nünïcödé ✅ → done\n'
@@ -43,7 +52,7 @@ export function contractSuite(label: string, make: Make): void {
       } finally { await close?.() }
     })
 
-    it('stores bytes exactly, and says so rather than approximating', async () => {
+    test('stores bytes exactly, and says so rather than approximating', async () => {
       const { provider, close } = await make()
       try {
         // Not ASCII in disguise: 0xFF/0xFE and lone continuation bytes are invalid UTF-8, so a
@@ -64,7 +73,7 @@ export function contractSuite(label: string, make: Make): void {
       } finally { await close?.() }
     })
 
-    it('lists a prefix lexicographically and excludes other prefixes', async () => {
+    test('lists a prefix lexicographically and excludes other prefixes', async () => {
       const { provider, close } = await make()
       try {
         for (const k of ['feedback/c.json', 'feedback/a.json', 'feedback/b.json', 'sessions/a/manifest.json']) {
@@ -75,7 +84,7 @@ export function contractSuite(label: string, make: Make): void {
       } finally { await close?.() }
     })
 
-    it('treats a prefix as a string boundary, not a directory', async () => {
+    test('treats a prefix as a string boundary, not a directory', async () => {
       const { provider, close } = await make()
       try {
         await provider.put('feedback/1.json', 'x')
@@ -84,13 +93,41 @@ export function contractSuite(label: string, make: Make): void {
       } finally { await close?.() }
     })
 
-    it('delete reports whether the key existed', async () => {
+    test('delete is idempotent, and exists() is how you ask whether a key is there (#267)', async () => {
+      /**
+       * Rewritten from `delete reports whether the key existed`, which passed against Memory and FakeS3 and
+       * FAILED against a real bucket: S3-compatible DeleteObject answers 204 whether or not the key existed,
+       * so existence is not observable from the response. The fake modelled a 404 that the backend never
+       * sends, and the suite agreed with the documentation instead of with reality (#230's shape: an
+       * advertised capability the implementation cannot deliver).
+       *
+       * The pair of assertions below is the honest form: delete reports success and is safe to repeat, and
+       * the question "was it there" belongs to exists(), which a HEAD answers accurately.
+       */
       const { provider, close } = await make()
       try {
         await provider.put('jobs/train-x.json', '{}')
+        expect(await provider.exists('jobs/train-x.json')).toBe(true)
         expect(await provider.delete('jobs/train-x.json')).toBe(true)
-        expect(await provider.delete('jobs/train-x.json')).toBe(false)
+        expect(await provider.exists('jobs/train-x.json')).toBe(false)
+        // Repeating a delete must not turn into a failure: that is what real R2 does.
+        expect(await provider.delete('jobs/train-x.json')).toBe(true)
         expect(await provider.get('jobs/train-x.json')).toBeUndefined()
+        // And a delete of something never written is still a success with no side effect.
+        expect(await provider.delete('jobs/never-written.json')).toBe(true)
+        expect(await provider.exists('jobs/never-written.json')).toBe(false)
+      } finally { await close?.() }
+    })
+
+    test('exists() distinguishes an empty value from an absent key', async () => {
+      // `get` returning '' or undefined is not a safe existence test — the seam must answer directly,
+      // which is the reason exists() is added rather than callers comparing get() to undefined.
+      const { provider, close } = await make()
+      try {
+        await provider.put('knowledge/empty.md', '')
+        expect(await provider.exists('knowledge/empty.md')).toBe(true)
+        expect(await provider.get('knowledge/empty.md')).toBe('')
+        expect(await provider.exists('knowledge/absent.md')).toBe(false)
       } finally { await close?.() }
     })
   })

@@ -35,7 +35,21 @@ export interface StorageProvider {
   getBytes(key: string): Promise<Uint8Array | undefined>
   /** Keys under `prefix`, lexicographically sorted. Paginates internally: never partial. */
   list(prefix: string): Promise<string[]>
-  /** true if a key existed and was removed. */
+  /**
+   * Whether an object is present.
+   *
+   * A separate call because {@link delete} cannot answer it: S3-compatible `DeleteObject` is **idempotent**
+   * and returns success whether or not the key existed, so a bucket that really is Cloudflare R2 never
+   * reports "it wasn't there" (#267, observed on a live bucket — the previous comment promised exactly that
+   * and the fake S3 agreed with the promise rather than with the backend). An empty object exists, which is
+   * another reason callers must not infer presence from `get()` returning `''` versus `undefined`.
+   */
+  exists(key: string): Promise<boolean>
+  /**
+   * Remove an object. Resolves `true` when the request succeeded, including when the key was already
+   * absent — deleting twice is safe, mirroring S3. Do NOT read this as "the key existed": that is not
+   * observable from a delete response. Use {@link exists} when presence matters.
+   */
   delete(key: string): Promise<boolean>
 }
 
@@ -100,8 +114,16 @@ export class MemoryStorage implements StorageProvider {
   async list(prefix: string): Promise<string[]> {
     return [...this.map.keys()].filter((k) => k.startsWith(prefix)).sort()
   }
+  async exists(key: string): Promise<boolean> {
+    return this.map.has(key)
+  }
+
   async delete(key: string): Promise<boolean> {
-    return this.map.delete(key)
+    // Idempotent like S3: deleting an absent key is a success, not a failure. `Map.delete` returns
+    // whether it removed something, which is precisely the fact R2 cannot report — so it is discarded
+    // rather than leaking a guarantee the real backend does not make (#267).
+    this.map.delete(key)
+    return true
   }
 }
 

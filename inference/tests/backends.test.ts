@@ -21,11 +21,17 @@ describe('MemoryStorage (StorageProvider)', () => {
     expect(await s.list('documents/')).toEqual(['documents/d1', 'documents/d2'])
   })
 
-  it('delete removes and reports whether it existed', async () => {
+  it('delete is idempotent and exists() answers presence (#267)', async () => {
     const s = new MemoryStorage()
     await s.put('k', 'v')
+    expect(await s.exists('k')).toBe(true)
     expect(await s.delete('k')).toBe(true)
-    expect(await s.delete('k')).toBe(false)
+    expect(await s.exists('k')).toBe(false)
+    // Second delete still succeeds. This used to assert `false`, which MemoryStorage could honour and
+    // real R2 cannot: S3-compatible DeleteObject is idempotent, and the live tier proved the seam's old
+    // promise was a fiction the in-memory implementation had been agreeing with (#267).
+    expect(await s.delete('k')).toBe(true)
     expect(await s.get('k')).toBeUndefined()
+    expect(await s.exists('never-written')).toBe(false)
   })
 })

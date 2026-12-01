@@ -161,7 +161,11 @@ export async function startFakeS3(options: { enforceSignature?: boolean } = {}):
         return res.end()
       }
       if (req.method === 'DELETE') {
-        if (!objects.has(req.path)) return reply(404, 'NoSuchKey', 'The specified key does not exist.')
+        // S3-compatible DeleteObject is IDEMPOTENT: real R2 answers 204 whether or not the key existed.
+        // The 404 that used to live here is why `shared/src/storage.ts` could document "true if a key
+        // existed and was removed", pass CI against the fake, and then fail against a live bucket (#267).
+        // A fake stricter than its backend in the *optimistic* direction certifies a guarantee production
+        // cannot keep, which is worse than having no fake at all.
         objects.delete(req.path)
         res.writeHead(204)
         return res.end()
@@ -189,6 +193,18 @@ export async function startFakeS3(options: { enforceSignature?: boolean } = {}):
         const truncated = page.length < rest.length
         res.writeHead(200, { 'content-type': 'application/xml' })
         return res.end(listXml(bucket, prefix, page, truncated, truncated ? page[page.length - 1] : undefined))
+      }
+      if (req.method === 'HEAD') {
+        // The object-metadata probe `exists()` uses. Real S3 answers 200 with headers and no body, or 404 —
+        // and unlike DELETE this *is* an existence signal, which is exactly why existence lives here
+        // rather than being inferred from a delete response (#267).
+        const found = objects.get(req.path)
+        if (!found) {
+          res.writeHead(404)
+          return res.end()
+        }
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(found.length) })
+        return res.end()
       }
       if (req.method === 'GET') {
         const found = objects.get(req.path)

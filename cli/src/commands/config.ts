@@ -175,6 +175,11 @@ export async function runConfig(
 ): Promise<RunResult> {
   const [action, name] = positional
   const env = deps.env ?? process.env
+  // The project's `.env` legitimately sits ABOVE the package directory, so `envFilePath` walking up is
+  // correct for a real invocation and is left alone. It is the *tests* that must not inherit it: with
+  // credentials present in this checkout's `.env`, three `config get` cases began answering fixture
+  // assertions with live values (#268's audit). #138's rule is that a test supplies its own environment
+  // explicitly — so the fix lands there, not by weakening production discovery.
   const envPath = deps.envPath ?? envFilePath(env)
   // Commands that touch the store go through the gateway, which is what makes the access record
   // exist at all — a service registered in the composition root but bypassed by every command is

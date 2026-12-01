@@ -21,6 +21,14 @@ import { renderDeployPlan, parseParams } from '../src/lib/deploy.js'
 import { buildProgram } from '../src/index.js'
 
 const KEY = Buffer.alloc(32, 11)
+/**
+ * An env file that does not exist, so these cases cannot see the developer's real one.
+ * `envFilePath()` walks up from cwd and this checkout's `.env` now holds live R2 credentials, which began
+ * answering fixture assertions the moment they existed — three `config get` tests broke while unrelated
+ * ones passed, purely because those three had pinned `env: {}` and none had pinned a path (#138: a test
+ * supplies its own environment; #268's audit found this).
+ */
+const NO_ENV = join(tmpdir(), 'saip-no-such-env-dir', '.env')
 const mkStore = async () => {
   const path = join(mkdtempSync(join(tmpdir(), 'saip-cfg-')), 'secrets.enc.json')
   const store = new SecretStore({ path, keySources: [new MemoryKeySource('passphrase', KEY)] })
@@ -85,7 +93,9 @@ describe('saip config get', () => {
     const store = new SecretStore({ path, keySources: [new MemoryKeySource('passphrase', KEY)] })
     await store.set('SAIP_R2_BUCKET', 'visible-bucket-name')
     await store.set('SAIP_R2_ACCESS_KEY_ID', 'AKIASECRETVALUE')
-    const r = await runConfig(store, {}, ['get', 'SAIP_R2_BUCKET'], { env: {} })
+    // Pinned like the credential cases: with SAIP_R2_BUCKET now set in this checkout's .env, the
+    // auto-discovered file shadows the fixture store and the assertion below stops describing the store.
+    const r = await runConfig(store, {}, ['get', 'SAIP_R2_BUCKET'], { env: {}, envPath: NO_ENV })
     // SAIP_R2_BUCKET is declared sensitive: false in the catalog (#93), so masking it would be
     // the same blanket rule the wizard just stopped using.
     expect(r.code).toBe(0)
@@ -99,14 +109,14 @@ describe('saip config get', () => {
   it('masks a credential by default', async () => {
     // Retargeted from SAIP_R2_BUCKET, which #93 declares NON-sensitive: masking it was the blanket
     // rule the catalog replaced. Credentials are the subject a masking test actually needs.
-    const r = await runConfig(await mkStore(), {}, ['get', 'SAIP_R2_SECRET_ACCESS_KEY'], { env: {} })
+    const r = await runConfig(await mkStore(), {}, ['get', 'SAIP_R2_SECRET_ACCESS_KEY'], { env: {}, envPath: NO_ENV })
     expect(r.code).toBe(0)
     expect(r.lines.join(' ')).toContain('super-secret-value-12345'.length.toString())
     expect(r.lines.join(' ')).not.toContain('super-secret-value-12345')
   })
 
   it('reveals a credential only with --reveal', async () => {
-    const r = await runConfig(await mkStore(), { reveal: true }, ['get', 'SAIP_R2_SECRET_ACCESS_KEY'], { env: {} })
+    const r = await runConfig(await mkStore(), { reveal: true }, ['get', 'SAIP_R2_SECRET_ACCESS_KEY'], { env: {}, envPath: NO_ENV })
     expect(r.lines.join(' ')).toContain('super-secret-value-12345')
   })
 
