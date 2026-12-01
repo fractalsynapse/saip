@@ -600,6 +600,22 @@ describe('secret scan over everything the job writes', () => {
     expect(redactSecrets('token: 1', ['1'])).toBe('token: 1')
   })
 
+  it('the OOM remedy is documented where an operator will look for it (#258)', () => {
+    /**
+     * The code is worth little if the only place it says "stop the serving engine" is the exception
+     * message. §P's single-card time-sharing makes OOM the *normal* failure on a 3080 laptop, so the tier
+     * reference page has to name the code and the remedy; this assertion is what keeps that cross-reference
+     * from rotting back into prose-only documentation.
+     */
+    const read = (f: string): string => readFileSync(join(import.meta.dirname, '..', '..', f), 'utf8')
+    const api = read('docs/src/content/docs/reference/api-training.mdx')
+    const hw = read('docs/src/content/docs/reference/hardware-profiles.mdx')
+    expect(api).toContain('training_oom')
+    expect(api).toContain('training_failed')
+    expect(hw, 'the hardware tier page must cross-reference the OOM code and its remedy').toContain('training_oom')
+    expect(hw).toMatch(/saip sleep/)
+  })
+
   it('redaction catches the shapes a worker actually prints', async () => {
     const { redactSecrets } = await import('../src/lib/secret-scan.js')
     const V = 'AKIAR2DEMOACCESSKEYID'
