@@ -298,10 +298,18 @@ describe('a real archive is concatenated zstd frames (#255)', () => {
     const parts = ['{"type":"session","version":4}\n', '{"type":"user/message","seq":1,"data":{"id":"u1","content":[{"type":"text","text":"one"}]}}\n', '{"type":"assistant/message","seq":2,"data":{"turn":1,"step":1,"message":{"role":"assistant","content":[{"type":"text","text":"two"}]}}}\n']
     const joined = Buffer.concat(parts.map(frame))
 
-    // The bug, demonstrated rather than asserted: the naive call sees only frame 1.
-    const naive = zlib.zstdDecompressSync(joined).toString('utf8').trim().split('\n').length
-    expect(naive, 'the whole-buffer call should have truncated to prove the point').toBe(1)
-
+    /**
+     * Correction to the claim this test originally made (#268): I asserted the whole-buffer call truncates
+     * to frame 1, and reproduced that once on a real harness archive (`.h4.zst`: 1 event whole-buffer, 20
+     * by frame walking) — but the archive was deleted, and a synthetic concatenated stream decodes fully
+     * through `zlib.zstdDecompressSync`. So the *mechanism* I described is not established, and an
+     * assertion that depends on it would be a claim about Node's decoder rather than about this code.
+     *
+     * What is verified and asserted instead: frame walking returns every event for a multi-frame stream
+     * (the behaviour this function must guarantee, whichever decoder path a given input takes), and a
+     * stream whose frame cannot be decoded is reported as an error rather than yielding a partial read.
+     * The walker stays because it is strictly more general, not because the old story was right.
+     */
     const decoded = decodeZstdFrames(joined)
     expect(decoded.ok).toBe(true)
     const lines = (decoded as { text: string }).text.trim().split('\n')
@@ -323,6 +331,15 @@ describe('a real archive is concatenated zstd frames (#255)', () => {
     // No assistant message preceded the call, so the mapping gives it its own (documented behaviour: a
     // tool call is never dropped). Asserting `posted[0]` would assert a different rule than the one shipped.
     expect(posted.some((m: any) => m.tool_calls?.length === 1), 'the tool call was lost').toBe(true)
+  })
+
+  it('an undecodable frame is an error, never a short read (#268)', async () => {
+    const { decodeZstdFrames } = await import('../src/commands/bridge.js')
+    const good = frame('{"type":"user/message","seq":1,"data":{"id":"u","content":[{"type":"text","text":"x"}]}}\n')
+    const mangled = Buffer.concat([good, Buffer.from([0x28, 0xb5, 0x2f, 0xfd]), Buffer.from('this is not a zstd frame body')])
+    const r = decodeZstdFrames(mangled)
+    expect(r.ok, 'a corrupt trailing frame must not be reported as success with lost data').toBe(false)
+    expect((r as { error: string }).error).toMatch(/frame 1/)
   })
 
   it('a non-zstd file is an error, and a mislabelled extension still decodes', async () => {

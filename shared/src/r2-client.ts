@@ -242,9 +242,24 @@ export class R2StorageProvider {
     return [...seen].sort()
   }
 
-  async delete(key: string): Promise<boolean> {
-    const res = await this.send('DELETE', this.keyPath(key))
+  /**
+   * HEAD on the object. 200 means present, 404 means absent — the accurate answer, which a DELETE
+   * response cannot give because S3-compatible delete is idempotent (#267, measured on a live bucket:
+   * a second delete of the same key returned success, not 404).
+   */
+  async exists(key: string): Promise<boolean> {
+    const res = await this.send('HEAD', this.keyPath(key))
     if (res.status === 404) return false
+    if (!res.ok) throw new Error(`storage HEAD ${this.bucket}/${key} → ${res.status}`)
+    return true
+  }
+
+  async delete(key: string): Promise<boolean> {
+    // S3 DeleteObject answers 204 whether or not the key existed. Returning `true` here reports that the
+    // removal succeeded; the old `404 → false` branch was unreachable against real R2 and the fake's
+    // 404 made the suite believe otherwise (#267).
+    const res = await this.send('DELETE', this.keyPath(key))
+    if (!res.ok) throw new Error(`storage DELETE ${this.bucket}/${key} → ${res.status}`)
     return true
   }
 }

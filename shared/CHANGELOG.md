@@ -1,6 +1,16 @@
 # Changelog — @saip/shared
 
 ## [Unreleased]
+### Fixed
+- **The storage seam promised something S3 cannot deliver** (#267). `StorageProvider.delete()` was documented as *"true if a key existed and was removed"*, `MemoryStorage` implemented that, and `fake-s3` answered 404 for a missing key — but a **live bucket** returns success for deleting an absent object, because S3-compatible `DeleteObject` is idempotent. The first run of the live tier (possible at last, with real credentials) failed exactly there: `expected true to be false`. A fake that is more informative than its backend certifies a guarantee production cannot keep.
+- **`exists(key)` added to the seam** (`MemoryStorage`, `R2StorageProvider` via HEAD, `NamespacedStorage`), so presence has an accurate answer instead of being inferred from a delete response. `fake-s3` gained the HEAD handler it was missing, and now models idempotent DELETE. The contract suite asserts both: two deletes in a row both succeed while `exists()` goes `true → false`, and an empty-but-present object is distinguished from an absent one (so callers cannot infer presence from `get()` returning `''`).
+- **The live R2 tier had no usable timeout** (#267). Measured against the real bucket from this machine: ~817 ms per PUT, ~290 ms per LIST — so a six-operation test cannot finish inside vitest's 5 s default, and failed as `Test timed out in 5000ms`, which reads like a platform fault. `contractSuite(label, make, { timeout })` now takes an explicit budget; the live tier passes 60 s and its comment carries the measured numbers so the value is not cargo-culted. Assertions are unchanged between tiers — only the clock.
+
+### Changed
+- `MemoryStorage.delete()` discards `Map.delete`'s removed-boolean and always resolves success, matching the corrected seam. No caller branched on it (checked before changing: `data-documents.ts:169` ignores the result).
+- `cli`: `config get`/`list` tests now pin `envPath`, because `envFilePath()` walks up from cwd and the repo's `.env` had begun supplying real values to fixture assertions (#138's rule was being honoured by three tests and silently missed by two).
+- `cli`: #255's multi-frame claim narrowed (#268) — an assertion that Node's whole-buffer decode truncates at frame 1 was removed (not reproducible on synthetic streams) and replaced with assertions that hold: multi-frame streams decode completely, and an undecodable frame is an **error rather than a short read**.
+
 ### Added
 - `CompilePlan` in the shared types: the composite plan that `inference` produces and `training` executes now has one definition (#245). A contract spanning two packages cannot live in either one's internals — #233 shipped a manifest whose shape the reader and the writer each imagined independently.
 

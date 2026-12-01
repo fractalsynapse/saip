@@ -40,6 +40,10 @@ export class NamespacedStorage implements StorageProvider {
     return keys.map((k) => this.out(k)).sort()
   }
 
+  async exists(key: string): Promise<boolean> {
+    return this.inner.exists(this.in(key))
+  }
+
   async delete(key: string): Promise<boolean> {
     return await this.inner.delete(this.in(key))
   }

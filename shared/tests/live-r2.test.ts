@@ -57,6 +57,12 @@ describe('live R2 tier (#198)', () => {
           process.stderr.write(`live-r2: removed ${removed} test object(s) under ${prefix}/\n`)
         },
       }
+    }, {
+      // 60s, not vitest's 5s default. Measured against this bucket from a laptop: one PUT ~817ms, one
+      // LIST ~290ms, so a six-operation test needs ~5.5s before asserting anything. Left at the default it
+      // fails as "Test timed out in 5000ms", which reads like a platform fault and is a latency fact
+      // (#267). Kept generous because RTT varies; the assertions themselves are unchanged from the fake.
+      timeout: 60_000,
     })
   })
 })

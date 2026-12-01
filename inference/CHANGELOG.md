@@ -1,6 +1,9 @@
 # Changelog — @saip/inference
 
 ## [Unreleased]
+### Changed
+- `MemoryStorage` contract test aligned to the corrected seam (#267): delete is asserted idempotent and `exists()` answers presence, replacing an assertion that only the in-memory implementation could satisfy.
+
 ### Added
 - Composite state is now observable: `GET /v1/adapters` reports each composite's resolved components with concrete versions and a `state` of `current` / `stale` / `never_compiled` / `unresolvable` / `no_compiler`, and `POST /v1/adapters/:name/compile` accepts a compile request. §A's "composites recompile" was previously unobservable in either direction — nothing reported staleness, so a promotion left `default-agent` stranded silently (#244).
 
