@@ -93,7 +93,9 @@ describe('saip config get', () => {
     const store = new SecretStore({ path, keySources: [new MemoryKeySource('passphrase', KEY)] })
     await store.set('SAIP_R2_BUCKET', 'visible-bucket-name')
     await store.set('SAIP_R2_ACCESS_KEY_ID', 'AKIASECRETVALUE')
-    const r = await runConfig(store, {}, ['get', 'SAIP_R2_BUCKET'], { env: {} })
+    // Pinned like the credential cases: with SAIP_R2_BUCKET now set in this checkout's .env, the
+    // auto-discovered file shadows the fixture store and the assertion below stops describing the store.
+    const r = await runConfig(store, {}, ['get', 'SAIP_R2_BUCKET'], { env: {}, envPath: NO_ENV })
     // SAIP_R2_BUCKET is declared sensitive: false in the catalog (#93), so masking it would be
     // the same blanket rule the wizard just stopped using.
     expect(r.code).toBe(0)
