@@ -308,7 +308,14 @@ export function createBridgePlugin(deps: BridgeDeps = {}) {
 
         if (res.ok) {
           emit(
-            `exported ${res.messageCount} messages from ${found.path} (decoded via ${decoded.how})`,
+            // The skipped-event tally is part of the headline, not a footnote (#271): a session whose
+          // retried turns were mapped as attempts, or whose system/sequencing events were dropped, must
+          // not read as a complete export. This line is what an operator actually reads.
+          `exported ${res.messageCount} messages from ${found.path} (decoded via ${decoded.how})`
+            + (res.counts?.attempts ? `; ${res.counts.attempts} retried attempt(s) kept as attempts` : '')
+            + (res.counts && Object.keys(res.counts.skippedTypes ?? {}).length
+              ? `; skipped ${Object.values(res.counts.skippedTypes).reduce((a, b) => a + b, 0)} event(s) [${Object.entries(res.counts.skippedTypes).map(([k, v]) => `${k} ${v}`).join(', ')}]`
+              : ''),
             { ok: true, sessionId: res.sessionId, adapter, caller, messages: res.messageCount, decodedVia: decoded.how },
           )
           emit(

@@ -780,16 +780,34 @@ instead of a zero-message success.
 
 ### What it exports
 
-Every experience event becomes a message, in order, with its original content preserved:
+Experience events become messages, in order, with their original content preserved:
 
 - user turns, verbatim;
-- assistant turns, with **`tool_calls` attached to the turn that made them** and tool results as their own
-  `role: "tool"` messages — the shape the gateway has accepted since the tool-support fix;
+- settled assistant turns, with **`tool_calls` attached to the turn that made them** and tool results as
+  their own `role: "tool"` messages — the shape the gateway has accepted since the tool-support fix;
 - tool arguments stay **raw JSON strings**, unreparsed;
 - reasoning is retained but typed separately from answer text.
 
-Sequencing and configuration events (`step/*`, `permission/*`, `sandbox/*`) are skipped: they describe the
-harness run, not the conversation.
+**Retried turns are kept and marked.** A session whose generations came back empty and were retried records
+each output as `assistant/attempt` and may contain **no `assistant/message` at all**. Until #271 the bridge
+mapped only the settled form, so such a session exported as user messages only — no model output, no retry
+history — while exiting 0 and printing `exported 4 messages`. Attempts are now mapped as assistant messages
+with `meta.kind: "attempt"`, and the `llm/retry` records (provider, reason such as `EMPTY_RESPONSE`, attempt
+number) attach to the attempt they explain, so a trainer can distinguish an attempt from a settled answer
+instead of discovering the difference in this file.
+
+**Omissions are reported, not silent.** Events that are not conversation — `turn/start`, `step/*`,
+`permission/*`, `sandbox/*`, `system/message`, `session/title*`, `request/*` — are skipped, and the run
+counts them. The summary line names them:
+
+```
+exported 5 messages from session.v4.jsonl.zst (decoded via node zlib (all frames));
+2 retried attempt(s) kept as attempts; skipped 12 event(s) [system/message 1, turn/start 1, …]
+```
+
+and `--json` carries the same data in `counts.skippedTypes`, plus `counts.attempts` and the `assistantIds`
+the corrections file must reference. That is the whole point of the tally: "raw experience preserved
+unchanged" is an honest claim only when what was *not* preserved is visible on the same line.
 
 ### The bridge never infers a reward
 

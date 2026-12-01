@@ -1,0 +1,8 @@
+{"type": "session", "version": 4, "id": "session-retried", "createdAt": 1}
+{"type": "system/message", "seq": 1, "time": 1, "data": {"content": [{"type": "text", "text": "You are an agent."}]}}
+{"type": "user/message", "seq": 2, "time": 2, "data": {"id": "u1", "role": "user", "source": "human", "content": [{"type": "text", "text": "count the tests"}]}}
+{"type": "assistant/attempt", "seq": 3, "time": 3, "data": {"turn": 1, "step": 1, "stream": [{"type": "chunk", "time": 3, "chunk": {"type": "usage", "usage": {"inputTokens": 0, "outputTokens": 0, "totalTokens": 0}}}, {"type": "chunk", "time": 3, "chunk": {"type": "text", "text": "There are 16 tests."}}]}}
+{"type": "llm/retry", "seq": 4, "time": 4, "data": {"retryId": "r1", "turn": 1, "step": 1, "provider": "saip", "mode": "normal", "reason": "EMPTY_RESPONSE", "attempt": 1}}
+{"type": "assistant/attempt", "seq": 5, "time": 5, "data": {"turn": 1, "step": 1, "stream": [{"type": "chunk", "time": 5, "chunk": {"type": "text", "text": "PASSED=16"}}]}}
+{"type": "user/message", "seq": 6, "time": 6, "data": {"id": "u2", "role": "user", "source": "human", "content": [{"type": "text", "text": "thanks"}]}}
+{"type": "turn/end", "seq": 7, "time": 7, "data": {"turn": 1, "reason": {"kind": "completed"}}}
