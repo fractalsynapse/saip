@@ -51,7 +51,7 @@ export interface BridgeMessage {
   tool_call_id?: string
   /** Retained verbatim so the trainer, not the bridge, decides what to use. */
   reasoning?: string
-  meta?: Record<string, unknown>
+  meta?: Record<string, unknown> & { kind?: string; retries?: unknown[] }
 }
 
 export interface Correction {
@@ -80,6 +80,22 @@ export interface BridgeResult {
   messageCount: number
   /** Corrections that referenced nothing this session contains. */
   rejectedCorrections?: Array<{ messageId: string; reason: string }>
+  /**
+   * What the mapping actually produced, counted (#271). §D's demo needs "message and tool counts from the
+   * archive, not a transcript quote", and `skippedTypes` exists so a partial export cannot be mistaken for
+   * a complete one — the retried-session bug was precisely a silent omission.
+   */
+  counts?: {
+    user: number
+    assistant: number
+    tool_calls: number
+    tool_results: number
+    reasoning: number
+    attempts: number
+    skippedTypes: Record<string, number>
+  }
+  /** Assistant ids present in the export, so a caller can attach feedback without re-deriving them (#271). */
+  assistantIds?: string[]
   error?: { code: string; message: string }
 }
 
@@ -108,15 +124,25 @@ function collectText(content: unknown, type: string): string {
 }
 
 /** Parse the archive into the ordered message list the Data API expects. */
-export function toMessages(events: DshEvent[]): BridgeMessage[] {
+export interface MappedSession {
+  messages: BridgeMessage[]
+  /** Event types the mapping did not turn into messages, counted (#271). */
+  skippedTypes: Record<string, number>
+  /** Retry records not attached to any attempt (retry before any attempt was recorded). */
+  retries: Array<Record<string, unknown>>
+}
+
+export function toMessages(events: DshEvent[]): MappedSession {
   const out: BridgeMessage[] = []
+  const skippedTypes: Record<string, number> = {}
+  const retries: Array<Record<string, unknown>> = []
   // Tool calls accumulate onto the assistant message for the same (turn, step): OpenAI's shape puts the
   // call on the assistant turn that requested it, and the gateway's #239 contract replays exactly that.
   const byAssistant = new Map<string, BridgeMessage>()
 
   for (const e of events) {
     const d = e.data ?? {}
-    switch (e.type) {
+    switch (e.type) { // eslint-disable-line no-fallthrough
       case 'user/message': {
         out.push({
           id: deriveId('user', d, e.seq),
@@ -178,13 +204,48 @@ export function toMessages(events: DshEvent[]): BridgeMessage[] {
         })
         break
       }
+      case 'assistant/attempt': {
+        // A retried turn records each generation as `assistant/attempt` carrying a `stream` of chunks,
+        // and a session that never settled has NO `assistant/message` at all. Mapping only
+        // `assistant/message` therefore exported such sessions as user-only text with a success exit
+        // (#271), which is #239's silent-drop shape inside the component whose stated contract is raw
+        // preservation. Attempts are kept and marked, so a trainer can distinguish them from a settled
+        // answer rather than discover the difference by reading this file.
+        const chunks = Array.isArray(d.stream) ? d.stream : []
+        const text = chunks.map((c: any) => (c?.chunk?.type === 'text' ? String(c.chunk.text ?? '') : '')).join('')
+        const reasoning = chunks.map((c: any) => (c?.chunk?.type === 'reasoning' ? String(c.chunk.text ?? '') : '')).join('')
+        const key = `${d.turn}-${d.step}-attempt`
+        const msg: BridgeMessage = {
+          id: deriveId('assistant', d, e.seq),
+          role: 'assistant',
+          content: text,
+          ...(reasoning ? { reasoning } : {}),
+          meta: { turn: d.turn, step: d.step, seq: e.seq, time: e.time, kind: 'attempt' },
+        }
+        out.push(msg)
+        byAssistant.set(key, msg)
+        break
+      }
+      case 'llm/retry':
+      case 'llm/retry-started': {
+        // Retry metadata is the single most diagnostic fact about a session that produced no answer
+        // (provider, reason such as EMPTY_RESPONSE, attempt count). Attaching it to the matching
+        // attempt/turn keeps it in the export instead of in the bin.
+        const host = byAssistant.get(`${d.turn}-${d.step}-attempt`) ?? byAssistant.get(`${d.turn}-${d.step}`)
+        const record = { retryId: d.retryId, reason: d.reason, provider: d.provider, attempt: d.attempt, seq: e.seq }
+        if (host) host.meta = { ...(host.meta ?? {}), retries: [...((host.meta?.retries as unknown[]) ?? []), record] }
+        else retries.push(record)
+        break
+      }
       default:
-        // step/*, permission/*, sandbox/*, model requests: sequencing and configuration noise, not
-        // experience. Skipped here, but the counts are returned so the operator sees what was skipped.
+        // Sequencing, permission, sandbox, title and request-envelope events describe the harness run
+        // rather than the conversation. They are skipped — but counted and named, because a partial
+        // export must not be mistaken for a complete one (#271).
+        skippedTypes[e.type] = (skippedTypes[e.type] ?? 0) + 1
         break
     }
   }
-  return out
+  return { messages: out, skippedTypes, retries }
 }
 
 /** Parse a decoded JSONL archive; malformed lines are counted, never silently dropped. */
@@ -218,7 +279,8 @@ export async function bridgeDshSession(opts: BridgeOptions): Promise<BridgeResul
     }
   }
 
-  const messages = toMessages(events)
+  const mapped = toMessages(events)
+  const messages = mapped.messages
   const created = await opts.transport('/v1/data/sessions', {
     caller: opts.caller,
     adapter_id: opts.adapter,
@@ -265,11 +327,22 @@ export async function bridgeDshSession(opts: BridgeOptions): Promise<BridgeResul
     else rejected.push({ messageId: c.message_id, reason: res.body?.error?.message ?? `HTTP ${res.status}` })
   }
 
+  const counts = {
+    user: messages.filter((m) => m.role === 'user').length,
+    assistant: messages.filter((m) => m.role === 'assistant' && m.meta?.kind !== 'attempt').length,
+    tool_calls: messages.reduce((n, m) => n + (m.tool_calls?.length ?? 0), 0),
+    tool_results: messages.filter((m) => m.role === 'tool').length,
+    reasoning: messages.filter((m) => m.reasoning).length,
+    attempts: messages.filter((m) => m.meta?.kind === 'attempt').length,
+    skippedTypes: mapped.skippedTypes,
+  }
   return {
     ok: true,
     sessionId,
     feedbackCount: posted,
     messageCount: messages.length,
+    counts,
+    assistantIds: messages.filter((m) => m.role === 'assistant').map((m) => m.id),
     ...(rejected.length ? { rejectedCorrections: rejected } : {}),
   }
 }

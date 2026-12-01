@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 ### Fixed
+- **A session whose turns were retried exported with no model output and a success exit** (#271). `bridge dsh` mapped only `assistant/message`, but a retried session records output as `assistant/attempt` and can contain no settled message at all — captured live, `run1.zst` held 35 events with 6 attempts, 5 `llm/retry` records and **zero** `assistant/message`, and the export reported `exported 4 messages` (user text only) while exiting 0. Attempts are now mapped as assistant messages with `meta.kind: "attempt"`, and their retry records (provider, `EMPTY_RESPONSE`, attempt number) attach to the attempt they explain. Since §D builds the training corpus from these exports, the old behaviour meant the loop could train on questions with no answers.
+- **Skipped events are now counted and named.** `BridgeResult.counts` carries `attempts` and `skippedTypes`, surfaced in the human summary line (`skipped 12 event(s) [system/message 1, …]`) and in the `--json` record, alongside `assistantIds` so a corrections file can reference ids that actually exist. "Raw experience preserved unchanged" is only honest if the omissions are visible on the same line as the result.
+
+### Changed
+- `guides/cli-reference.mdx` states the bridge's event-type coverage and its gaps instead of promising wholesale preservation it did not deliver.
+
+### Fixed
 - **`saip bridge dsh` silently truncated every session archive to its first zstd frame** (#255). Harness archives are concatenated frames — one per flush — measured at 5 frames in a 17 KB file. A whole completed `dsh headless` session decoded to a single header event, so the export posted successfully with **all 20 events but 1** visible. `readSession` now locates frame boundaries by their RFC 8878 magic (`28 B5 2F FD`) and decodes each, returning a named error when a frame fails instead of a short one. Regression tests demonstrate the naive call truncates (1 line where 3 exist) before asserting the fix.
 - **The bridge required a `zstd` binary that the harness container does not have** (#255). The image that *writes* these archives ships no `zstd`, so the previous PATH dependency made the bridge unusable exactly where §D runs. Decoding moved to Node's own `zlib.zstdDecompressSync`, and format detection switched from the filename extension to content magic — a copy named `.zst`, `.zst.1` or with no extension was previously parsed as text and exported zero messages while reporting success.
 - **A dry run reported "would export 0 messages" for an unreadable archive** — a plausible success over missing work, the same shape as #239 and #244. It now says `nothing to export: <reason>` and exits non-zero, matching the refusal the live export already made.
