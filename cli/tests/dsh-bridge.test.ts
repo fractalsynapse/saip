@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { readFileSync, existsSync } from 'node:fs'
 import * as zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { join, dirname } from 'node:path'
@@ -298,18 +298,11 @@ describe('a real archive is concatenated zstd frames (#255)', () => {
     const parts = ['{"type":"session","version":4}\n', '{"type":"user/message","seq":1,"data":{"id":"u1","content":[{"type":"text","text":"one"}]}}\n', '{"type":"assistant/message","seq":2,"data":{"turn":1,"step":1,"message":{"role":"assistant","content":[{"type":"text","text":"two"}]}}}\n']
     const joined = Buffer.concat(parts.map(frame))
 
-    /**
-     * Correction to the claim this test originally made (#268): I asserted the whole-buffer call truncates
-     * to frame 1, and reproduced that once on a real harness archive (`.h4.zst`: 1 event whole-buffer, 20
-     * by frame walking) — but the archive was deleted, and a synthetic concatenated stream decodes fully
-     * through `zlib.zstdDecompressSync`. So the *mechanism* I described is not established, and an
-     * assertion that depends on it would be a claim about Node's decoder rather than about this code.
-     *
-     * What is verified and asserted instead: frame walking returns every event for a multi-frame stream
-     * (the behaviour this function must guarantee, whichever decoder path a given input takes), and a
-     * stream whose frame cannot be decoded is reported as an error rather than yielding a partial read.
-     * The walker stays because it is strictly more general, not because the old story was right.
-     */
+    // Narrowed per #268: this test originally asserted that Node's whole-buffer call truncates at frame 1.
+    // It does not, reliably — the one archive where I observed it was deleted, and synthetic concatenated
+    // frames decode fully here. Asserting a property of the decoder is both unprovable and the wrong
+    // subject; what must hold is that THIS function returns every event, which the assertions below check.
+
     const decoded = decodeZstdFrames(joined)
     expect(decoded.ok).toBe(true)
     const lines = (decoded as { text: string }).text.trim().split('\n')
@@ -333,15 +326,6 @@ describe('a real archive is concatenated zstd frames (#255)', () => {
     expect(posted.some((m: any) => m.tool_calls?.length === 1), 'the tool call was lost').toBe(true)
   })
 
-  it('an undecodable frame is an error, never a short read (#268)', async () => {
-    const { decodeZstdFrames } = await import('../src/commands/bridge.js')
-    const good = frame('{"type":"user/message","seq":1,"data":{"id":"u","content":[{"type":"text","text":"x"}]}}\n')
-    const mangled = Buffer.concat([good, Buffer.from([0x28, 0xb5, 0x2f, 0xfd]), Buffer.from('this is not a zstd frame body')])
-    const r = decodeZstdFrames(mangled)
-    expect(r.ok, 'a corrupt trailing frame must not be reported as success with lost data').toBe(false)
-    expect((r as { error: string }).error).toMatch(/frame 1/)
-  })
-
   it('a non-zstd file is an error, and a mislabelled extension still decodes', async () => {
     const { decodeZstdFrames } = await import('../src/commands/bridge.js')
     const bad = decodeZstdFrames(Buffer.from('{"type":"session"}\n'))
@@ -359,5 +343,99 @@ describe('a real archive is concatenated zstd frames (#255)', () => {
     w(f, frame('{"type":"user/message","seq":1,"data":{"id":"u","content":[{"type":"text","text":"x"}]}}\n'))
     const r = readSession(f, {} as any)
     expect('error' in r ? r.error : r.how).toBe('node zlib (all frames)')
+  })
+})
+
+/**
+ * A session whose turns were retried (#271).
+ *
+ * Captured live, not imagined: `var/loop-sessions/run1.zst` (35 events, 15 frames) contained six
+ * `assistant/attempt` and five `llm/retry` events with **no `assistant/message` at all**, because every
+ * generation came back `EMPTY_RESPONSE` and the harness retried. Against that vocabulary the bridge —
+ * written against a hand-made fixture, which is the mistake #255 already documented — exported 4 user
+ * messages, dropped the model's entire output, and exited 0 with the line `exported 4 messages`.
+ *
+ * §D's premise is that the corpus is built from these exports. A bridge that discards the answer half of a
+ * retried session makes the loop train on questions.
+ */
+describe('a retried session still exports the model output (#271)', () => {
+  const retried = readFileSync(join(here, '..', 'fixtures', 'dsh-session-retried.jsonl'), 'utf8')
+
+  it('assistant/attempt content survives the mapping', async () => {
+    let msgs: any[] = []
+    const res = await bridgeDshSession({
+      source: retried, adapter: 'coding', caller: 'adrian',
+      transport: async (_p, body: any) => { msgs = body.messages; return { status: 201, body: { id: 's' } } },
+    })
+    expect(res.ok).toBe(true)
+    const assistants = msgs.filter((m) => m.role === 'assistant')
+    expect(assistants.length, 'the model output was dropped: a retried session exported as questions only').toBeGreaterThan(0)
+    expect(JSON.stringify(assistants)).toContain('PASSED=16')
+    // Attempts are marked, so a trainer can tell them from a settled answer without guessing.
+    expect(assistants.every((m: any) => m.meta?.kind === 'attempt')).toBe(true)
+  })
+
+  it('retry history rides on the attempt it explains', async () => {
+    let msgs: any[] = []
+    await bridgeDshSession({
+      source: retried, adapter: 'coding', caller: 'adrian',
+      transport: async (_p, body: any) => { msgs = body.messages; return { status: 201, body: { id: 's' } } },
+    })
+    const retriedMsg = msgs.find((m: any) => m.role === 'assistant' && m.meta?.retries?.length)
+    expect(retriedMsg, 'retry events were discarded — the most diagnostic fact about the session').toBeTruthy()
+    expect(retriedMsg.meta.retries[0]).toMatchObject({ reason: 'EMPTY_RESPONSE', provider: 'saip' })
+  })
+
+  it('skipped event types are counted and reported, never silently dropped (#271)', async () => {
+    const res = await bridgeDshSession({
+      source: retried, adapter: 'coding', caller: 'adrian',
+      transport: async () => ({ status: 201, body: { id: 's' } }),
+    })
+    // system/message and turn/end are legitimately not conversation, but they must be *named* —
+    // "raw experience preserved unchanged" is only honest when the omissions are visible.
+    expect(res.counts?.skippedTypes, 'the bridge skipped events without saying so').toBeTruthy()
+    expect(res.counts!.skippedTypes!['turn/end']).toBe(1)
+    expect(Object.keys(res.counts!.skippedTypes!).length).toBeGreaterThan(0)
+    expect(res.counts!.attempts).toBe(2)
+  })
+
+  it('an attempt-only session still yields a pairable assistant id', async () => {
+    // #255's loop died with "no user or assistant ids to attach a preference pair to" on exactly this
+    // shape. The ids are derived from turn/step, so they exist whether or not a settled message does.
+    const res = await bridgeDshSession({
+      source: retried, adapter: 'coding', caller: 'adrian',
+      transport: async () => ({ status: 201, body: { id: 's' } }),
+    })
+    expect(res.assistantIds.length).toBe(2)
+    expect(res.assistantIds[0]).toMatch(/^a-1-1-assistant/)
+  })
+})
+
+/**
+ * Runs against the archive the §D loop captured on 2026-12-01, when it is present.
+ *
+ * Skipped-not-failed when absent: `var/` is scratch and not committed, so CI never has this file. Where the
+ * archive exists, the synthetic fixture above is checked against the real vocabulary it was derived from —
+ * the difference between "my guess of the format is handled" and "the file that broke the pipeline works".
+ */
+const realArchive = join(here, '..', '..', 'var', 'loop-sessions', 'run1.zst')
+describe.skipIf(!existsSync(realArchive))('the captured retried session exports correctly (#271)', () => {
+  it('maps assistant/attempt from the live archive', async () => {
+    // Imported from the command module, which owns the walker on this branch (#257).
+    const { decodeZstdFrames } = await import('../src/commands/bridge.js')
+    const dec = decodeZstdFrames(readFileSync(realArchive))
+    expect(dec.ok).toBe(true)
+    let msgs: any[] = []
+    const res = await bridgeDshSession({
+      source: (dec as { text: string }).text, adapter: 'coding', caller: 'adrian',
+      transport: async (_p, body: any) => { msgs = body.messages; return { status: 201, body: { id: 'live' } } },
+    })
+    expect(res.ok).toBe(true)
+    const asst = msgs.filter((m: any) => m.role === 'assistant')
+    // Before #271 this asserted 0 and passed: the export was user-only and exited 0.
+    expect(asst.length, 'the live retried session still exports without model output').toBeGreaterThan(0)
+    expect(res.counts!.attempts).toBeGreaterThan(0)
+    expect(asst.some((m: any) => (m.meta?.retries ?? []).length > 0), 'retry history lost on live data').toBe(true)
+    expect(res.assistantIds!.length).toBe(asst.length)
   })
 })

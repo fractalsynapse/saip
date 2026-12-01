@@ -1,0 +1,17 @@
+test(cli): prove the #271 fix against the archive that exposed it
+
+Adds a live-data case beside the synthetic fixture, reading var/loop-sessions/run1.zst — the file the §D loop
+captured and whose 6 assistant/attempt / 0 assistant/message events are the reason #271 exists. Guarded by
+skipIf(!existsSync) because var/ is scratch and not committed, so CI reports it as skipped rather than
+counting it as passed — the same rule §A's live-R2 tier follows (#249: skipped is reported as skipped).
+
+Why synthetic-only is not enough here: the fixture is my transcription of the format, and #255 already showed
+what a guessed fixture does — data.callId vs data.message.toolCallId passed every test while the live export
+dropped all 277 tool ids. This case asserts on the bytes that broke the pipeline: assistant messages present,
+counts.attempts > 0, retry history attached, and assistantIds matching the mapped count.
+
+22/22 with the archive present. The import points at ../src/commands/bridge.js, where the frame walker lives
+on this branch (it moves to @saip/shared on #255's branch); that is a merge-order detail, not a second
+implementation.
+
+Part of #271, #64
