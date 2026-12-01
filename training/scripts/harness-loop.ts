@@ -54,6 +54,7 @@ const repo = join(import.meta.dirname, '..', '..')
 const stamp = new Date().toISOString().slice(0, 10)
 const reportPath = join(repo, 'docs', 'reports', `${stamp}-harness-loop.md`)
 
+const ADAPTER = process.env.SAIP_LOOP_ADAPTER ?? 'coding'
 const PREFIX = 'saip-loop'
 // Unique per run: two invocations (or one interrupted one and a retry) otherwise collide on a fixed name,
 // and the loser reports `engine_not_ready: vLLM container failed to start` for what is actually a stale
@@ -442,6 +443,22 @@ async function main(): Promise<void> {
   // for two runs. The probe asks one question — is my credential accepted? — and only a 401/403 answers it.
   // Everything else means the guard let us through and some *other* subsystem has a problem, which the
   // engine and adapter stages report in their own words.
+  // A 404 here means the deployment cannot serve the model the harness is about to ask for — reproduced on
+  // 2026-12-01: with an unseeded bucket the gateway answers `404 resolution_failed`, pi-ai records that as
+  // an EMPTY_RESPONSE, the harness retries five times, and the session archive ends up with attempts and no
+  // settled answer (#255, #271). Spending two harness runs and a training job to discover that is the
+  // expensive way to learn the bucket was empty; one request here is the cheap way.
+  if (chatProbe.status === 404) {
+    throw new LoopError('model_unresolvable',
+      'the gateway has no promoted version of the adapter the loop is about to train against',
+      'gateways',
+      `seed ${ADAPTER}@1 into ${standInUrl} first; the 404 body was ${JSON.stringify(chatProbe.body).slice(0, 200)}`)
+  }
+  if (chatProbe.status === 502 || chatProbe.status === 503) {
+    throw new LoopError('adapter_load_failed',
+      `the gateway could not load ${ADAPTER} into the engine (${chatProbe.status}) — the engine is up, so this is materialisation or registration, not connectivity`,
+      'gateways', JSON.stringify(chatProbe.body).slice(0, 250))
+  }
   if (chatProbe.status === 403) {
     throw new LoopError('gateway_forbidden', `the gateway refused an authenticated request with 403: ${JSON.stringify(chatProbe.body).slice(0, 200)}`, 'gateways')
   }
@@ -715,7 +732,7 @@ function planText(): string {
   preflight   gpu_unavailable | image_missing | port_conflict | already_running
   storage     storage_unreachable
   engine      engine_not_ready
-  gateways    gateway_not_ready | gateway_auth | gateway_forbidden
+  gateways    gateway_not_ready | gateway_auth | gateway_forbidden | model_unresolvable | adapter_load_failed
   run1        harness_timeout | harness_no_request | harness_incomplete | harness_empty_response
   export      empty_export
   train       dataset_empty | job_failed

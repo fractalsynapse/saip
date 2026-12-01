@@ -1,0 +1,34 @@
+fix(training): prove the model route before spending harness time on it (#255)
+
+Reproduced 2026-12-01 against a live gateway: with nothing promoted for the alias, the inference gateway
+answers
+
+    POST /v1/chat/completions {"model":"coding"} -> 404
+    {"error":{"message":"no promoted version for \"coding\"","code":"resolution_failed"}}
+
+and GET /v1/models lists adapter aliases only, so naming the engine's served name (saip-instruct) also 404s.
+The gateway is right to fail loudly there — that is #233's rule holding: no silent base-weight fallback.
+
+The lossy hop is downstream: pi-ai turned that 404 into an EMPTY_RESPONSE, the harness retried five times,
+and the session archive ended with assistant/attempt records at 0 tokens and no assistant/message — which is
+how run1 printed "answered in 18s" over a session with no usable turns (#271, #255's
+harness_incomplete/harness_empty_response guards).
+
+So the loop's auth probe now also classifies the response instead of accepting anything that is not 401:
+- 404 -> model_unresolvable, naming the seed step that was skipped;
+- 502/503 -> adapter_load_failed, distinguishing "engine up, materialisation/registration broken" from a
+  connectivity problem;
+plus SAIP_LOOP_ADAPTER so the alias is one value rather than a string repeated at five call sites.
+
+One request here replaces two harness sessions, a training job and a post-mortem. Recorded on #255 with the
+reproduction, because the alternative lesson — "the bucket was empty" — is only learnable at 13:28 from an
+archive that says nothing.
+
+ADAPTER was referenced by code added earlier in this session before the constant existed; the typecheck
+caught it, and shared needed a rebuild on this branch (dist was built from another branch) — the stale-artifact
+trap from #253/#255 again, caught by the build rather than by a green test.
+
+17/17 in tests/harness-loop.test.ts, including a new case asserting model_unresolvable/adapter_load_failed
+exist and appear in --plan.
+
+Part of #255, #271, #64

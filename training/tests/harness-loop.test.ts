@@ -230,6 +230,21 @@ describe('harness-loop as a program (#255)', () => {
     expect(src).toMatch(/if \(alive \|\| fresh\)/)
   })
 
+  it('the model route is proven before harness time is spent (#255)', () => {
+    /**
+     * Reproduced 2026-12-01: with an unseeded bucket the gateway returns `404 resolution_failed` for the
+     * adapter alias, pi-ai records that as `EMPTY_RESPONSE`, the harness retries five times, and the run
+     * discovers the problem only after two sessions and a training attempt. A 404 or a load failure at the
+     * probe must stop the run immediately with its own code.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('model_unresolvable')
+    expect(src).toContain('adapter_load_failed')
+    expect(src).toMatch(/chatProbe\.status === 404/)
+    const r = run(['--plan'])
+    expect(r.out).toContain('model_unresolvable')
+  })
+
   it('an empty generation is not reported as an answered turn (#255)', () => {
     /**
      * The run logged "run1 session b1ae528e answered in 18s" over a transcript containing five
