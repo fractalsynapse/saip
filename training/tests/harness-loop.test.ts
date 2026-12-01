@@ -58,6 +58,24 @@ describe('harness-loop as a program (#255)', () => {
     expect(r2.code).toBe(0)
   })
 
+  it('readiness is not treated as authorisation (#255)', () => {
+    /**
+     * Why this exists: the first scripted run reported "both gateways ready" and then failed minutes later
+     * with a 401 from inside a harness transcript. Readiness polls `/v1/models`, which is deliberately
+     * unauthenticated, so it can never prove the bearer token works — and the failure surfaced three hops
+     * from its cause, worded as if the harness were misbehaving.
+     *
+     * The script must therefore assert auth in BOTH directions before spending GPU time: the generated
+     * token is accepted, and an anonymous request is refused. A one-directional check would pass against
+     * a gateway with the guard switched off — #238's dead control again.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toMatch(/chatProbe\.status === 401/)      // our own token must work
+    expect(src).toMatch(/anonProbe\.status !== 401/)      // and an anonymous call must not
+    expect(src).toContain('gateway auth verified in both directions')
+    expect(src).toContain('gateway_auth')
+  })
+
   it('a failing stage reports a code, a stage and evidence — not a bare exit', { timeout: 120_000 }, () => {
     /**
      * The first version of this script died with `storage_unreachable: stand-in exited 1` and nothing else,
@@ -87,6 +105,144 @@ describe('harness-loop as a program (#255)', () => {
     expect(src).toContain('reported something the tool output did not contain')
     // The claim is bounded in the generated text, not left to the reader.
     expect(src).toContain('No behavioural improvement is claimed')
+  })
+
+  it('failure evidence survives the cleanup that follows it (#255)', () => {
+    /**
+     * The first engine failure told me to run `docker logs saip-loop-vllm` — and then `cleanup()` deleted
+     * that container on the same code path, so the instruction could not be carried out and the cause was
+     * unrecoverable. An error that points at a resource its own handler destroyed is not a diagnosis.
+     *
+     * So: capture the tail at failure time, persist it outside the container, and offer SAIP_LOOP_KEEP=1
+     * to leave everything up for a human.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toMatch(/function engineEvidence/)
+    // Written under the repo's var/ tree, not tmpdir(): see the next test for why that distinction matters.
+    expect(src).toMatch(/mkdtempSync\(join\(EVIDENCE_ROOT, 'run-'\)\)/)
+    expect(src).toContain('SAIP_LOOP_KEEP')
+    // The engine wait must not tell the reader to inspect a container that cleanup will delete.
+    expect(src).not.toMatch(/see `docker logs \$\{?ENGINE|see `docker logs saip-loop-vllm`/)
+  })
+
+  it('evidence is written where the next invocation can find it (#255)', () => {
+    /**
+     * The first version wrote logs under `tmpdir()`. In this environment /tmp is scoped per tool call — a
+     * file created in one invocation is absent in the next, which had already made one #255 investigation
+     * lose its captured POST. Evidence that vanishes before it can be read is not evidence, so it lives
+     * inside the repo's ignored `var/` tree instead.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain("join(repo, 'var', 'loop-evidence')")
+    expect(src).not.toMatch(/mkdtempSync\(join\(tmpdir\(\), 'saip-loop-evidence-'\)\)/)
+  })
+
+  it('a port clash is named at preflight instead of becoming a slow-engine timeout (#255)', () => {
+    // A leftover listener makes `docker run -p` fail; without this check the run burns its whole engine
+    // budget and reports `engine_not_ready`, pointing at vLLM when the cause is a bind conflict.
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('port_conflict')
+    expect(src).toMatch(/port \$\{port\} is already in use/)
+    const r = run(['--plan'])
+    expect(r.out).toContain('port_conflict')
+  })
+
+  it('an escaped error is labelled as the orchestrator failing, not as a platform outcome (#255)', () => {
+    /**
+     * A `docker cp` typo produced `FAILED unknown · ENOENT: ... .loop-run1.zst` — the message blamed the
+     * filesystem for a bug in the script, and "unknown" as a stage is indistinguishable from an
+     * uninterpretable crash. §D's box asks failure paths to name themselves, which includes naming the
+     * case where this orchestrator itself is the thing that broke.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('unhandled_error')
+    expect(src).toMatch(/unclassified = !\(e instanceof LoopError\)/)
+    expect(src).toContain('FAILED orchestrator')
+  })
+
+  it('the exported archive is made readable, and an unreadable one is a named failure (#255)', () => {
+    /**
+     * #240's ownership trap recurred here: the harness container writes as an unmapped uid, so the copied
+     * archive arrived `nobody:nogroup 0600` and the host process could not open it — the same class that
+     * made a merged adapter unuploadable in #248, showing up in code written days after that lesson was
+     * written down. Remedy: chmod in the container at copy time; plus a check that distinguishes
+     * "file exists" from "file is readable", because EACCES reported as ENOENT wastes the diagnosis.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('chmod 0644 /out/')
+    expect(src).toContain('archive_unreadable')
+    expect(src).toMatch(/readFileSync\(archive\)/)
+  })
+
+  it('two runs cannot overlap, because each sweeps the other one\u2019s containers (#255)', () => {
+    /**
+     * A phantom `engine_not_ready` cost two full budgets: the container was "missing" because a second
+     * concurrent run's cleanup had swept the whole `saip-loop-` prefix. The sweep is correct behaviour for
+     * a single owner and destructive between two — so the orchestrator must refuse the second caller
+     * rather than let both proceed and each blame the other.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('already_running')
+    expect(src).toContain("join(repo, 'var', 'loop.lock')")
+    // A dead holder's lock is reclaimed rather than blocking forever — otherwise one killed run poisons CI.
+    expect(src).toMatch(/kill', \['-0', holder\]/)
+    const r = run(['--plan'])
+    expect(r.out).toContain('already_running')
+  })
+
+  it('a run that loses the lock must not touch anything the holder owns (#255)', () => {
+    /**
+     * Proving the lock by launching a second run exposed a worse bug than the one it was meant to fix:
+     * the refusing run printed `already_running` and THEN swept the live run's engine container. Acquiring
+     * the lock, reclaiming stale resources, and sweeping on exit are therefore all gated on ownership, and
+     * acquisition happens before any destructive action — order matters here, and an earlier version did
+     * them the other way round.
+     */
+    const src = readFileSync(script, 'utf8')
+    const acquire = src.indexOf("holdsLock = true")
+    const reclaim = src.indexOf('Reclaim anything left under our own prefix')
+    expect(acquire).toBeGreaterThan(-1)
+    expect(reclaim).toBeGreaterThan(-1)
+    expect(reclaim).toBeGreaterThan(src.indexOf('another harness-loop run holds the lock'))
+    expect(src).toMatch(/} else {\n\s*notes\.push\('sweep skipped/)
+  })
+
+  it('an engine outage is not reported as an authentication failure (#255)', () => {
+    /**
+     * The probe asks one question — is my credential accepted? An earlier version enumerated acceptable
+     * statuses ([404, 502, 200]), so a 503 from an unreachable engine was thrown as `gateway_auth` and I
+     * spent two runs auditing token plumbing that was fine. A guard that broadens its own error category
+     // to cover an unrelated subsystem produces confident wrong diagnoses; only 401/403 answer the auth
+     * question, and every other status means "auth passed, look elsewhere".
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).not.toMatch(/\[404, 502, 200\]\.includes\(chatProbe\.status\)/)
+    expect(src).toMatch(/chatProbe\.status === 403/)
+    expect(src).toMatch(/chatProbe\.status === 401/)
+  })
+
+  it('a lock is only discarded when it is provably abandoned (#255)', () => {
+    // Sandboxes have their own PID namespaces, so `kill -0` alone can declare a live run dead. Refusing is
+    // cheap; letting two runs sweep each other's containers is the failure the lock exists to prevent.
+    const src = readFileSync(script, 'utf8')
+    expect(src).toMatch(/const alive = spawnSync\('kill', \['-0', holder\]/)
+    expect(src).toMatch(/const fresh = /)
+    expect(src).toMatch(/if \(alive \|\| fresh\)/)
+  })
+
+  it('an empty generation is not reported as an answered turn (#255)', () => {
+    /**
+     * The run logged "run1 session b1ae528e answered in 18s" over a transcript containing five
+     * `llm/retry` / `EMPTY_RESPONSE` events and zero tokens of usage. A success line about an empty
+     * response is the #239/#244 failure mode inside the very tool built to prove the loop works, so the
+     * script must read the harness's own final verdict and refuse when there is no content.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('harness_incomplete')
+    expect(src).toContain('harness_empty_response')
+    expect(src).toMatch(/finalLine\.includes\(/)
+    const r = run(['--plan'])
+    expect(r.out).toContain('harness_incomplete')
   })
 
   it('cleanup cannot reach containers it did not create', () => {

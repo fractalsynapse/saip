@@ -69,3 +69,9 @@ cli/.build-provenance/
 /.h[0-9].zst
 /.posted.json
 /.standin.log
+# Loop-run artifacts: decoded harness archives, engine evidence, per-run session copies.
+# All scratch, all reproducible, none of them source (#255).
+/var/loop-evidence/
+/var/loop-sessions/
+/.loop-run*.json
+/.loop-pair.json

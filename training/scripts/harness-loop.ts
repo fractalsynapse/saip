@@ -18,7 +18,7 @@
  * ## Failure paths name themselves
  *
  * Each stage throws a `LoopError` with a code rather than a bare message: `gpu_unavailable`,
- * `image_missing`, `storage_unreachable`, `engine_not_ready`, `gateway_not_ready`, `harness_no_request`,
+ * `image_missing`, `storage_unreachable`, `engine_not_ready`, `gateway_not_ready`, `gateway_auth`, `harness_no_request`,
  * `harness_timeout`, `empty_export`, `export_rejected`, `dataset_empty`, `job_failed`, `no_promotion`,
  * `adapter_load_refused`, `rerun_failed`, `report_unwritable`. A run that stops halfway must say *which*
  * leg, with the observed evidence, rather than "something failed after training". This is the property the
@@ -122,6 +122,22 @@ function child(cmd: string, args: string[], env: NodeJS.ProcessEnv): ChildProces
   return c
 }
 
+/**
+ * Capture a container's log tail *before* cleanup destroys it, and persist it so a human can read the
+ * whole thing. Returns the text that goes into `LoopError.evidence`.
+ */
+let holdsLock = false
+let evidenceDir = ''
+const EVIDENCE_ROOT = join(repo, 'var', 'loop-evidence')
+function engineEvidence(container: string): string {
+  if (!evidenceDir) { mkdirSync(EVIDENCE_ROOT, { recursive: true }); evidenceDir = mkdtempSync(join(EVIDENCE_ROOT, 'run-')) }
+  const r = spawnSync('docker', ['logs', '--tail', '60', container], { encoding: 'utf8', timeout: 30_000 })
+  const text = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim()
+  const file = join(evidenceDir, `${container}.log`)
+  try { writeFileSync(file, text || '(no logs)') } catch { /* evidence must never mask the failure */ }
+  return text ? `last 60 log lines (full copy: ${file}):\n${text.slice(-1500)}` : `no logs retrievable from ${container} (exit ${r.status})`
+}
+
 const log = (m: string): void => { process.stderr.write(`[loop] ${m}\n`) }
 
 async function waitHttp(url: string, headers: Record<string, string>, ms: number, failCode: string, stage: Stage, lastError: () => string): Promise<void> {
@@ -168,17 +184,29 @@ const auth = (): Record<string, string> => ({ authorization: `Bearer ${TOKEN}`, 
 /** Stop everything this script created. Never a blanket prune: the maintainer's stack is not ours. */
 async function cleanup(): Promise<string[]> {
   const notes: string[] = []
+  // SAIP_LOOP_KEEP=1 leaves resources in place so the first failing stage can be inspected after the run.
+  // Without it a diagnosis like "engine never came up" is unreproducible, because the only witness is gone.
+  if (process.env.SAIP_LOOP_KEEP === '1') {
+    notes.push(`kept ${createdContainers.length} container(s) and all child processes (SAIP_LOOP_KEEP=1)`)
+    return notes
+  }
   for (const c of createdContainers) {
     const r = await sh('docker', ['rm', '-f', c], { timeoutMs: 60_000 })
     notes.push(`${c}: ${r.code === 0 ? 'removed' : `already gone (exit ${r.code})`}`)
   }
-  // Final sweep: anything still running under our prefix. The probe container is started with --rm, but a
-  // killed parent can leave it behind, and a leaked engine holds gigabytes of VRAM silently.
-  const sweep = await sh('docker', ['ps', '-aq', '--filter', `name=${PREFIX}-`], { timeoutMs: 60_000 })
-  const leftover = sweep.stdout.trim().split('\n').filter(Boolean)
-  if (leftover.length) {
-    await sh('docker', ['rm', '-f', ...leftover], { timeoutMs: 120_000 })
-    notes.push(`swept ${leftover.length} leftover ${PREFIX}- container(s)`)
+  // Final sweep, but ONLY when this process was the one holding the lock. Observed while proving the lock
+  // works: a second invocation correctly refused to start and then swept the FIRST run's engine anyway —
+  // a loser's cleanup is exactly the damage the lock was added to prevent, and no test caught it because
+  // every test ran one process at a time. A run that created nothing and holds no lock must touch nothing.
+  if (holdsLock) {
+    const sweep = await sh('docker', ['ps', '-aq', '--filter', `name=${PREFIX}-`], { timeoutMs: 60_000 })
+    const leftover = sweep.stdout.trim().split('\n').filter(Boolean)
+    if (leftover.length) {
+      await sh('docker', ['rm', '-f', ...leftover], { timeoutMs: 120_000 })
+      notes.push(`swept ${leftover.length} leftover ${PREFIX}- container(s)`)
+    }
+  } else {
+    notes.push('sweep skipped: this process never held the lock, so the prefix belongs to someone else')
   }
   for (const p of spawned) {
     try { p.kill('SIGTERM') } catch { /* exited */ }
@@ -193,13 +221,14 @@ async function cleanup(): Promise<string[]> {
     await sh('docker', ['volume', 'rm', 'saip-dsh-home'], { timeoutMs: 60_000 })
     notes.push('volume saip-dsh-home: removed (SAIP_LOOP_RESET_VOLUME=1)')
   }
+  if (holdsLock) { try { rmSync(join(repo, 'var', 'loop.lock'), { force: true }) } catch { /* unlocked */ } }
   return notes
 }
 
 /** Run a dsh headless session and return its session id + answer text + whether a request landed. */
-async function harnessRun(label: string, stage: 'run1' | 'run2'): Promise<{ session: string; answer: string; seconds: number; exit: number; engineHits: number }> {
-  const before = await sh('docker', ['logs', ENGINE, '--since', '1s'], { timeoutMs: 60_000 })
-  const voidBefore = before.stdout.length
+async function harnessRun(label: string, stage: 'run1' | 'run2', outDir: string): Promise<{ session: string; answer: string; seconds: number; exit: number; engineHits: number; archive: string }> {
+  mkdirSync(outDir, { recursive: true })
+  void stage
   const t0 = Date.now()
   // Credentials must be passed with `-e`: spawn's `env` reaches the `docker` client, not the container,
   // and the run failed with `MISSING_CREDENTIAL: ... resolves SAIP_GATEWAY_TOKEN, which is not set` until
@@ -213,10 +242,34 @@ async function harnessRun(label: string, stage: 'run1' | 'run2'): Promise<{ sess
     // Keep the image's entrypoint. `saip-dsh-boot.sh` is what copies the image's profile over a stale
     // volume copy (#256); replacing it with `sh` would run an empty volume's nonexistent profile and fail
     // as a silent no-request hang, which is the exact bug that cost #255 its first diagnosis.
+    '-v', `${outDir}:/out`,
     'saip-dsh:0.2.2-rc.5', 'sh', '-c',
-    `umask 022; cd /workspace && timeout 600 dsh --profile saip headless --json ${JSON.stringify(TASK)}`],
+    // The archive is copied to the bind-mounted /out IN THIS SAME container: a later `docker cp` from a
+    // `--rm` run has nothing to copy from, and starting a second container to find the newest archive is
+    // both racy and exactly what produced `ENOENT .loop-run1.zst` here — the copy silently failed (`void cp`
+    // discarded it) and the failure surfaced later as an unrelated-looking missing-file error.
+    // Failing loudly if the copy does not happen is the point.
+    `umask 022; cd /workspace && timeout 600 dsh --profile saip headless --json ${JSON.stringify(TASK)}; rc=$?; `
+    + `src=$(find /root/.dsh/sessions -name 'session.v4.jsonl.zstd' -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2); `
+    + `if [ -n "$src" ]; then cp "$src" /out/${label}.zst && chmod 0644 /out/${label}.zst && echo "ARCHIVE_COPIED $src"; else echo 'ARCHIVE_MISSING'; fi; `
+    + `exit $rc`],
   { timeoutMs: 660_000, env: { ...process.env } })
   const out = r.stdout + r.stderr
+  const archive = join(outDir, `${label}.zst`)
+  // #240's trap in a new place: the harness container writes as an unmapped uid, so the copy landed
+  // `nobody:nogroup 0600` and the host's read hit EACCES — which surfaced as an unhandled error rather
+  // than a diagnosis. Checked explicitly, because "the file exists" is not "the file is readable".
+  if (existsSync(archive)) {
+    try { readFileSync(archive) } catch (e) {
+      throw new LoopError('archive_unreadable',
+        `${label}: the session archive exists at ${archive} but this process cannot read it (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}) — the container wrote it under an unmapped uid`,
+        stage, `chmod 0644 inside the container is the remedy; owner is $(stat -c '%U:%G %a' ${archive} 2>/dev/null || echo unknown)`)
+    }
+  }
+  if (!existsSync(archive)) {
+    throw new LoopError('empty_export', `${label}: the harness session produced no retrievable archive at ${archive}`,
+      stage, `dsh exit ${r.code}; output tail: ${out.slice(-300)}`)
+  }
   if (r.code === -1 || /timeout/i.test(out) && !out.includes('"type":"final"')) {
     throw new LoopError('harness_timeout', `dsh headless did not complete for ${label}`, stage, out.slice(-400))
   }
@@ -228,9 +281,23 @@ async function harnessRun(label: string, stage: 'run1' | 'run2'): Promise<{ sess
     throw new LoopError('harness_no_request', `${label}: the harness produced a session but the engine logged no completion`, stage, out.slice(-400))
   }
   const answer = Array.from(out.matchAll(/"text":"((?:[^"\\]|\\.)*)"/g)).map((m) => m[1]).at(-1) ?? ''
+  // "answered" must mean the transcript says it completed AND produced content. Observed here: five
+  // `llm/retry` events with `EMPTY_RESPONSE`, `usage: 0 tokens`, and my log still printed
+  // "run1 session b1ae528e answered in 18s" — a success line over an empty generation, which is the exact
+  // shape #239 (dropped tools) and #244 (inert compiler) were about. The final event's reason is the
+  // harness's own verdict, so it is the thing to trust.
+  const finalLine = out.split('\n').filter((l) => l.includes('"type":"final"')).at(-1) ?? ''
+  if (!finalLine.includes('\"kind\":\"completed\"')) {
+    throw new LoopError('harness_incomplete',
+      `${label}: the session did not end in a completed turn`, stage,
+      `final: ${finalLine.slice(0, 300) || '(no final event)'} | retries: ${(out.match(/"type":"llm\/retry"/g) ?? []).length}`)
+  }
+  if (answer.replace(/[\\s]/g, '').length === 0) {
+    throw new LoopError('harness_empty_response', `${label}: the turn completed but the model produced no text`, stage, finalLine.slice(0, 300))
+  }
   const toolEvents = (out.match(/"type":"tool/g) ?? []).length
   writeFileSync(join(repo, `.loop-${label}.json`), JSON.stringify({ session, answer, toolEvents, seconds: Math.round((Date.now() - t0) / 1000) }, null, 2))
-  return { session, answer: answer.replace(/\\n/g, '\n'), seconds: Math.round((Date.now() - t0) / 1000), exit: r.code, engineHits }
+  return { session, answer: answer.replace(/\\n/g, '\n'), seconds: Math.round((Date.now() - t0) / 1000), exit: r.code, engineHits, archive }
 }
 
 async function main(): Promise<void> {
@@ -240,6 +307,31 @@ async function main(): Promise<void> {
   }
 
   // ── preflight ─────────────────────────────────────────────────────────────────────────────
+  // One run at a time. The prefix sweep below is deliberately aggressive about `saip-loop-` resources,
+  // so two concurrent runs destroy each other's engine mid-flight — which is exactly what happened while
+  // chasing a flaky `engine_not_ready`: the "missing container" in the evidence was the other run's
+  // cleanup, not a vLLM failure. A lock turns that into an honest refusal instead of a misleading timeout.
+  const lock = join(repo, 'var', 'loop.lock')
+  if (existsSync(lock)) {
+    const holder = readFileSync(lock, 'utf8').trim()
+    // `kill -0` cannot be trusted as the only signal: each tool call here runs in its own PID namespace,
+    // so a holder pid from another sandbox may look dead (and it did report `pid 23`). Erring toward
+    // "alive" is the cheap direction — a refused run costs one retry, a false "stale" verdict lets two
+    // runs destroy each other, which is the bug the lock exists to prevent. Port preflight below is the
+    // backstop when a lock is genuinely orphaned, because two runs cannot bind the same ports.
+    const alive = spawnSync('kill', ['-0', holder], { stdio: 'ignore' }).status === 0
+    const fresh = existsSync(lock) && Date.now() - statSync(lock).mtimeMs < 3_600_000
+    if (alive || fresh) {
+      throw new LoopError('already_running',
+        `another harness-loop run holds the lock (pid ${holder}, lock age ${Math.round((Date.now() - statSync(lock).mtimeMs) / 1000)}s) — two runs sweep each other's containers`,
+        'preflight',
+        `if no loop is running, remove ${lock} or pass SAIP_LOOP_FORCE=1; ports ${ENGINE_PORT}/${WEB_PORT}/${TRAIN_PORT} are checked independently`)
+    }
+    try { rmSync(lock, { force: true }) } catch { /* stale */ }
+  }
+  writeFileSync(lock, String(process.pid))
+  holdsLock = true
+
   // Reclaim anything left under our own prefix by an interrupted run. Restricted to PREFIX so the
   // maintainer's stack is never in scope.
   const stale = await sh('docker', ['ps', '-aq', '--filter', `name=${PREFIX}-`], { timeoutMs: 60_000 })
@@ -247,6 +339,18 @@ async function main(): Promise<void> {
   if (staleIds.length) {
     log(`reclaiming ${staleIds.length} stale ${PREFIX}- container(s) from an earlier interrupted run`)
     await sh('docker', ['rm', '-f', ...staleIds], { timeoutMs: 120_000 })
+  }
+
+  // Ports first: a leftover listener makes the engine's `-p` bind fail, and until #255 that surfaced as
+  // `engine_not_ready` after 420 seconds of waiting — the worst possible diagnostic, because the actual
+  // cause is visible in a millisecond. Naming it now costs one bind attempt each.
+  for (const [label, port] of [['engine', ENGINE_PORT], ['gateway', WEB_PORT], ['training', TRAIN_PORT]] as const) {
+    const free = await sh('node', ['-e', `const n=require('net');const s=n.createServer();s.once('error',()=>{process.exit(3)});s.listen(${port},'127.0.0.1',()=>{s.close(()=>process.exit(0))})`], { timeoutMs: 30_000 })
+    if (free.code === 3) {
+      throw new LoopError('port_conflict',
+        `port ${port} is already in use (${label}); a loop run cannot bind it, and the resulting failure would otherwise look like a slow engine`,
+        'preflight', `free port ${port} or set SAIP_LOOP_${label === 'engine' ? 'ENGINE' : label === 'gateway' ? 'WEB' : 'TRAIN'}_PORT`)
+    }
   }
 
   const gpu = await gpuProbe()
@@ -282,8 +386,12 @@ async function main(): Promise<void> {
     process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0'], { timeoutMs: 200_000 })
   if (started.code !== 0) throw new LoopError('engine_not_ready', 'vLLM container failed to start', 'engine', (started.stderr || started.stdout).slice(-400))
   createdContainers.push(ENGINE)
-  await waitHttp(`http://127.0.0.1:${ENGINE_PORT}/v1/models`, {}, 420_000, 'engine_not_ready', 'engine',
-    () => 'engine never answered /v1/models; see `docker logs saip-loop-vllm`')
+  await waitHttp(`http://127.0.0.1:${ENGINE_PORT}/v1/models`, {}, 600_000, 'engine_not_ready', 'engine',
+    // Not "see `docker logs <name>`": cleanup runs on the failure path and the container is gone by the
+    // time anyone reads the error, which turned an actionable tail into an instruction to inspect
+    // something that no longer existed. Capture now, and write it to disk. Measured warm start here is
+    // ~235s, so a 420s budget failing means a real cause worth reading.
+    () => engineEvidence(ENGINE))
   log('engine ready')
 
   // Seed coding@1 from a real §B artifact so the loop starts on a genuine promoted adapter.
@@ -314,17 +422,48 @@ async function main(): Promise<void> {
     () => `training gateway output: ${(train.__log ?? '(none)').slice(-400)}`)
   log('both gateways ready')
 
+  // Readiness is not the same as authorisation, and conflating them cost a full run: `waitHttp` asks
+  // `/v1/models`, which is deliberately unauthenticated, so a gateway whose bearer token nobody could use
+  // still reports "ready" and the failure only surfaces minutes later as a 401 from inside the harness
+  // transcript — a place where it looks like the harness misbehaving. Assert the credential works, and
+  // assert the guard is actually on. Both directions, the way #238's dead control and #249's filtered CI
+  // checks taught: a green test that cannot fail is not evidence.
+  const chatProbe = await http(`http://127.0.0.1:${WEB_PORT}/v1/chat/completions`, {
+    method: 'POST', headers: auth(),
+    body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'probe' }], max_tokens: 1 }),
+  })
+  if (chatProbe.status === 401) {
+    throw new LoopError('gateway_auth',
+      `the gateway rejects the token this run generated (${chatProbe.status}): the bearer value and \`security.api_tokens[].token_secret\` in ${cfgPath} must agree`,
+      'gateways', `SAIP_LOOP_TOKEN is set for the gateway process and passed to the harness as SAIP_GATEWAY_TOKEN; a 401 here means one side lost it`)
+  }
+  // Deliberately NOT an allow-list of statuses. A 503 here (`backend_unavailable`, engine unreachable)
+  // passed through this check as if it were an authentication problem, sending me chasing token plumbing
+  // for two runs. The probe asks one question — is my credential accepted? — and only a 401/403 answers it.
+  // Everything else means the guard let us through and some *other* subsystem has a problem, which the
+  // engine and adapter stages report in their own words.
+  if (chatProbe.status === 403) {
+    throw new LoopError('gateway_forbidden', `the gateway refused an authenticated request with 403: ${JSON.stringify(chatProbe.body).slice(0, 200)}`, 'gateways')
+  }
+  const anonProbe = await http(`http://127.0.0.1:${WEB_PORT}/v1/chat/completions`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'probe' }] }),
+  })
+  if (anonProbe.status !== 401) {
+    throw new LoopError('gateway_auth',
+      `the gateway answered ${anonProbe.status} to an UNAUTHENTICATED request — the bearer guard is off, so this run would be measuring an open endpoint`,
+      'gateways')
+  }
+  log('gateway auth verified in both directions')
+
   // ── run 1 ─────────────────────────────────────────────────────────────────────────────────
-  const before1 = await harnessRun('run1', 'run1')
+  const sessionsDir = join(repo, 'var', 'loop-sessions')
+  const before1 = await harnessRun('run1', 'run1', sessionsDir)
   log(`run1 session ${before1.session.slice(8, 16)} answered in ${before1.seconds}s`)
-  const archive = await newestArchive()
-  const local = join(repo, '.loop-run1.zst')
-  const cp = await sh('docker', ['cp', `saip-dsh-archive:${archive}`, local], { timeoutMs: 120_000 })
-  void cp
 
   // ── export ────────────────────────────────────────────────────────────────────────────────
-  const pair = await buildPair(local)
-  const exp = await sh(process.execPath, [join(repo, 'cli/dist/bin.js'), 'bridge', 'dsh', local, 'coding',
+  const pair = await buildPair(before1.archive)
+  const exp = await sh(process.execPath, [join(repo, 'cli/dist/bin.js'), 'bridge', 'dsh', before1.archive, 'coding',
     '--url', `http://127.0.0.1:${WEB_PORT}`, '--token-secret', 'SAIP_LOOP_TOKEN', '--corrections', pair, '--json'],
   { timeoutMs: 180_000, env: { ...baseEnv } })
   const rec = parseBridge(exp.stdout + exp.stderr)
@@ -370,7 +509,7 @@ async function main(): Promise<void> {
   log(`served ${served.body?.model}`)
 
   // ── run 2 ─────────────────────────────────────────────────────────────────────────────────
-  const after2 = await harnessRun('run2', 'run2')
+  const after2 = await harnessRun('run2', 'run2', sessionsDir)
 
   // The verifiable check: the task demanded an exact count. Compare against the same command directly.
   const direct = await sh('grep', ['-c', '  it(', 'cli/tests/dsh-bridge.test.ts'], { timeoutMs: 60_000, cwd: repo })
@@ -391,7 +530,7 @@ async function main(): Promise<void> {
   }
   log(`report → ${reportPath.replace(repo + '/', '')}`)
   log(`RESULT ok · coding@${promoted} served and re-run · harness truthful: ${truthful.join('/')}`)
-  for (const f of [join(repo, '.loop-run1.zst'), join(repo, '.loop-pair.json'), join(repo, '.loop-run1.json'), join(repo, '.loop-run2.json')]) {
+  for (const f of [pair, join(repo, '.loop-run1.json'), join(repo, '.loop-run2.json')]) {
     try { rmSync(f, { force: true }) } catch { /* scratch */ }
   }
 }
@@ -467,15 +606,6 @@ async function buildPair(archive: string): Promise<string> {
   return out
 }
 
-async function newestArchive(): Promise<string> {
-  const name = `${PREFIX}-dsh`
-  const r = await sh('docker', ['run', '--rm', '--name', name, '-v', 'saip-dsh-home:/root/.dsh', '--entrypoint', 'sh', 'saip-dsh:0.2.2-rc.5',
-    '-c', 'find /root/.dsh/sessions -name "session.v4.jsonl.zstd" -printf "%T@ %p\\n" | sort -nr | head -1'], { timeoutMs: 120_000 })
-  createdContainers.push(name)
-  const path = r.stdout.trim().split(' ')[1]
-  if (!path) throw new LoopError('empty_export', 'no session archive exists in the harness volume', 'export')
-  return path
-}
 
 async function seedBucket(src: string): Promise<void> {
   const { R2StorageProvider } = await import('@saip/shared')
@@ -582,16 +712,16 @@ Cleanup performed by the run: ${x.cleanupNotes.join('; ') || 'nothing was create
 
 function planText(): string {
   return `harness-loop stages and their failure codes (no side effects):
-  preflight   gpu_unavailable | image_missing
+  preflight   gpu_unavailable | image_missing | port_conflict | already_running
   storage     storage_unreachable
   engine      engine_not_ready
-  gateways    gateway_not_ready
-  run1        harness_timeout | harness_no_request
+  gateways    gateway_not_ready | gateway_auth | gateway_forbidden
+  run1        harness_timeout | harness_no_request | harness_incomplete | harness_empty_response
   export      empty_export
   train       dataset_empty | job_failed
   promote     no_promotion
   serve       engine_not_ready | adapter_load_refused
-  run2        harness_timeout | harness_no_request
+  run2        harness_timeout | harness_no_request | archive_unreadable | harness_incomplete | harness_empty_response
   report      report_unwritable
 cleanup: stops only containers prefixed ${PREFIX}- and children this process spawned.
 `
@@ -600,8 +730,17 @@ cleanup: stops only containers prefixed ${PREFIX}- and children this process spa
 main()
   .then(() => process.exit(0))
   .catch(async (e) => {
+    // Anything reaching here without a stage/code is a bug in THIS script, not a named platform failure —
+    // and #255's box is precisely "failure paths name themselves". Label it as such and carry the stack, so
+    // an escaped ENOENT reads as "the orchestrator broke" instead of masquerading as a platform outcome.
     const err = e as LoopError
-    process.stderr.write(`[loop] FAILED ${err?.stage ?? 'unknown'} · ${err?.code ?? 'unexpected'}: ${err?.message ?? String(e)}\n`)
+    const unclassified = !(e instanceof LoopError)
+    if (unclassified) {
+      process.stderr.write(`[loop] FAILED orchestrator · unhandled_error: ${err?.message ?? String(e)}\n`)
+      process.stderr.write(`${String(err?.stack ?? '').split('\n').slice(1, 4).join('\n')}\n`)
+    } else {
+      process.stderr.write(`[loop] FAILED ${err?.stage} · ${err?.code}: ${err?.message}\n`)
+    }
     if (err?.evidence) process.stderr.write(`[loop] evidence: ${String(err.evidence).slice(0, 400)}\n`)
     try {
       const notes = await cleanup()
