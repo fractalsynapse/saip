@@ -75,3 +75,10 @@ cli/.build-provenance/
 /var/loop-sessions/
 /.loop-run*.json
 /.loop-pair.json
+# Commit-message scratch files. `git add -A` swept one into a commit the third time this
+# pattern bit me (#263 then #255 again) — the message belongs in a temp path or stdin, never staged.
+/.cm.txt
+/.cm[0-9].txt
+/.pr[0-9]*.md
+/.i[0-9]*.md
+/.c[0-9]*.md
