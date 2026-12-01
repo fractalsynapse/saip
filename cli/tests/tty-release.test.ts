@@ -144,6 +144,37 @@ describe('the wiring that makes the guarantee real (#172)', () => {
     expect(s).toMatch(/It does NOT make the[\s\S]{0,120}?compiled artifact exit/)
   })
 
+  it('the CI installer is pinned, so a pnpm release cannot break every PR (#270)', () => {
+    /**
+     * `.github/workflows/ci.yml` used `version: latest` for pnpm/action-setup. A new pnpm release then
+     * broke `node-pty`'s postinstall inside pnpm's own tree (`gyp ERR! stack TypeError: extract needs
+     * input or file`, stack frames under `/home/runner/setup-pnpm/node_modules/`), which failed
+     * `Build & Test Packages` on every branch. Proven environmental by re-running an unchanged commit that
+     * had passed the day before — it failed identically.
+     *
+     * A release-engineered repo must not float the tool that installs its dependencies: the failure
+     * arrives attributed to whatever PR happened to be open that day.
+     */
+    // Every workflow, not just CI: `binaries.yml` and `release.yml` build the artifacts that a release
+    // tag points at, and all four were floating. Checked comment-blind — the first version of this test
+    // failed because the *explanation I added next to the pin* contained the words it was searching for,
+    // which is a guard that fails on prose and would be deleted rather than fixed.
+    const workflows = ['ci.yml', 'binaries.yml', 'deploy-docs.yml', 'release.yml']
+    for (const w of workflows) {
+      const code = src(`.github/workflows/${w}`)
+        .split('\n')
+        .filter((line) => !/^\s*#/.test(line))   // strip whole-line comments
+        .join('\n')
+        .replace(/#.*$/gm, '')                    // strip trailing comments
+      expect(code, `${w} must not float the pnpm installer (version: latest)`).not.toMatch(/version:\s*latest/)
+      if (/pnpm\/action-setup/.test(code)) {
+        expect(code, `${w} uses pnpm/action-setup without a pinned version`).toMatch(/version:\s*\d+\.\d+\.\d+/)
+      }
+    }
+    // And the pin is named, so a future edit can be checked against intent rather than against a magic number.
+    expect(src('.github/workflows/ci.yml')).toMatch(/version:\s*9\.15\.0/)
+  })
+
   it('CI runs the behavioural gate against the compiled artifact, where the defect lives', () => {
     const workflow = src('.github/workflows/binaries.yml')
     expect(workflow, 'the prompt-path gate must execute the compiled binary, not dist/bin.js')

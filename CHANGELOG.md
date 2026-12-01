@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+### Fixed
+- **CI no longer floats its package manager** (#270, affects everything). All four workflows — `ci.yml`, `binaries.yml`, `deploy-docs.yml`, `release.yml` — installed pnpm with `version: latest`, and a new pnpm release broke `node-pty`'s postinstall inside pnpm's own tree (`gyp ERR! stack TypeError: extract needs input or file`, frames under `/home/runner/setup-pnpm/node_modules/`). That failed `Build & Test Packages` on **every open PR**, and it looked like a code regression: proved environmental by re-running a commit whose identical run had passed 19 hours earlier — it failed identically. Pinned to `9.15.0`, which reads this repo's `lockfileVersion: '9.0'` without rewriting it. `release.yml` floating the installer is the more serious case: a release pipeline whose install is non-reproducible by construction. A guard test in `cli/tests/tty-release.test.ts` now fails if any workflow reintroduces `version: latest`. Known trade-off, stated: local development runs pnpm 12.25.1, so CI and laptops differ until a root `packageManager` field makes both agree.
+
 
 ### Added
 - harness: **an isolated DeepSeek Harness container is now part of the platform** (§D, #64). `harness/` ships a Dockerfile pinning `@deepseek-ai/dsh@0.2.2-rc.5`, a compose service with its own named `dsh-home` volume, and a profile declaring SAIP's gateway as a model provider whose models **are** the gateway's adapter aliases (`coding`, `general`, `default-agent`) — so a newly promoted adapter becomes the harness's model with no config edit. Nothing reads or writes the operator's `~/.dsh`. This replaces Hermes as the experience producer without replacing the operator's own harness. (#64 §D)
