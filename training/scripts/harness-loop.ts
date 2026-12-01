@@ -312,6 +312,11 @@ async function main(): Promise<void> {
   // so two concurrent runs destroy each other's engine mid-flight — which is exactly what happened while
   // chasing a flaky `engine_not_ready`: the "missing container" in the evidence was the other run's
   // cleanup, not a vLLM failure. A lock turns that into an honest refusal instead of a misleading timeout.
+  // var/ is gitignored, so on a fresh checkout (CI) it does not exist: writing the lock there threw
+  // ENOENT *before* any named stage could run, and the run reported `unhandled_error` where it should
+  // report `gpu_unavailable`. Creating the directory first is the fix; asserting "not unhandled" below is
+  // what keeps this from regressing into a mystery.
+  mkdirSync(join(repo, 'var'), { recursive: true })
   const lock = join(repo, 'var', 'loop.lock')
   if (existsSync(lock)) {
     const holder = readFileSync(lock, 'utf8').trim()
