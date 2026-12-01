@@ -58,6 +58,32 @@ describe('training composition root installs the pipeline', () => {
     expect(typeof ctx.axolotlRunner.runNext).toBe('function')
   })
 
+  it('createApp() resolves scanned secrets so recorded tails are scrubbed in production (#258)', async () => {
+    /**
+     * The redaction unit tests inject `secretValues` directly, which is the mistake #244 was about: a
+     * helper exercised while the composition root passed nothing, so production behaved differently from
+     * the suite. This asserts the wiring, through the environment path the accessor actually reads, with
+     * no collaborator faked.
+     */
+    const { createApp } = await import('../src/index.js')
+    const { MemoryStorage } = await import('@saip/shared')
+    const SECRET = 'composition-root-secret-value-987654'
+    const ctx = (await createApp({
+      storage: new MemoryStorage() as any,
+      container: 'saip-test-no-such-container',
+      env: {
+        SAIP_STORAGE: 'memory',
+        SAIP_SECRETS_FILE: '/nope/store.json',
+        SAIP_R2_SECRET_ACCESS_KEY: SECRET,
+        SAIP_TRAINING_DATA_DIR: mkdtempSync(join(tmpdir(), 'saip-comp-s1-')),
+        SAIP_ADAPTER_OUTPUT_DIR: mkdtempSync(join(tmpdir(), 'saip-comp-s2-')),
+      },
+      security: { dev_mode: true },
+    })) as any
+    const cfg = (ctx.axolotlRunner as any).cfg
+    expect(cfg.secretValues, 'createApp() installed the runner without any secrets to redact').toContain(SECRET)
+  })
+
   it('the strategy plugins the API accepts are the ones the runner can export with', async () => {
     const { ctx } = await bootDefault()
     const listed = (await (await ctx.learningApi.app.request('/v1/learning/strategies')).json()).strategies

@@ -266,6 +266,14 @@ The `full-loop-12gb` tier trains on the same GPU it serves, time-shared through
 [awake/sleep mode](/saip/explanation/architecture/#awakesleep-mode-single-gpu-time-sharing),
 never concurrently.
 
+Because it is never concurrent, contention is the **expected** outcome of training while the engine serves,
+and the training gateway says so: a job whose worker output reports CUDA out of memory fails as
+`training_oom` with the remedy in the message — stop the serving engine (`saip sleep`) or lower
+`training.methods.corrective_sft.sequence_len` / batch size — rather than the generic `training_failed` that
+a configuration fault gets. See [the training API](/saip/reference/api-training/). Measured on an RTX 3080
+Laptop 16 GB with the AWQ engine at `gpu_memory_utilization: 0.6875`: training failed at 94 MiB free of
+15.58 GiB and succeeded after the engine was stopped, which is this tier's design, not a defect (#258).
+
 - **bf16 LoRA, not QLoRA, is the documented default.** [Unsloth's Qwen3.5
   guide](https://unsloth.ai/docs/models/qwen3.5/fine-tune) states *"It is not recommended
   to do QLoRA (4-bit) training on the Qwen3.5 models, no matter MoE or dense, due to
