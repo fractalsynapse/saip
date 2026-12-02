@@ -35,6 +35,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context } from 'cordis'
 import { NoTerminalError, promptingHappened, promptTTY, releaseTty, ttyHeld, ttyInput } from '../src/ui/prompt.js'
+import { parse } from 'yaml' // workspace dep, already used by config-schema.test.ts
 import { UiService } from '../src/lib/ui.js'
 import { FakeTTY, fakeStdout } from './support/fake-tty.js'
 
@@ -142,6 +143,37 @@ describe('the wiring that makes the guarantee real (#172)', () => {
     // The comment is part of the fix: an earlier revision of this file claimed destroy() was the thing
     // that released Bun. It was not, and the record now says so.
     expect(s).toMatch(/It does NOT make the[\s\S]{0,120}?compiled artifact exit/)
+  })
+
+  it('every workflow is valid YAML, not merely grep-clean (#270 follow-up)', () => {
+    /**
+     * My pnpm pin (#273) was a text substitution, and `release.yml` declared
+     * `with: { version: latest }` in flow style. Substituting inside the braces produced
+     * `with: { version: 9.15.0  # pinned, not `latest` (#270) }` — a `#` inside a flow mapping, which is
+     * invalid YAML. The workflow then failed to parse and **produced zero jobs**, so no check went red:
+     * the absence of a pipeline reads as silence, not failure. `release.yml` does not run on pull_request
+     * either, so nothing exercised it until a push. #158 cannot cut a release while this stands.
+     *
+     * The pinning guard added alongside it checked for the string `version: latest` — a grep, which passed
+     * happily on a file the parser rejects. A guard over configuration text must parse the configuration.
+     */
+    const files = ['ci.yml', 'binaries.yml', 'deploy-docs.yml', 'release.yml']
+    for (const f of files) {
+      const text = src(`.github/workflows/${f}`)
+      // No regex heuristic here on purpose. My first version also asserted `not.toMatch(/[…#…}/)`, and it
+      // flagged valid files: GitHub Actions is full of `${{ … }}` and `#` in block comments, so the guard
+      // cried wolf — the exact failure mode #278 measured for secret scanning. The parser is authoritative
+      // for "is this YAML", and the checks below supply "does it do anything".
+      let parsed: unknown
+      expect(() => { parsed = parse(text) }, `${f} does not parse`).not.toThrow()
+      // Parse success alone is not enough: a workflow that yields no jobs is indistinguishable from a
+      // skipped one in the checks list, which is how this went unnoticed.
+      const jobs = (parsed as { jobs?: Record<string, unknown> })?.jobs
+      expect(jobs && Object.keys(jobs).length, `${f} parses but declares no jobs`).toBeGreaterThan(0)
+      for (const [name, job] of Object.entries(jobs ?? {})) {
+        expect((job as { steps?: unknown[] }).steps, `${f}: job "${name}" has no steps`).toBeTruthy()
+      }
+    }
   })
 
   it('the CI installer is pinned, so a pnpm release cannot break every PR (#270)', () => {
