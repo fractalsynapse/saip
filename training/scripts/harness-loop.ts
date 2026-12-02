@@ -62,7 +62,27 @@ const PREFIX = 'saip-loop'
 // observed: a leftover `saip-loop-vllm` was still Up 5 minutes after a run reported it removed.
 const RUN_ID = Date.now().toString(36)
 const ENGINE = `${PREFIX}-vllm-${RUN_ID}`
-const WEB_PORT = Number(process.env.SAIP_LOOP_WEB_PORT ?? 8731)
+/**
+ * The gateway port the harness will actually dial.
+ *
+ * `harness/profile/cordis.patch.yml` bakes `baseURL: http://host.docker.internal:8711/v1` into the
+ * profile at build time, so setting SAIP_GATEWAY_URL on the container changes nothing — the profile does
+ * not read it. The first scripted run discovered this the worst way: `preflight ok`, engine ready, gateways
+ * ready, auth verified, then the harness reported `connect ECONNREFUSED 172.17.0.1:8711` while the loop's
+ * gateway was listening on 8731. A transport error three hops from a two-number mismatch.
+ *
+ * So the port is **read from the profile** rather than configured twice. If an explicit
+ * SAIP_LOOP_WEB_PORT disagrees with the baked value, the run refuses up front with `profile_port_mismatch`
+ * instead of letting the harness fail mysteriously.
+ */
+const PROFILE_BASE_URL = (() => {
+  try {
+    const y = readFileSync(join(repo, 'harness', 'profile', 'cordis.patch.yml'), 'utf8')
+    return /baseURL:\s*http:\/\/host\.docker\.internal:(\d+)/.exec(y)?.[1]
+  } catch { return undefined }
+})()
+const PROFILE_PORT = PROFILE_BASE_URL ? Number(PROFILE_BASE_URL) : undefined
+const WEB_PORT = Number(process.env.SAIP_LOOP_WEB_PORT ?? PROFILE_PORT ?? 8711)
 const ENGINE_PORT = Number(process.env.SAIP_LOOP_ENGINE_PORT ?? 8733)
 const TRAIN_PORT = Number(process.env.SAIP_LOOP_TRAIN_PORT ?? 8732)
 const TOKEN = `${PREFIX}-${Date.now().toString(36)}`
@@ -350,6 +370,15 @@ async function main(): Promise<void> {
   // Ports first: a leftover listener makes the engine's `-p` bind fail, and until #255 that surfaced as
   // `engine_not_ready` after 420 seconds of waiting — the worst possible diagnostic, because the actual
   // cause is visible in a millisecond. Naming it now costs one bind attempt each.
+  if (PROFILE_PORT && Number.isFinite(PROFILE_PORT) && WEB_PORT !== PROFILE_PORT) {
+    throw new LoopError('profile_port_mismatch',
+      `the harness profile dials host.docker.internal:${PROFILE_PORT} but this run serves the gateway on ${WEB_PORT}`,
+      'preflight',
+      `harness/profile/cordis.patch.yml bakes the baseURL, so SAIP_GATEWAY_URL cannot override it; unset SAIP_LOOP_WEB_PORT or rebuild the profile`)
+  }
+  if (!PROFILE_PORT) {
+    throw new LoopError('profile_port_missing', 'could not read the gateway port from harness/profile/cordis.patch.yml', 'preflight')
+  }
   for (const [label, port] of [['engine', ENGINE_PORT], ['gateway', WEB_PORT], ['training', TRAIN_PORT]] as const) {
     const free = await sh('node', ['-e', `const n=require('net');const s=n.createServer();s.once('error',()=>{process.exit(3)});s.listen(${port},'127.0.0.1',()=>{s.close(()=>process.exit(0))})`], { timeoutMs: 30_000 })
     if (free.code === 3) {
@@ -734,7 +763,7 @@ Cleanup performed by the run: ${x.cleanupNotes.join('; ') || 'nothing was create
 
 function planText(): string {
   return `harness-loop stages and their failure codes (no side effects):
-  preflight   gpu_unavailable | image_missing | port_conflict | already_running
+  preflight   gpu_unavailable | image_missing | port_conflict | already_running | profile_port_mismatch | profile_port_missing
   storage     storage_unreachable
   engine      engine_not_ready
   gateways    gateway_not_ready | gateway_auth | gateway_forbidden | model_unresolvable | adapter_load_failed

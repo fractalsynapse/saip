@@ -264,6 +264,29 @@ describe('harness-loop as a program (#255)', () => {
     expect(r.out).toContain('harness_incomplete')
   })
 
+  it('the gateway port is read from the harness profile, not configured twice (#255)', () => {
+    /**
+     * The profile bakes `baseURL: http://host.docker.internal:8711/v1`, so SAIP_GATEWAY_URL cannot
+     * override it. When the loop defaulted to 8731 the harness failed with
+     * `connect ECONNREFUSED 172.17.0.1:8711` — a transport error three hops from a two-number mismatch,
+     * after preflight, engine, seeding, gateways and auth had all reported success.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('profile_port_mismatch')
+    expect(src).toContain('cordis.patch.yml')
+
+    // The derivation must actually match the shipped profile, or the guard is decorative.
+    const profile = readFileSync(join(pkg, '..', 'harness', 'profile', 'cordis.patch.yml'), 'utf8')
+    const baked = /baseURL:\s*http:\/\/host\.docker\.internal:(\d+)/.exec(profile)?.[1]
+    expect(baked, 'the profile no longer exposes a parseable gateway port; the loop cannot derive it').toBeTruthy()
+
+    // And an explicit port that contradicts the profile is refused before any resource is created.
+    const r = run([], { SAIP_LOOP_WEB_PORT: '9999' }, 120_000)
+    expect(r.code).not.toBe(0)
+    expect(r.out).toMatch(/FAILED preflight · profile_port_mismatch/)
+    expect(r.out).not.toMatch(/ECONNREFUSED/)
+  })
+
   it('cleanup cannot reach containers it did not create', () => {
     const src = readFileSync(script, 'utf8')
     // Only tracked names are removed; no blanket prune or project-wide down.
