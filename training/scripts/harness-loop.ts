@@ -686,11 +686,30 @@ async function main(): Promise<void> {
   if (!dsManifest || dsManifest.records < 1) throw new LoopError('dataset_empty', `dataset manifest reports ${dsManifest?.records ?? 'no'} trainable rows`, 'train')
 
   // ── promote ───────────────────────────────────────────────────────────────────────────────
-  const idx = await http(`http://127.0.0.1:${WEB_PORT}/v1/adapters`, { headers: auth() })
-  const coding = (idx.body?.adapters ?? []).find((a: any) => a.name === 'coding')
-  if (!coding?.latest || coding.latest <= 1) {
-    throw new LoopError('no_promotion', `coding@latest did not advance past 1 (reports ${coding?.latest ?? 'nothing'})`, 'promote')
+  // Promotion is asynchronous by design: the runner records `succeeded`, then emits
+  // `learning/adapter-trained`, whose detached handler uploads the bytes, verifies each object by reading
+  // it back, writes the manifest, and only then moves the index (`r2-sync.ts` — that ordering is the
+  // visibility contract). For an 85 MB adapter against real R2 the chain takes many seconds. A single
+  // read taken the instant the job said `succeeded` saw the pre-promotion index and raised `no_promotion`
+  // — and because that throw runs cleanup, it killed the gateway mid-upload, leaving orphan v000002
+  // objects and an index at 1. That self-inflicted race is what #289 recorded; driving the same real
+  // 84,972,248-byte artifact through createApp() in a test reaches latest=2 with the job succeeded. So:
+  // wait for the chain to settle, and say so in the failure.
+  let coding: any
+  const PROMOTE_SETTLE_MS = 240_000
+  const deadline = Date.now() + PROMOTE_SETTLE_MS
+  for (;;) {
+    const idx = await http(`http://127.0.0.1:${WEB_PORT}/v1/adapters`, { headers: auth() })
+    coding = (idx.body?.adapters ?? []).find((a: any) => a.name === 'coding')
+    if (coding?.latest && coding.latest > 1) break
+    if (Date.now() > deadline) break
+    await new Promise((r) => setTimeout(r, 4000))
   }
+  if (!coding?.latest || coding.latest <= 1) {
+    throw new LoopError('no_promotion',
+      `coding@latest did not advance past 1 within ${PROMOTE_SETTLE_MS / 1000}s (reports ${coding?.latest ?? 'none'}) — the promotion chain is async, so this either timed out mid-upload or genuinely failed`,
+      'promote', 'read the training gateway stderr for promotion_failed / verify_failed before blaming the trainer')
+}
   const promoted = coding.latest as number
   log(`promoted coding@${promoted}`)
 
