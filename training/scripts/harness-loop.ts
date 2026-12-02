@@ -56,6 +56,9 @@ const reportPath = join(repo, 'docs', 'reports', `${stamp}-harness-loop.md`)
 
 const ADAPTER = process.env.SAIP_LOOP_ADAPTER ?? 'coding'
 const LOOP_BUCKET = process.env.SAIP_LOOP_BUCKET ?? 'saip-loop'
+/** The engine image. Named once: it appeared three times as an inline default, which is how a
+ * fix to one site (e.g. the entrypoint probe) fails to reach the others (#247's second-definition pattern). */
+const VLLM_IMAGE = process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0'
 const PREFIX = 'saip-loop'
 // Unique per run: two invocations (or one interrupted one and a retry) otherwise collide on a fixed name,
 // and the loser reports `engine_not_ready: vLLM container failed to start` for what is actually a stale
@@ -225,7 +228,7 @@ async function gpuProbe(): Promise<string> {
 }
 
 async function requireImages(): Promise<void> {
-  for (const img of [process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0', 'saip-dsh:0.2.2-rc.5', 'saip-axolotl:worker-2026-11-28']) {
+  for (const img of [VLLM_IMAGE, 'saip-dsh:0.2.2-rc.5', 'saip-axolotl:worker-2026-11-28']) {
     if (sh0('docker', ['image', 'inspect', img]) !== 0) {
       throw new LoopError('image_missing', `required image absent: ${img} — build it before running the loop`, 'preflight')
     }
@@ -234,15 +237,13 @@ async function requireImages(): Promise<void> {
   // ENTRYPOINT `["vllm","serve"]`, which cannot expand `$ENGINE_ARGS`; a plain retag therefore boots
   // vLLM's DEFAULT model (Qwen3-0.6B) and dies on the read-only cache — surfacing 600 s later as
   // `engine_not_ready` with evidence reading `No such container`, three steps from the cause.
-  const vllmImage = process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0'
-  const ep = await sh('docker', ['image', 'inspect', '--format', '{{json .Config.Entrypoint}}', vllmImage], { timeoutMs: 60_000 })
+  const ep = await sh('docker', ['image', 'inspect', '--format', '{{json .Config.Entrypoint}}', VLLM_IMAGE], { timeoutMs: 60_000 })
   const entry = ep.stdout.trim()
   // Skipped for an explicitly overridden image: an operator pointing the loop at their own engine build
   // must not be blocked by a wrapper assumption that only holds for the default tag.
-  if ((process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0') === 'saip-vllm:v0.31.0'
-    && (ep.code !== 0 || !/saip-vllm-entrypoint/.test(entry))) {
+  if (!process.env.SAIP_LOOP_VLLM_IMAGE && (ep.code !== 0 || !/saip-vllm-entrypoint/.test(entry))) {
     throw new LoopError('engine_image_mismatch',
-      `${vllmImage} entrypoint is ${entry || '(unreadable)'} — not the SAIP wrapper, so ENGINE_ARGS would be ignored and vLLM would serve its default model`,
+      `${VLLM_IMAGE} entrypoint is ${entry || '(unreadable)'} — not the SAIP wrapper, so ENGINE_ARGS would be ignored and vLLM would serve its default model`,
       'preflight',
       'build it: docker build -f inference/Dockerfile.vllm --build-arg VLLM_VERSION=v0.31.0 -t saip-vllm:v0.31.0 . (#286)')
   }
@@ -716,7 +717,21 @@ async function main(): Promise<void> {
   // ── serve ─────────────────────────────────────────────────────────────────────────────────
   const restart = await sh('docker', ['start', ENGINE], { timeoutMs: 200_000 })
   if (restart.code !== 0) throw new LoopError('engine_not_ready', 'engine failed to restart for the serve leg', 'serve', restart.stderr.slice(-300))
-  await waitHttp(`http://127.0.0.1:${ENGINE_PORT}/v1/models`, {}, 420_000, 'engine_not_ready', 'serve', () => 'engine never came back after training')
+  await waitHttp(`http://127.0.0.1:${ENGINE_PORT}/v1/models`, {}, 420_000, 'engine_not_ready', 'serve',
+    // The engine stage captures its log tail; this restart path had a hardcoded one-liner
+    // (`'engine never came back after training'`), which turned a diagnosable failure into a mystery — and
+    // on 2026-12-02 it produced **no evidence file at all**, because nothing was ever read from the
+    // container. The restart has its own likely causes (VRAM still held by the training worker, a stale
+    // KV/Mamba cache from the previous engine process, a port not yet released), so it needs its own
+    // evidence: logs, plus what is holding the card.
+    async () => {
+      const logs = await engineEvidence(ENGINE)
+      const mem = await sh('docker', ['run', '--rm', '--gpus', 'all', '--entrypoint', 'nvidia-smi', VLLM_IMAGE,
+        '--query-gpu=memory.used,memory.total', '--format=csv,noheader'], { timeoutMs: 120_000 })
+      const holder = await sh('docker', ['ps', '--format', '{{.Names}}\t{{.Status}}'], { timeoutMs: 30_000 })
+      return `${logs}\nVRAM at failure: ${(mem.stdout || mem.stderr).trim().slice(0, 120)}`
+        + `\ncontainers running: ${(holder.stdout || '').trim().split('\n').filter(Boolean).slice(0, 6).join(', ') || 'none'}`
+    })
   const served = await http(`http://127.0.0.1:${WEB_PORT}/v1/chat/completions`, {
     method: 'POST', headers: auth(),
     body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'Say exactly: LOOP-OK' }], max_tokens: 24, temperature: 0 }),
