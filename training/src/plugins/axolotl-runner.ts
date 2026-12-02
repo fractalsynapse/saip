@@ -103,6 +103,27 @@ const LOG_TAIL_CHARS = 3000
  * `axolotl train` subcommand to call.
  */
 
+/**
+ * `-e` flags for `docker exec`, built as one list (#288).
+ *
+ * These were previously assembled by inserting the token pair at a fixed index (`args.splice(2, 0, …)`)
+ * after a *conditional* spread for `PATH`. With `workerPath` set — which is how the worker runs — the
+ * insertion landed between `-e` and its value, so docker read the next token as the container name and the
+ * job died as `Error response from daemon: No such container: HF_TOKEN`. Observed on a live §C run
+ * against real R2: engine ready, gateways verified, dsh session exported, then training failed with an
+ * argv error that had nothing to do with training.
+ *
+ * A positional assumption about an array that changes length is the bug; construction removes it. The
+ * forward-by-name rule (#244) is unchanged: `-e NAME` copies from the client environment, so the secret
+ * never enters argv, `ps`, or the recorded command.
+ */
+export function workerEnvFlags(workerPath?: string): string[] {
+  const flags = ['-e', 'HF_HOME=/root/.cache/huggingface']
+  if (workerPath) flags.unshift('-e', `PATH=${workerPath}`)
+  if (process.env.SAIP_HF_TOKEN) flags.push('-e', 'HF_TOKEN')
+  return flags
+}
+
 export class AxolotlRunnerService extends Service {
   static readonly provide = 'axolotlRunner'
   private readonly store: JobStore
@@ -219,8 +240,7 @@ export class AxolotlRunnerService extends Service {
     //     interpolate our path and the runner's argv stays a plain argv vector.
     const args = [
       'exec',
-      ...(this.cfg.workerPath ? ['-e', `PATH=${this.cfg.workerPath}`] : []),
-      '-e', 'HF_HOME=/root/.cache/huggingface',
+      ...workerEnvFlags(this.cfg.workerPath),
       container,
       // Outputs must be readable by the API process that later harvests and hashes them. The worker
       // runs as root and the adapter it produced landed `nobody:nogroup 0600` on the bind mount: that
@@ -242,7 +262,6 @@ export class AxolotlRunnerService extends Service {
     // too — huggingface_hub reads `HF_TOKEN` (falling back to `HUGGING_FACE_HUB_TOKEN`); the previous
     // `HF_HUB_TOKEN` was read by nothing, so gated checkpoints failed with a confusing auth error
     // while the config claimed a token was supplied.
-    if (process.env.SAIP_HF_TOKEN) args.splice(2, 0, '-e', 'HF_TOKEN')
     const env: Record<string, string> = {}
     // `docker exec -e NAME` reads the value from the *client* process env, which is this process, so
     // the pair above is sufficient; setting it here keeps the injection seam honest for tests that

@@ -1,6 +1,9 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Fixed
+- **A live training job died as `No such container: HF_TOKEN`** (#288). The worker's `docker exec` list carried a conditional `PATH` spread followed by `args.splice(2, 0, '-e', 'HF_TOKEN')` — a fixed index into an array whose length varied. With `workerPath` set, the pair landed between `-e` and its value, so docker parsed a later token as the container name. Observed on the first §C run against real R2: engine ready, gateways verified, dsh session exported, job queued, then failed on argv construction. `workerEnvFlags()` builds the list instead; forwarding by name (#244) is unchanged, so the token still never enters argv, `ps`, or the recorded command.
+
 ### Added
 - **`pnpm --filter @saip/training durability-rehearsal` runs §C's kill/resume procedure as an executable check** (#198). It seeds a production-shaped job record (`running`), its dataset object, the adapter index and the session/feedback records a re-queue needs, then **SIGKILLs** the gateway — no shutdown hook — and boots a new one against the same storage. It fails with a named code unless the job comes back `failed { code: 'interrupted' }`, the dataset bytes and index survive, the surviving job still appears in the paginated listing (no dangling entries), and a re-queue mints a **new** id. `--live` points it at a real bucket. Without `--live` the script prints that it is a rehearsal and **not** the §C proof, because the durable tier is `serve-s3`, whose objects live in memory — the distinction `serve-s3.ts` itself warns against blurring.
 

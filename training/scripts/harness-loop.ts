@@ -43,7 +43,7 @@
  * useful observation §D has produced.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { decodeZstdFrames } from '@saip/shared'
+import { R2StorageProvider, decodeZstdFrames } from '@saip/shared'
 import { FAKE_ACCESS_KEY, FAKE_SECRET_KEY } from '@saip/shared/testing'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync, rmSync } from 'node:fs'
@@ -157,18 +157,51 @@ function child(cmd: string, args: string[], env: NodeJS.ProcessEnv): ChildProces
 let holdsLock = false
 let evidenceDir = ''
 const EVIDENCE_ROOT = join(repo, 'var', 'loop-evidence')
+/** vLLM tool-call parser for this model family (#288). Valid names on v0.31.0 were read from
+ * the engine's own rejection list (`hermes`, `qwen3_coder`, `qwen3_xml`, `deepseek_v31` …),
+ * not from memory. Resolved in JS: a shell default expression inside a `-e` value is not
+ * re-expanded by the container, so vllm received the literal text and refused to boot. */
+const TOOL_PARSER = process.env.SAIP_LOOP_TOOL_PARSER ?? 'hermes'
+
+let engineRunArgs: string[] = []
+let engineRunImage = ''
 function engineEvidence(container: string): string {
   if (!evidenceDir) { mkdirSync(EVIDENCE_ROOT, { recursive: true }); evidenceDir = mkdtempSync(join(EVIDENCE_ROOT, 'run-')) }
-  const r = spawnSync('docker', ['logs', '--tail', '60', container], { encoding: 'utf8', timeout: 30_000 })
-  const text = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim()
+  const r = spawnSync('docker', ['logs', '--tail', '60', container], { encoding: 'utf8', timeout: 60_000 })
+  let text = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim()
+
+  // #255's rule was "capture at failure time, write to disk", because cleanup runs on the failure path and
+  // the container is gone by the time anyone reads the message. That rule still left a hole, observed
+  // 2026-12-02: when the engine exits *and the container object is gone*, `docker logs` answers
+  // `Error response from daemon: No such container: …` — an "evidence" line that explains nothing and,
+  // worse, reads like a bug in the loop rather than a fact about the engine. Report what the daemon does
+  // know: whether the name exists, and its recorded state if it does.
+  if (/No such container/.test(text)) {
+    const exists = spawnSync('docker', ['ps', '-aq', '--filter', `name=^${container}$`], { encoding: 'utf8', timeout: 30_000 }).stdout.trim()
+    const state = exists
+      ? spawnSync('docker', ['inspect', '--format', '{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}', container], { encoding: 'utf8', timeout: 30_000 }).stdout.trim()
+      : 'absent — no container object remains'
+    let replay = ''
+    if (engineRunArgs.length) {
+      // "Absent with no logs" is honest but still not actionable. Replaying the identical invocation in
+      // the foreground makes whatever kills it speak within seconds — entrypoint error, bad flag, missing
+      // device — instead of hiding behind a 600 s readiness wait and a deleted container.
+      const r2 = spawnSync('docker', ['run', '--rm', ...engineRunArgs, engineRunImage], { encoding: 'utf8', timeout: 40_000 })
+      const out = `${r2.stdout ?? ''}${r2.stderr ?? ''}`.trim()
+      replay = out ? `\nforeground replay (exit ${r2.status}):\n${out.slice(-1500)}` : `\nforeground replay (exit ${r2.status}): no output`
+    }
+    text = `container ${container}: ${state}. Its log stream is unavailable, which is itself the finding.` + replay
+  }
+
   const file = join(evidenceDir, `${container}.log`)
-  try { writeFileSync(file, text || '(no logs)') } catch { /* evidence must never mask the failure */ }
-  return text ? `last 60 log lines (full copy: ${file}):\n${text.slice(-1500)}` : `no logs retrievable from ${container} (exit ${r.status})`
+  try { writeFileSync(file, text || '(no logs)') } catch { /* evidence must never mask the failure it describes */ }
+  return text ? `last 60 log lines (full copy: ${file}):\n${text.slice(-1500)}` : `no logs recorded for ${container} (copy: ${file})`
 }
+
 
 const log = (m: string): void => { process.stderr.write(`[loop] ${m}\n`) }
 
-async function waitHttp(url: string, headers: Record<string, string>, ms: number, failCode: string, stage: Stage, lastError: () => string): Promise<void> {
+async function waitHttp(url: string, headers: Record<string, string>, ms: number, failCode: string, stage: Stage, lastError: () => string | Promise<string>): Promise<void> {
   const t0 = Date.now()
   while (Date.now() - t0 < ms) {
     try {
@@ -177,7 +210,7 @@ async function waitHttp(url: string, headers: Record<string, string>, ms: number
     } catch { /* not up yet */ }
     await new Promise((r) => setTimeout(r, 5000))
   }
-  throw new LoopError(failCode, `no successful response from ${url} within ${Math.round(ms / 1000)}s`, stage, lastError())
+  throw new LoopError(failCode, `no successful response from ${url} within ${Math.round(ms / 1000)}s`, stage, await lastError())
 }
 
 /** GPU probed *inside* the image: the host may expose no /dev/nvidia* while docker works (#235). */
@@ -191,12 +224,52 @@ async function gpuProbe(): Promise<string> {
   return r.stdout.trim()
 }
 
-function requireImages(): void {
+async function requireImages(): Promise<void> {
   for (const img of [process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0', 'saip-dsh:0.2.2-rc.5', 'saip-axolotl:worker-2026-11-28']) {
     if (sh0('docker', ['image', 'inspect', img]) !== 0) {
       throw new LoopError('image_missing', `required image absent: ${img} — build it before running the loop`, 'preflight')
     }
   }
+  // The engine image must be the WRAPPED one (#286). Upstream `vllm/vllm-openai` uses the fixed-form
+  // ENTRYPOINT `["vllm","serve"]`, which cannot expand `$ENGINE_ARGS`; a plain retag therefore boots
+  // vLLM's DEFAULT model (Qwen3-0.6B) and dies on the read-only cache — surfacing 600 s later as
+  // `engine_not_ready` with evidence reading `No such container`, three steps from the cause.
+  const vllmImage = process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0'
+  const ep = await sh('docker', ['image', 'inspect', '--format', '{{json .Config.Entrypoint}}', vllmImage], { timeoutMs: 60_000 })
+  const entry = ep.stdout.trim()
+  // Skipped for an explicitly overridden image: an operator pointing the loop at their own engine build
+  // must not be blocked by a wrapper assumption that only holds for the default tag.
+  if ((process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0') === 'saip-vllm:v0.31.0'
+    && (ep.code !== 0 || !/saip-vllm-entrypoint/.test(entry))) {
+    throw new LoopError('engine_image_mismatch',
+      `${vllmImage} entrypoint is ${entry || '(unreadable)'} — not the SAIP wrapper, so ENGINE_ARGS would be ignored and vLLM would serve its default model`,
+      'preflight',
+      'build it: docker build -f inference/Dockerfile.vllm --build-arg VLLM_VERSION=v0.31.0 -t saip-vllm:v0.31.0 . (#286)')
+  }
+
+}
+
+/**
+ * The credentials that sign storage requests for THIS run — one place, because there were two.
+ *
+ * The external-storage work surfaced the same bug twice: `baseEnv` was fixed to use the operator's
+ * SAIP_R2_* values when a real bucket is configured, while `seedBucket` still built its own provider with
+ * `FAKE_ACCESS_KEY`/`FAKE_SECRET_KEY` imported for the stand-in. Against real R2 those credentials are not
+ * merely wrong — R2 answered `400 InvalidArgument` rather than 403, so the message pointed at the payload
+ * instead of the signer, and the loop reported it as an orchestrator fault (`unhandled_error`). A second
+ * construction site is how a fix becomes a partial fix.
+ */
+function storageCreds(): { accessKeyId: string; secretAccessKey: string } {
+  if (process.env.SAIP_LOOP_STORAGE_URL && process.env.SAIP_LOOP_BUCKET) {
+    const ak = process.env.SAIP_R2_ACCESS_KEY_ID, sk = process.env.SAIP_R2_SECRET_ACCESS_KEY
+    if (!ak || !sk) {
+      throw new LoopError('storage_credentials_missing',
+        'external storage is configured but SAIP_R2_ACCESS_KEY_ID/SAIP_R2_SECRET_ACCESS_KEY are absent', 'storage')
+    }
+    return { accessKeyId: ak, secretAccessKey: sk }
+  }
+  // Stand-in: fake-s3's verifier signs with these constants and ignores the flags it advertises (#265).
+  return { accessKeyId: FAKE_ACCESS_KEY, secretAccessKey: FAKE_SECRET_KEY }
 }
 
 function sh0(cmd: string, args: string[]): number {
@@ -344,7 +417,10 @@ async function main(): Promise<void> {
   // report `gpu_unavailable`. Creating the directory first is the fix; asserting "not unhandled" below is
   // what keeps this from regressing into a mystery.
   mkdirSync(join(repo, 'var'), { recursive: true })
-  const lock = join(repo, 'var', 'loop.lock')
+  // Override exists for one reason: the test suite spawns real invocations, and a concurrent operator run
+  // holding `var/loop.lock` made those cases fail with `already_running` — a correct lock, an incorrect
+  // test. Isolation belongs in the test (which now points at its own path), not in weakening the guard.
+  const lock = process.env.SAIP_LOOP_LOCK ?? join(repo, 'var', 'loop.lock')
   if (existsSync(lock)) {
     const holder = readFileSync(lock, 'utf8').trim()
     // `kill -0` cannot be trusted as the only signal: each tool call here runs in its own PID namespace,
@@ -396,7 +472,7 @@ async function main(): Promise<void> {
   }
 
   const gpu = await gpuProbe()
-  requireImages()
+  await requireImages()
   for (const d of [join(repo, 'var/model-cache'), join(repo, 'var/adapter-cache'), join(repo, 'var/training-data'), join(repo, 'var/adapter-output')]) mkdirSync(d, { recursive: true })
   const seedSrc = newestAdapter()
   if (!seedSrc) throw new LoopError('image_missing', 'no promoted adapter on disk to seed coding@1 (expected under var/adapter-output/*/adapter_model.safetensors)', 'preflight')
@@ -429,6 +505,25 @@ async function main(): Promise<void> {
   })
   standInPort = external ? 0 : Number(standOut)
   standInUrl = external ? externalUrl! : `http://127.0.0.1:${standInPort}`
+  if (external) {
+    // Verify the bucket with the operation the run actually depends on, before a GPU allocation and two
+    // harness sessions ride on it. The first external attempt accepted an endpoint whose bucket returns 403
+    // on every write (`ai-model-storage`), ran for minutes, and failed at seeding — the same shape as the
+    // stopped-worker case (#255): an expensive discovery of a condition checkable in one request.
+    const probe = new R2StorageProvider({
+      endpoint: standInUrl, bucket: LOOP_BUCKET,
+      ...storageCreds(),
+    })
+    try {
+      await probe.list('saip-loop-probe/')
+    } catch (e) {
+      const msg = String((e as Error).message)
+      throw new LoopError(/403|AccessDenied|SignatureDoesNotMatch/.test(msg) ? 'storage_unauthorized' : 'storage_unreachable',
+        `the external bucket "${LOOP_BUCKET}" is not usable: ${msg.slice(0, 150)}`, 'storage',
+        'a 403 means no grant for THIS bucket name. Note that S3-shaped APIs answer 403 rather than 404 for buckets the caller cannot see, so this cannot distinguish a missing bucket from an ungranted one (#284) — verify the name with the operator rather than guessing. A bucket confirmed working on 2026-12-02: saip-test')
+    }
+    log(`external storage verified: LIST on ${LOOP_BUCKET} succeeded`)
+  }
   // The credentials are imported from `@saip/shared`, not invented here, because fake-s3's verifier signs
   // with the hardcoded `FAKE_SECRET_KEY` and ignores the `--access-key-id/--secret-access-key` flags it
   // advertises (#265). Making up a pair produced a 403 that looked like a client bug; the flags are the
@@ -450,12 +545,15 @@ async function main(): Promise<void> {
     : `storage stand-in ${standInUrl} (in-memory; NOT the §C durability tier)`)
 
   // ── engine ────────────────────────────────────────────────────────────────────────────────
-  const started = await sh('docker', ['run', '-d', '--name', ENGINE, '--gpus', 'all',
+  engineRunArgs = [
+    '--gpus', 'all',
     '-v', `${join(repo, 'var/model-cache')}:/models:ro`, '-v', `${join(repo, 'var/adapter-cache')}:/adapters`,
     '-p', `${ENGINE_PORT}:8000`,
     '-e', 'VLLM_ALLOW_RUNTIME_LORA_UPDATING=True', '-e', 'HF_HOME=/models', '-e', 'HOME=/tmp', '-e', 'TMPDIR=/tmp',
-    '-e', `ENGINE_ARGS=--model QuantTrio/Qwen3.5-4B-AWQ --served-model-name saip-instruct saip-systemone --max-model-len 65536 --gpu-memory-utilization 0.6875 --language-model-only --max-num-seqs 64 --enable-lora --max-loras 4 --max-lora-rank 32 --host 0.0.0.0 --port 8000`,
-    process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0'], { timeoutMs: 200_000 })
+    '-e', `ENGINE_ARGS=--model QuantTrio/Qwen3.5-4B-AWQ --served-model-name saip-instruct saip-systemone --max-model-len 65536 --gpu-memory-utilization 0.6875 --language-model-only --max-num-seqs 64 --enable-lora --max-loras 4 --max-lora-rank 32  --enable-auto-tool-choice --tool-call-parser ${TOOL_PARSER} --host 0.0.0.0 --port 8000`,
+  ]
+  engineRunImage = process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0'
+  const started = await sh('docker', ['run', '-d', '--name', ENGINE, ...engineRunArgs, engineRunImage], { timeoutMs: 200_000 })
   if (started.code !== 0) throw new LoopError('engine_not_ready', 'vLLM container failed to start', 'engine', (started.stderr || started.stdout).slice(-400))
   createdContainers.push(ENGINE)
   await waitHttp(`http://127.0.0.1:${ENGINE_PORT}/v1/models`, {}, 600_000, 'engine_not_ready', 'engine',
@@ -467,7 +565,15 @@ async function main(): Promise<void> {
   log('engine ready')
 
   // Seed coding@1 from a real §B artifact so the loop starts on a genuine promoted adapter.
-  await seedBucket(seedSrc)
+  // Named, because an unguarded throw here surfaces as `unhandled_error` and blames the orchestrator for
+  // a storage-server rejection — the exact confusion #284 records for wrong-bucket 403s.
+  try {
+    await seedBucket(seedSrc)
+  } catch (e) {
+    if (e instanceof LoopError) throw e
+    throw new LoopError('seed_failed', `seeding ${ADAPTER}@1 into ${LOOP_BUCKET} failed: ${String((e as Error).message).slice(0, 220)}`, 'storage',
+      'a 400 InvalidArgument from R2 on a large PUT means the request is missing a header R2 requires but fake-s3 does not (#284-tier difference between the storage tiers)')
+  }
   log('seeded coding@1')
 
   // ── gateways ──────────────────────────────────────────────────────────────────────────────
@@ -479,8 +585,8 @@ async function main(): Promise<void> {
     // (#265). Under external storage these constants would have signed every request with test keys
     // against a real bucket — a 403 that reads like an operator credential problem. This bug was latent
     // because the first external attempt died at the GPU preflight, before reaching this line.
-    SAIP_R2_ACCESS_KEY_ID: external ? (process.env.SAIP_R2_ACCESS_KEY_ID ?? FAKE_ACCESS_KEY) : FAKE_ACCESS_KEY,
-    SAIP_R2_SECRET_ACCESS_KEY: external ? (process.env.SAIP_R2_SECRET_ACCESS_KEY ?? FAKE_SECRET_KEY) : FAKE_SECRET_KEY,
+    SAIP_R2_ACCESS_KEY_ID: storageCreds().accessKeyId,
+    SAIP_R2_SECRET_ACCESS_KEY: storageCreds().secretAccessKey,
     SAIP_CONFIG: cfgPath, SAIP_LOOP_TOKEN: TOKEN,
     SAIP_ENV_FILE: '/nope/loop.env', SAIP_SECRETS_FILE: '/nope/loop.json',
   }
@@ -618,6 +724,7 @@ async function main(): Promise<void> {
   try {
     writeFileSync(reportPath, report({
       gpu, seed: seedSrc.split('/').at(-2) ?? '?', before1, after2, rec, jobId,
+      external, bucket: LOOP_BUCKET, storageUrl: standInUrl,
       promoted, servedModel: served.body?.model, dsManifest, actual, reported, truthful, cleanupNotes,
     }))
   } catch (e) {
@@ -720,7 +827,7 @@ async function buildPair(archive: string): Promise<string> {
 
 async function seedBucket(src: string): Promise<void> {
   const { R2StorageProvider } = await import('@saip/shared')
-  const s = new R2StorageProvider({ endpoint: standInUrl, bucket: LOOP_BUCKET, accessKeyId: FAKE_ACCESS_KEY, secretAccessKey: FAKE_SECRET_KEY })
+  const s = new R2StorageProvider({ endpoint: standInUrl, bucket: LOOP_BUCKET, ...storageCreds() })
   const dir = src.replace('/adapter_model.safetensors', '')
   const files: Array<{ name: string; sha256: string; size: number }> = []
   for (const name of ['adapter_model.safetensors', 'adapter_config.json']) {
@@ -740,7 +847,7 @@ function writeLoopConfig(): string {
 }
 
 function report(x: {
-  gpu: string; seed: string
+  gpu: string; seed: string; external: boolean; bucket: string; storageUrl: string
   before1: { session: string; answer: string; seconds: number; engineHits: number }
   after2: { session: string; answer: string; seconds: number; engineHits: number }
   rec: { sessionId?: string; messages: number; feedback: number; counts?: any }
@@ -753,7 +860,8 @@ function report(x: {
 Generated by \`training/scripts/harness-loop.ts\` on ${new Date().toISOString()}. **Every number below was
 produced by that run**; nothing here was transcribed by hand. Staging at run time: \`${process.env.SAIP_LOOP_SHA ?? 'unknown'}\`.
 
-Hardware: ${x.gpu}. Storage: **S3 stand-in** (\`training/scripts/serve-s3.ts\`) — in-memory, explicitly *not*
+Hardware: ${x.gpu}. Storage: ${x.external ? `**${x.bucket}** at ${x.storageUrl} — Cloudflare R2, the durable tier this iteration writes to, so the records below are the bytes a cloud deployment keeps`
+    : `**S3 stand-in** (\`training/scripts/serve-s3.ts\`) — in-memory, expires with the process, and NOT the \u00a7C durability tier`}
 the §C durability tier. Seed adapter: \`${x.seed}\` (a real §B artifact) published as \`coding@1\`.
 
 ## The iteration
@@ -824,7 +932,7 @@ Cleanup performed by the run: ${x.cleanupNotes.join('; ') || 'nothing was create
 function planText(): string {
   return `harness-loop stages and their failure codes (no side effects):
   preflight   gpu_unavailable | image_missing | port_conflict | already_running | profile_port_mismatch | profile_port_missing | worker_unavailable
-  storage     storage_unreachable | storage_credentials_missing
+  storage     storage_unreachable | storage_credentials_missing | storage_unauthorized
   engine      engine_not_ready
   gateways    gateway_not_ready | gateway_auth | gateway_forbidden | model_unresolvable | adapter_load_failed
   run1        harness_timeout | harness_no_request | harness_incomplete | harness_empty_response
