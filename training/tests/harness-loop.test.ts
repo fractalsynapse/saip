@@ -287,6 +287,29 @@ describe('harness-loop as a program (#255)', () => {
     expect(r.out).not.toMatch(/ECONNREFUSED/)
   })
 
+  it('a failed job reports the recorded log tail, not just the one-line message (#255)', () => {
+    /**
+     * #258 exists because a job said `axolotl exited 1` with the cause sitting in `history[].detail`.
+     * This loop then reproduced the same mistake in miniature: `job_failed: training_failed: axolotl
+     * exited 1`, while the detail it needed was one field away on the record it had just read.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toMatch(/history \?\? \[\]\)\.at\(-1\)\?\.detail/)
+    expect(src).toContain('recorded log tail')
+  })
+
+  it('the session record is chosen by message count, so exports are not reported as empty (#255)', () => {
+    /**
+     * The bridge emits one record per fact: session-created (with `messages`) then feedback-summary
+     * (with `feedback`, no `messages`). Scanning backwards for "has a sessionId" matched the second and
+     * defaulted messages to 0, printing `exported 0 messages` for a real 5-message export — a false
+     * negative about work that had actually succeeded, the mirror image of #239's false positive.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toMatch(/typeof d\.messages === 'number' && d\.messages > 0/)
+    expect(src).not.toMatch(/messages: d\.messages \?\? 0, feedback: d\.feedback/)
+  })
+
   it('cleanup cannot reach containers it did not create', () => {
     const src = readFileSync(script, 'utf8')
     // Only tracked names are removed; no blanket prune or project-wide down.

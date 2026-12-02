@@ -530,7 +530,9 @@ async function main(): Promise<void> {
   log(`job ${jobId} queued`)
   const outcome = await pollJob(jobId)
   if (outcome.status !== 'succeeded') {
-    throw new LoopError('job_failed', `training job ${jobId} ended ${outcome.status}: ${outcome.error ?? '(no error recorded)'}`, 'train')
+    throw new LoopError('job_failed',
+      `training job ${jobId} ended ${outcome.status}: ${outcome.error ?? '(no error recorded)'}`,
+      'train', outcome.detail ? `recorded log tail: ${outcome.detail}` : 'no log tail recorded on the job record')
   }
   const dsManifest = readManifest(jobId)
   if (!dsManifest || dsManifest.records < 1) throw new LoopError('dataset_empty', `dataset manifest reports ${dsManifest?.records ?? 'no'} trainable rows`, 'train')
@@ -602,7 +604,7 @@ function readManifest(jobId: string): { records: number; sha256: string; truncat
   return JSON.parse(readFileSync(f, 'utf8'))
 }
 
-async function pollJob(id: string): Promise<{ status: string; error?: string }> {
+async function pollJob(id: string): Promise<{ status: string; error?: string; detail?: string }> {
   const t0 = Date.now()
   while (Date.now() - t0 < 30 * 60_000) {
     const r = await http(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs/${id}`, { headers: auth() })
@@ -610,8 +612,16 @@ async function pollJob(id: string): Promise<{ status: string; error?: string }> 
     if (st === 'succeeded') return { status: st }
     if (st === 'failed') {
       const e = r.body?.error ?? {}
-      // The runner now names the exception and classifies OOM (#258); carry it through verbatim.
-      return { status: st, error: `${e.code ?? 'unknown'}: ${String(e.message ?? '').slice(0, 300)}` }
+      // The runner names the exception and classifies OOM (#258), and keeps the captured tail in
+      // `history[].detail`. Reading only `error.message` reproduces exactly the mistake #258 was raised
+      // about — this loop printed `training_failed: axolotl exited 1` with the cause sitting one field
+      // away. Pull the tail into the evidence so the run report is diagnosable.
+      const detail = String((r.body?.history ?? []).at(-1)?.detail ?? '')
+      return {
+        status: st,
+        error: `${e.code ?? 'unknown'}: ${String(e.message ?? '').slice(0, 300)}`,
+        detail: detail.slice(-1200),
+      }
     }
     await new Promise((x) => setTimeout(x, 20_000))
   }
@@ -620,16 +630,24 @@ async function pollJob(id: string): Promise<{ status: string; error?: string }> 
 
 function parseBridge(out: string): { sessionId?: string; messages: number; feedback: number; counts?: any } | undefined {
   const lines = out.trim().split('\n').filter((l) => l.trim().startsWith('{'))
-  for (let i = lines.length - 1; i >= 0; i--) {
-    try {
-      const j = JSON.parse(lines[i])
-      const d = j?.data ?? j
-      if (d?.sessionId || d?.messages !== undefined) {
-        return { sessionId: d.sessionId, messages: d.messages ?? 0, feedback: d.feedback ?? d.feedbackCount ?? 0, counts: d.counts }
-      }
-    } catch { /* not JSON */ }
+  const records: any[] = []
+  for (const l of lines) {
+    try { const j = JSON.parse(l); records.push(j?.data ?? j) } catch { /* non-JSON diagnostics */ }
   }
-  return undefined
+  // The bridge emits one record per fact (session created, then feedback summary). Scanning from the end
+  // for "has a sessionId" matched the FEEDBACK record, whose payload has no `messages`, so a successful
+  // export of 5 messages was reported as `exported 0 messages`. Select the record that actually carries
+  // the message count, then merge any later feedback count into it.
+  const session = records.find((d) => d?.sessionId && typeof d.messages === 'number' && d.messages > 0)
+    ?? records.find((d) => d?.sessionId)
+  if (!session) return undefined
+  const feedbackRecord = records.find((d) => typeof d?.feedback === 'number' || typeof d?.feedbackCount === 'number')
+  return {
+    sessionId: session.sessionId,
+    messages: session.messages ?? 0,
+    feedback: feedbackRecord?.feedback ?? feedbackRecord?.feedbackCount ?? 0,
+    counts: session.counts,
+  }
 }
 
 async function buildPair(archive: string): Promise<string> {
