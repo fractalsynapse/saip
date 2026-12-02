@@ -212,7 +212,7 @@ export function createBridgePlugin(deps: BridgeDeps = {}) {
           const out = {
             ok: probe.ok, dryRun: true, file: found.path, decodedVia: decoded.how,
             messages: probe.messageCount, correctionsSupplied: corrections.length,
-            counts: probe.counts,
+            counts: probe.counts, assistantIds: probe.assistantIds,
             rejectedCorrections: probe.rejectedCorrections ?? [],
           }
           // A dry run that found nothing must say so instead of printing "would export 0 messages", which
@@ -288,11 +288,16 @@ export function createBridgePlugin(deps: BridgeDeps = {}) {
             + (res.counts && Object.keys(res.counts.skippedTypes ?? {}).length
               ? `; skipped ${Object.values(res.counts.skippedTypes).reduce((a, b) => a + b, 0)} event(s) [${Object.entries(res.counts.skippedTypes).map(([k, v]) => `${k} ${v}`).join(', ')}]`
               : ''),
-            { ok: true, sessionId: res.sessionId, adapter, caller, messages: res.messageCount, decodedVia: decoded.how },
+            // The same fields the guide documents for --json. Omitting them here made the documented
+            // output shape true of the library and false of the program, which is the class of defect
+            // AGENTS.md calls an interface claim: unit tests passed, docs were written, nobody ran it.
+            { ok: true, sessionId: res.sessionId, adapter, caller, messages: res.messageCount, decodedVia: decoded.how,
+              counts: res.counts, assistantIds: res.assistantIds, rejectedCorrections: res.rejectedCorrections ?? [] },
           )
           emit(
             `session ${res.sessionId} → adapter ${adapter}; ${res.feedbackCount} feedback record(s) posted`,
-            { ok: true, sessionId: res.sessionId, feedback: res.feedbackCount, correctionsSupplied: corrections.length },
+            { ok: true, sessionId: res.sessionId, feedback: res.feedbackCount, correctionsSupplied: corrections.length,
+              counts: res.counts, assistantIds: res.assistantIds },
           )
           if (!corrections.length) {
             // Stated as fact, not a warning: an unannotated session is a normal, valid outcome.

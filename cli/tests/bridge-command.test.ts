@@ -210,3 +210,30 @@ describe('saip bridge dsh runs as a program (#252)', () => {
     expect(r.stdout + r.stderr).not.toMatch(/--token </)
   })
 })
+
+/**
+ * The documented `--json` payload, checked on the BUILT PROGRAM (#271).
+ *
+ * The existing `--json` case asserts the record shape of a dry run only as far as `kind`/`data`, so
+ * `cli-reference.mdx`'s promise that `--json` carries `counts.skippedTypes` and `assistantIds` was true of
+ * the library and false of the program: `bridge.ts` emitted neither on the POST path, and the §D loop
+ * printed `counts undefined` for a real 13-message export. That is AGENTS.md's "documented output shape is
+ * an interface claim" failure exactly — unit tests green, docs written, nobody ran the thing.
+ *
+ * Asserted through `--dry-run` because the dry-run path runs the same mapping and the same record builder
+ * without needing a listener; a live-POST variant was attempted and blocked on secret-store unlock, so the
+ * live shape is covered by the unit suite (`dsh-bridge.test.ts`) while the emitted FIELDS are checked here.
+ */
+describe('the program emits the documented record (#271)', () => {
+  t('carries counts.skippedTypes and assistantIds in --json', () => {
+    const w = workspace()
+    const r = piped(['bridge', 'dsh', FIXTURE, 'coding', '--dry-run', '--json', '--url', 'http://127.0.0.1:1/'], w.env, w.dir)
+    expect(r.code, r.stdout + r.stderr).toBe(0)
+    const data = JSON.parse(r.stdout.trim().split('\n').at(-1)!).data
+    expect(data.counts, '--json omits counts, contradicting cli-reference.mdx').toBeTruthy()
+    expect(data.counts.skippedTypes, 'counts.skippedTypes is documented but never emitted').toBeTruthy()
+    expect(data.counts.attempts, 'the attempt count is documented but never emitted').toBeTypeOf('number')
+    expect(Array.isArray(data.assistantIds), 'assistantIds is documented but never emitted').toBe(true)
+    expect(data.assistantIds.length, 'the fixture has assistant turns; an empty list is the #271 bug').toBeGreaterThan(0)
+  })
+})

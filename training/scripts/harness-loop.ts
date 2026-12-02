@@ -62,7 +62,33 @@ const PREFIX = 'saip-loop'
 // observed: a leftover `saip-loop-vllm` was still Up 5 minutes after a run reported it removed.
 const RUN_ID = Date.now().toString(36)
 const ENGINE = `${PREFIX}-vllm-${RUN_ID}`
-const WEB_PORT = Number(process.env.SAIP_LOOP_WEB_PORT ?? 8731)
+/**
+ * The axolotl worker, which the operator's `training/docker-compose.yml` owns. The loop verifies it and
+ * never starts or stops it — a script that recycled the maintainer's training container to prove its own
+ * cleanup discipline would be the worst possible way to demonstrate that rule.
+ */
+const WORKER = process.env.SAIP_LOOP_WORKER ?? 'axolotl-worker'
+/**
+ * The gateway port the harness will actually dial.
+ *
+ * `harness/profile/cordis.patch.yml` bakes `baseURL: http://host.docker.internal:8711/v1` into the
+ * profile at build time, so setting SAIP_GATEWAY_URL on the container changes nothing — the profile does
+ * not read it. The first scripted run discovered this the worst way: `preflight ok`, engine ready, gateways
+ * ready, auth verified, then the harness reported `connect ECONNREFUSED 172.17.0.1:8711` while the loop's
+ * gateway was listening on 8731. A transport error three hops from a two-number mismatch.
+ *
+ * So the port is **read from the profile** rather than configured twice. If an explicit
+ * SAIP_LOOP_WEB_PORT disagrees with the baked value, the run refuses up front with `profile_port_mismatch`
+ * instead of letting the harness fail mysteriously.
+ */
+const PROFILE_BASE_URL = (() => {
+  try {
+    const y = readFileSync(join(repo, 'harness', 'profile', 'cordis.patch.yml'), 'utf8')
+    return /baseURL:\s*http:\/\/host\.docker\.internal:(\d+)/.exec(y)?.[1]
+  } catch { return undefined }
+})()
+const PROFILE_PORT = PROFILE_BASE_URL ? Number(PROFILE_BASE_URL) : undefined
+const WEB_PORT = Number(process.env.SAIP_LOOP_WEB_PORT ?? PROFILE_PORT ?? 8711)
 const ENGINE_PORT = Number(process.env.SAIP_LOOP_ENGINE_PORT ?? 8733)
 const TRAIN_PORT = Number(process.env.SAIP_LOOP_TRAIN_PORT ?? 8732)
 const TOKEN = `${PREFIX}-${Date.now().toString(36)}`
@@ -350,6 +376,15 @@ async function main(): Promise<void> {
   // Ports first: a leftover listener makes the engine's `-p` bind fail, and until #255 that surfaced as
   // `engine_not_ready` after 420 seconds of waiting — the worst possible diagnostic, because the actual
   // cause is visible in a millisecond. Naming it now costs one bind attempt each.
+  if (PROFILE_PORT && Number.isFinite(PROFILE_PORT) && WEB_PORT !== PROFILE_PORT) {
+    throw new LoopError('profile_port_mismatch',
+      `the harness profile dials host.docker.internal:${PROFILE_PORT} but this run serves the gateway on ${WEB_PORT}`,
+      'preflight',
+      `harness/profile/cordis.patch.yml bakes the baseURL, so SAIP_GATEWAY_URL cannot override it; unset SAIP_LOOP_WEB_PORT or rebuild the profile`)
+  }
+  if (!PROFILE_PORT) {
+    throw new LoopError('profile_port_missing', 'could not read the gateway port from harness/profile/cordis.patch.yml', 'preflight')
+  }
   for (const [label, port] of [['engine', ENGINE_PORT], ['gateway', WEB_PORT], ['training', TRAIN_PORT]] as const) {
     const free = await sh('node', ['-e', `const n=require('net');const s=n.createServer();s.once('error',()=>{process.exit(3)});s.listen(${port},'127.0.0.1',()=>{s.close(()=>process.exit(0))})`], { timeoutMs: 30_000 })
     if (free.code === 3) {
@@ -381,6 +416,18 @@ async function main(): Promise<void> {
   // with the hardcoded `FAKE_SECRET_KEY` and ignores the `--access-key-id/--secret-access-key` flags it
   // advertises (#265). Making up a pair produced a 403 that looked like a client bug; the flags are the
   // lie, and until they are honored the only working pair is the constant one.
+  // The training gateway POSTs jobs to the axolotl worker; if it is not running the job fails as
+  // `training_failed: axolotl exited 1` after a full engine start and a real dsh session — discovered here
+  // when a stopped worker cost a complete run. Checked up front, and NOT started or stopped by us:
+  // `axolotl-worker` is the maintainer's container, so #255's ownership rule forbids touching it.
+  const worker = await sh('docker', ['inspect', '-f', '{{.State.Running}}', WORKER], { timeoutMs: 60_000 })
+  if (worker.stdout.trim() !== 'true') {
+    throw new LoopError('worker_unavailable',
+      `the axolotl worker container "${WORKER}" is not running, so no job can execute`,
+      'preflight',
+      `start it with: docker compose -f training/docker-compose.yml up -d (the loop deliberately does not start or stop it — that container belongs to the operator)`)
+  }
+  log('axolotl worker running (operator-owned; this run will not start or stop it)')
   log(`storage stand-in ${standInUrl} (in-memory; NOT the §C durability tier)`)
 
   // ── engine ────────────────────────────────────────────────────────────────────────────────
@@ -420,7 +467,7 @@ async function main(): Promise<void> {
   const train = child('node', [join(repo, 'training/dist/index.js')], {
     ...baseEnv, SAIP_TRAINING_RUN: '1', SAIP_TRAINING_PORT: String(TRAIN_PORT),
     SAIP_TRAINING_DATA_DIR: join(repo, 'var/training-data'), SAIP_ADAPTER_OUTPUT_DIR: join(repo, 'var/adapter-output'),
-    CONTAINER_NAME: 'axolotl-worker',
+    CONTAINER_NAME: WORKER,
   })
   await waitHttp(`http://127.0.0.1:${WEB_PORT}/v1/models`, { authorization: `Bearer ${TOKEN}` }, 120_000, 'gateway_not_ready', 'gateways',
     () => `inference gateway output: ${(web.__log ?? '(none)').slice(-400)}`)
@@ -501,7 +548,9 @@ async function main(): Promise<void> {
   log(`job ${jobId} queued`)
   const outcome = await pollJob(jobId)
   if (outcome.status !== 'succeeded') {
-    throw new LoopError('job_failed', `training job ${jobId} ended ${outcome.status}: ${outcome.error ?? '(no error recorded)'}`, 'train')
+    throw new LoopError('job_failed',
+      `training job ${jobId} ended ${outcome.status}: ${outcome.error ?? '(no error recorded)'}`,
+      'train', outcome.detail ? `recorded log tail: ${outcome.detail}` : 'no log tail recorded on the job record')
   }
   const dsManifest = readManifest(jobId)
   if (!dsManifest || dsManifest.records < 1) throw new LoopError('dataset_empty', `dataset manifest reports ${dsManifest?.records ?? 'no'} trainable rows`, 'train')
@@ -573,7 +622,7 @@ function readManifest(jobId: string): { records: number; sha256: string; truncat
   return JSON.parse(readFileSync(f, 'utf8'))
 }
 
-async function pollJob(id: string): Promise<{ status: string; error?: string }> {
+async function pollJob(id: string): Promise<{ status: string; error?: string; detail?: string }> {
   const t0 = Date.now()
   while (Date.now() - t0 < 30 * 60_000) {
     const r = await http(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs/${id}`, { headers: auth() })
@@ -581,8 +630,16 @@ async function pollJob(id: string): Promise<{ status: string; error?: string }> 
     if (st === 'succeeded') return { status: st }
     if (st === 'failed') {
       const e = r.body?.error ?? {}
-      // The runner now names the exception and classifies OOM (#258); carry it through verbatim.
-      return { status: st, error: `${e.code ?? 'unknown'}: ${String(e.message ?? '').slice(0, 300)}` }
+      // The runner names the exception and classifies OOM (#258), and keeps the captured tail in
+      // `history[].detail`. Reading only `error.message` reproduces exactly the mistake #258 was raised
+      // about — this loop printed `training_failed: axolotl exited 1` with the cause sitting one field
+      // away. Pull the tail into the evidence so the run report is diagnosable.
+      const detail = String((r.body?.history ?? []).at(-1)?.detail ?? '')
+      return {
+        status: st,
+        error: `${e.code ?? 'unknown'}: ${String(e.message ?? '').slice(0, 300)}`,
+        detail: detail.slice(-1200),
+      }
     }
     await new Promise((x) => setTimeout(x, 20_000))
   }
@@ -591,16 +648,24 @@ async function pollJob(id: string): Promise<{ status: string; error?: string }> 
 
 function parseBridge(out: string): { sessionId?: string; messages: number; feedback: number; counts?: any } | undefined {
   const lines = out.trim().split('\n').filter((l) => l.trim().startsWith('{'))
-  for (let i = lines.length - 1; i >= 0; i--) {
-    try {
-      const j = JSON.parse(lines[i])
-      const d = j?.data ?? j
-      if (d?.sessionId || d?.messages !== undefined) {
-        return { sessionId: d.sessionId, messages: d.messages ?? 0, feedback: d.feedback ?? d.feedbackCount ?? 0, counts: d.counts }
-      }
-    } catch { /* not JSON */ }
+  const records: any[] = []
+  for (const l of lines) {
+    try { const j = JSON.parse(l); records.push(j?.data ?? j) } catch { /* non-JSON diagnostics */ }
   }
-  return undefined
+  // The bridge emits one record per fact (session created, then feedback summary). Scanning from the end
+  // for "has a sessionId" matched the FEEDBACK record, whose payload has no `messages`, so a successful
+  // export of 5 messages was reported as `exported 0 messages`. Select the record that actually carries
+  // the message count, then merge any later feedback count into it.
+  const session = records.find((d) => d?.sessionId && typeof d.messages === 'number' && d.messages > 0)
+    ?? records.find((d) => d?.sessionId)
+  if (!session) return undefined
+  const feedbackRecord = records.find((d) => typeof d?.feedback === 'number' || typeof d?.feedbackCount === 'number')
+  return {
+    sessionId: session.sessionId,
+    messages: session.messages ?? 0,
+    feedback: feedbackRecord?.feedback ?? feedbackRecord?.feedbackCount ?? 0,
+    counts: session.counts,
+  }
 }
 
 async function buildPair(archive: string): Promise<string> {
@@ -734,7 +799,7 @@ Cleanup performed by the run: ${x.cleanupNotes.join('; ') || 'nothing was create
 
 function planText(): string {
   return `harness-loop stages and their failure codes (no side effects):
-  preflight   gpu_unavailable | image_missing | port_conflict | already_running
+  preflight   gpu_unavailable | image_missing | port_conflict | already_running | profile_port_mismatch | profile_port_missing | worker_unavailable
   storage     storage_unreachable
   engine      engine_not_ready
   gateways    gateway_not_ready | gateway_auth | gateway_forbidden | model_unresolvable | adapter_load_failed

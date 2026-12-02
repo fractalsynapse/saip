@@ -264,6 +264,68 @@ describe('harness-loop as a program (#255)', () => {
     expect(r.out).toContain('harness_incomplete')
   })
 
+  it('the gateway port is read from the harness profile, not configured twice (#255)', () => {
+    /**
+     * The profile bakes `baseURL: http://host.docker.internal:8711/v1`, so SAIP_GATEWAY_URL cannot
+     * override it. When the loop defaulted to 8731 the harness failed with
+     * `connect ECONNREFUSED 172.17.0.1:8711` — a transport error three hops from a two-number mismatch,
+     * after preflight, engine, seeding, gateways and auth had all reported success.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('profile_port_mismatch')
+    expect(src).toContain('cordis.patch.yml')
+
+    // The derivation must actually match the shipped profile, or the guard is decorative.
+    const profile = readFileSync(join(pkg, '..', 'harness', 'profile', 'cordis.patch.yml'), 'utf8')
+    const baked = /baseURL:\s*http:\/\/host\.docker\.internal:(\d+)/.exec(profile)?.[1]
+    expect(baked, 'the profile no longer exposes a parseable gateway port; the loop cannot derive it').toBeTruthy()
+
+    // And an explicit port that contradicts the profile is refused before any resource is created.
+    const r = run([], { SAIP_LOOP_WEB_PORT: '9999' }, 120_000)
+    expect(r.code).not.toBe(0)
+    expect(r.out).toMatch(/FAILED preflight · profile_port_mismatch/)
+    expect(r.out).not.toMatch(/ECONNREFUSED/)
+  })
+
+  it('a failed job reports the recorded log tail, not just the one-line message (#255)', () => {
+    /**
+     * #258 exists because a job said `axolotl exited 1` with the cause sitting in `history[].detail`.
+     * This loop then reproduced the same mistake in miniature: `job_failed: training_failed: axolotl
+     * exited 1`, while the detail it needed was one field away on the record it had just read.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toMatch(/history \?\? \[\]\)\.at\(-1\)\?\.detail/)
+    expect(src).toContain('recorded log tail')
+  })
+
+  it('the session record is chosen by message count, so exports are not reported as empty (#255)', () => {
+    /**
+     * The bridge emits one record per fact: session-created (with `messages`) then feedback-summary
+     * (with `feedback`, no `messages`). Scanning backwards for "has a sessionId" matched the second and
+     * defaulted messages to 0, printing `exported 0 messages` for a real 5-message export — a false
+     * negative about work that had actually succeeded, the mirror image of #239's false positive.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toMatch(/typeof d\.messages === 'number' && d\.messages > 0/)
+    expect(src).not.toMatch(/messages: d\.messages \?\? 0, feedback: d\.feedback/)
+  })
+
+  it('a stopped worker is named at preflight, not discovered after a full run (#255)', () => {
+    /**
+     * A stopped `axolotl-worker` produced `training_failed: axolotl exited 1` only after the engine was
+     * started, coding@1 seeded, a real dsh session run and exported — roughly six minutes and a GPU
+     * allocation to learn a container was not up. Checking it at preflight costs one `docker inspect`.
+     * The loop verifies the worker and never starts or stops it: it is the operator's container, and
+     * #255's cleanup rule forbids reaching it.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('worker_unavailable')
+    expect(src).toMatch(/\[.inspect., .-f., '\{\{\.State\.Running\}\}', WORKER\]/)
+    expect(src, 'the loop must not manage the operator\u2019s worker').not.toMatch(/docker., \['start', WORKER\]/)
+    const r = run(['--plan'])
+    expect(r.out).toContain('worker_unavailable')
+  })
+
   it('cleanup cannot reach containers it did not create', () => {
     const src = readFileSync(script, 'utf8')
     // Only tracked names are removed; no blanket prune or project-wide down.
