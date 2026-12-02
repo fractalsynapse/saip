@@ -338,7 +338,6 @@ export async function bridgeDshSession(opts: BridgeOptions): Promise<BridgeResul
   }
   return {
     ok: true,
-    counts,
     sessionId,
     feedbackCount: posted,
     messageCount: messages.length,
