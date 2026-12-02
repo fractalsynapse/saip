@@ -157,6 +157,14 @@ function child(cmd: string, args: string[], env: NodeJS.ProcessEnv): ChildProces
 let holdsLock = false
 let evidenceDir = ''
 const EVIDENCE_ROOT = join(repo, 'var', 'loop-evidence')
+/** vLLM tool-call parser for this model family (#288). Valid names on v0.31.0 were read from
+ * the engine's own rejection list (`hermes`, `qwen3_coder`, `qwen3_xml`, `deepseek_v31` …),
+ * not from memory. Resolved in JS: a shell default expression inside a `-e` value is not
+ * re-expanded by the container, so vllm received the literal text and refused to boot. */
+const TOOL_PARSER = process.env.SAIP_LOOP_TOOL_PARSER ?? 'hermes'
+
+let engineRunArgs: string[] = []
+let engineRunImage = ''
 function engineEvidence(container: string): string {
   if (!evidenceDir) { mkdirSync(EVIDENCE_ROOT, { recursive: true }); evidenceDir = mkdtempSync(join(EVIDENCE_ROOT, 'run-')) }
   const r = spawnSync('docker', ['logs', '--tail', '60', container], { encoding: 'utf8', timeout: 60_000 })
@@ -173,9 +181,16 @@ function engineEvidence(container: string): string {
     const state = exists
       ? spawnSync('docker', ['inspect', '--format', '{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}', container], { encoding: 'utf8', timeout: 30_000 }).stdout.trim()
       : 'absent — no container object remains'
-    text = `container ${container}: ${state}. Its log stream is unavailable, which is itself the finding: `
-      + 'the process died before producing readable output, so check the image entrypoint, the mounts and '
-      + 'the port binding rather than waiting on a model load.'
+    let replay = ''
+    if (engineRunArgs.length) {
+      // "Absent with no logs" is honest but still not actionable. Replaying the identical invocation in
+      // the foreground makes whatever kills it speak within seconds — entrypoint error, bad flag, missing
+      // device — instead of hiding behind a 600 s readiness wait and a deleted container.
+      const r2 = spawnSync('docker', ['run', '--rm', ...engineRunArgs, engineRunImage], { encoding: 'utf8', timeout: 40_000 })
+      const out = `${r2.stdout ?? ''}${r2.stderr ?? ''}`.trim()
+      replay = out ? `\nforeground replay (exit ${r2.status}):\n${out.slice(-1500)}` : `\nforeground replay (exit ${r2.status}): no output`
+    }
+    text = `container ${container}: ${state}. Its log stream is unavailable, which is itself the finding.` + replay
   }
 
   const file = join(evidenceDir, `${container}.log`)
@@ -530,12 +545,15 @@ async function main(): Promise<void> {
     : `storage stand-in ${standInUrl} (in-memory; NOT the §C durability tier)`)
 
   // ── engine ────────────────────────────────────────────────────────────────────────────────
-  const started = await sh('docker', ['run', '-d', '--name', ENGINE, '--gpus', 'all',
+  engineRunArgs = [
+    '--gpus', 'all',
     '-v', `${join(repo, 'var/model-cache')}:/models:ro`, '-v', `${join(repo, 'var/adapter-cache')}:/adapters`,
     '-p', `${ENGINE_PORT}:8000`,
     '-e', 'VLLM_ALLOW_RUNTIME_LORA_UPDATING=True', '-e', 'HF_HOME=/models', '-e', 'HOME=/tmp', '-e', 'TMPDIR=/tmp',
-    '-e', `ENGINE_ARGS=--model QuantTrio/Qwen3.5-4B-AWQ --served-model-name saip-instruct saip-systemone --max-model-len 65536 --gpu-memory-utilization 0.6875 --language-model-only --max-num-seqs 64 --enable-lora --max-loras 4 --max-lora-rank 32 --host 0.0.0.0 --port 8000`,
-    process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0'], { timeoutMs: 200_000 })
+    '-e', `ENGINE_ARGS=--model QuantTrio/Qwen3.5-4B-AWQ --served-model-name saip-instruct saip-systemone --max-model-len 65536 --gpu-memory-utilization 0.6875 --language-model-only --max-num-seqs 64 --enable-lora --max-loras 4 --max-lora-rank 32  --enable-auto-tool-choice --tool-call-parser ${TOOL_PARSER} --host 0.0.0.0 --port 8000`,
+  ]
+  engineRunImage = process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0'
+  const started = await sh('docker', ['run', '-d', '--name', ENGINE, ...engineRunArgs, engineRunImage], { timeoutMs: 200_000 })
   if (started.code !== 0) throw new LoopError('engine_not_ready', 'vLLM container failed to start', 'engine', (started.stderr || started.stdout).slice(-400))
   createdContainers.push(ENGINE)
   await waitHttp(`http://127.0.0.1:${ENGINE_PORT}/v1/models`, {}, 600_000, 'engine_not_ready', 'engine',

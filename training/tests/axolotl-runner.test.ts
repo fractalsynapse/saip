@@ -600,6 +600,35 @@ describe('secret scan over everything the job writes', () => {
     expect(redactSecrets('token: 1', ['1'])).toBe('token: 1')
   })
 
+  it('worker exec flags never displace the container name (#288)', async () => {
+    /**
+     * The `docker exec` argument list carried a conditional `PATH` spread and then inserted the HF token
+     * pair at a fixed index. When `workerPath` was set, `-e HF_TOKEN` landed between `-e` and `PATH=…`,
+     * so docker read a later token as the container name and a live training job failed with
+     * `Error response from daemon: No such container: HF_TOKEN`. Both shapes must produce an argv where
+     * the container name is the first non-flag token after `exec`.
+     */
+    const { workerEnvFlags } = await import('../src/plugins/axolotl-runner.js')
+    process.env.SAIP_HF_TOKEN = 'hf_probe_value_never_in_argv'
+    try {
+      for (const wp of [undefined, '/opt/conda/bin']) {
+        const flags = workerEnvFlags(wp)
+        expect(flags.length % 2, 'env flags must be -e/VALUE pairs').toBe(0)
+        for (let i = 0; i < flags.length; i += 2) {
+          expect(flags[i], `flag slot ${i} must be -e`).toBe('-e')
+          expect(flags[i + 1], `value slot ${i + 1} must be NAME or NAME=VALUE`).toMatch(/^[A-Z_][A-Z0-9_]*(=.*)?$/)
+        }
+        // The token is forwarded BY NAME; its value must never appear in the constructed argv (#244).
+        expect(flags.join(' ')).not.toContain('hf_probe_value_never_in_argv')
+        expect(flags).toContain('-e')
+        expect(flags.some((f) => f === 'HF_TOKEN')).toBe(true)
+        if (wp) expect(flags).toContain(`PATH=${wp}`)
+      }
+    } finally {
+      delete process.env.SAIP_HF_TOKEN
+    }
+  })
+
   it('the OOM remedy is documented where an operator will look for it (#258)', () => {
     /**
      * The code is worth little if the only place it says "stop the serving engine" is the exception
