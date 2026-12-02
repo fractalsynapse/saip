@@ -196,7 +196,7 @@ harness that already drives real work is the source of the experience the platfo
       booted against the same bucket: the record came back `failed { code: 'interrupted' }`, the dataset
       object and adapter index read back byte-identical, the surviving job still appeared in the paginated
       listing (no dangling entries), and a re-queue minted a **new** id rather than resurrecting the dead one.
-      *Promotion:* a full durable-tier loop run (#290) trained a real job and published it through
+      *Promotion:* a full durable-tier loop run (#290) — job `train-20261202-mx6jui4x-364f`, report generated against staging `0c3a5ca` — trained a real job and published it through
       `r2Sync.promote()` — verified in the bucket as `adapters/coding/v000002/adapter_model.safetensors` at
       **84,972,248 bytes** with `adapters/_index.json` at `latest: 2` and the job record carrying
       `version: 2`, alongside persisted `jobs/<id>/axolotl.yaml`, `dataset/corrective_sft.strong.jsonl`
