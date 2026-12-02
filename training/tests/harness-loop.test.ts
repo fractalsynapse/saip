@@ -372,6 +372,22 @@ describe('harness-loop as a program (#255)', () => {
     expect(run(['--plan']).out).toContain('storage_credentials_missing')
   })
 
+  it('evidence survives a container that vanished entirely (#286)', () => {
+    /**
+     * Observed 2026-12-02 while chasing `engine_not_ready`: `docker logs` answered
+     * `Error response from daemon: No such container: saip-loop-vllm-…`, and that string was reported as
+     * if it were the engine's output. An evidence line that quotes a daemon error cannot be acted on —
+     * the reader cannot distinguish a missing container from a crashed one from a wrong image.
+     * Substring assertions here, not regex: two earlier attempts at this case failed on escaping rather
+     * than on the behaviour under test, which is the wrong thing for a test to report.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src.includes('if (/No such container/.test(text))')).toBe(true)
+    expect(src.includes('.State.Status') && src.includes('.State.OOMKilled')).toBe(true)
+    // #255's original lesson retained: the copy goes to disk, because cleanup runs right after this.
+    expect(src.includes("writeFileSync(file, text || '(no logs)')")).toBe(true)
+  })
+
   it('cleanup cannot reach containers it did not create', () => {
     const src = readFileSync(script, 'utf8')
     // Only tracked names are removed; no blanket prune or project-wide down.

@@ -1,0 +1,34 @@
+# saip-vllm — the engine image SAIP actually runs (#286)
+#
+# `inference/docker-compose.yml` references `image: saip-vllm:v0.31.0`, and until now **no file in this
+# repository built it**: the tag existed only on the laptop where the platform was first assembled. When it
+# went missing, nothing could recreate it — and the failure surfaced 600 seconds later as `engine_not_ready`
+# because vLLM silently fell back to its CLI default model (`Qwen3-0.6B`) and then died on the read-only
+# model cache (`OSError: [Errno 30] Read-only file system`).
+#
+# AGENTS.md requires wrapped upstream services to be "customized through configuration, mounts or overlays"
+# AND documented. This file is the customization; the comment below is the documentation.
+#
+# Build (version tag must match the upstream tag it wraps — a mismatch is what #125's version parity guard
+# exists to prevent on the CLI side):
+#
+#   docker build -f inference/Dockerfile.vllm \
+#     --build-arg VLLM_VERSION=v0.31.0 \
+#     -t saip-vllm:v0.31.0 .
+#
+# The context root is the repository because the entrypoint script lives under inference/; `.dockerignore`
+# keeps `var/` and friends out of the upload (#284).
+
+ARG VLLM_VERSION=v0.31.0
+FROM vllm/vllm-openai:${VLLM_VERSION}
+
+# The one behavioural difference that matters. Upstream's ENTRYPOINT is the fixed form
+# `["vllm","serve"]`, so anything passed as CMD is appended verbatim and an environment variable holding
+# the arguments is never expanded. SAIP composes engine arguments at runtime (model id, quantization,
+# gpu_memory_utilization, max_model_len, LoRA flags — see `lib/engine-args.ts`) and hands them over as
+# `$ENGINE_ARGS`, because a compose file cannot express "the flags for this hardware profile" as cleanly
+# as the code that measures the hardware can. Without this shell wrapper, `$ENGINE_ARGS` is simply ignored
+# and vLLM serves its default model, which looks like a slow boot rather than a wrong configuration.
+COPY inference/entrypoint-vllm.sh /usr/local/bin/saip-vllm-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/saip-vllm-entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/saip-vllm-entrypoint.sh"]

@@ -159,16 +159,34 @@ let evidenceDir = ''
 const EVIDENCE_ROOT = join(repo, 'var', 'loop-evidence')
 function engineEvidence(container: string): string {
   if (!evidenceDir) { mkdirSync(EVIDENCE_ROOT, { recursive: true }); evidenceDir = mkdtempSync(join(EVIDENCE_ROOT, 'run-')) }
-  const r = spawnSync('docker', ['logs', '--tail', '60', container], { encoding: 'utf8', timeout: 30_000 })
-  const text = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim()
+  const r = spawnSync('docker', ['logs', '--tail', '60', container], { encoding: 'utf8', timeout: 60_000 })
+  let text = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim()
+
+  // #255's rule was "capture at failure time, write to disk", because cleanup runs on the failure path and
+  // the container is gone by the time anyone reads the message. That rule still left a hole, observed
+  // 2026-12-02: when the engine exits *and the container object is gone*, `docker logs` answers
+  // `Error response from daemon: No such container: …` — an "evidence" line that explains nothing and,
+  // worse, reads like a bug in the loop rather than a fact about the engine. Report what the daemon does
+  // know: whether the name exists, and its recorded state if it does.
+  if (/No such container/.test(text)) {
+    const exists = spawnSync('docker', ['ps', '-aq', '--filter', `name=^${container}$`], { encoding: 'utf8', timeout: 30_000 }).stdout.trim()
+    const state = exists
+      ? spawnSync('docker', ['inspect', '--format', '{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}', container], { encoding: 'utf8', timeout: 30_000 }).stdout.trim()
+      : 'absent — no container object remains'
+    text = `container ${container}: ${state}. Its log stream is unavailable, which is itself the finding: `
+      + 'the process died before producing readable output, so check the image entrypoint, the mounts and '
+      + 'the port binding rather than waiting on a model load.'
+  }
+
   const file = join(evidenceDir, `${container}.log`)
-  try { writeFileSync(file, text || '(no logs)') } catch { /* evidence must never mask the failure */ }
-  return text ? `last 60 log lines (full copy: ${file}):\n${text.slice(-1500)}` : `no logs retrievable from ${container} (exit ${r.status})`
+  try { writeFileSync(file, text || '(no logs)') } catch { /* evidence must never mask the failure it describes */ }
+  return text ? `last 60 log lines (full copy: ${file}):\n${text.slice(-1500)}` : `no logs recorded for ${container} (copy: ${file})`
 }
+
 
 const log = (m: string): void => { process.stderr.write(`[loop] ${m}\n`) }
 
-async function waitHttp(url: string, headers: Record<string, string>, ms: number, failCode: string, stage: Stage, lastError: () => string): Promise<void> {
+async function waitHttp(url: string, headers: Record<string, string>, ms: number, failCode: string, stage: Stage, lastError: () => string | Promise<string>): Promise<void> {
   const t0 = Date.now()
   while (Date.now() - t0 < ms) {
     try {
@@ -177,7 +195,7 @@ async function waitHttp(url: string, headers: Record<string, string>, ms: number
     } catch { /* not up yet */ }
     await new Promise((r) => setTimeout(r, 5000))
   }
-  throw new LoopError(failCode, `no successful response from ${url} within ${Math.round(ms / 1000)}s`, stage, lastError())
+  throw new LoopError(failCode, `no successful response from ${url} within ${Math.round(ms / 1000)}s`, stage, await lastError())
 }
 
 /** GPU probed *inside* the image: the host may expose no /dev/nvidia* while docker works (#235). */
@@ -191,12 +209,29 @@ async function gpuProbe(): Promise<string> {
   return r.stdout.trim()
 }
 
-function requireImages(): void {
+async function requireImages(): Promise<void> {
   for (const img of [process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0', 'saip-dsh:0.2.2-rc.5', 'saip-axolotl:worker-2026-11-28']) {
     if (sh0('docker', ['image', 'inspect', img]) !== 0) {
       throw new LoopError('image_missing', `required image absent: ${img} — build it before running the loop`, 'preflight')
     }
   }
+  // The engine image must be the WRAPPED one (#286). Upstream `vllm/vllm-openai` uses the fixed-form
+  // ENTRYPOINT `["vllm","serve"]`, which cannot expand `$ENGINE_ARGS`; a plain retag therefore boots
+  // vLLM's DEFAULT model (Qwen3-0.6B) and dies on the read-only cache — surfacing 600 s later as
+  // `engine_not_ready` with evidence reading `No such container`, three steps from the cause.
+  const vllmImage = process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0'
+  const ep = await sh('docker', ['image', 'inspect', '--format', '{{json .Config.Entrypoint}}', vllmImage], { timeoutMs: 60_000 })
+  const entry = ep.stdout.trim()
+  // Skipped for an explicitly overridden image: an operator pointing the loop at their own engine build
+  // must not be blocked by a wrapper assumption that only holds for the default tag.
+  if ((process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0') === 'saip-vllm:v0.31.0'
+    && (ep.code !== 0 || !/saip-vllm-entrypoint/.test(entry))) {
+    throw new LoopError('engine_image_mismatch',
+      `${vllmImage} entrypoint is ${entry || '(unreadable)'} — not the SAIP wrapper, so ENGINE_ARGS would be ignored and vLLM would serve its default model`,
+      'preflight',
+      'build it: docker build -f inference/Dockerfile.vllm --build-arg VLLM_VERSION=v0.31.0 -t saip-vllm:v0.31.0 . (#286)')
+  }
+
 }
 
 function sh0(cmd: string, args: string[]): number {
@@ -399,7 +434,7 @@ async function main(): Promise<void> {
   }
 
   const gpu = await gpuProbe()
-  requireImages()
+  await requireImages()
   for (const d of [join(repo, 'var/model-cache'), join(repo, 'var/adapter-cache'), join(repo, 'var/training-data'), join(repo, 'var/adapter-output')]) mkdirSync(d, { recursive: true })
   const seedSrc = newestAdapter()
   if (!seedSrc) throw new LoopError('image_missing', 'no promoted adapter on disk to seed coding@1 (expected under var/adapter-output/*/adapter_model.safetensors)', 'preflight')
