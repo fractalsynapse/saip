@@ -69,3 +69,16 @@ cli/.build-provenance/
 /.h[0-9].zst
 /.posted.json
 /.standin.log
+# Loop-run artifacts: decoded harness archives, engine evidence, per-run session copies.
+# All scratch, all reproducible, none of them source (#255).
+/var/loop-evidence/
+/var/loop-sessions/
+/.loop-run*.json
+/.loop-pair.json
+# Commit-message scratch files. `git add -A` swept one into a commit the third time this
+# pattern bit me (#263 then #255 again) — the message belongs in a temp path or stdin, never staged.
+/.cm.txt
+/.cm[0-9].txt
+/.pr[0-9]*.md
+/.i[0-9]*.md
+/.c[0-9]*.md

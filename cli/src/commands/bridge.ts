@@ -16,13 +16,17 @@
  * `ps`, which is the failure #198's design exists to prevent.
  */
 import { existsSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs'
-import { zstdDecompressSync } from 'node:zlib'
+
 import { spawnSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from 'cordis'
 import { defaultSecretAccess } from '@saip/shared'
 import type { CommandSpec } from '../lib/command-registry.js'
+import { decodeZstdFrames as decodeFrames, isZstd } from '@saip/shared'
+// The frame decoder lives in @saip/shared (one definition of a format fact, #255). Re-exported here so
+// callers that reached into the command module keep working.
+export { decodeZstdFrames, isZstd } from '@saip/shared'
 import { uiOr } from '../ui/output.js'
 import type { Block } from '../ui/blocks.js'
 import { bridgeDshSession, type Correction } from '../lib/dsh-bridge.js'
@@ -82,8 +86,8 @@ export function readSession(path: string, env: NodeJS.ProcessEnv = process.env):
   // Content, not extension: the archives are written as `session.v4.jsonl.zstd`, but operators copy them
   // to `.zst`, `.zst.1`, or a scratch name, and treating a zstd file as text yields a parseable-looking
   // zero-event export instead of an error — the silent-empty failure this command keeps having to avoid.
-  const head = readFileSync(path).subarray(0, 4)
-  if (Buffer.compare(head, Buffer.from([0x28, 0xb5, 0x2f, 0xfd])) === 0) {
+  const raw = readFileSync(path)
+  if (isZstd(raw)) {
     // Node's own zstd, not a shelled-out binary. Two reasons, both learned the hard way in #255:
     //
     // 1. The harness container that *writes* these archives has no `zstd` binary at all (`command -v zstd`
@@ -92,8 +96,7 @@ export function readSession(path: string, env: NodeJS.ProcessEnv = process.env):
     //    flush. `zlib.zstdDecompressSync` decodes only the first, and a whole completed `dsh headless` run
     //    came back as a single header event: an export that looks successful and has lost every message.
     //    Framing is therefore parsed explicitly and every frame is decoded.
-    const raw = readFileSync(path)
-    const decoded = decodeZstdFrames(raw)
+    const decoded = decodeFrames(raw)
     if (!decoded.ok) {
       return { error: `cannot decode zstd frames in ${path}: ${decoded.error}` }
     }
@@ -102,38 +105,6 @@ export function readSession(path: string, env: NodeJS.ProcessEnv = process.env):
   return { text: readFileSync(path, 'utf8'), how: 'plain JSONL' }
 }
 
-/**
- * Decode a zstd stream that is actually a sequence of independent frames.
- *
- * Node exposes zstd only as a whole-buffer call (`zlib.zstdDecompressSync`) or a transform stream, and
- * neither continues past the first frame here in practice; so the frame boundaries are located by their
- * magic number (`28 B5 2F FD`, RFC 8878 §3) and each is decoded on its own. An unrecognised prefix is an
- * error rather than a partial answer — dropping trailing events silently is the failure this exists to
- * prevent.
- */
-export function decodeZstdFrames(buf: Buffer): { ok: true; text: string } | { ok: false; error: string } {
-  const MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
-  const bounds: number[] = []
-  let i = 0
-  while (i < buf.length) {
-    const at = buf.indexOf(MAGIC, i)
-    if (at < 0) break
-    bounds.push(at)
-    i = at + MAGIC.length
-  }
-  if (!bounds.length) return { ok: false, error: 'no zstd frame magic found (not a zstd archive?)' }
-  if (bounds[0] !== 0) return { ok: false, error: `file does not start with a zstd frame (magic at ${bounds[0]})` }
-  const ends = [...bounds.slice(1), buf.length]
-  let out = ''
-  for (let k = 0; k < bounds.length; k++) {
-    try {
-      out += zstdDecompressSync(buf.subarray(bounds[k], ends[k])).toString('utf8')
-    } catch (e) {
-      return { ok: false, error: `frame ${k} (bytes ${bounds[k]}..${ends[k]}) failed: ${(e as Error).message}` }
-    }
-  }
-  return { ok: true, text: out }
-}
 
 /** Read a corrections file: JSON array, or JSONL of {message_id, reward, …}. */
 export function readCorrections(path: string): { corrections: Correction[] } | { error: string } {
@@ -241,6 +212,7 @@ export function createBridgePlugin(deps: BridgeDeps = {}) {
           const out = {
             ok: probe.ok, dryRun: true, file: found.path, decodedVia: decoded.how,
             messages: probe.messageCount, correctionsSupplied: corrections.length,
+            counts: probe.counts,
             rejectedCorrections: probe.rejectedCorrections ?? [],
           }
           // A dry run that found nothing must say so instead of printing "would export 0 messages", which

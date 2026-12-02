@@ -168,6 +168,25 @@ describe('the bridge reports transport truth (#252)', () => {
  * and an array `messages` required; numeric `reward` bounded by the configured range) is the contract,
  * so it is exercised by calling it.
  */
+describe('the bridge reports what it mapped, for an operator to verify (#255)', () => {
+  it('summarises tool and reasoning counts rather than only a message total', async () => {
+    /**
+     * §D's demo box asks for "message and tool counts from the archive, not a transcript quote". The
+     * script could compute them itself, but then the CLI's mapping and the script's counting would be two
+     * definitions of the same fact — the #247 lesson about a second definition of "latest". So the bridge
+     * reports the counts it actually produced, and every consumer reads the same numbers.
+     */
+    let counts: any
+    const res = await bridgeDshSession({
+      source: fixture, adapter: 'coding', caller: 'adrian',
+      transport: async (_p, body: any) => { counts = body; return { status: 201, body: { id: 's1' } } },
+    })
+    expect(res.ok).toBe(true)
+    expect(res.counts).toMatchObject({ tool_calls: 1, tool_results: 1, reasoning: expect.any(Number), user: 2, assistant: 2 })
+    void counts
+  })
+})
+
 describe('the real gateway accepts what the bridge produces (#252)', () => {
   async function realGateway() {
     const storage = new MemoryStorage()

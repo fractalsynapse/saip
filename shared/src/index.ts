@@ -13,6 +13,7 @@ export * from './profiles.js'
 export * from './storage.js'
 export * from './scopes.js'
 export * from './auth.js'
+export * from './zstd-frames.js'
 export * from './monitoring.js'
 // Services require a Cordis runtime; import from '@saip/shared/services'.
 export {
