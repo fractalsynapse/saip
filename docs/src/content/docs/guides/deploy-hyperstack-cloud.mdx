@@ -67,6 +67,48 @@ saip down --host cloud-inference                    # stop it
 
 `awake`/`sleep`/`down`/`status` drive Docker Compose over SSH through the hyperstack provider; unknown hosts fail closed listing known ones.
 
+## 5. Prove the deployment is durable
+
+Inference and training share state through R2, so a VM is disposable and the platform's truth is not.
+Before trusting a cloud deployment with real work, rehearse its death:
+
+```bash
+pnpm --filter @saip/training durability-rehearsal              # durable stand-in, same code path
+pnpm --filter @saip/training durability-rehearsal --live       # against the real bucket
+```
+
+The script writes a `running` job, its dataset object and an adapter index entry, then **SIGKILLs** the
+gateway — no shutdown hook runs, which is what a host that disappears actually looks like — and boots a new
+one against the same storage. It fails with a named code unless all four hold:
+
+| Check | Named failure if broken |
+|---|---|
+| the dead job comes back `failed { code: 'interrupted' }` | `interruption_unrecorded`, `interruption_unlabelled` |
+| dataset bytes read back unchanged | `dataset_altered` |
+| the adapter index survives and still lists the job | `index_altered`, `dangling_index_entry` |
+| re-queuing mints a **new** job id instead of resurrecting the old | `rerun_not_new_job` |
+
+Without `--live` this is a **rehearsal, not the §C proof**: the durable tier is `serve-s3`, a separate
+process whose objects live in memory. It exercises the gateway-side resume contract — the boot sweep in
+`training/src/index.ts` that refuses to come up until `jobs/` has been reconciled (#197a) — which is the
+same code a cloud restart runs. It cannot show that *R2* outlived anything, and the script prints that
+distinction rather than leaving the reader to infer it.
+
+On a real instance the equivalent manual sequence is:
+
+```bash
+saip awake --host cloud-training           # training stack up (reconciles jobs/ on the way)
+saip status --host cloud-training --json   # read what it believes is running
+ssh <host> 'cd /srv/saip && docker compose down'      # full stop, no hooks for the gateway
+ssh <host> 'cd /srv/saip && docker compose up -d'      # come back against the same bucket
+saip status --host cloud-training --json   # the interrupted job is here; nothing claims live work
+```
+
+A boot that cannot read `jobs/` **refuses to start** rather than serving: without the sweep the gateway
+would report a dead process's job as running, and a second job could claim the same GPU. If you see
+`cannot start: refusing to start: storage GET …`, that is the guard, not a regression — check that
+`SAIP_R2_BUCKET` names a bucket the token can read.
+
 ## Notes
 
 - Inference and training share state via Cloudflare R2, so the two VMs need no direct peering beyond SSH.

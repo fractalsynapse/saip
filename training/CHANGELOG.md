@@ -1,6 +1,9 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Added
+- **`pnpm --filter @saip/training durability-rehearsal` runs §C's kill/resume procedure as an executable check** (#198). It seeds a production-shaped job record (`running`), its dataset object, the adapter index and the session/feedback records a re-queue needs, then **SIGKILLs** the gateway — no shutdown hook — and boots a new one against the same storage. It fails with a named code unless the job comes back `failed { code: 'interrupted' }`, the dataset bytes and index survive, the surviving job still appears in the paginated listing (no dangling entries), and a re-queue mints a **new** id. `--live` points it at a real bucket. Without `--live` the script prints that it is a rehearsal and **not** the §C proof, because the durable tier is `serve-s3`, whose objects live in memory — the distinction `serve-s3.ts` itself warns against blurring.
+
 ### Security
 - **Worker log tails are scrubbed of known credential values before they reach the job record** (#258). Axolotl echoes resolved settings into its own output — printed config, telemetry payloads, tracebacks — and everything it printed went verbatim into `history[].detail`, which is then read by `saip status`, any UI, and any log shipper downstream. `redactSecrets()` in `training/src/lib/secret-scan.js` removes the deployment's resolved secret values plus shape-based patterns (AWS-style keys, `Bearer …`, `api_key`/`hf_token`/`password` assignments), and the runner applies it at every `transition(...)` call site. `createApp()` supplies the values by resolving `SCANNED_SECRET_NAMES` best-effort — a locked store degrades to shape-only redaction rather than blocking training. Deliberately scoped to **diagnostic text only**: `scanForSecrets` still asserts over dataset and config bytes instead of rewriting them, because silently altering training data makes a corpus undiagnosable later.
 
