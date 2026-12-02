@@ -171,7 +171,22 @@ harness that already drives real work is the source of the experience the platfo
       then up: job truth survives in R2 (`interrupted` recorded, re-run = new job), datasets and adapter
       versions read back intact, no dangling index entries. The same procedure documented for a fresh cloud
       instance (host file, secrets by name, `saip` CLI bring-up steps).
+      **Procedure documented and executable — proof still blocked.** `deploy-hyperstack-cloud.mdx` §5 now
+      carries the steps, and `pnpm --filter @saip/training durability-rehearsal` (#280) runs them as a check
+      with five named failure codes. Executed three times on this hardware against the S3 stand-in:
+      a `running` job came back `failed { code: 'interrupted' }` after **SIGKILL**, dataset bytes, adapter
+      index and job listing read back intact, and a re-queue minted a new id rather than resurrecting the old.
+      That exercises the gateway-side resume contract — the same code path a cloud restart runs — but the
+      stand-in's objects are in memory, so it is **not** R2 durability and the box stays open. `--live` runs
+      the identical procedure against a real bucket and has never succeeded: every operation returns
+      `403 AccessDenied` for every bucket name, including one that provably cannot exist (#277).
 - [ ] Committed bytes contain zero secret values (names only) — the scan test from A stays green at this step.
+      **Repo-side half exists; the cloud step does not.** `shared/src/committed-secrets.ts` (#278, #279)
+      scans tracked files against resolved credential **values** and reports `file: NAME` only; verified by
+      planting a real token in `README.md` — it failed with `README.md: SAIP_HF_TOKEN`, value absent — and
+      restored. Opt-in live tier via `COMMITTED_SCAN_ENV` (not `SAIP_*`, which vitest's env isolation strips
+      per #138). What this box still asks for is the scan at §C's step, i.e. over the bytes a cloud
+      deployment commits, which needs the same blocked bucket.
 
 ### D. dsh as the experience producer (Hermes replaced)
 
