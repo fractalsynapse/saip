@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const pkg = join(here, '..')
 const script = join(pkg, 'scripts', 'harness-loop.ts')
+const rehearsal = join(pkg, 'scripts', 'durability-rehearsal.ts')
 const tsx = join(pkg, 'node_modules', '.bin', 'tsx')
 
 function run(args: string[], env: Record<string, string> = {}, timeoutMs = 120_000) {
@@ -324,6 +325,28 @@ describe('harness-loop as a program (#255)', () => {
     expect(src, 'the loop must not manage the operator\u2019s worker').not.toMatch(/docker., \['start', WORKER\]/)
     const r = run(['--plan'])
     expect(r.out).toContain('worker_unavailable')
+  })
+
+  it('the durability rehearsal tears down what it started, on every exit route (#198)', () => {
+    /**
+     * The rehearsal spawns long-lived processes (the S3 stand-in and two gateway boots). Its first
+     * version relied on `main().finally(...)`, which **cannot run after `process.exit()`** — the named
+     * failure helpers exited the process while the stand-in was still listening. Under a harness that
+     * kills the process group this looks clean; in a terminal it leaks a server and leaves its in-memory
+     * objects behind for the next run to mistake for its own durability.
+     *
+     * So teardown is synchronous, idempotent, called from every exit helper, and hooked to `exit`/`SIGINT`/
+     * `SIGTERM`. Canary: forcing a mid-run failure must print `cleanup: 3 process(es) stopped` (stand-in
+     * plus both gateways) — a count, because "cleanup ran" with nothing stopped proves nothing.
+     */
+    const src = readFileSync(rehearsal, 'utf8')
+    expect(existsSync(rehearsal), 'the rehearsal script is missing entirely').toBe(true)
+    expect(src).toContain('function teardown()')
+    expect(src).toMatch(/process\.on\('exit', teardown\)/)
+    expect(src).toMatch(/const code = .*?: never => \{[\s\S]{0,300}?teardown\(\)/)
+    // The stand-in is registered before anything can fail, not after the read that can reject.
+    expect(src).toMatch(/children\.push\(\{ proc: standIn, port: 0 \}\)/)
+    expect(src).not.toMatch(/\.finally\(\(\) => \{\s*let stopped/)
   })
 
   it('cleanup cannot reach containers it did not create', () => {
