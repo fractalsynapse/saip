@@ -23,6 +23,8 @@ const script = join(pkg, 'scripts', 'harness-loop.ts')
 const rehearsal = join(pkg, 'scripts', 'durability-rehearsal.ts')
 const tsx = join(pkg, 'node_modules', '.bin', 'tsx')
 
+const s = (src: string): string => src.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n')
+
 function run(args: string[], env: Record<string, string> = {}, timeoutMs = 120_000) {
   // The shim is a shebang script; `node <shim>` is a SyntaxError, which cost a full run earlier.
   const r = spawnSync(tsx, [script, ...args], {
@@ -365,8 +367,8 @@ describe('harness-loop as a program (#255)', () => {
      */
     const src = readFileSync(script, 'utf8')
     expect(src).toContain('SAIP_LOOP_STORAGE_URL')
-    expect(src).toMatch(/SAIP_R2_ACCESS_KEY_ID: external \? \(process\.env\.SAIP_R2_ACCESS_KEY_ID \?\? FAKE_ACCESS_KEY\)/)
-    expect(src).toMatch(/SAIP_R2_SECRET_ACCESS_KEY: external \? \(process\.env\.SAIP_R2_SECRET_ACCESS_KEY \?\? FAKE_SECRET_KEY\)/)
+    expect(src).toMatch(/SAIP_R2_ACCESS_KEY_ID: storageCreds\(\)\.accessKeyId/)
+    expect(src).toMatch(/SAIP_R2_SECRET_ACCESS_KEY: storageCreds\(\)\.secretAccessKey/)
     // External mode without credentials must fail with its own name, not a downstream 403.
     expect(src).toContain('storage_credentials_missing')
     expect(run(['--plan']).out).toContain('storage_credentials_missing')
@@ -386,6 +388,26 @@ describe('harness-loop as a program (#255)', () => {
     expect(src.includes('.State.Status') && src.includes('.State.OOMKilled')).toBe(true)
     // #255's original lesson retained: the copy goes to disk, because cleanup runs right after this.
     expect(src.includes("writeFileSync(file, text || '(no logs)')")).toBe(true)
+  })
+
+  it('every storage client uses one credential decision (#286)', () => {
+    /**
+     * Fixing `baseEnv` for external storage left a second construction site behind: `seedBucket` built its
+     * own R2StorageProvider with the stand-in's `FAKE_ACCESS_KEY`/`FAKE_SECRET_KEY`. Against a real bucket
+     * R2 answered `400 InvalidArgument` — not 403 — so the loop reported `unhandled_error` and pointed at
+     * the payload rather than the signer. Two sites, one policy, asserted structurally: no provider is
+     * constructed with the fake constants inline.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('function storageCreds()')
+    expect(src).toMatch(/new R2StorageProvider\(\{[^}]*\.\.\.storageCreds\(\)/)
+    // The single legitimate mention is the fallback INSIDE storageCreds(); every provider must reach it
+    // through that function rather than importing the constant at the call site.
+    const body = s(src)
+    const inlineFake = (body.match(/accessKeyId: FAKE_ACCESS_KEY/g) ?? []).length
+    expect(inlineFake, `a provider signs with the fake constant inline (${inlineFake} sites)`).toBe(1)
+    const credsDef = body.slice(body.indexOf('function storageCreds()'))
+    expect(credsDef.indexOf('accessKeyId: FAKE_ACCESS_KEY') < credsDef.indexOf('function sh0'), 'the one mention must be storageCreds\'s own fallback').toBe(true)
   })
 
   it('cleanup cannot reach containers it did not create', () => {

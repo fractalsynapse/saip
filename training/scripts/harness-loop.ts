@@ -234,6 +234,29 @@ async function requireImages(): Promise<void> {
 
 }
 
+/**
+ * The credentials that sign storage requests for THIS run — one place, because there were two.
+ *
+ * The external-storage work surfaced the same bug twice: `baseEnv` was fixed to use the operator's
+ * SAIP_R2_* values when a real bucket is configured, while `seedBucket` still built its own provider with
+ * `FAKE_ACCESS_KEY`/`FAKE_SECRET_KEY` imported for the stand-in. Against real R2 those credentials are not
+ * merely wrong — R2 answered `400 InvalidArgument` rather than 403, so the message pointed at the payload
+ * instead of the signer, and the loop reported it as an orchestrator fault (`unhandled_error`). A second
+ * construction site is how a fix becomes a partial fix.
+ */
+function storageCreds(): { accessKeyId: string; secretAccessKey: string } {
+  if (process.env.SAIP_LOOP_STORAGE_URL && process.env.SAIP_LOOP_BUCKET) {
+    const ak = process.env.SAIP_R2_ACCESS_KEY_ID, sk = process.env.SAIP_R2_SECRET_ACCESS_KEY
+    if (!ak || !sk) {
+      throw new LoopError('storage_credentials_missing',
+        'external storage is configured but SAIP_R2_ACCESS_KEY_ID/SAIP_R2_SECRET_ACCESS_KEY are absent', 'storage')
+    }
+    return { accessKeyId: ak, secretAccessKey: sk }
+  }
+  // Stand-in: fake-s3's verifier signs with these constants and ignores the flags it advertises (#265).
+  return { accessKeyId: FAKE_ACCESS_KEY, secretAccessKey: FAKE_SECRET_KEY }
+}
+
 function sh0(cmd: string, args: string[]): number {
   return spawnSync(cmd, args, { stdio: 'ignore' }).status ?? -1
 }
@@ -474,8 +497,7 @@ async function main(): Promise<void> {
     // stopped-worker case (#255): an expensive discovery of a condition checkable in one request.
     const probe = new R2StorageProvider({
       endpoint: standInUrl, bucket: LOOP_BUCKET,
-      accessKeyId: process.env.SAIP_R2_ACCESS_KEY_ID ?? '',
-      secretAccessKey: process.env.SAIP_R2_SECRET_ACCESS_KEY ?? '',
+      ...storageCreds(),
     })
     try {
       await probe.list('saip-loop-probe/')
@@ -525,7 +547,15 @@ async function main(): Promise<void> {
   log('engine ready')
 
   // Seed coding@1 from a real §B artifact so the loop starts on a genuine promoted adapter.
-  await seedBucket(seedSrc)
+  // Named, because an unguarded throw here surfaces as `unhandled_error` and blames the orchestrator for
+  // a storage-server rejection — the exact confusion #284 records for wrong-bucket 403s.
+  try {
+    await seedBucket(seedSrc)
+  } catch (e) {
+    if (e instanceof LoopError) throw e
+    throw new LoopError('seed_failed', `seeding ${ADAPTER}@1 into ${LOOP_BUCKET} failed: ${String((e as Error).message).slice(0, 220)}`, 'storage',
+      'a 400 InvalidArgument from R2 on a large PUT means the request is missing a header R2 requires but fake-s3 does not (#284-tier difference between the storage tiers)')
+  }
   log('seeded coding@1')
 
   // ── gateways ──────────────────────────────────────────────────────────────────────────────
@@ -537,8 +567,8 @@ async function main(): Promise<void> {
     // (#265). Under external storage these constants would have signed every request with test keys
     // against a real bucket — a 403 that reads like an operator credential problem. This bug was latent
     // because the first external attempt died at the GPU preflight, before reaching this line.
-    SAIP_R2_ACCESS_KEY_ID: external ? (process.env.SAIP_R2_ACCESS_KEY_ID ?? FAKE_ACCESS_KEY) : FAKE_ACCESS_KEY,
-    SAIP_R2_SECRET_ACCESS_KEY: external ? (process.env.SAIP_R2_SECRET_ACCESS_KEY ?? FAKE_SECRET_KEY) : FAKE_SECRET_KEY,
+    SAIP_R2_ACCESS_KEY_ID: storageCreds().accessKeyId,
+    SAIP_R2_SECRET_ACCESS_KEY: storageCreds().secretAccessKey,
     SAIP_CONFIG: cfgPath, SAIP_LOOP_TOKEN: TOKEN,
     SAIP_ENV_FILE: '/nope/loop.env', SAIP_SECRETS_FILE: '/nope/loop.json',
   }
@@ -778,7 +808,7 @@ async function buildPair(archive: string): Promise<string> {
 
 async function seedBucket(src: string): Promise<void> {
   const { R2StorageProvider } = await import('@saip/shared')
-  const s = new R2StorageProvider({ endpoint: standInUrl, bucket: LOOP_BUCKET, accessKeyId: FAKE_ACCESS_KEY, secretAccessKey: FAKE_SECRET_KEY })
+  const s = new R2StorageProvider({ endpoint: standInUrl, bucket: LOOP_BUCKET, ...storageCreds() })
   const dir = src.replace('/adapter_model.safetensors', '')
   const files: Array<{ name: string; sha256: string; size: number }> = []
   for (const name of ['adapter_model.safetensors', 'adapter_config.json']) {
