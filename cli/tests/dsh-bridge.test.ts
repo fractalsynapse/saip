@@ -450,11 +450,23 @@ describe.skipIf(!existsSync(realArchive))('the captured retried session exports 
       transport: async (_p, body: any) => { msgs = body.messages; return { status: 201, body: { id: 'live' } } },
     })
     expect(res.ok).toBe(true)
+    // Derived from the archive rather than assumed: this file is REWRITTEN by every loop run, and the
+    // version that passed this assertion (6 attempts, 0 settled messages) was replaced hours later by a
+    // healthy run (0 attempts, several settled messages) — so pinning `attempts > 0` tested the calendar,
+    // not the mapping. What must hold for ANY real archive is that every assistant-side event survives.
+    const events = (dec as { text: string }).text.trim().split('\n').map((l) => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean) as any[]
+    const settled = events.filter((e) => e.type === 'assistant/message').length
+    const attempts = events.filter((e) => e.type === 'assistant/attempt').length
+
     const asst = msgs.filter((m: any) => m.role === 'assistant')
-    // Before #271 this asserted 0 and passed: the export was user-only and exited 0.
-    expect(asst.length, 'the live retried session still exports without model output').toBeGreaterThan(0)
-    expect(res.counts!.attempts).toBeGreaterThan(0)
-    expect(asst.some((m: any) => (m.meta?.retries ?? []).length > 0), 'retry history lost on live data').toBe(true)
+    expect(asst.length, 'assistant-side events were dropped: the export lost the model output').toBe(settled + attempts)
+    expect(res.counts!.attempts).toBe(attempts)
+    if (attempts > 0) {
+      // Retry metadata only exists where there were retries; asserted conditionally so a clean run of a
+      // healthy session cannot be mistaken for a regression in the mapping.
+      expect(asst.some((m: any) => (m.meta?.retries ?? []).length > 0), 'retry history lost on live data').toBe(true)
+    }
     expect(res.assistantIds!.length).toBe(asst.length)
+    expect(Object.keys(res.counts!.skippedTypes!).length, 'no skipped events on a real 30+-event archive').toBeGreaterThan(0)
   })
 })

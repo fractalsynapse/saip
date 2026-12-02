@@ -310,6 +310,22 @@ describe('harness-loop as a program (#255)', () => {
     expect(src).not.toMatch(/messages: d\.messages \?\? 0, feedback: d\.feedback/)
   })
 
+  it('a stopped worker is named at preflight, not discovered after a full run (#255)', () => {
+    /**
+     * A stopped `axolotl-worker` produced `training_failed: axolotl exited 1` only after the engine was
+     * started, coding@1 seeded, a real dsh session run and exported — roughly six minutes and a GPU
+     * allocation to learn a container was not up. Checking it at preflight costs one `docker inspect`.
+     * The loop verifies the worker and never starts or stops it: it is the operator's container, and
+     * #255's cleanup rule forbids reaching it.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('worker_unavailable')
+    expect(src).toMatch(/\[.inspect., .-f., '\{\{\.State\.Running\}\}', WORKER\]/)
+    expect(src, 'the loop must not manage the operator\u2019s worker').not.toMatch(/docker., \['start', WORKER\]/)
+    const r = run(['--plan'])
+    expect(r.out).toContain('worker_unavailable')
+  })
+
   it('cleanup cannot reach containers it did not create', () => {
     const src = readFileSync(script, 'utf8')
     // Only tracked names are removed; no blanket prune or project-wide down.

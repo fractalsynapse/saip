@@ -63,6 +63,12 @@ const PREFIX = 'saip-loop'
 const RUN_ID = Date.now().toString(36)
 const ENGINE = `${PREFIX}-vllm-${RUN_ID}`
 /**
+ * The axolotl worker, which the operator's `training/docker-compose.yml` owns. The loop verifies it and
+ * never starts or stops it — a script that recycled the maintainer's training container to prove its own
+ * cleanup discipline would be the worst possible way to demonstrate that rule.
+ */
+const WORKER = process.env.SAIP_LOOP_WORKER ?? 'axolotl-worker'
+/**
  * The gateway port the harness will actually dial.
  *
  * `harness/profile/cordis.patch.yml` bakes `baseURL: http://host.docker.internal:8711/v1` into the
@@ -410,6 +416,18 @@ async function main(): Promise<void> {
   // with the hardcoded `FAKE_SECRET_KEY` and ignores the `--access-key-id/--secret-access-key` flags it
   // advertises (#265). Making up a pair produced a 403 that looked like a client bug; the flags are the
   // lie, and until they are honored the only working pair is the constant one.
+  // The training gateway POSTs jobs to the axolotl worker; if it is not running the job fails as
+  // `training_failed: axolotl exited 1` after a full engine start and a real dsh session — discovered here
+  // when a stopped worker cost a complete run. Checked up front, and NOT started or stopped by us:
+  // `axolotl-worker` is the maintainer's container, so #255's ownership rule forbids touching it.
+  const worker = await sh('docker', ['inspect', '-f', '{{.State.Running}}', WORKER], { timeoutMs: 60_000 })
+  if (worker.stdout.trim() !== 'true') {
+    throw new LoopError('worker_unavailable',
+      `the axolotl worker container "${WORKER}" is not running, so no job can execute`,
+      'preflight',
+      `start it with: docker compose -f training/docker-compose.yml up -d (the loop deliberately does not start or stop it — that container belongs to the operator)`)
+  }
+  log('axolotl worker running (operator-owned; this run will not start or stop it)')
   log(`storage stand-in ${standInUrl} (in-memory; NOT the §C durability tier)`)
 
   // ── engine ────────────────────────────────────────────────────────────────────────────────
@@ -449,7 +467,7 @@ async function main(): Promise<void> {
   const train = child('node', [join(repo, 'training/dist/index.js')], {
     ...baseEnv, SAIP_TRAINING_RUN: '1', SAIP_TRAINING_PORT: String(TRAIN_PORT),
     SAIP_TRAINING_DATA_DIR: join(repo, 'var/training-data'), SAIP_ADAPTER_OUTPUT_DIR: join(repo, 'var/adapter-output'),
-    CONTAINER_NAME: 'axolotl-worker',
+    CONTAINER_NAME: WORKER,
   })
   await waitHttp(`http://127.0.0.1:${WEB_PORT}/v1/models`, { authorization: `Bearer ${TOKEN}` }, 120_000, 'gateway_not_ready', 'gateways',
     () => `inference gateway output: ${(web.__log ?? '(none)').slice(-400)}`)
@@ -781,7 +799,7 @@ Cleanup performed by the run: ${x.cleanupNotes.join('; ') || 'nothing was create
 
 function planText(): string {
   return `harness-loop stages and their failure codes (no side effects):
-  preflight   gpu_unavailable | image_missing | port_conflict | already_running | profile_port_mismatch | profile_port_missing
+  preflight   gpu_unavailable | image_missing | port_conflict | already_running | profile_port_mismatch | profile_port_missing | worker_unavailable
   storage     storage_unreachable
   engine      engine_not_ready
   gateways    gateway_not_ready | gateway_auth | gateway_forbidden | model_unresolvable | adapter_load_failed
