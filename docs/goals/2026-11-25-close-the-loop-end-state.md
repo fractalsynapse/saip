@@ -31,9 +31,14 @@ harness that already drives real work is the source of the experience the platfo
       startup naming `SAIP_R2_BUCKET`; memory storage only by explicit opt-in, announced loudly at boot.
       Contract suite green against Memory, FakeS3 (SigV4 canonical-request asserts, 2,500-key pagination
       canary), and live R2 behind an opt-in tag. (#198)
-      **Still open:** the live tier exists (`shared/tests/live-r2.test.ts`, `pnpm --filter @saip/shared live-r2`,
-      PR #221) but has never run against a real bucket — no credentials in this checkout, and live R2 was scoped
-      to acceptance C. Skipped is reported as skipped.
+      **Still open:** one clause — the live-R2 rung. The tier exists and executes (`shared/tests/live-r2.test.ts`,
+      `pnpm --filter @saip/shared live-r2`, PR #221; contract assertions identical to the other tiers, only
+      the clock differs). It cannot reach a bucket. As of 2026-12-02 this checkout has endpoint, access key
+      and secret (`SAIP_R2_*`) but **no active `SAIP_R2_BUCKET` assignment** — only the commented template at
+      `.env:7` — and with `saip-models` supplied explicitly every operation returns `403 AccessDenied`,
+      including a bucket name that provably cannot exist, so the 403 is account-level rather than a missing
+      bucket. An active token in the dashboard is not the same thing as Read & Write on that bucket.
+      Skipped is reported as skipped.
 - [x] **Jobs** — `jobs/<id>.json` persisted before the queued event fires; boot-time `running` records become
       `failed { code: 'interrupted' }`; ids collision-free across restarts; `GET /v1/learning/jobs/:id`
       refuses unauthenticated reads (route-level 401 test lands BEFORE the route). (#197)
@@ -244,6 +249,18 @@ harness that already drives real work is the source of the experience the platfo
       session `session-3c0ab4cb…` completed against it. Training was not taken on trust from a status field:
       `global_step: 1`, `loss: 2.7867`, and the adapter hashes differently from the seeded v1
       (`b60140238a…` vs `c4080196e5…`), so the bytes came from the run.
+
+      **Upgraded 2026-12-02 — the same chain now runs as one command.** `pnpm --filter @saip/training
+      harness-loop` (#255, #275, #276) executed the whole iteration unattended twice on this hardware, and
+      `docs/reports/2026-12-02-harness-loop.md` is written by the script rather than transcribed: engine →
+      seed `coding@1` → both gateways (auth verified in both directions) → dsh run 1 → `saip bridge dsh`
+      export (13 messages, then 7) with **2 `feedback/` records on ids taken from the archive** →
+      `corrective_sft` job → `coding@2` in the index → engine `Loaded new LoRA adapter` → gateway served
+      `coding@000002` → the same task re-run. Storage is the S3 stand-in, so this closes the harness-side
+      demo, not §C's durability rung. The honesty check earned its keep: on the second run the harness
+      reported `PASSED=33` against a suite of 23, so the report records `Matches reality: no` for that
+      session instead of crediting an answer that happened to be right. No behavioural improvement is
+      claimed by either run.
 
       **What the box does not buy.** No behavioural improvement is claimed. Both runs answered correctly by
       *reading the repository* — the task is answerable by grep, tool events went 6 → 8 rather than down, and
