@@ -43,7 +43,7 @@
  * useful observation §D has produced.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { decodeZstdFrames } from '@saip/shared'
+import { R2StorageProvider, decodeZstdFrames } from '@saip/shared'
 import { FAKE_ACCESS_KEY, FAKE_SECRET_KEY } from '@saip/shared/testing'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync, rmSync } from 'node:fs'
@@ -344,7 +344,10 @@ async function main(): Promise<void> {
   // report `gpu_unavailable`. Creating the directory first is the fix; asserting "not unhandled" below is
   // what keeps this from regressing into a mystery.
   mkdirSync(join(repo, 'var'), { recursive: true })
-  const lock = join(repo, 'var', 'loop.lock')
+  // Override exists for one reason: the test suite spawns real invocations, and a concurrent operator run
+  // holding `var/loop.lock` made those cases fail with `already_running` — a correct lock, an incorrect
+  // test. Isolation belongs in the test (which now points at its own path), not in weakening the guard.
+  const lock = process.env.SAIP_LOOP_LOCK ?? join(repo, 'var', 'loop.lock')
   if (existsSync(lock)) {
     const holder = readFileSync(lock, 'utf8').trim()
     // `kill -0` cannot be trusted as the only signal: each tool call here runs in its own PID namespace,
@@ -429,6 +432,26 @@ async function main(): Promise<void> {
   })
   standInPort = external ? 0 : Number(standOut)
   standInUrl = external ? externalUrl! : `http://127.0.0.1:${standInPort}`
+  if (external) {
+    // Verify the bucket with the operation the run actually depends on, before a GPU allocation and two
+    // harness sessions ride on it. The first external attempt accepted an endpoint whose bucket returns 403
+    // on every write (`ai-model-storage`), ran for minutes, and failed at seeding — the same shape as the
+    // stopped-worker case (#255): an expensive discovery of a condition checkable in one request.
+    const probe = new R2StorageProvider({
+      endpoint: standInUrl, bucket: LOOP_BUCKET,
+      accessKeyId: process.env.SAIP_R2_ACCESS_KEY_ID ?? '',
+      secretAccessKey: process.env.SAIP_R2_SECRET_ACCESS_KEY ?? '',
+    })
+    try {
+      await probe.list('saip-loop-probe/')
+    } catch (e) {
+      const msg = String((e as Error).message)
+      throw new LoopError(/403|AccessDenied|SignatureDoesNotMatch/.test(msg) ? 'storage_unauthorized' : 'storage_unreachable',
+        `the external bucket "${LOOP_BUCKET}" is not usable: ${msg.slice(0, 150)}`, 'storage',
+        'a 403 means no grant for THIS bucket name. Note that S3-shaped APIs answer 403 rather than 404 for buckets the caller cannot see, so this cannot distinguish a missing bucket from an ungranted one (#284) — verify the name with the operator rather than guessing. A bucket confirmed working on 2026-12-02: saip-test')
+    }
+    log(`external storage verified: LIST on ${LOOP_BUCKET} succeeded`)
+  }
   // The credentials are imported from `@saip/shared`, not invented here, because fake-s3's verifier signs
   // with the hardcoded `FAKE_SECRET_KEY` and ignores the `--access-key-id/--secret-access-key` flags it
   // advertises (#265). Making up a pair produced a 403 that looked like a client bug; the flags are the
@@ -824,7 +847,7 @@ Cleanup performed by the run: ${x.cleanupNotes.join('; ') || 'nothing was create
 function planText(): string {
   return `harness-loop stages and their failure codes (no side effects):
   preflight   gpu_unavailable | image_missing | port_conflict | already_running | profile_port_mismatch | profile_port_missing | worker_unavailable
-  storage     storage_unreachable | storage_credentials_missing
+  storage     storage_unreachable | storage_credentials_missing | storage_unauthorized
   engine      engine_not_ready
   gateways    gateway_not_ready | gateway_auth | gateway_forbidden | model_unresolvable | adapter_load_failed
   run1        harness_timeout | harness_no_request | harness_incomplete | harness_empty_response

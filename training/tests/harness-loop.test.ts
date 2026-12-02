@@ -1,3 +1,4 @@
+let i = 0
 /**
  * The §D loop script as a program (#255), without needing a GPU.
  *
@@ -13,6 +14,7 @@ import { describe, it, expect } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -25,7 +27,11 @@ function run(args: string[], env: Record<string, string> = {}, timeoutMs = 120_0
   // The shim is a shebang script; `node <shim>` is a SyntaxError, which cost a full run earlier.
   const r = spawnSync(tsx, [script, ...args], {
     encoding: 'utf8', cwd: pkg, timeout: timeoutMs,
-    env: { ...process.env, ...env },
+    // Every invocation gets its own lock path: a real loop running on this machine (started for
+    // the §C evidence while these cases were being written) made three unrelated cases fail with
+    // `already_running`. The guard was right; the tests were wrong. Isolation belongs here, not in
+    // weakening a lock that exists because two live runs destroy each other.
+    env: { ...process.env, SAIP_LOOP_LOCK: join(tmpdir(), `saip-loop-test-${process.pid}-${i++}.lock`), ...env },
   })
   return { code: r.status ?? -1, out: (r.stdout ?? '') + (r.stderr ?? '') }
 }
