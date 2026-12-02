@@ -410,6 +410,28 @@ describe('harness-loop as a program (#255)', () => {
     expect(credsDef.indexOf('accessKeyId: FAKE_ACCESS_KEY') < credsDef.indexOf('function sh0'), 'the one mention must be storageCreds\'s own fallback').toBe(true)
   })
 
+  it('the promotion assertion waits for an asynchronous chain (#289)', () => {
+    /**
+     * The runner records `succeeded`, THEN emits the event whose detached handler uploads the adapter,
+     * verifies each object by read-back, writes the manifest, and finally moves the index — the ordering
+     * in `r2-sync.ts` is what makes a promotion visible atomically. For an 85 MB adapter against real R2
+     * that takes many seconds.
+     *
+     * The loop read the index once, immediately after polling the job to `succeeded`, and so could see
+     * the pre-promotion state. Worse, its `no_promotion` throw ran cleanup, which stopped the gateway
+     * **mid-upload** — leaving orphan v000002 bytes and an index at 1, the precise evidence #289 was
+     * filed from. The defect was in the observer, not the platform; a test driving the same real
+     * 84,972,248-byte artifact through createApp() reaches latest=2 with the job succeeded.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('PROMOTE_SETTLE_MS')
+    expect(src).toContain('did not advance past 1 within')
+    // It must be a bounded wait, not an unconditional sleep, and it must not be a single read.
+    const block = src.slice(src.indexOf('const PROMOTE_SETTLE_MS'))
+    expect(block.indexOf('for (;;)') < block.indexOf('if (!coding?.latest'), 'the read must be inside the wait loop').toBe(true)
+    expect(block).toContain('Date.now() > deadline')
+  })
+
   it('cleanup cannot reach containers it did not create', () => {
     const src = readFileSync(script, 'utf8')
     // Only tracked names are removed; no blanket prune or project-wide down.
