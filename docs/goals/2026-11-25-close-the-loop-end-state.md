@@ -27,18 +27,29 @@ harness that already drives real work is the source of the experience the platfo
 
 ### A. The nine stages execute (design record §3, tasks R1–R7)
 
-- [ ] **Storage** — `R2StorageProvider` is the default in both composition roots; empty bucket config fails
+- [x] **Storage** — `R2StorageProvider` is the default in both composition roots; empty bucket config fails
       startup naming `SAIP_R2_BUCKET`; memory storage only by explicit opt-in, announced loudly at boot.
       Contract suite green against Memory, FakeS3 (SigV4 canonical-request asserts, 2,500-key pagination
       canary), and live R2 behind an opt-in tag. (#198)
-      **Still open:** one clause — the live-R2 rung. The tier exists and executes (`shared/tests/live-r2.test.ts`,
-      `pnpm --filter @saip/shared live-r2`, PR #221; contract assertions identical to the other tiers, only
-      the clock differs). It cannot reach a bucket. As of 2026-12-02 this checkout has endpoint, access key
-      and secret (`SAIP_R2_*`) but **no active `SAIP_R2_BUCKET` assignment** — only the commented template at
-      `.env:7` — and with `saip-models` supplied explicitly every operation returns `403 AccessDenied`,
-      including a bucket name that provably cannot exist, so the 403 is account-level rather than a missing
-      bucket. An active token in the dashboard is not the same thing as Read & Write on that bucket.
-      Skipped is reported as skipped.
+      **Closed 2026-12-02** — all four clauses verified on the current build (`6f69190`), each at its own
+      boundary rather than inferred:
+      (1) **default in both roots** — `[saip-training] storage: R2StorageProvider`, and the inference
+      gateway attempted `storage GET /<bucket>/adapters/_index.json`, i.e. it resolved R2, not memory;
+      (2) **empty bucket fails startup** — `cannot start: SAIP_R2_BUCKET is empty or unset, so no storage
+      provider can be constructed. Set SAIP_R2_BUCKET (and SAIP_R2_ENDPOINT)…`;
+      (3) **memory is explicit opt-in, announced** — `[saip] storage: EXPLICIT MEMORY — data dies at
+      restart` on both roots, so nothing can boot a silently-volatile store (#244's defect class);
+      (4) **contract suite green on all three tiers** — `shared/tests/live-r2.test.ts` ran **8/8 against a
+      real bucket** (`saip-test`) under the opt-in env tag, with the same assertions as the Memory and
+      FakeS3 tiers and only the clock widened (#267); full `shared` run with both live tiers enabled:
+      **274 passed, 0 skipped**.
+
+      Why this stayed open so long: the tier had never been pointed at a bucket the token was granted. The
+      failure mode was instructive — S3-shaped APIs answer **403 rather than 404** for a bucket the caller
+      cannot see, so probing a name that "provably cannot exist" produced the same code as an ungranted
+      bucket and I recorded an *account-level permission* diagnosis that was simply the wrong bucket name.
+      The correct probe was to ask for a name that exists; that is written into #277's correction so the
+      next reader does not repeat the inference.
 - [x] **Jobs** — `jobs/<id>.json` persisted before the queued event fires; boot-time `running` records become
       `failed { code: 'interrupted' }`; ids collision-free across restarts; `GET /v1/learning/jobs/:id`
       refuses unauthenticated reads (route-level 401 test lands BEFORE the route). (#197)
@@ -173,20 +184,39 @@ harness that already drives real work is the source of the experience the platfo
       instance (host file, secrets by name, `saip` CLI bring-up steps).
       **Procedure documented and executable — proof still blocked.** `deploy-hyperstack-cloud.mdx` §5 now
       carries the steps, and `pnpm --filter @saip/training durability-rehearsal` (#280) runs them as a check
-      with five named failure codes. Executed three times on this hardware against the S3 stand-in:
-      a `running` job came back `failed { code: 'interrupted' }` after **SIGKILL**, dataset bytes, adapter
-      index and job listing read back intact, and a re-queue minted a new id rather than resurrecting the old.
-      That exercises the gateway-side resume contract — the same code path a cloud restart runs — but the
-      stand-in's objects are in memory, so it is **not** R2 durability and the box stays open. `--live` runs
-      the identical procedure against a real bucket and has never succeeded: every operation returns
-      `403 AccessDenied` for every bucket name, including one that provably cannot exist (#277).
+      with five named failure codes. **Run against a real bucket** (`--live`, `saip-test`) on 2026-12-02,
+      twice: a `running` job came back `failed { code: 'interrupted' }` after the gateway was **SIGKILLed**
+      (no shutdown hook), the dataset object and adapter index read back byte-identical, the surviving job
+      still appears in the paginated listing (no dangling entries), and a re-queue minted a new id
+      (`train-20261202-mx6c6qbh-0ppe`) rather than resurrecting the dead one — `RESULT ok · LIVE R2 durability
+      proven`. The same script also proves teardown discipline: `cleanup: 2 process(es) stopped` on both the
+      success and forced-failure paths (#280 caught `process.exit()` skipping a `finally`, which leaked the
+      stand-in on every named failure).
+
+      **What is not yet demonstrated, so the box stays open.** *"with a job running and **adapters
+      promoted**"*: the rehearsal writes the index through the storage seam rather than producing it via
+      `R2SyncService.promote()`, because promotion happens inside the runner on job success and a real
+      training run needs the GPU — which is down on this host as of 11:20 (`NVIDIA-SMI has failed because it
+      couldn't communicate with the NVIDIA driver`), together with `saip-vllm:v0.31.0` no longer being
+      present in the image store. Constructing `R2SyncService` directly with a stub Cordis context was
+      attempted and abandoned: a check that passes against my own stub would test the stub, not production.
+      So the surviving-adapter-version clause rests on an index the script authored. One more clause is
+      unmet by that same outage: the equivalent run through the full §D loop, which `SAIP_LOOP_STORAGE_URL`
+      + `SAIP_LOOP_BUCKET` now support (credentials wired to the operator's values rather than the fake pair,
+      pinned by a test) but which has **not been exercised end to end** because the engine cannot start.
 - [ ] Committed bytes contain zero secret values (names only) — the scan test from A stays green at this step.
-      **Repo-side half exists; the cloud step does not.** `shared/src/committed-secrets.ts` (#278, #279)
-      scans tracked files against resolved credential **values** and reports `file: NAME` only; verified by
-      planting a real token in `README.md` — it failed with `README.md: SAIP_HF_TOKEN`, value absent — and
-      restored. Opt-in live tier via `COMMITTED_SCAN_ENV` (not `SAIP_*`, which vitest's env isolation strips
-      per #138). What this box still asks for is the scan at §C's step, i.e. over the bytes a cloud
-      deployment commits, which needs the same blocked bucket.
+      **Repo-side scan exists and its live tier is green; the deployment step is not.**
+      `shared/src/committed-secrets.ts` (#278, #279) scans tracked files against resolved credential
+      **values** and reports `file: NAME` only — verified by planting a real token in `README.md`, which
+      failed with `README.md: SAIP_HF_TOKEN` (value absent) and was restored. The opt-in live tier
+      (`COMMITTED_SCAN_ENV`, deliberately not `SAIP_*`, which vitest's env isolation strips per #138) ran
+      green today: **274 passed, 0 skipped** with both live tiers enabled.
+
+      Still unmet, and why it is not the same claim: this box asks for the scan **at §C's step**, over the
+      bytes a cloud deployment commits — a `hosts.yaml`, a generated `saip.yaml`, a store file created on a
+      fresh instance. Those artifacts do not exist until the instance does, and the same GPU/driver outage
+      above blocks the loop that would produce them. The repo-side guarantee is real and now enforced by a
+      check; the deployment-side guarantee is a step, not a scan.
 
 ### D. dsh as the experience producer (Hermes replaced)
 
