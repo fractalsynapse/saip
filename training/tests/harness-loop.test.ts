@@ -349,6 +349,23 @@ describe('harness-loop as a program (#255)', () => {
     expect(src).not.toMatch(/\.finally\(\(\) => \{\s*let stopped/)
   })
 
+  it('external storage uses the operator credentials, never the fake pair (#198)', () => {
+    /**
+     * With SAIP_LOOP_STORAGE_URL/BUCKET set, the run targets a real bucket. The gateway env block still
+     * hardcoded FAKE_ACCESS_KEY/FAKE_SECRET_KEY — correct for the stand-in, which ignores the flags it
+     * advertises (#265), but under external storage it signs every request with test keys and produces a
+     * 403 that reads exactly like an operator credential problem. It stayed hidden because the first
+     * external attempt died at the GPU preflight, several hundred lines earlier.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('SAIP_LOOP_STORAGE_URL')
+    expect(src).toMatch(/SAIP_R2_ACCESS_KEY_ID: external \? \(process\.env\.SAIP_R2_ACCESS_KEY_ID \?\? FAKE_ACCESS_KEY\)/)
+    expect(src).toMatch(/SAIP_R2_SECRET_ACCESS_KEY: external \? \(process\.env\.SAIP_R2_SECRET_ACCESS_KEY \?\? FAKE_SECRET_KEY\)/)
+    // External mode without credentials must fail with its own name, not a downstream 403.
+    expect(src).toContain('storage_credentials_missing')
+    expect(run(['--plan']).out).toContain('storage_credentials_missing')
+  })
+
   it('cleanup cannot reach containers it did not create', () => {
     const src = readFileSync(script, 'utf8')
     // Only tracked names are removed; no blanket prune or project-wide down.

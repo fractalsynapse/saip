@@ -55,6 +55,7 @@ const stamp = new Date().toISOString().slice(0, 10)
 const reportPath = join(repo, 'docs', 'reports', `${stamp}-harness-loop.md`)
 
 const ADAPTER = process.env.SAIP_LOOP_ADAPTER ?? 'coding'
+const LOOP_BUCKET = process.env.SAIP_LOOP_BUCKET ?? 'saip-loop'
 const PREFIX = 'saip-loop'
 // Unique per run: two invocations (or one interrupted one and a retry) otherwise collide on a fixed name,
 // and the loser reports `engine_not_ready: vLLM container failed to start` for what is actually a stale
@@ -402,16 +403,32 @@ async function main(): Promise<void> {
   log(`preflight ok · gpu ${gpu} · seed ${seedSrc.split('/').at(-2)}`)
 
   // ── storage ───────────────────────────────────────────────────────────────────────────────
-  const standIn = child(join(repo, 'training/node_modules/.bin/tsx'), [join(repo, 'training/scripts/serve-s3.ts'),
-    '--bucket', 'saip-loop'],
-  { ...process.env })
-  const standOut = await new Promise<string>((resolve, reject) => {
+  // External durable storage (#198). With SAIP_LOOP_STORAGE_URL + SAIP_LOOP_BUCKET (+ the R2 credential
+  // names the gateways already read), the iteration runs against a real bucket, so promotion, dataset
+  // export and job records are the bytes a cloud deployment keeps — which is what §C's durability claim
+  // requires and the in-memory stand-in can never supply. Labeled on every run, because a reader who has
+  // to open this file to learn which tier produced a report is reading a report that proves less than it
+  // appears to.
+  const externalUrl = process.env.SAIP_LOOP_STORAGE_URL
+  const externalBucket = process.env.SAIP_LOOP_BUCKET
+  const external = Boolean(externalUrl && externalBucket)
+  if (external && !process.env.SAIP_R2_ACCESS_KEY_ID) {
+    throw new LoopError('storage_credentials_missing',
+      'SAIP_LOOP_STORAGE_URL is set but no SAIP_R2_ACCESS_KEY_ID/SECRET is in the environment', 'storage')
+  }
+  const standIn = external
+    // Nothing is spawned: the bucket outlives this process by construction, which is the whole point.
+    ? ({ kill: () => undefined, stdout: null, on: () => undefined, pid: 0 } as never)
+    : child(join(repo, 'training/node_modules/.bin/tsx'), [join(repo, 'training/scripts/serve-s3.ts'),
+      '--bucket', LOOP_BUCKET],
+    { ...process.env })
+  const standOut = external ? '' : await new Promise<string>((resolve, reject) => {
     const to = setTimeout(() => reject(new LoopError('storage_unreachable', 'the S3 stand-in never reported an endpoint', 'storage')), 60_000)
     standIn.stdout?.on('data', (d) => { const m = /http:\/\/127\.0\.0\.1:(\d+)/.exec(String(d)); if (m) { clearTimeout(to); resolve(m[1]) } })
     standIn.on('exit', (c) => { if (c !== 0) { clearTimeout(to); reject(new LoopError('storage_unreachable', `stand-in exited ${c}`, 'storage', (standIn.__log ?? '(no output)').slice(-400))) } })
   })
-  standInPort = Number(standOut)
-  standInUrl = `http://127.0.0.1:${standInPort}`
+  standInPort = external ? 0 : Number(standOut)
+  standInUrl = external ? externalUrl! : `http://127.0.0.1:${standInPort}`
   // The credentials are imported from `@saip/shared`, not invented here, because fake-s3's verifier signs
   // with the hardcoded `FAKE_SECRET_KEY` and ignores the `--access-key-id/--secret-access-key` flags it
   // advertises (#265). Making up a pair produced a 403 that looked like a client bug; the flags are the
@@ -428,7 +445,9 @@ async function main(): Promise<void> {
       `start it with: docker compose -f training/docker-compose.yml up -d (the loop deliberately does not start or stop it — that container belongs to the operator)`)
   }
   log('axolotl worker running (operator-owned; this run will not start or stop it)')
-  log(`storage stand-in ${standInUrl} (in-memory; NOT the §C durability tier)`)
+  log(external
+    ? `storage ${standInUrl} bucket ${LOOP_BUCKET} · EXTERNAL DURABLE tier — this run can support §C`
+    : `storage stand-in ${standInUrl} (in-memory; NOT the §C durability tier)`)
 
   // ── engine ────────────────────────────────────────────────────────────────────────────────
   const started = await sh('docker', ['run', '-d', '--name', ENGINE, '--gpus', 'all',
@@ -455,8 +474,13 @@ async function main(): Promise<void> {
   const cfgPath = writeLoopConfig()
   const baseEnv: NodeJS.ProcessEnv = {
     ...process.env,
-    SAIP_R2_ENDPOINT: standInUrl, SAIP_R2_BUCKET: 'saip-loop',
-    SAIP_R2_ACCESS_KEY_ID: FAKE_ACCESS_KEY, SAIP_R2_SECRET_ACCESS_KEY: FAKE_SECRET_KEY,
+    SAIP_R2_ENDPOINT: standInUrl, SAIP_R2_BUCKET: LOOP_BUCKET,
+    // The fake pair is only correct for the stand-in, whose verifier ignores the flags it advertises
+    // (#265). Under external storage these constants would have signed every request with test keys
+    // against a real bucket — a 403 that reads like an operator credential problem. This bug was latent
+    // because the first external attempt died at the GPU preflight, before reaching this line.
+    SAIP_R2_ACCESS_KEY_ID: external ? (process.env.SAIP_R2_ACCESS_KEY_ID ?? FAKE_ACCESS_KEY) : FAKE_ACCESS_KEY,
+    SAIP_R2_SECRET_ACCESS_KEY: external ? (process.env.SAIP_R2_SECRET_ACCESS_KEY ?? FAKE_SECRET_KEY) : FAKE_SECRET_KEY,
     SAIP_CONFIG: cfgPath, SAIP_LOOP_TOKEN: TOKEN,
     SAIP_ENV_FILE: '/nope/loop.env', SAIP_SECRETS_FILE: '/nope/loop.json',
   }
@@ -696,7 +720,7 @@ async function buildPair(archive: string): Promise<string> {
 
 async function seedBucket(src: string): Promise<void> {
   const { R2StorageProvider } = await import('@saip/shared')
-  const s = new R2StorageProvider({ endpoint: standInUrl, bucket: 'saip-loop', accessKeyId: FAKE_ACCESS_KEY, secretAccessKey: FAKE_SECRET_KEY })
+  const s = new R2StorageProvider({ endpoint: standInUrl, bucket: LOOP_BUCKET, accessKeyId: FAKE_ACCESS_KEY, secretAccessKey: FAKE_SECRET_KEY })
   const dir = src.replace('/adapter_model.safetensors', '')
   const files: Array<{ name: string; sha256: string; size: number }> = []
   for (const name of ['adapter_model.safetensors', 'adapter_config.json']) {
@@ -800,7 +824,7 @@ Cleanup performed by the run: ${x.cleanupNotes.join('; ') || 'nothing was create
 function planText(): string {
   return `harness-loop stages and their failure codes (no side effects):
   preflight   gpu_unavailable | image_missing | port_conflict | already_running | profile_port_mismatch | profile_port_missing | worker_unavailable
-  storage     storage_unreachable
+  storage     storage_unreachable | storage_credentials_missing
   engine      engine_not_ready
   gateways    gateway_not_ready | gateway_auth | gateway_forbidden | model_unresolvable | adapter_load_failed
   run1        harness_timeout | harness_no_request | harness_incomplete | harness_empty_response
