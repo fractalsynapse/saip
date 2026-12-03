@@ -719,6 +719,38 @@ async function main(): Promise<void> {
   if (!rec?.sessionId) throw new LoopError('empty_export', `bridge produced no session: ${(exp.stdout + exp.stderr).slice(-400)}`, 'export')
   log(`exported ${rec.messages} messages → ${rec.sessionId}, ${rec.feedback} feedback records`)
 
+  // ── knowledge: upload a document through the API (objective item 2) ──────────────────────
+  // Built from real repository source so the corpus is never a fixture. Without this the loop can only
+  // ever train on sessions, and "all three strategies in a sleep cycle" stays a claim: a
+  // knowledge_embedding job would resolve an empty `documents` scope and be refused at 422 — which is the
+  // correct refusal, but not a run.
+  if (STRATEGY === 'knowledge_embedding') {
+    const docPath = join(repo, 'training', 'src', 'lib', 'dataset-export.ts')
+    let doc = ''
+    try {
+      const raw = readFileSync(docPath, 'utf8')
+      const head = raw.split('\n').slice(0, 120).map((l) => `// ${l}`).join('\n')
+      doc = '# SAIP dataset export\n\n' + head
+        + '\n\n## Contract\n\nRows are shaped per strategy: corrective SFT writes instruction and output '
+        + 'pairs, KTO writes prompt, completion and label, and continued pretraining writes a single text '
+        + 'field. The dataset type in the generated config must match the row shape, or the trainer reads '
+        + 'something other than what the manifest claims (#230, #307, #317).'
+    } catch { doc = '' }
+    if (!doc) throw new LoopError('seed_missing', 'no source available for the knowledge corpus', 'knowledge')
+    const up = await http(`http://127.0.0.1:${WEB_PORT}/v1/data/documents`, {
+      method: 'POST',
+      headers: { ...auth(), 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'dataset-export.ts', source_type: 'repository', content: doc }),
+    })
+    if (up.status !== 201 && up.status !== 200) {
+      throw new LoopError('seed_missing',
+        `document upload rejected (${up.status}): ${JSON.stringify(up.body).slice(0, 220)}`, 'knowledge')
+    }
+    log(`uploaded knowledge doc ${up.body?.id} (${String(up.body?.size_bytes ?? doc.length)} bytes, `
+      + `processed by ${up.body?.processed_by ?? 'unknown'})`)
+  }
+
+
   // ── train (GPU time-shared: engine stops) ─────────────────────────────────────────────────
   const stop = await sh('docker', ['stop', ENGINE], { timeoutMs: 200_000 })
   if (stop.code !== 0) throw new LoopError('engine_not_ready', 'engine did not stop before training (single-card contention)', 'train', stop.stderr.slice(-300))
