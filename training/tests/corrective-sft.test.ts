@@ -389,7 +389,10 @@ describe('strategy registry at the composition root', () => {
     const ctx = (await createAppDefault()) as any
     const res = await ctx.learningApi.app.request('/v1/learning/jobs', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ adapter: 'coding', strategy: 'knowledge_embedding' }),
+      // #317 registered `knowledge_embedding`, which this case previously used as its "unregistered"
+      // example — the assertion was relying on a gap the feature has now closed, so it must name something
+      // that genuinely has no plugin behind it.
+      body: JSON.stringify({ adapter: 'coding', strategy: 'preference_tuning_v2' }),
     })
     expect(res.status).toBe(422)
     expect((await res.json()).error.code).toBe('unknown_strategy')
@@ -401,7 +404,7 @@ describe('strategy registry at the composition root', () => {
     const installed = ctx.learningApi.strategyPlugins().map((p: { name: string }) => p.name) as string[]
     // This is the defect #196b removes: a name the API accepts with nothing behind it.
     expect(listed).toEqual(installed)
-    expect(installed).toEqual(['corrective_sft', 'weighted_kto']) // #307: the registry list is the proof registration reached the root
+    expect(installed).toEqual(['corrective_sft', 'weighted_kto', 'knowledge_embedding']) // #307: the registry list is the proof registration reached the root
   })
 })
 

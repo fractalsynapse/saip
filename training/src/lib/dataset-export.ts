@@ -288,6 +288,25 @@ function ktoFiles(rows: StrategyRow[]): Record<string, string> {
   return out
 }
 
+/**
+ * Continued-pretraining files (#317). Axolotl's `pretrain` dataset type takes a single `text` column —
+ * verified in the installed schemas — so this writes exactly that. Shaping these rows through `shape()`
+ * would emit `instruction`/`output` and train instruction-following while the manifest claimed knowledge,
+ * which is the same silent-mismatch class as #230 and #307: the file exists, the trainer reads something
+ * else. Provenance rides in the file but NOT inside the row object, because the row keys are the trainer's
+ * contract; the manifest records the per-document chunk counts.
+ */
+function pretrainFiles(rows: StrategyRow[]): { name: string; body: string; perDoc: Record<string, number> } {
+  const perDoc: Record<string, number> = {}
+  const lines: string[] = []
+  for (const row of rows) {
+    const id = String((row.provenance as { doc_id?: string } | undefined)?.doc_id ?? 'unknown')
+    perDoc[id] = (perDoc[id] ?? 0) + 1
+    lines.push(JSON.stringify({ text: row.content }))
+  }
+  return { name: 'knowledge_embedding', body: lines.join('\n') + (lines.length ? '\n' : ''), perDoc }
+}
+
 /** The two KTO loss-weight factors from config; defaults are axolotl's own 1.0. */
 function ktoLossWeights(config?: { training?: { methods?: Record<string, Record<string, unknown>> } }): { desirable: number; undesirable: number } {
   const w = config?.training?.methods?.weighted_kto ?? {}
@@ -305,13 +324,15 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
   const rows = await plugin.build({ storage: opts.storage, job: opts.job })
   const ordered = opts.unsortForCanary ? [...rows].reverse() : [...rows].sort(compareRows)
   const isKto = plugin.format === 'kto'
+  const isPretrain = plugin.format === 'pretrain'
   // A preference strategy does not go through alpaca shaping: its rows are pairs with a boolean label,
   // and forcing them through the SFT path would either coerce the boolean to a string or drop the
   // undesirable class entirely — which is how "weighted KTO" would silently become SFT again (#230).
-  const shaped = isKto ? { targets: new Map<string, AlpacaRow[]>(), rejected: [] as AlpacaRow[], skipped: [], trimmed: [] }
+  const shaped = (isKto || isPretrain) ? { targets: new Map<string, AlpacaRow[]>(), rejected: [] as AlpacaRow[], skipped: [], trimmed: [] }
     : shape(ordered, opts.maxInstructionChars ?? Infinity)
   const { targets, rejected, skipped, trimmed } = shaped
   const ktoOut = isKto ? ktoFiles(ordered) : {}
+  const pretrainOut = isPretrain ? pretrainFiles(ordered) : undefined
 
   const dir = `jobs/${opts.job.id}/dataset`
   const files: DatasetFileEntry[] = []
@@ -331,13 +352,22 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
     totalTargets += rowsIn.length
   }
 
-  if (!totalTargets && !(isKto && Object.values(ktoOut).length)) {
+  if (!totalTargets && !(isKto && Object.values(ktoOut).length) && !pretrainOut?.body) {
     // An export with nothing to learn from is exactly the silent failure this stage exists to stop:
     // the job would "succeed" and the adapter would shift toward forgetting.
     throw new Error(`${plugin.name}: no positively-rated turns in the resolved corpus (${rejected.length} rejected) — refusing to export an empty training set`)
   }
 
   // Rejected sidecar: mirrored and hashed for audit, never referenced by the generated config.
+  if (pretrainOut && pretrainOut.body) {
+    const key = `${dir}/dataset/${pretrainOut.name}.jsonl`
+    written.set(key, pretrainOut.body)
+    const records = pretrainOut.body.trim().split('\n').length
+    files.push({ key, sha256: createHash('sha256').update(pretrainOut.body, 'utf8').digest('hex'), records, role: 'target', type: 'pretrain' })
+    digest.update(key).update('\0').update(pretrainOut.body).update('\n')
+    totalTargets += records
+  }
+
   if (isKto) {
     for (const [name, body] of Object.entries(ktoOut)) {
       const key = `${dir}/dataset/${name}.jsonl`

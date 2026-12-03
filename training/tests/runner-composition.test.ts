@@ -87,7 +87,7 @@ describe('training composition root installs the pipeline', () => {
   it('the strategy plugins the API accepts are the ones the runner can export with', async () => {
     const { ctx } = await bootDefault()
     const listed = (await (await ctx.learningApi.app.request('/v1/learning/strategies')).json()).strategies
-    expect(listed).toEqual(['corrective_sft', 'weighted_kto']) // #307: the registry list is the proof registration reached the root
+    expect(listed).toEqual(['corrective_sft', 'weighted_kto', 'knowledge_embedding']) // #307: the registry list is the proof registration reached the root
   })
 
   it('queuing through the real route and running with the default executor reaches the worker boundary', async () => {
