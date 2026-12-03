@@ -247,6 +247,26 @@ export interface FeedbackRecord {
   confidence?: number
   dimensions?: Record<string, number>
   feedback_text?: string
+  /**
+   * Who produced the verdict (#299). `human` is an ↑/↓ the operator clicked in the harness; `systemone`
+   * is the model scoring its own turn through `/v1/systemone/completions`. The distinction is load-bearing:
+   * `weighted_kto` must not weight a self-rating as a user approval, and treating a missing value as
+   * unknown rather than as `human` would invalidate every record written before this field existed.
+   * Absent therefore means `human`, and the API echoes the resolved value so the inference is visible.
+   */
+  source?: 'human' | 'systemone'
+  /**
+   * Model self-rating on the operator's −5..+5 scale, distinct from `reward` (the corrective_sft
+   * keep/reinforce scalar, validated against `feedback.rewardRange`). Only meaningful with
+   * `source: 'systemone'`; rejected outside the range so a malformed self-rating cannot pass as a score.
+   */
+  approval?: number
+  /**
+   * The human message that made this turn consequential (#299). The KTO design runs its two invocations
+   * *at a turn boundary ending in a human consequence* and conditions the guidance call on that next
+   * message; without this id the pairing is unrecoverable from stored data.
+   */
+  pair_message_id?: string
   created_at: string
 }
 

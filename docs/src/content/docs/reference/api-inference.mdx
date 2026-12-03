@@ -323,6 +323,11 @@ Submit a document for processing. The registered document processor plugins hand
 | `license`     | `string`                            | No       | SPDX license identifier.                   |
 | `tags`        | `string[]`                          | No       | Classification tags.                       |
 
+Both provenances can coexist on one `message_id` — a human ↑ and a model self-rating are different facts about
+the same turn, and a caller can ask for one kind with `GET /v1/data/feedback?source=systemone`. Records
+written before `source` existed carry none and are read as `human`; the response echoes the resolved value so
+that inference is visible rather than assumed.
+
 ### Response `201 Created`
 
 ```json
@@ -456,6 +461,9 @@ Submit a feedback record linked to a session. Used as reward signal for weighted
 | `confidence`    | `number`                  | No       | Confidence weight (0–1).                               |
 | `dimensions`    | `Record<string, number>`  | No       | Multi-dimensional reward breakdown.                    |
 | `feedback_text` | `string`                  | No       | Free-form human commentary.                            |
+| `source`        | `'human' \| `'systemone'`   | No       | Who produced the verdict (#299). `human` = an ↑/↓ the operator clicked in the harness; `systemone` = the model scoring its own turn via `/v1/systemone/completions`. Defaults to `human`, and an unrecognised value is **rejected rather than defaulted** — coercing it would launder model self-ratings into user approvals, which `weighted_kto` must not do. |
+| `approval`      | `number`                  | No       | Model self-rating on the operator's **-5..+5** scale (validated against `feedback.approvalRange`). Requires `source: "systemone"`; a human verdict uses `reward`. Out-of-range or non-finite values are rejected with `400 invalid_request`. |
+| `pair_message_id` | `string`                | No       | The human message that made the rated turn consequential. The KTO design runs its two invocations at a turn boundary ending in a human consequence and conditions the guidance call on that message; without this id the pairing is unrecoverable from stored data. |
 
 ### Response `201 Created`
 
@@ -465,6 +473,7 @@ Submit a feedback record linked to a session. Used as reward signal for weighted
   "session_id": "sess-abc123",
   "reward": 2,
   "confidence": 0.9,
+  "source": "human",
   "created_at": "2025-01-15T11:00:00Z"
 }
 ```
