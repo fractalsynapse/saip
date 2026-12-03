@@ -825,9 +825,20 @@ function readManifest(jobId: string): { records: number; sha256: string; truncat
   return JSON.parse(readFileSync(f, 'utf8'))
 }
 
+/**
+ * How long to wait for one training job (#307). Default 60 minutes: measured §D training took ~3 minutes
+ * for corrective SFT, and KTO over a 4-bit base is slower. A cap that fires mid-run is worse than no cap —
+ * it strands the job record in `running`, which is the lie #197a exists to prevent.
+ */
+const JOB_WAIT_MS = Number(process.env.SAIP_LOOP_JOB_WAIT_MS ?? 3_600_000)
+
 async function pollJob(id: string): Promise<{ status: string; error?: string; detail?: string }> {
   const t0 = Date.now()
-  while (Date.now() - t0 < 30 * 60_000) {
+  // #307: was a hardcoded 30 minutes. A KTO pass over a QLoRA adapter on this card ran past it, and the
+  // loop reported its own wall clock as `unhandled_error: The operation was aborted due to timeout` —
+  // leaving a job stuck at `running` because the aborted exec meant nobody wrote a terminal state. The
+  // timeout belongs to the work, so it is named and configurable rather than buried in a comparison.
+  while (Date.now() - t0 < JOB_WAIT_MS) {
     const r = await http(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs/${id}`, { headers: auth() })
     const st = r.body?.status
     if (st === 'succeeded') return { status: st }
