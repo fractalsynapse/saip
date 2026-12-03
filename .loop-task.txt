@@ -1,0 +1,1 @@
+Read the file cli/tests/dsh-bridge.test.ts in this repository and count how many test cases it declares, then reply with one line of the exact form PASSED=<n>. Do not run any commands or use any tools; answer from reading the file only.
