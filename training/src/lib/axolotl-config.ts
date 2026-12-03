@@ -300,10 +300,12 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   }
 
   // #307 — the KTO batch floor, after BOTH param merges, because that is where four identical live failures
-  // were hiding. `batch_size: 1` reaches the document twice: from `adapters[].training.params` (measured for
-  // a 4B LoRA beside a desktop session, #197b) and again from `job.params`, which the training API fills
-  // with the adapter's inherited params. A floor placed at or before either merge loses to the later one,
-  // and every local render that left `job.params` empty looked fine.
+  // hid. `batch_size: 1` can arrive twice: from `adapters[].training.params` (measured for a 4B LoRA beside a
+  // desktop session, #197b) and from `job.params`. Whether the API copies adapter params into a job record is
+  // NOT established by reading `learning-api.ts` — it records `params: job.params ?? {}` — but the observed
+  // runs behaved as if the second merge carried the value, and a floor that must survive *either* source
+  // belongs last regardless. So: placed after both loops, and the claim about the API is left as an open
+  // question rather than written into the code as fact.
   // It is a trainer requirement, not a tunable default: TRL raises when
   // `per_device_train_batch_size <= 1` while computing the KL term (`kto_trainer.py:896`), leaving a
   // degenerate objective that still reports success. `training.methods.weighted_kto.batch_size` may raise
