@@ -92,6 +92,21 @@ profiles:
       optimizer: adamw_bnb_8bit
 ```
 
+### `training.precision`
+
+| Value | Emitted to Axolotl | Use |
+|---|---|---|
+| `bf16` | `bf16: true` | Full-precision base weights. On this card the 4.56B-parameter base needs **~9.1 GiB of weights alone**; a real tool-traffic dataset (27 weighted pairs) pushed the training process to **10.82 GiB in use of 15.58 GiB** and it failed with `torch.OutOfMemoryError` (#294's motivating measurement). |
+| `fp16` | `fp16: true` | Same footprint, for cards without bf16. |
+| **`4bit`** | `load_in_4bit: true`, `quantization: "bitsandbytes"`, and `bnb_config_kwargs: { bnb_4bit_quant_type: "nf4", bnb_4bit_compute_dtype: "bfloat16", bnb_4bit_use_double_quant: true }` | **QLoRA.** Base weights load 4-bit (~2.5 GiB instead of ~9.1) so training fits a 16 GB card alongside the desktop. Computed dtype stays `bfloat16`. |
+
+`4bit` nests the `bnb_4bit_*` names **inside `bnb_config_kwargs`** deliberately. They are *not* top-level
+Axolotl config keys — the regenerated schema (418 fields, `axolotl 0.21.2.dev0`) offers `load_in_4bit`,
+`quantization` and `bnb_config_kwargs` only — and the config generator **throws `unknown_field`** for any key
+the trainer does not declare, which is what keeps the older silent-ignore class (`r`, `target_modules`,
+`hf_token_env`) from returning. A `4bit` profile also requires `capability >= 7.5`; below that vLLM/Axolotl
+compute paths differ and the profile validation says so at boot rather than at first step.
+
 `gpu_memory_utilization` is **not settable as a constant** — it is derived from the
 profile ceiling divided by total VRAM and validated against measured free memory at
 launch. `SAIP_GPU_MEMORY_UTILIZATION` may override it downward on a shared GPU.

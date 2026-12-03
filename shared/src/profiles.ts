@@ -88,7 +88,14 @@ export interface EngineArgs {
 
 /** Parser names verified against the pinned engine (v0.31.0). Extend only from that artifact's own list. */
 export interface TrainingArgs {
-  precision?: 'bf16' | 'fp16'
+  /**
+   * `4bit` is QLoRA: the base loads 4-bit (~2.5 GiB for the 4.56B checkpoint) while compute stays
+   * bfloat16. It is not an optimization preference on a 16 GB card — measured on this 3080, a bf16 run over
+   * a *real* tool-traffic dataset (27 weighted pairs) reached 10.82 GiB in use of 15.58 with the serving
+   * engine already stopped, and died with `torch.OutOfMemoryError` (#294). bf16 fits a 1-record fixture run
+   * and not the thing the loop exists to do.
+   */
+  precision?: 'bf16' | 'fp16' | '4bit'
   sequence_len?: number
   gradient_checkpointing?: boolean
   optimizer?: string
@@ -313,7 +320,7 @@ export function validateProfiles(profiles: ProfileMap): ProfileValidationError[]
     }
 
     // bf16 training requires Ampere (compute capability 8.0); transformers refuses below it.
-    if (prof.training?.precision === 'bf16' && typeof prof.min_capability === 'number' && prof.min_capability < 8.0) {
+    if ((prof.training?.precision === 'bf16' || prof.training?.precision === '4bit') && typeof prof.min_capability === 'number' && prof.min_capability < 8.0) {
       errors.push({
         path: `${p}.training.precision`,
         code: 'training_capability_unsupported',

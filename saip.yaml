@@ -84,7 +84,11 @@ profiles:
       enable_auto_tool_choice: true
       tool_call_parser: qwen3_coder
     training:
-      precision: bf16
+      # NOTE: `precision` is deliberately NOT set here. `profiles.<tier>.training` is validated for
+      # capability but never reaches Axolotl — the generator reads the top-level `training:` block instead
+      # (measured: a mirrored axolotl.yaml had no bf16/fp16/load_in_4bit and no optimizer, and its
+      # sequence_len came from `training.methods`). QLoRA is therefore set there, under `training:`.
+      # The dead-branch itself is filed separately rather than silently redesigned.
       sequence_len: 2048
       gradient_checkpointing: true
       optimizer: adamw_bnb_8bit
@@ -183,6 +187,14 @@ inference:
 training:
   port: 8001
   gpu_node: "local"
+  # QLoRA. Read here because this is the block the composition root passes to the config generator
+  # (`training/src/index.ts`: "Read from `fileConfig` here at the composition root … not a second copy
+  # resolved elsewhere (#230)"). The same key under `profiles.<tier>.training` is validated for capability
+  # but never reaches Axolotl — measured: a mirrored axolotl.yaml carried no bf16/fp16/load_in_4bit and no
+  # `optimizer`, while its sequence_len came from `training.methods`, not the tier. Tracked as a design gap
+  # rather than half-fixed here.
+  precision: 4bit
+  optimizer: adamw_bnb_8bit
   methods:
     knowledge_embedding:
       enabled: true

@@ -295,8 +295,16 @@ export class AxolotlRunnerService extends Service {
               // most of the card. Naming the remedy distinguishes it from a config typo, which is what the
               // same code used to imply.
               code: 'training_oom',
-              message: `training cannot fit the GPU while the engine is serving: ${why ?? 'CUDA out of memory'}`
-                + ' — stop the serving engine (saip sleep) or lower training.methods.corrective_sft.sequence_len / batch size',
+              // Deliberately not an assertion about the cause. The original text said
+              // "training cannot fit the GPU while the engine is serving", which on 2026-12-03 was
+              // FALSE: the loop had already stopped vLLM, and training still needed 10.78 GiB
+              // because bf16 loads the 4.56B base as ~9.1 GiB of weights. Naming one suspect
+              // stops the reader checking the others, so this ranks them with the test that
+              // distinguishes each.
+              message: `CUDA out of memory during training: ${why ? why : 'torch.OutOfMemoryError'}.`
+                + ' Check in order: (1) is the serving engine still holding memory - stop it with `saip sleep` (docker ps / nvidia-smi to confirm);'
+                + ' (2) is the profile bf16 where 4-bit fits (training.precision: 4bit loads the base at'
+                + ' ~2.5 GiB instead of ~9.1 on a 16 GB card); (3) lower the strategy sequence_len or batch size.',
             }
           : {
               code: 'training_failed',
