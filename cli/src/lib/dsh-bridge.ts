@@ -54,8 +54,21 @@ export interface BridgeMessage {
   meta?: Record<string, unknown> & { kind?: string; retries?: unknown[] }
 }
 
+/** One exported human verdict, shaped as the Data API's feedback record (#299 fields included). */
+export interface BridgeFeedback {
+  message_id: string
+  reward: number
+  source: 'human'
+  confidence: number
+  pair_message_id?: string
+  feedback_text?: string
+}
+
 export interface Correction {
   message_id: string
+  /** #299: who produced the verdict. Absent means 'human' at the API. */
+  source?: 'human' | 'systemone'
+  pair_message_id?: string
   reward: number
   confidence?: number
   feedback_text?: string
@@ -131,13 +144,25 @@ export interface MappedSession {
   /** Event types the mapping did not turn into messages, counted (#271). */
   skippedTypes: Record<string, number>
   /** Retry records not attached to any attempt (retry before any attempt was recorded). */
-  retries: Array<Record<string, unknown>>
+  retries: Array<Record<string, unknown>>  /**
+   * Human verdicts recorded by dsh itself (#305).
+   *
+   * `client/ui-message-feedback` renders the per-message rating control and persists the choice as a
+   * `feedback/message-put` session event (`feedback/message-feedback/src/index.ts:96`), so the verdict is
+   * already in the archive the bridge reads. Before this, that event type fell through to `skippedTypes`:
+   * the human's judgement was exported as nothing, and a trainer never saw a single arrow click.
+   */
+  feedback: BridgeFeedback[]
 }
 
 export function toMessages(events: DshEvent[]): MappedSession {
   const out: BridgeMessage[] = []
   const skippedTypes: Record<string, number> = {}
   const retries: Array<Record<string, unknown>> = []
+  // Rating events keyed by the assistant message they judge, last write wins (dsh's own CAS semantics:
+  // every material create or update replaces the item's version).
+  const verdicts = new Map<string, { rating: string; note?: string }>()
+  const deletes = new Set<string>()
   // Tool calls accumulate onto the assistant message for the same (turn, step): OpenAI's shape puts the
   // call on the assistant turn that requested it, and the gateway's #239 contract replays exactly that.
   const byAssistant = new Map<string, BridgeMessage>()
@@ -239,6 +264,23 @@ export function toMessages(events: DshEvent[]): MappedSession {
         else retries.push(record)
         break
       }
+      case 'feedback/message-put': {
+        // Shape from `putSchema`: { sessionId, item: { messageId, rating, note?, version, … } }.
+        const item = (d.item ?? {}) as { messageId?: string; rating?: string; note?: string }
+        if (typeof item.messageId === 'string' && (item.rating === 'positive' || item.rating === 'negative')) {
+          verdicts.set(item.messageId, { rating: item.rating, ...(item.note ? { note: item.note } : {}) })
+        } else {
+          // An unrecognised rating is counted, never defaulted: inventing approval the human did not give
+          // is exactly the conflation #299 was added to prevent.
+          skippedTypes[e.type] = (skippedTypes[e.type] ?? 0) + 1
+        }
+        break
+      }
+      case 'feedback/message-delete': {
+        const item = (d.item ?? d) as { messageId?: string }
+        if (typeof item.messageId === 'string') deletes.add(item.messageId)
+        break
+      }
       default:
         // Sequencing, permission, sandbox, title and request-envelope events describe the harness run
         // rather than the conversation. They are skipped — but counted and named, because a partial
@@ -247,7 +289,26 @@ export function toMessages(events: DshEvent[]): MappedSession {
         break
     }
   }
-  return { messages: out, skippedTypes, retries }
+  // Pair each verdict with the human message that followed the rated turn (#299's pair_message_id):
+  // the design analyses a reply against what the user said next, and without the link the judgement is
+  // an orphan number. Headless single-prompt sessions resolve to no pair, which is honest, not a gap.
+  const feedback: BridgeFeedback[] = []
+  for (const [messageId, v] of verdicts) {
+    if (deletes.has(messageId)) continue
+    const at = out.findIndex((m) => m.id === messageId)
+    if (at < 0) continue // rated a message that was not exported (deleted/never mapped): skip, never invent
+    const pair = out.slice(at + 1).find((m) => m.role === 'user')
+    feedback.push({
+      message_id: messageId,
+      reward: v.rating === 'positive' ? 3 : -3,
+      source: 'human',
+      confidence: 1,
+      ...(pair ? { pair_message_id: pair.id } : {}),
+      ...(v.note ? { feedback_text: v.note } : {}),
+    })
+  }
+
+  return { messages: out, skippedTypes, retries, feedback }
 }
 
 /** Parse a decoded JSONL archive; malformed lines are counted, never silently dropped. */
@@ -311,7 +372,25 @@ export async function bridgeDshSession(opts: BridgeOptions): Promise<BridgeResul
   const known = new Set(messages.map((m) => m.id))
   const rejected: Array<{ messageId: string; reason: string }> = []
   let posted = 0
-  for (const c of opts.corrections ?? []) {
+  // Verdicts dsh recorded itself (#305) ride the same validated path as `--corrections`: the orphan check
+  // below must apply to both, or an arrow click on a message that was not exported becomes feedback nothing
+  // can join. An explicit `--corrections` entry for the same message wins — a deliberate operator override
+  // outranks an event read from the archive — and that precedence is reported rather than silent.
+  const explicit = new Set((opts.corrections ?? []).map((c) => c.message_id))
+  const allCorrections: Correction[] = [...(opts.corrections ?? [])]
+  for (const f of mapped.feedback ?? []) {
+    if (explicit.has(f.message_id)) {
+      // Stated in the report rather than dropped quietly: a click that an override replaced is a fact
+      // an operator needs in order to trust which judgement trained the model.
+      rejected.push({ messageId: f.message_id, reason: 'recorded verdict superseded by --corrections' })
+      continue
+    }
+    allCorrections.push({ message_id: f.message_id, reward: f.reward, confidence: f.confidence,
+      ...(f.pair_message_id ? { pair_message_id: f.pair_message_id } : {}),
+      ...(f.feedback_text ? { feedback_text: f.feedback_text } : {}),
+      dimensions: { human_verdict: f.reward }, source: 'human' } as Correction)
+  }
+  for (const c of allCorrections) {
     if (!known.has(c.message_id)) {
       // Referencing a turn that was not exported would create an orphan feedback record that the
       // strategy's join (#196b: session_id + message_id) can never resolve. Silently dropping it would
@@ -326,6 +405,11 @@ export async function bridgeDshSession(opts: BridgeOptions): Promise<BridgeResul
       ...(c.confidence !== undefined ? { confidence: c.confidence } : {}),
       ...(c.feedback_text !== undefined ? { feedback_text: c.feedback_text } : {}),
       ...(c.dimensions !== undefined ? { dimensions: c.dimensions } : {}),
+      // Provenance and pairing (#299/#305). `source` is what lets weighted KTO tell a human arrow from a
+      // model self-rating, and `pair_message_id` is what lets corrective analysis read the verdict against
+      // what the user said next; both were silently absent.
+      ...(c.source !== undefined ? { source: c.source } : {}),
+      ...(c.pair_message_id !== undefined ? { pair_message_id: c.pair_message_id } : {}),
     })
     if (res.status >= 200 && res.status < 300) posted += 1
     else rejected.push({ messageId: c.message_id, reason: res.body?.error?.message ?? `HTTP ${res.status}` })

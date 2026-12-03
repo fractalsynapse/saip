@@ -4,7 +4,7 @@ import * as zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { join, dirname } from 'node:path'
 import { MemoryStorage } from '@saip/shared'
-import { bridgeDshSession } from '../src/lib/dsh-bridge.js'
+import { bridgeDshSession, type DshEvent } from '../src/lib/dsh-bridge.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixture = readFileSync(join(here, '..', 'fixtures', 'dsh-session.jsonl'), 'utf8')
@@ -468,5 +468,121 @@ describe.skipIf(!existsSync(realArchive))('the captured retried session exports 
     }
     expect(res.assistantIds!.length).toBe(asst.length)
     expect(Object.keys(res.counts!.skippedTypes!).length, 'no skipped events on a real 30+-event archive').toBeGreaterThan(0)
+  })
+})
+
+/**
+ * #305: dsh already records a human's ↑/↓ as `feedback/message-put` **inside the session archive**, and
+ * the bridge exported it as nothing — the event type landed in `skippedTypes`, which is #230's dead-field
+ * pattern applied to a data path. A trainer then never saw a single human judgement.
+ */
+describe('verdicts recorded in dsh are exported (#305)', () => {
+  const turnEvents = (): DshEvent[] => [
+    { type: 'user/message', seq: 1, data: { id: 'u1', content: [{ type: 'text', text: 'make the tests pass' }] } },
+    { type: 'assistant/message', seq: 2, data: { id: 'a1', content: [{ type: 'text', text: 'run pnpm -r test' }] } },
+    { type: 'user/message', seq: 3, data: { id: 'u2', content: [{ type: 'text', text: 'still failing' }] } },
+    { type: 'assistant/message', seq: 4, data: { id: 'a2', content: [{ type: 'text', text: 'the lockfile was stale' }] } },
+  ]
+  const put = (over: Record<string, unknown> = {}): DshEvent => ({
+    type: 'feedback/message-put', seq: 5,
+    data: {
+      sessionId: 'sess-dsh-1',
+      item: { messageId: 'a1', rating: 'negative', version: 'v1', createdAt: 1, updatedAt: 1, ...over },
+    },
+  })
+
+  it('turns a negative rating into a -3 human verdict joined to its pair', async () => {
+    const { toMessages } = await import('../src/lib/dsh-bridge.js')
+    const mapped = toMessages([...turnEvents(), put()])
+    const v = (mapped as any).feedback?.find((f: any) => f.message_id === 'a1')
+    expect(v, 'a human ↓ was dropped from the export').toBeTruthy()
+    expect(v.reward).toBe(-3)
+    expect(v.source).toBe('human')
+    // The pairing is what makes the signal analysable: the human message that followed the rated turn.
+    expect(v.pair_message_id).toBe('u2')
+  })
+
+  it('maps a positive rating to +3', async () => {
+    const { toMessages } = await import('../src/lib/dsh-bridge.js')
+    const mapped = toMessages([...turnEvents(), put({ rating: 'positive' })])
+    expect((mapped as any).feedback.find((f: any) => f.message_id === 'a1').reward).toBe(3)
+  })
+
+  it('carries the note verbatim as feedback_text', async () => {
+    const { toMessages } = await import('../src/lib/dsh-bridge.js')
+    const mapped = toMessages([...turnEvents(), put({ note: 'It guessed at the file path.' })])
+    expect((mapped as any).feedback[0].feedback_text).toBe('It guessed at the file path.')
+  })
+
+  it('never defaults an unknown rating to positive', async () => {
+    /**
+     * Defaulting an unrecognised rating would invent approval the human did not give — the failure mode
+     * #299 exists to prevent, on the human side of the store.
+     */
+    const { toMessages } = await import('../src/lib/dsh-bridge.js')
+    const mapped = toMessages([...turnEvents(), put({ rating: 'neutral-ish' })])
+    expect((mapped as any).feedback ?? []).toHaveLength(0)
+    expect(mapped.skippedTypes['feedback/message-put']).toBe(1)
+  })
+
+  it('a later put for the same message replaces the earlier verdict', async () => {
+    const { toMessages } = await import('../src/lib/dsh-bridge.js')
+    const mapped = toMessages([...turnEvents(), put({ rating: 'negative' }), put({ rating: 'positive', version: 'v2' })])
+    const forA1 = (mapped as any).feedback.filter((f: any) => f.message_id === 'a1')
+    expect(forA1).toHaveLength(1)
+    expect(forA1[0].reward).toBe(3)
+  })
+
+  it('a delete removes the verdict instead of exporting a zero', async () => {
+    const { toMessages } = await import('../src/lib/dsh-bridge.js')
+    const mapped = toMessages([...turnEvents(), put({ rating: 'positive' }),
+      { type: 'feedback/message-delete', seq: 6, data: { sessionId: 'sess-dsh-1', messageId: 'a1' } } as DshEvent])
+    expect(((mapped as any).feedback ?? []).filter((f: any) => f.message_id === 'a1')).toHaveLength(0)
+  })
+
+  it('no longer counts verdict events as unhandled when they map', async () => {
+    const { toMessages } = await import('../src/lib/dsh-bridge.js')
+    const mapped = toMessages([...turnEvents(), put()])
+    expect(mapped.skippedTypes['feedback/message-put'] ?? 0).toBe(0)
+  })
+})
+
+/**
+ * #305 (export half): the mapping is worthless if the run never posts it.
+ */
+describe('a recorded verdict is posted on export (#305)', () => {
+  const archiveWithVerdict = (): string => [
+    '{"type":"session","version":4}',
+    '{"type":"user/message","seq":1,"data":{"id":"u1","content":[{"type":"text","text":"make tests pass"}]}}',
+    '{"type":"assistant/message","seq":2,"data":{"id":"a1","content":[{"type":"text","text":"run pnpm -r test"}]}}',
+    '{"type":"user/message","seq":3,"data":{"id":"u2","content":[{"type":"text","text":"still red"}]}}',
+    '{"type":"feedback/message-put","seq":4,"data":{"sessionId":"sess-1","item":{"messageId":"a1","rating":"negative","version":"v1","createdAt":1,"updatedAt":1}}}',
+  ].map((l) => l + '\n').join('')
+
+  it('posts the human verdict with source and pair, without any --corrections flag', async () => {
+    const { bridgeDshSession } = await import('../src/lib/dsh-bridge.js')
+    const posts: Array<{ path: string; body: any }> = []
+    await bridgeDshSession({
+      source: archiveWithVerdict(), adapter: 'coding', caller: 'adrian',
+      transport: async (path: string, body: any) => { posts.push({ path, body }); return { status: 201, body: { id: 'sess-1' } } },
+    } as never)
+    const fb = posts.filter((p) => p.path === '/v1/data/feedback')
+    expect(fb.length, 'a recorded verdict was never posted').toBe(1)
+    expect(fb[0].body.reward).toBe(-3)
+    expect(fb[0].body.source).toBe('human')
+    expect(fb[0].body.pair_message_id).toBe('u2')
+    expect(fb[0].body.session_id).toBe('sess-1')
+  })
+
+  it('exports into the caller-named session so the earlier live verdict joins (#303)', async () => {
+    const { bridgeDshSession } = await import('../src/lib/dsh-bridge.js')
+    const seen: any[] = []
+    await bridgeDshSession({
+      source: archiveWithVerdict(), adapter: 'coding', caller: 'adrian', sessionId: 'sess-dsh-9',
+      transport: async (path: string, body: any) => { seen.push({ path, body }); return { status: 201, body: { id: 'sess-dsh-9' } } },
+    } as never)
+    const sessionPost = seen.find((s) => s.path === '/v1/data/sessions')
+    expect(sessionPost.body.session_id, 'the bridge minted its own id and orphaned the verdict').toBe('sess-dsh-9')
+    expect(seen.find((s) => s.path === '/v1/data/feedback')!.body.session_id).toBe('sess-dsh-9')
   })
 })
