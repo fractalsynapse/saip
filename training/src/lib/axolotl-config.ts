@@ -293,21 +293,37 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   }
   
 
-  // #307: the KTO batch floor has to be applied HERE, after both param merges — and that placement is the
-  // bug it fixes. `adapters[].training.params` in `saip.yaml` sets `batch_size: 1`, and those defaults are
-  // merged over the document body; emitting `batch_size: 2` inside the strategy block therefore lost to
-  // the adapter default and the trainer kept refusing with
-  //   ValueError: Actual (not effective) batch size must be > 1 (trl/trainer/kto_trainer.py:896)
-  // which is what three "identical" live failures turned out to be. A trainer-mandated minimum is not a
-  // tunable default: it outranks adapter params, and `training.methods.weighted_kto.batch_size` still
-  // raises it further (never below the floor).
-  if (input.job.strategy === 'weighted_kto' && Number(doc.batch_size ?? 1) < 2) {
-    doc.batch_size = ktoBatchSize
-  }for (const [k, v] of Object.entries(job.params ?? {})) {
+  for (const [k, v] of Object.entries(job.params ?? {})) {
     const mapped = PARAM_ALIASES[k] ?? k
     assertKnownField(mapped, 'job params')
     doc[mapped] = v
   }
+
+  // #307 — the KTO batch floor, after BOTH param merges, because that is where four identical live failures
+  // were hiding. `batch_size: 1` reaches the document twice: from `adapters[].training.params` (measured for
+  // a 4B LoRA beside a desktop session, #197b) and again from `job.params`, which the training API fills
+  // with the adapter's inherited params. A floor placed at or before either merge loses to the later one,
+  // and every local render that left `job.params` empty looked fine.
+  // It is a trainer requirement, not a tunable default: TRL raises when
+  // `per_device_train_batch_size <= 1` while computing the KL term (`kto_trainer.py:896`), leaving a
+  // degenerate objective that still reports success. `training.methods.weighted_kto.batch_size` may raise
+  // the floor further, never below it. `corrective_sft` keeps its measured `batch_size: 1`.
+  if (job.strategy === 'weighted_kto' && Number(doc.batch_size ?? 1) < 2) {
+    doc.batch_size = ktoBatchSize
+  }
+
+  // #307 — the KTO batch floor, applied after BOTH param merges. Getting it here took four identical live
+  // failures and two wrong diagnoses, so the mechanism is worth stating:
+  //   * `adapters[].training.params` sets `batch_size: 1` (`saip.yaml`, measured for a 4B LoRA beside a
+  //     desktop session, #197b) and merges over the document body at :289.
+  //   * `job.params` then merges at :306 — and the job record inherits the adapter's params, so the SAME
+  //     `batch_size: 1` arrives a second time, from a source a fix at the first merge cannot outrank.
+  // Placing the floor before either merge loses; that is what shipped in #312 and #315's predecessor.
+  // A trainer-mandated minimum is not a tunable default: TRL raises when
+  // `per_device_train_batch_size <= 1` while computing the KL term (`kto_trainer.py:896`), yielding a
+  // degenerate objective that still reports success. `training.methods.weighted_kto.batch_size` may raise
+  // the value further, never below the floor. `corrective_sft` keeps its measured `batch_size: 1`.
+
 
   // Guard the one case the redaction rule at the API could not see: a value-shaped param that
   // survived because its *name* was innocuous would still be written into a cloud object.

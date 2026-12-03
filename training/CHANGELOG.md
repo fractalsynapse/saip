@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 ### Fixed
+- **The KTO batch floor is now applied after *both* param merges (#307).** #312 set the value inside the strategy block (lost to the adapter merge), and the follow-up placed it between the two merges — still lost, because the training API fills `job.params` with the adapter's inherited params, so `batch_size: 1` arrives **twice**. Four live runs failed with `Actual (not effective) batch size must be > 1` before the second source was found. Tests now cover all three shapes: adapter params only, job params only, and both — and removing the floor makes all three fail, verified rather than asserted.
+
+### Fixed
 - **The KTO batch floor now beats the adapter default (#307).** #312 set `batch_size: 2` inside the strategy block, but `adapters[].training.params` (`saip.yaml`, `batch_size: 1`, measured for a 4B LoRA beside a desktop session per #197b) is merged **over** the document body, so the default silently won and the trainer kept refusing with `Actual (not effective) batch size must be > 1`. The floor is now applied after both param merges — a trainer-mandated minimum is not a tunable default — while `training.methods.weighted_kto.batch_size` can still raise it. Three "identical" live failures had this cause, and every local render I checked looked right because none of them included the adapter params: **a fix verified against a simplified input is not verified.**
 
 ### Fixed
