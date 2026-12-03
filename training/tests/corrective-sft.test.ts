@@ -401,7 +401,7 @@ describe('strategy registry at the composition root', () => {
     const installed = ctx.learningApi.strategyPlugins().map((p: { name: string }) => p.name) as string[]
     // This is the defect #196b removes: a name the API accepts with nothing behind it.
     expect(listed).toEqual(installed)
-    expect(installed).toEqual(['corrective_sft'])
+    expect(installed).toEqual(['corrective_sft', 'weighted_kto']) // #307: the registry list is the proof registration reached the root
   })
 })
 

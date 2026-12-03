@@ -20,11 +20,23 @@ export interface StrategyRow {
   /** |reward| / 3 for a rated message; undefined for context-only turns, which are never targets. */
   weight?: number
   /** `correct` for a positive reward, `corrected` for a negative one. Never present on context. */
-  label?: 'correct' | 'corrected'
+  /**
+   * SFT rows use the string form ('correct' = keep and reinforce, 'corrected' = exclude from targets).
+   * Preference rows use a **boolean** — axolotl's KTO `field_label` is desirable/undesirable, verified in
+   * `utils/schemas/datasets.py:314-330` — and `dataset-export.ts` branches on `plugin.format`, so the two
+   * never meet. Widened rather than cast, because a cast is where the meaning gets lost (#307).
+   */
+  label?: 'correct' | 'corrected' | boolean
   /** Where the row came from, so a bad dataset can be traced to a session instead of guessed at. */
   provenance?: { session_id: string; message_id?: string }
   /** Sort key. Emitted, because a dataset whose order cannot be re-derived is not reproducible. */
   created_at: string
+  /** KTO prompt context: the question this completion answers, plus the user's reaction (#307). */
+  prompt?: string
+  /** Magnitude bucket name; the only route a reward magnitude takes to the trainer. */
+  bucket?: string
+  /** Per-row audit dimensions (e.g. systemone_approval). Never a trainer weight — see the strategy header. */
+  dimensions?: Record<string, number>
 }
 
 export interface StrategyInput {
@@ -66,4 +78,41 @@ export function compareRows(a: StrategyRow, b: StrategyRow): number {
  */
 export function findStrategy(registry: TrainingStrategyPlugin[], name: string): TrainingStrategyPlugin | undefined {
   return registry.find((s) => s.name === name)
+}
+
+// Shared by the strategy plugins (#307): moved out of strategy-corrective-sft so a second
+// strategy does not re-implement session reading — the duplication that #247 keeps re-filing.
+/** One message as stored in a session transcript. */
+export interface SessionMessage { id?: string; message_id?: string; role: string; content: string; created_at?: string; [k: string]: unknown }
+
+export function sessionId(conversationKey: string): string {
+  return conversationKey.split('/')[1] ?? conversationKey
+}
+
+export async function readConversation(storage: StorageProvider, key: string): Promise<SessionMessage[]> {
+  const raw = await storage.get(key)
+  if (!raw) return []
+  const out: SessionMessage[] = []
+  for (const line of raw.split('\n')) {
+    const t = line.trim()
+    if (!t) continue
+    try {
+      const parsed = JSON.parse(t) as SessionMessage
+      if (parsed && typeof parsed.content === 'string' && typeof parsed.role === 'string') out.push(parsed)
+    } catch { /* a malformed line is skipped, not fatal: one bad turn is not a lost corpus */ }
+  }
+  return out
+}
+
+/**
+ * Read and parse one JSON object from storage.
+ *
+ * `undefined` for absent **or** unparseable — the contract the strategy plugins already relied on before
+ * this moved here (#307), kept identical rather than "improved" to `null`, because callers filter on
+ * falsiness and a silent semantic swap is how a reader starts trusting the wrong thing.
+ */
+export async function readJson<T>(storage: StorageProvider, key: string): Promise<T | undefined> {
+  const raw = await storage.get(key)
+  if (!raw) return undefined
+  try { return JSON.parse(raw) as T } catch { return undefined }
 }

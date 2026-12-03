@@ -1,0 +1,149 @@
+/**
+ * weighted_kto (#307) — preference tuning over the same verdict signal corrective_sft consumes.
+ *
+ * Verified against the installed packages, not recalled:
+ *  - KTO is switched by `rl: kto` and REQUIRES `remove_unused_columns: false`, with no `sample_packing`
+ *    (`axolotl/utils/schemas/validation.py:1187-1193`).
+ *  - Rows are `prompt` / `completion` / `label` (`utils/schemas/datasets.py:314-330`).
+ *  - There are exactly two loss-weight knobs, `kto_desirable_weight` and `kto_undesirable_weight`
+ *    (`config.py:1457-1462`) and **no per-sample weight** anywhere in the tree — so magnitude enters
+ *    through per-bucket dataset files, the mechanism `saip.yaml`'s `magnitude_weights` already implies.
+ */
+import { describe, it, expect } from 'vitest'
+import { Context } from 'cordis'
+import { MemoryStorage, type LearningJobRecord } from '@saip/shared'
+import { CorrectiveSftService } from '../src/plugins/strategy-corrective-sft.js'
+import { exportDataset } from '../src/index.js'
+
+const msg = (id: string, role: string, content: string) => ({ id, role, content, created_at: `2026-01-01T00:00:${id}.000Z` })
+
+/** One archive, two strategies: a rated turn, a downvoted turn, and one nobody rated. */
+async function corpus() {
+  const storage = new MemoryStorage()
+  const conversation = [
+    msg('u1', 'user', 'how do I rebase?'),
+    msg('a1', 'assistant', 'git pull --rebase'),
+    msg('u2', 'user', 'and to undo?'),
+    msg('a2', 'assistant', 'git rebase --abort is wrong, try --quit'),
+    msg('u3', 'user', 'thanks'),
+    msg('a3', 'assistant', 'unrated reply'),
+  ]
+  await storage.put('sessions/sess-k/conversation.jsonl', conversation.map((m) => JSON.stringify(m)).join('\n'))
+  await storage.put('sessions/sess-k/manifest.json', JSON.stringify({ id: 'sess-k', created_at: '2026-01-01T00:00:00Z' }))
+  await storage.put('feedback/f1.json', JSON.stringify({ id: 'f1', session_id: 'sess-k', message_id: 'a1', reward: 3, source: 'human', pair_message_id: 'u2', created_at: '2026-01-01T00:00:00Z' }))
+  await storage.put('feedback/f2.json', JSON.stringify({ id: 'f2', session_id: 'sess-k', message_id: 'a2', reward: -3, source: 'human', pair_message_id: 'u3', created_at: '2026-01-01T00:00:00Z' }))
+  await storage.put('feedback/_index.json', JSON.stringify({ records: {} }))
+  return storage
+}
+
+const job = (strategy: string): LearningJobRecord => ({
+  id: `train-20261125-${strategy.slice(0, 3)}-0001`, caller: 'adrian', adapter: 'coding', strategy,
+  data_scopes: ['sessions', 'feedback'], data_ids: [], params: {}, inherited: { strategy: true, data_scopes: true },
+  status: 'queued', history: [], created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+} as LearningJobRecord)
+
+async function services() {
+  const { WeightedKtoService } = await import('../src/plugins/strategy-weighted-kto.js')
+  const ctx = new Context()
+  await ctx.plugin(CorrectiveSftService)
+  await ctx.plugin(WeightedKtoService as never)
+  return ctx as any
+}
+
+describe('weighted_kto rows (#307)', () => {
+  it('is registered and named canonically', async () => {
+    const ctx = await services()
+    expect(ctx.weightedKto.name).toBe('weighted_kto')
+    expect(ctx.weightedKto.format).toBe('kto')
+    expect([...ctx.weightedKto.consumes].sort()).toEqual(['feedback', 'sessions'])
+  })
+
+  it('labels the downvoted turn undesirable instead of discarding it', async () => {
+    const ctx = await services()
+    const rows = await ctx.weightedKto.build({ storage: await corpus(), job: job('weighted_kto'), config: { training: { methods: { weighted_kto: { kto_desirable_weight: 1.0, kto_undesirable_weight: 0.5 } } } } })
+    const by = Object.fromEntries(rows.map((r: any) => [r.provenance.message_id, r]))
+    expect(by.a1.label, 'a ↑ turn must be desirable').toBe(true)
+    // #294's rule: what a human rated is never dropped. corrective_sft excludes the wrong answer from its
+    // targets; for preference tuning it is half the signal.
+    expect(by.a2.label, 'a ↓ turn was discarded instead of used as an undesirable example').toBe(false)
+    // The unrated turn is not a preference row — but its text belongs in the pair's prompt context.
+    expect(by.a3).toBeUndefined()
+    expect(rows.filter((r: any) => r.label === false).length, 'undesirable rows missing').toBe(1)
+  })
+
+  it('carries the pairing so a preference is analysable against what the user said', async () => {
+    const ctx = await services()
+    const rows = await ctx.weightedKto.build({ storage: await corpus(), job: job('weighted_kto'), config: { training: { methods: { weighted_kto: { kto_desirable_weight: 1.0, kto_undesirable_weight: 0.5 } } } } })
+    const prompt = String(rows.find((r: any) => r.provenance.message_id === 'a1').prompt)
+    expect(prompt, 'the preference row lost the user message it responds to').toContain('how do I rebase?')
+  })
+
+  it('weights by magnitude through the bucket, since axolotl has no per-sample weight', async () => {
+    const ctx = await services()
+    const rows = await ctx.weightedKto.build({ storage: await corpus(), job: job('weighted_kto'), config: { training: { methods: { weighted_kto: { kto_desirable_weight: 1.0, kto_undesirable_weight: 0.5 } } } } })
+    const strong = rows.filter((r: any) => r.bucket === 'strong')
+    expect(strong.length, '|reward| = 3 must land in the strong bucket').toBe(2)
+  })
+
+  it('prefers the human verdict for the class and records a self-rating without letting it decide', async () => {
+    /**
+     * #302 established human > systemone precedence for corrective_sft. KTO must not quietly reverse it:
+     * a model rating its own answer −4 while the user clicked ↑ is a **desirable** row (the user's word)
+     * with the self-rating preserved as a dimension, not an undesirable row.
+     */
+    const storage = await corpus()
+    await storage.put('feedback/f3.json', JSON.stringify({ id: 'f3', session_id: 'sess-k', message_id: 'a1', reward: 0, source: 'systemone', approval: -4, created_at: '2026-01-01T00:00:00Z' }))
+    const ctx = await services()
+    const rows = await ctx.weightedKto.build({ storage, job: job('weighted_kto'), config: { training: { methods: { weighted_kto: { kto_desirable_weight: 1.0, kto_undesirable_weight: 0.5 } } } } })
+    const a1 = rows.find((r: any) => r.provenance.message_id === 'a1')
+    expect(a1.label, 'a model self-rating overrode the human arrow').toBe(true)
+    expect(a1.dimensions?.systemone_approval).toBe(-4)
+  })
+})
+
+describe('the two strategies are distinguishable in what they produce (#307)', () => {
+  it('same archive, different strategy names and different weight fields', async () => {
+    const ctx = await services()
+    const sft = await exportDataset({ job: job('corrective_sft'), storage: await corpus(), strategies: [ctx.correctiveSft, ctx.weightedKto] })
+    const kto = await exportDataset({ job: job('weighted_kto'), storage: await corpus(), strategies: [ctx.correctiveSft, ctx.weightedKto],
+      config: { training: { methods: { weighted_kto: { kto_desirable_weight: 1.0, kto_undesirable_weight: 0.5 } } } } })
+
+    expect(sft.format).toBe('axolotl_sft')
+    expect(kto.format).toBe('kto')
+
+    // Weight semantics differ, and the manifest must say so: an SFT export's `weights` are dataset
+    // sampling fractions; a KTO export must additionally carry the two loss-weight factors.
+    expect(kto.kto_weights, 'KTO export recorded no loss weights').toMatchObject({ desirable: expect.any(Number), undesirable: expect.any(Number) })
+    expect(sft.kto_weights, 'an SFT export must not claim KTO loss weights').toBeUndefined()
+
+    // Rows written for KTO use the trainer's column names, verified from KTODataset:
+    // field_prompt / field_completion / field_label.
+    // Read the written rows back from storage: the files are the artifact, not a return value.
+    // Read the rows back from storage: the files are the artifact, not a return value.
+    const store = await corpus()
+    const ktoRun = await exportDataset({ job: job('weighted_kto'), storage: store, strategies: [ctx.correctiveSft, ctx.weightedKto], config: { training: { methods: { weighted_kto: { kto_desirable_weight: 1.0, kto_undesirable_weight: 0.5 } } } } })
+    const ktoKey = ktoRun.files.find((f: any) => /kto_(desirable|undesirable)_/.test(f.key))
+    expect(ktoKey, 'no KTO dataset file was written').toBeTruthy()
+    const first = JSON.parse(String(await store.get(ktoKey!.key)).trim().split('\n')[0])
+    expect(Object.keys(first).sort()).toEqual(['completion', 'label', 'prompt'])
+    expect(typeof first.label).toBe('boolean')
+    expect(sft.files.length, 'SFT wrote no files').toBeGreaterThan(0)
+    expect(sft.files.some((f: any) => !/kto_/.test(f.key)), 'SFT must not write KTO-shaped files').toBe(true)
+  })
+
+  it('the generated config asks for KTO the way the installed trainer requires', async () => {
+    const { buildAxolotlConfig } = await import('../src/lib/axolotl-config.js')
+    const cfg = buildAxolotlConfig({
+      job: job('weighted_kto'),
+      adapter: { name: 'coding', base: 'Qwen/Qwen3.5-4B', strategy: 'weighted_kto', trainable: true, scope: 'global' } as never,
+      datasets: [{ key: 'jobs/j1/dataset/kto_desirable_strong.jsonl', sha256: 'x', records: 1, role: 'target' as const }],
+      config: { training: { precision: '4bit', methods: { weighted_kto: { kto_desirable_weight: 1.0, kto_undesirable_weight: 0.5 } } } } as never,
+    } as never)
+    expect(cfg).toMatch(/^rl: kto$/m)
+    expect(cfg).toMatch(/^remove_unused_columns: false$/m)
+    expect(cfg).toMatch(/^kto_desirable_weight: 1/m)
+    expect(cfg).toMatch(/^kto_undesirable_weight: 0.5/m)
+    expect(cfg).not.toMatch(/^sample_packing: true$/m)
+    expect(cfg).not.toMatch(/dataset_type:\s*kto/)
+  })
+})

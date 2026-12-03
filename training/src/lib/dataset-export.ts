@@ -36,6 +36,12 @@ export interface DatasetFile {
   records: number
   weight?: number
   role: 'target' | 'rejected'
+  /**
+   * Axolotl dataset type for this file (#307). Default `'alpaca'`; KTO files say `'kto'` because the
+   * trainer reads `KTODataset` for them (`utils/schemas/datasets.py:325`) and would otherwise be handed
+   * prompt/completion/label rows labelled as alpaca pairs.
+   */
+  type?: string
 }
 
 /** Backwards-compatible alias kept for callers written against the first draft. */
@@ -52,6 +58,8 @@ export interface DatasetExportResult {
   records: number
   format: string
   files: DatasetFileEntry[]
+  /** The two KTO loss-weight factors actually applied (#307); absent for non-preference strategies. */
+  kto_weights?: { desirable: number; undesirable: number }
   mirror?: string
   /**
    * Rows dropped before export, each with its length and the limit that removed it (#255). Written into the
@@ -69,6 +77,8 @@ export interface DatasetExportOptions {
   strategies: TrainingStrategyPlugin[]
   /** Directory mirroring the worker's `/app/data`, e.g. `SAIP_TRAINING_DATA_DIR`. */
   mirrorDir?: string
+  /** Resolved deployment config, so a strategy can read its method settings (#307). */
+  config?: { training?: { methods?: Record<string, Record<string, unknown>> } }
   /**
    * `training.methods.weighted_kto.magnitude_weights`: per-reward-magnitude multipliers from the
    * deployment config. Axolotl weights whole datasets, so these become the bucket weights; when absent
@@ -243,7 +253,7 @@ function shape(rows: StrategyRow[], maxInstructionChars?: number): { targets: Ma
       // Recorded so a dataset built from trimmed context is distinguishable from one built from the whole
       // conversation — otherwise the manifest would claim a fidelity it does not have.
       ...(truncated ? { truncated: true } : {}),
-      label: row.label,
+      label: typeof row.label === 'boolean' ? String(row.label) : row.label,
     }
     if (row.label === 'corrected') {
       // The wrong answer. Kept for provenance and for a future preference strategy; excluded here.
@@ -258,6 +268,33 @@ function shape(rows: StrategyRow[], maxInstructionChars?: number): { targets: Ma
   return { targets, rejected, skipped, trimmed }
 }
 
+/**
+ * KTO dataset files (#307): one per class × magnitude bucket, because axolotl weights whole datasets and
+ * has no per-sample weight — verified in the worker image, where `kto_desirable_weight` and
+ * `kto_undesirable_weight` are the only KTO knobs and no `kto_tag` column exists anywhere in the tree.
+ * Row keys are the names `KTODataset` documents: `prompt`, `completion`, `label`.
+ */
+function ktoFiles(rows: StrategyRow[]): Record<string, string> {
+  const files: Record<string, string> = {}
+  for (const row of rows) {
+    const cls = row.label === true ? 'desirable' : 'undesirable'
+    const bucket = String(row.bucket ?? 'light')
+    const key = `kto_${cls}_${bucket}`
+    const line = JSON.stringify({ prompt: String(row.prompt ?? ''), completion: row.content, label: row.label === true })
+    files[key] = (files[key] ? files[key] + '\n' : '') + line
+  }
+  const out: Record<string, string> = {}
+  for (const k of Object.keys(files).sort()) out[k] = files[k].endsWith('\n') ? files[k] : files[k] + '\n'
+  return out
+}
+
+/** The two KTO loss-weight factors from config; defaults are axolotl's own 1.0. */
+function ktoLossWeights(config?: { training?: { methods?: Record<string, Record<string, unknown>> } }): { desirable: number; undesirable: number } {
+  const w = config?.training?.methods?.weighted_kto ?? {}
+  const num = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : d)
+  return { desirable: num(w.kto_desirable_weight, 1), undesirable: num(w.kto_undesirable_weight, 1) }
+}
+
 export async function exportDataset(opts: DatasetExportOptions): Promise<DatasetExportResult> {
   const plugin = findStrategy(opts.strategies, opts.job.strategy)
   if (!plugin) {
@@ -267,7 +304,14 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
   const { applied: weights, requested: weightsRequested, clamped: weightsClamped } = resolveWeights(opts.magnitudeWeights)
   const rows = await plugin.build({ storage: opts.storage, job: opts.job })
   const ordered = opts.unsortForCanary ? [...rows].reverse() : [...rows].sort(compareRows)
-  const { targets, rejected, skipped, trimmed } = shape(ordered, opts.maxInstructionChars)
+  const isKto = plugin.format === 'kto'
+  // A preference strategy does not go through alpaca shaping: its rows are pairs with a boolean label,
+  // and forcing them through the SFT path would either coerce the boolean to a string or drop the
+  // undesirable class entirely — which is how "weighted KTO" would silently become SFT again (#230).
+  const shaped = isKto ? { targets: new Map<string, AlpacaRow[]>(), rejected: [] as AlpacaRow[], skipped: [], trimmed: [] }
+    : shape(ordered, opts.maxInstructionChars ?? Infinity)
+  const { targets, rejected, skipped, trimmed } = shaped
+  const ktoOut = isKto ? ktoFiles(ordered) : {}
 
   const dir = `jobs/${opts.job.id}/dataset`
   const files: DatasetFileEntry[] = []
@@ -287,13 +331,23 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
     totalTargets += rowsIn.length
   }
 
-  if (!totalTargets) {
+  if (!totalTargets && !(isKto && Object.values(ktoOut).length)) {
     // An export with nothing to learn from is exactly the silent failure this stage exists to stop:
     // the job would "succeed" and the adapter would shift toward forgetting.
     throw new Error(`${plugin.name}: no positively-rated turns in the resolved corpus (${rejected.length} rejected) — refusing to export an empty training set`)
   }
 
   // Rejected sidecar: mirrored and hashed for audit, never referenced by the generated config.
+  if (isKto) {
+    for (const [name, body] of Object.entries(ktoOut)) {
+      const key = `${dir}/dataset/${name}.jsonl`
+      written.set(key, body)
+      files.push({ key, sha256: createHash('sha256').update(body, 'utf8').digest('hex'), records: body.trim().split('\n').length, role: 'target', type: 'kto' })
+      digest.update(key).update('\0').update(body).update('\n')
+      totalTargets += body.trim().split('\n').length
+    }
+  }
+
   const rejectedBody = rejected.map(alpacaLine).join('\n') + (rejected.length ? '\n' : '')
   const rejectedKey = `${dir}/rejected.jsonl`
   if (rejected.length) {
@@ -314,6 +368,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
       // profile after that profile has changed.
       weights,
       // Named explicitly so this manifest can never be read as claiming a loss-weighting mechanism.
+      ...(isKto ? { kto_weights: ktoLossWeights(opts.config) } : {}),
       weights_semantics: 'axolotl dataset sampling fraction in (0,1]; 1.0 keeps every row',
       weights_requested: weightsRequested,
       weights_clamped: weightsClamped,
@@ -350,5 +405,6 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
 
   return { key: manifestKey, sha256, records: totalTargets, format: plugin.format, files, mirror,
     ...(skipped.length ? { skipped } : {}),
-    ...(trimmed.length ? { truncated: trimmed } : {}) }
+    ...(trimmed.length ? { truncated: trimmed } : {}),
+    ...(isKto ? { kto_weights: ktoLossWeights(opts.config as never) } : {}) }
 }

@@ -12,6 +12,7 @@ import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYa
   type AuthProvider, type AdapterDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider } from '@saip/shared'
 import { LearningApiService } from './plugins/learning-api.js'
 import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sft.js'
+import { WeightedKtoService } from './plugins/strategy-weighted-kto.js'
 import { AxolotlRunnerService } from './plugins/axolotl-runner.js'
 import { R2SyncService } from './plugins/r2-sync.js'
 import { CompositeMergeService } from './plugins/composite-merge.js'
@@ -172,11 +173,17 @@ export async function createApp(opts: CreateAppOptions = {}) {
   })
 
   // Strategy plugins are installed here, at the root, so the API's accepted list is a fact about
-  // this build rather than a string in a config file (#196b). `knowledge_embedding` and
-  // `weighted_kto` are deliberately absent: the MVP loop closes through `corrective_sft`, and
-  // registering a name with no plugin behind it is the defect this replaces.
+  // this build rather than a string in a config file (#196b). `knowledge_embedding` remains absent
+  // deliberately: registering a name with no plugin behind it is the defect this replaces.
   await ctx.plugin(CorrectiveSftService)
+  // #307: registered, and gated by the config the deployment already carries. `enabled: false` means the
+  // name is refused rather than silently falling back to another strategy — the same rule #199 applies to
+  // `methods.<strategy>.enabled` everywhere else.
+  await ctx.plugin(WeightedKtoService)
+  const ktoEnabled = (fileConfig as { training?: { methods?: Record<string, { enabled?: boolean }> } })?.training?.methods?.weighted_kto?.enabled !== false
   const plugins: TrainingStrategyPlugin[] = [asPlugin((ctx as any).correctiveSft)]
+  if (ktoEnabled) plugins.push(asPlugin((ctx as any).weightedKto))
+
 
   const registryAdapters = opts.adapters ?? fileConfig?.adapters ?? []
   const registryUsers = opts.users ?? fileConfig?.users ?? []
