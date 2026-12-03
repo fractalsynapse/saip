@@ -719,12 +719,6 @@ async function main(): Promise<void> {
   if (!rec?.sessionId) throw new LoopError('empty_export', `bridge produced no session: ${(exp.stdout + exp.stderr).slice(-400)}`, 'export')
   log(`exported ${rec.messages} messages → ${rec.sessionId}, ${rec.feedback} feedback records`)
 
-  // ── knowledge: upload a document through the API (objective item 2) ──────────────────────
-  // Built from real repository source so the corpus is never a fixture. Without this the loop can only
-  // ever train on sessions, and "all three strategies in a sleep cycle" stays a claim: a
-  // knowledge_embedding job would resolve an empty `documents` scope and be refused at 422 — which is the
-  // correct refusal, but not a run.
-  if (STRATEGY === 'knowledge_embedding') {
     const docPath = join(repo, 'training', 'src', 'lib', 'dataset-export.ts')
     let doc = ''
     try {
@@ -750,6 +744,13 @@ async function main(): Promise<void> {
       + `processed by ${up.body?.processed_by ?? 'unknown'})`)
   }
 
+
+  // ── knowledge: upload a document through the API (objective item 2) ──────────────────────
+  // Built from real repository source so the corpus is never a fixture. Without this the loop can only
+  // ever train on sessions, and "all three strategies in a sleep cycle" stays a claim: a
+  // knowledge_embedding job would resolve an empty `documents` scope and be refused at 422 — which is the
+  // correct refusal, but not a run.
+  if (STRATEGY === 'knowledge_embedding') {
 
   // ── train (GPU time-shared: engine stops) ─────────────────────────────────────────────────
   const stop = await sh('docker', ['stop', ENGINE], { timeoutMs: 200_000 })
