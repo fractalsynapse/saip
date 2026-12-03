@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 ### Fixed
+- **The KTO batch floor now beats the adapter default (#307).** #312 set `batch_size: 2` inside the strategy block, but `adapters[].training.params` (`saip.yaml`, `batch_size: 1`, measured for a 4B LoRA beside a desktop session per #197b) is merged **over** the document body, so the default silently won and the trainer kept refusing with `Actual (not effective) batch size must be > 1`. The floor is now applied after both param merges — a trainer-mandated minimum is not a tunable default — while `training.methods.weighted_kto.batch_size` can still raise it. Three "identical" live failures had this cause, and every local render I checked looked right because none of them included the adapter params: **a fix verified against a simplified input is not verified.**
+
+### Fixed
 - **KTO configs now emit `batch_size: 2` (#307).** The fourth live attempt failed with `ValueError: Actual (not effective) batch size must be > 1. KTO will not work properly because the KL term will be equivalent to the implied reward`, raised at `trl/trainer/kto_trainer.py:896` on `per_device_train_batch_size <= 1` when `calculate_KL` is on — which axolotl fills from `batch_size`, so `gradient_accumulation_steps` does not satisfy it. Overridable via `training.methods.weighted_kto.batch_size`. Finding this required getting *past* three earlier config rejections (dataset type spelling), which is what running on hardware buys over schema checks.
 
 ### Fixed

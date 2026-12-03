@@ -154,3 +154,36 @@ describe('the two strategies are distinguishable in what they produce (#307)', (
     expect(cfg).not.toMatch(/type:\s*kto/)
   })
 })
+
+/**
+ * #307, the actual cause of three identical live failures.
+ *
+ * `saip.yaml`'s `adapters[].training.params` sets `batch_size: 1` (measured for a 4B bf16 LoRA next to a
+ * desktop session, #197b), and those defaults merge **over** the document body. My first fix emitted
+ * `batch_size: 2` inside the strategy block — so the adapter default silently won, the trainer refused the
+ * job, and every render I did "to verify" used a config without those params and therefore looked correct.
+ * A fix verified against a simplified input is not verified.
+ */
+describe('the KTO batch floor survives the adapter-param merge (#307)', () => {
+  const withAdapterParams = async (strategy: string) => (await import('../src/lib/axolotl-config.js')).buildAxolotlConfig({
+    job: { id: 'j1', strategy, adapter: 'coding', caller: 'a', status: 'queued', history: [], created_at: '', updated_at: '', data_scopes: [], params: {}, inherited: {} } as never,
+    adapter: {
+      name: 'coding', base: 'Qwen/Qwen3.5-4B', strategy, trainable: true, scope: 'global',
+      training: { params: { learning_rate: 0.0002, num_epochs: 1, batch_size: 1, micro_batch_size: 1, gradient_checkpointing: true } },
+    } as never,
+    datasets: [{ key: 'jobs/j1/dataset/kto_desirable_strong.jsonl', sha256: 'x', records: 2, role: 'target' }],
+    config: { training: { precision: '4bit' } } as never,
+  })
+
+  it('raises batch_size above the adapter default for KTO', async () => {
+    const cfg = await withAdapterParams('weighted_kto')
+    const batch = Number(cfg.match(/^batch_size:\s*(\d+)$/m)?.[1])
+    expect(batch, 'the adapter default of 1 overrode the strategy floor — TRL will refuse this config').toBeGreaterThanOrEqual(2)
+  })
+
+  it('leaves the SFT adapter default alone', async () => {
+    const cfg = await withAdapterParams('corrective_sft')
+    expect(cfg).toMatch(/^batch_size: 1$/m)
+    expect(cfg).not.toMatch(/^rl:/m)
+  })
+})
