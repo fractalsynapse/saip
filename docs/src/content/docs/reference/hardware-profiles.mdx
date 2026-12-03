@@ -201,6 +201,21 @@ vllm serve QuantTrio/Qwen3.5-4B-AWQ \
   --trust-remote-code --host 0.0.0.0 --port 8000
 ```
 
+**None of the tool flags above are hand-passed.** `enable_auto_tool_choice` and `tool_call_parser` are
+profile keys (`profiles.<tier>.engine`), and `renderVllmArgs()` emits both — or refuses to render, because
+half-configuring them produces an engine that answers every `tool_choice: "auto"` request with a 502 and
+looks, from outside, like a model that cannot use tools (#288). Verified live on this card with
+`vllm/vllm-openai:v0.31.0`: a request with one `calculator` tool returned
+`tool_calls: 1 → calculator({"expression": "127 * 43"})`, `finish_reason: tool_calls`.
+
+The parser name is not free-form. `profiles.ts` validates it against the list the **pinned engine itself
+advertises** (51 names on v0.31.0, captured from its rejection output rather than recalled), and the
+shipped `saip.yaml` uses `qwen3_coder`. To re-derive the list after an engine bump:
+
+```bash
+docker run --rm --gpus all --entrypoint sh saip-vllm:v0.31.0 -c   'vllm serve --model Qwen/Qwen3.5-4B --tool-call-parser=definitely_not_real --enable-auto-tool-choice'   | grep -oE 'chose from \{[^}]*\}'
+```
+
 (`--kv-cache-dtype` is omitted when it is `auto`, vLLM's own default. `full-loop-12gb`
 drops `--enforce-eager`, adds `--max-num-seqs 128`, and raises the ceiling to 11 GiB.)
 
