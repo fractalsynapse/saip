@@ -222,7 +222,6 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
     // only these two loss factors (`config.py:1457-1462`) — which is why magnitude reaches the trainer as
     // per-bucket dataset files rather than a column.
     ...(job.strategy === 'weighted_kto' ? {
-      batch_size: ktoBatchSize,
       rl: 'kto',
       remove_unused_columns: false,
       sample_packing: false,
@@ -292,7 +291,19 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
     assertKnownField(mapped, 'adapters[].training.params')
     doc[mapped] = v
   }
-  for (const [k, v] of Object.entries(job.params ?? {})) {
+  
+
+  // #307: the KTO batch floor has to be applied HERE, after both param merges — and that placement is the
+  // bug it fixes. `adapters[].training.params` in `saip.yaml` sets `batch_size: 1`, and those defaults are
+  // merged over the document body; emitting `batch_size: 2` inside the strategy block therefore lost to
+  // the adapter default and the trainer kept refusing with
+  //   ValueError: Actual (not effective) batch size must be > 1 (trl/trainer/kto_trainer.py:896)
+  // which is what three "identical" live failures turned out to be. A trainer-mandated minimum is not a
+  // tunable default: it outranks adapter params, and `training.methods.weighted_kto.batch_size` still
+  // raises it further (never below the floor).
+  if (input.job.strategy === 'weighted_kto' && Number(doc.batch_size ?? 1) < 2) {
+    doc.batch_size = ktoBatchSize
+  }for (const [k, v] of Object.entries(job.params ?? {})) {
     const mapped = PARAM_ALIASES[k] ?? k
     assertKnownField(mapped, 'job params')
     doc[mapped] = v
