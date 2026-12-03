@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 ### Fixed
+- **KTO configs now emit `batch_size: 2` (#307).** The fourth live attempt failed with `ValueError: Actual (not effective) batch size must be > 1. KTO will not work properly because the KL term will be equivalent to the implied reward`, raised at `trl/trainer/kto_trainer.py:896` on `per_device_train_batch_size <= 1` when `calculate_KL` is on — which axolotl fills from `batch_size`, so `gradient_accumulation_steps` does not satisfy it. Overridable via `training.methods.weighted_kto.batch_size`. Finding this required getting *past* three earlier config rejections (dataset type spelling), which is what running on hardware buys over schema checks.
+
+### Fixed
 - **`weighted_kto` emitted an unloadable dataset type (#307).** Two runs died with `unable to load strategy .kto: No module named 'axolotl.prompt_strategies.kto.kto'`. First guess, `kto.user_defined`, failed identically, and the reason is the loader's resolution rule rather than a missing module: `rl.py:374` calls `load_kto(type)` with `module_base` already set to `axolotl.prompt_strategies.kto`, and `base.load` takes the **last** dotted segment as the function and the **second-to-last** as the module — so any value containing a `kto.` prefix resolves to `…kto.kto`. The working spelling is bare **`user_defined`**, whose defaults (`prompt`, `completion`, `label`, `kto/user_defined.py:12-15`) are exactly the columns this repo writes. A schema capture proves *field names*, never legal *values*: two hardware runs were the only way to find this, and the resolution rule is now in the code comment so nobody "simplifies" it back.
 
 ### Added

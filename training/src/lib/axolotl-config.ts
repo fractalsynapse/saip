@@ -166,6 +166,20 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   // emitted from a spread of unknowns would make two runs of the same job differ.
   const ktoCfg = ((config as { training?: { methods?: Record<string, Record<string, unknown>> } } | undefined)
     ?.training?.methods?.weighted_kto ?? {}) as Record<string, unknown>
+  // KTO needs a real per-device batch, not merely a large effective one. The exact gate is
+  // `trl/trainer/kto_trainer.py:896`:
+  //     if self.calculate_KL and args.per_device_train_batch_size <= 1: raise ValueError(...)
+  // which axolotl fills from `batch_size`, so a KTO config must set that > 1:
+  //   "Actual (not effective) batch size must be > 1. KTO will not work properly because the KL term will
+  //    be equivalent to the implied reward."
+  // `gradient_accumulation_steps` does NOT satisfy it (that sets the *effective* batch), and a batch of 1
+  // would optimise a degenerate objective that still reports success — which is why the value is set here rather than inherited from
+  // the LoRA default of 1. It is a floor, not a preference: `training.methods.weighted_kto.batch_size`
+  // overrides it. VRAM cost on this card is NOT yet measured; the §D KTO run with this change is what
+  // produces that number, and until then no memory claim belongs in this comment.
+  const ktoMethods = (input.config as { training?: { methods?: Record<string, Record<string, unknown>> } })
+    ?.training?.methods?.weighted_kto ?? {}
+  const ktoBatchSize = Number(ktoMethods.batch_size ?? (input.job.strategy === 'weighted_kto' ? 2 : 1))
   const doc: Record<string, unknown> = {
     base_model: adapter.base,
     adapter: 'lora',
@@ -181,18 +195,20 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
       // Preference files declare their type; a weighted_kto job whose entries forgot to say so still
       // cannot be handed to the trainer as alpaca pairs, because that silently changes what the rows mean
       // (#307). Inference is the safe direction: explicit `d.type` always wins.
-      // #307, twice corrected by running the trainer. The RL data path calls
-      // `load_kto(ds_type, …)` where `load = partial(base.load, module_base="axolotl.prompt_strategies.kto")`
-      // (`utils/data/rl.py:13,374`), and `base.load` treats the LAST dotted segment as the function name and
-      // the one before it as the MODULE. So:
-      //   `kto`             -> imports `.kto` under package `axolotl.prompt_strategies.kto` -> no such module
-      //   `kto.user_defined` -> imports `.kto` and looks for attribute `user_defined`        -> the same failure
-      //   `user_defined`    -> imports `axolotl.prompt_strategies.kto.user_defined`, fn `default` ✓
-      // Both wrong spellings surfaced as `unable to load strategy .kto: No module named
-      // 'axolotl.prompt_strategies.kto.kto'`, which is why this comment states the resolution rule: the
-      // package is already in `module_base`, so the value must NOT repeat it. `kto/user_defined.py:12-15`
-      // defaults to exactly the columns this repo writes (`prompt`, `completion`, `label`).
-      type: d.type ?? (job.strategy === 'weighted_kto' ? 'user_defined' : 'alpaca'),
+      // #307, corrected by three failed trainer runs. For `rl: kto` the dataset `type` is NOT a strategy
+      // name at all — `utils/data/rl.py:369-370` reads
+      //     if isinstance(_type, DictDefault): _type = "user_defined.default"
+      // so the strategy function is chosen by `type` being a **mapping**, and the mapping itself is then
+      // re-read as the column configuration (`kto/user_defined.py:6-15`, which raises
+      // `User-defined dataset type must be a dictionary` for any string). What each earlier spelling did:
+      //   `kto` / `kto.user_defined`  -> `unable to load strategy .kto` (module path does not exist)
+      //   `user_defined`             -> loads, then raises "must be a dictionary"
+      // Emitting the keys explicitly rather than `{}` also pins the column contract: axolotl's own defaults
+      // happen to match (`prompt`/`completion`/`label`), but a silent rename upstream would otherwise
+      // change what our rows mean with nothing in our config to contradict it.
+      type: job.strategy === 'weighted_kto'
+        ? { field_prompt: 'prompt', field_completion: 'completion', field_label: 'label' }
+        : (d.type ?? 'alpaca'),
       weight: d.weight,
     })),
     // The adapter-output volume, not the job workspace: the runner harvests host
@@ -206,6 +222,7 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
     // only these two loss factors (`config.py:1457-1462`) — which is why magnitude reaches the trainer as
     // per-bucket dataset files rather than a column.
     ...(job.strategy === 'weighted_kto' ? {
+      batch_size: ktoBatchSize,
       rl: 'kto',
       remove_unused_columns: false,
       sample_packing: false,
