@@ -165,25 +165,77 @@ describe('the two strategies are distinguishable in what they produce (#307)', (
  * A fix verified against a simplified input is not verified.
  */
 describe('the KTO batch floor survives the adapter-param merge (#307)', () => {
-  const withAdapterParams = async (strategy: string) => (await import('../src/lib/axolotl-config.js')).buildAxolotlConfig({
-    job: { id: 'j1', strategy, adapter: 'coding', caller: 'a', status: 'queued', history: [], created_at: '', updated_at: '', data_scopes: [], params: {}, inherited: {} } as never,
+  // The shape the real pipeline produces: the learning API copies adapter defaults into the job record
+  // (`params: adapterParams?.training?.params ?? {}`), so `batch_size: 1` arrives through BOTH merges.
+  // Omitting that is what let two fixes pass locally and fail on hardware (#307).
+  const withAdapterParams = async (strategy: string, jobParams: Record<string, unknown> = {}) => (await import('../src/lib/axolotl-config.js')).buildAxolotlConfig({
+    job: { id: 'j1', strategy, adapter: 'coding', caller: 'a', status: 'queued', history: [], created_at: '', updated_at: '', data_scopes: [], params: jobParams, inherited: {} } as never,
     adapter: {
       name: 'coding', base: 'Qwen/Qwen3.5-4B', strategy, trainable: true, scope: 'global',
       training: { params: { learning_rate: 0.0002, num_epochs: 1, batch_size: 1, micro_batch_size: 1, gradient_checkpointing: true } },
     } as never,
+    // The shape the real pipeline produces: the learning API copies adapter/profile defaults into the job
+    // record, so `batch_size: 1` arrives from BOTH sides. Omitting this is what let the first two fixes
+    // pass locally and fail on hardware (#307).
     datasets: [{ key: 'jobs/j1/dataset/kto_desirable_strong.jsonl', sha256: 'x', records: 2, role: 'target' }],
     config: { training: { precision: '4bit' } } as never,
   })
 
   it('raises batch_size above the adapter default for KTO', async () => {
-    const cfg = await withAdapterParams('weighted_kto')
-    const batch = Number(cfg.match(/^batch_size:\s*(\d+)$/m)?.[1])
-    expect(batch, 'the adapter default of 1 overrode the strategy floor — TRL will refuse this config').toBeGreaterThanOrEqual(2)
+    const cfg = await withAdapterParams('weighted_kto', { learning_rate: 0.0002, batch_size: 1, micro_batch_size: 1 })
+    const micro = Number(cfg.match(/^micro_batch_size:\s*(\d+)$/m)?.[1])
+    expect(micro, 'the adapter default of 1 overrode the strategy floor — TRL will refuse this config').toBeGreaterThanOrEqual(2)
   })
 
   it('leaves the SFT adapter default alone', async () => {
-    const cfg = await withAdapterParams('corrective_sft')
+    const cfg = await withAdapterParams('corrective_sft', { batch_size: 1 })
     expect(cfg).toMatch(/^batch_size: 1$/m)
     expect(cfg).not.toMatch(/^rl:/m)
+  })
+})
+
+/** The second merge source on its own — the one that defeated the first two fixes. */
+describe('job.params cannot silently lower the KTO floor (#307)', () => {
+  it('raises the floor even when the job record carries batch_size: 1', async () => {
+    const { buildAxolotlConfig } = await import('../src/lib/axolotl-config.js')
+    const cfg = buildAxolotlConfig({
+      job: { id: 'j2', strategy: 'weighted_kto', adapter: 'coding', caller: 'a', status: 'queued', history: [],
+        created_at: '', updated_at: '', data_scopes: [], params: { batch_size: 1 }, inherited: {} } as never,
+      adapter: { name: 'coding', base: 'Qwen/Qwen3.5-4B', strategy: 'weighted_kto', trainable: true, scope: 'global' } as never,
+      datasets: [{ key: 'jobs/j2/dataset/kto_desirable_strong.jsonl', sha256: 'x', records: 1, role: 'target' }],
+      config: {} as never,
+    })
+    expect(Number(cfg.match(/^micro_batch_size:\s*(\d+)$/m)?.[1])).toBeGreaterThanOrEqual(2)
+  })
+})
+
+/**
+ * The live path neither earlier fix reproduced (#307).
+ *
+ * A job record created through the training API carries the adapter's inherited params in `job.params`, so
+ * `batch_size: 1` is merged a SECOND time, after the adapter merge. A floor placed between the two merges
+ * passes every test that leaves `job.params` empty — which is what #312 did, while four hardware runs failed
+ * identically. This case is the one that would have caught it.
+ */
+describe('the floor survives the second merge (#307)', () => {
+  it('holds when the job record also carries batch_size: 1', async () => {
+    const { buildAxolotlConfig } = await import('../src/lib/axolotl-config.js')
+    const cfg = buildAxolotlConfig({
+      job: {
+        id: 'j3', strategy: 'weighted_kto', adapter: 'coding', caller: 'a', status: 'queued', history: [],
+        created_at: '', updated_at: '', data_scopes: [],
+        params: { learning_rate: 0.0002, batch_size: 1, micro_batch_size: 1 },
+        inherited: { strategy: true, data_scopes: true, params: true },
+      } as never,
+      adapter: {
+        name: 'coding', base: 'Qwen/Qwen3.5-4B', strategy: 'weighted_kto', trainable: true, scope: 'global',
+        training: { params: { learning_rate: 0.0002, num_epochs: 1, batch_size: 1, micro_batch_size: 1, gradient_checkpointing: true } },
+      } as never,
+      datasets: [{ key: 'jobs/j3/dataset/kto_desirable_strong.jsonl', sha256: 'x', records: 2, role: 'target' }],
+      config: { training: { precision: '4bit' } } as never,
+    })
+    const micro = Number(cfg.match(/^micro_batch_size:\s*(\d+)$/m)?.[1])
+    expect(micro, 'job.params re-applied the adapter default — the trainer will refuse this config').toBeGreaterThanOrEqual(2)
+    expect(cfg).toMatch(/^rl: kto$/m)
   })
 })

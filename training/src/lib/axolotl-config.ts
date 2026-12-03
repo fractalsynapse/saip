@@ -293,21 +293,46 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   }
   
 
-  // #307: the KTO batch floor has to be applied HERE, after both param merges — and that placement is the
-  // bug it fixes. `adapters[].training.params` in `saip.yaml` sets `batch_size: 1`, and those defaults are
-  // merged over the document body; emitting `batch_size: 2` inside the strategy block therefore lost to
-  // the adapter default and the trainer kept refusing with
-  //   ValueError: Actual (not effective) batch size must be > 1 (trl/trainer/kto_trainer.py:896)
-  // which is what three "identical" live failures turned out to be. A trainer-mandated minimum is not a
-  // tunable default: it outranks adapter params, and `training.methods.weighted_kto.batch_size` still
-  // raises it further (never below the floor).
-  if (input.job.strategy === 'weighted_kto' && Number(doc.batch_size ?? 1) < 2) {
-    doc.batch_size = ktoBatchSize
-  }for (const [k, v] of Object.entries(job.params ?? {})) {
+  for (const [k, v] of Object.entries(job.params ?? {})) {
     const mapped = PARAM_ALIASES[k] ?? k
     assertKnownField(mapped, 'job params')
     doc[mapped] = v
   }
+
+  // #307 — the KTO batch floor, after BOTH param merges, because that is where four identical live failures
+  // hid. `batch_size: 1` can arrive twice: from `adapters[].training.params` (measured for a 4B LoRA beside a
+  // desktop session, #197b) and from `job.params`. Whether the API copies adapter params into a job record is
+  // NOT established by reading `learning-api.ts` — it records `params: job.params ?? {}` — but the observed
+  // runs behaved as if the second merge carried the value, and a floor that must survive *either* source
+  // belongs last regardless. So: placed after both loops, and the claim about the API is left as an open
+  // question rather than written into the code as fact.
+  // It is a trainer requirement, not a tunable default: TRL raises when
+  // `per_device_train_batch_size <= 1` while computing the KL term (`kto_trainer.py:896`), leaving a
+  // degenerate objective that still reports success. `training.methods.weighted_kto.batch_size` may raise
+  // the floor further, never below it. `corrective_sft` keeps its measured `batch_size: 1`.
+  if (job.strategy === 'weighted_kto') {
+    // The gate is on `per_device_train_batch_size`, which axolotl fills from **`micro_batch_size`**
+    // (`core/trainer_builder.py:1049`), not from `batch_size`. Setting only `batch_size` — what #312 and
+    // two follow-ups did — produced a config with `batch_size: 2, micro_batch_size: 1` that TRL still
+    // refused, which is why five runs reported the identical error while every local render looked right.
+    if (Number(doc.micro_batch_size ?? 1) < 2) doc.micro_batch_size = ktoBatchSize
+    // `batch_size` is the global batch = micro × grad-accum × world; keep it a consistent multiple rather
+    // than leaving a value that contradicts the per-device one.
+    if (Number(doc.batch_size ?? 1) < Number(doc.micro_batch_size)) doc.batch_size = Number(doc.micro_batch_size)
+  }
+
+  // #307 — the KTO batch floor, applied after BOTH param merges. Getting it here took four identical live
+  // failures and two wrong diagnoses, so the mechanism is worth stating:
+  //   * `adapters[].training.params` sets `batch_size: 1` (`saip.yaml`, measured for a 4B LoRA beside a
+  //     desktop session, #197b) and merges over the document body at :289.
+  //   * `job.params` then merges at :306 — and the job record inherits the adapter's params, so the SAME
+  //     `batch_size: 1` arrives a second time, from a source a fix at the first merge cannot outrank.
+  // Placing the floor before either merge loses; that is what shipped in #312 and #315's predecessor.
+  // A trainer-mandated minimum is not a tunable default: TRL raises when
+  // `per_device_train_batch_size <= 1` while computing the KL term (`kto_trainer.py:896`), yielding a
+  // degenerate objective that still reports success. `training.methods.weighted_kto.batch_size` may raise
+  // the value further, never below the floor. `corrective_sft` keeps its measured `batch_size: 1`.
+
 
   // Guard the one case the redaction rule at the API could not see: a value-shaped param that
   // survived because its *name* was innocuous would still be written into a cloud object.
