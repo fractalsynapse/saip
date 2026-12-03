@@ -123,3 +123,68 @@ describe('the generated config speaks Axolotl\'s schema', () => {
     })).toThrow(/lora_rank/)
   })
 })
+
+/**
+ * QLoRA: a profile must be able to declare 4-bit, and the emitted keys must be ones Axolotl reads (#294).
+ *
+ * Why this is a schema question and not a flag question. The first durable run with **real tool traffic**
+ * (27 weighted pairs, not a 1-record fixture) died inside training:
+ *
+ *   torch.OutOfMemoryError: GPU 0 has 15.58 GiB total, 964.81 MiB free … this process has 10.82 GiB in use
+ *
+ * with the engine already stopped — so it is not the time-share race. bf16 loads the 4.56B base as ~9.1 GiB
+ * of weights; 4-bit loads ~2.5 GiB. QLoRA is not a preference on a 16 GB card, it is what makes training on
+ * real experience possible.
+ *
+ * And the names matter: `bnb_4bit_quant_type` etc. are **not** top-level config keys in the regenerated
+ * 418-field capture (0.21.2.dev0) — only `load_in_4bit`, `quantization` and `bnb_config_kwargs` are. My
+ * first reading of the image's source suggested otherwise, and had I emitted them flat the generator's
+ * `unknown_field` guard would have thrown, which is exactly the outcome this file exists to guarantee.
+ */
+describe('precision: 4bit (QLoRA) (#294)', () => {
+  const cfg = () => buildAxolotlConfig({
+    job: job({}),
+    adapter: adapters[0],
+    config: { training: { sequence_len: 2048, precision: '4bit' }, adapter: { default_rank: 16, default_alpha: 32 } },
+    dataDir: '/app/data',
+    datasets: buckets,
+  })
+
+  it('loads the base 4-bit through keys the trainer declares', () => {
+    const yaml = cfg()
+    expect(yaml).toMatch(/load_in_4bit:\s*true/)
+    expect(yaml).toMatch(/quantization:\s*'?bitsandbytes'?/)
+    // Computed dtype stays bfloat16 so numerics survive the quantized load.
+    expect(yaml).toMatch(/bnb_config_kwargs/)
+    expect(yaml).toMatch(/bnb_4bit_quant_type:\s*'?nf4'?/)
+    expect(yaml).toMatch(/bnb_4bit_compute_dtype:\s*'?bfloat16'?/)
+    const unknown = emittedKeys(yaml).filter((k) => !fixture.fields.includes(k))
+    expect(unknown, `Axolotl would ignore these: ${unknown.join(', ')}`).toEqual([])
+  })
+
+  it('does not flatten bnb_4bit_* to the top level', () => {
+    /**
+     * The names exist in axolotl's source but not in its config schema, so top-level placement is the
+     * #230 class of bug: the file looks right, the trainer ignores it, and the run is bf16 wearing a QLoRA
+     * label. Asserting absence is the point — presence inside `bnb_config_kwargs` is checked above.
+     */
+    const flat = emittedKeys(cfg()).filter((k) => k.startsWith('bnb_4bit'))
+    expect(flat, `bnb_4bit_* must be nested under bnb_config_kwargs, not emitted as: ${flat.join(', ')}`).toEqual([])
+  })
+
+  it('still requests bf16 compute alongside the 4-bit weights', () => {
+    expect(cfg()).toMatch(/bf16:\s*true/)
+  })
+
+  it('keeps bf16 profiles untouched by the new branch', () => {
+    const yaml = buildAxolotlConfig({
+      job: job({}),
+      adapter: adapters[0],
+      config: { training: { sequence_len: 2048, precision: 'bf16' }, adapter: { default_rank: 16, default_alpha: 32 } },
+      dataDir: '/app/data',
+      datasets: buckets,
+    })
+    expect(yaml).not.toMatch(/load_in_4bit/)
+    expect(yaml).not.toMatch(/bnb_config_kwargs/)
+  })
+})

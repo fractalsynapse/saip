@@ -84,7 +84,12 @@ profiles:
       enable_auto_tool_choice: true
       tool_call_parser: qwen3_coder
     training:
-      precision: bf16
+      # QLoRA, not a preference: bf16 loads the 4.56B base as ~9.1 GiB of weights, and a real
+      # tool-traffic dataset (27 weighted pairs, not a 1-record fixture) pushed the training process to
+      # 10.82 GiB of 15.58 with the serving engine already stopped — torch.OutOfMemoryError (#294).
+      # 4-bit base + bfloat16 compute fits; the keys emitted are load_in_4bit / quantization /
+      # bnb_config_kwargs, all three verified against the regenerated 418-field Axolotl schema.
+      precision: 4bit
       sequence_len: 2048
       gradient_checkpointing: true
       optimizer: adamw_bnb_8bit

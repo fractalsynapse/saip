@@ -187,7 +187,24 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
     // `attn_implementation`, canonical values include `sdpa` (see training/Dockerfile.worker).
     // A profile can override it via `training.attn_implementation`.
     attn_implementation: (training.attn_implementation as string) ?? 'sdpa',
-    ...(training.precision ? { bf16: training.precision === 'bf16', fp16: training.precision === 'fp16' } : {}),
+    // `4bit` is QLoRA: bf16 compute over a 4-bit base. The nested names are deliberate —
+    // `bnb_4bit_quant_type` and friends are *not* top-level fields in the captured 418-field schema, and
+    // the `unknown_field` guard below would (correctly) throw on them. Emitting them flat is the #230 class
+    // of bug: the config looks right and the trainer ignores it, producing a bf16 run labelled QLoRA.
+    ...(training.precision
+      ? { bf16: training.precision === 'bf16' || training.precision === '4bit', fp16: training.precision === 'fp16' }
+      : {}),
+    ...(training.precision === '4bit'
+      ? {
+          load_in_4bit: true,
+          quantization: 'bitsandbytes',
+          bnb_config_kwargs: {
+            bnb_4bit_quant_type: 'nf4',
+            bnb_4bit_compute_dtype: 'bfloat16',
+            bnb_4bit_use_double_quant: true,
+          },
+        }
+      : {}),
     ...(training.sequence_len !== undefined ? { sequence_len: training.sequence_len } : {}),
     ...(training.gradient_checkpointing !== undefined ? { gradient_checkpointing: training.gradient_checkpointing } : {}),
     ...(training.optimizer ? { optimizer: training.optimizer } : {}),
