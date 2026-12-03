@@ -43,11 +43,12 @@
  * useful observation §D has produced.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { R2StorageProvider, decodeZstdFrames } from '@saip/shared'
+import { R2StorageProvider, decodeZstdFrames, renderVllmArgs } from '@saip/shared'
 import { FAKE_ACCESS_KEY, FAKE_SECRET_KEY } from '@saip/shared/testing'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { parse } from 'yaml'
 import { tmpdir } from 'node:os'
 
 const repo = join(import.meta.dirname, '..', '..')
@@ -160,11 +161,48 @@ function child(cmd: string, args: string[], env: NodeJS.ProcessEnv): ChildProces
 let holdsLock = false
 let evidenceDir = ''
 const EVIDENCE_ROOT = join(repo, 'var', 'loop-evidence')
-/** vLLM tool-call parser for this model family (#288). Valid names on v0.31.0 were read from
- * the engine's own rejection list (`hermes`, `qwen3_coder`, `qwen3_xml`, `deepseek_v31` …),
- * not from memory. Resolved in JS: a shell default expression inside a `-e` value is not
- * re-expanded by the container, so vllm received the literal text and refused to boot. */
-const TOOL_PARSER = process.env.SAIP_LOOP_TOOL_PARSER ?? 'hermes'
+/**
+ * Engine argv derived from the shipped `saip.yaml` through `renderVllmArgs()`, not assembled here.
+ *
+ * This script previously hand-built the whole ENGINE_ARGS string — a second definition of the engine
+ * contract (#247's pattern, the reason `@latest` had to stop meaning "highest file"). Two consequences
+ * made it worse than duplication: the loop could pass while the platform config was broken, and the
+ * tool-flag work in #288 proved nothing about the shipped profile because the loop injected its own
+ * flags. #294's acceptance items require *the configured deployment* to serve tools, so the loop now
+ * renders the same argv the gateway does from the same file.
+ */
+function engineArgsFromProfile(): string[] {
+  const doc = parse(readFileSync(join(repo, 'saip.yaml'), 'utf8')) as {
+    model?: { base?: string }
+    profiles?: Record<string, any>
+    serving?: { vllm?: { served_model_name?: string } }
+  }
+  const name = process.env.SAIP_LOOP_PROFILE ?? 'full-loop-12gb'
+  const profile = doc.profiles?.[name]
+  if (!profile) {
+    throw new LoopError('profile_missing', `saip.yaml declares no profile "${name}"`, 'preflight',
+      `available: ${Object.keys(doc.profiles ?? {}).join(', ') || '(none)'}`)
+  }
+  const served = doc.serving?.vllm?.served_model_name ?? 'saip-instruct'
+  // 0.6875 is what this card's measured budget allows (16,384 MiB with ~3 GiB of desktop use); the
+  // gateway derives the same number from vram_ceiling_gib, so an override stays possible for other cards.
+  const utilization = Number(process.env.SAIP_LOOP_VLLM_UTIL ?? 0.6875)
+  try {
+    return renderVllmArgs(profile, {
+      model: doc.model?.base ?? 'QuantTrio/Qwen3.5-4B-AWQ',
+      // Two aliases, as before: the gateway and the engine's own default name.
+      servedNames: [served, 'saip-systemone'],
+      utilization,
+      capability: 8.6,
+      host: '0.0.0.0',
+      port: 8000,
+    })
+  } catch (e) {
+    // A half-configured profile throws at composition time (#288) — surface that as a named preflight
+    // failure instead of a docker error several minutes later.
+    throw new LoopError('profile_invalid', `renderVllmArgs refused profile "${name}": ${(e as Error).message}`, 'preflight')
+  }
+}
 
 let engineRunArgs: string[] = []
 let engineRunImage = ''
@@ -551,7 +589,7 @@ async function main(): Promise<void> {
     '-v', `${join(repo, 'var/model-cache')}:/models:ro`, '-v', `${join(repo, 'var/adapter-cache')}:/adapters`,
     '-p', `${ENGINE_PORT}:8000`,
     '-e', 'VLLM_ALLOW_RUNTIME_LORA_UPDATING=True', '-e', 'HF_HOME=/models', '-e', 'HOME=/tmp', '-e', 'TMPDIR=/tmp',
-    '-e', `ENGINE_ARGS=--model QuantTrio/Qwen3.5-4B-AWQ --served-model-name saip-instruct saip-systemone --max-model-len 65536 --gpu-memory-utilization 0.6875 --language-model-only --max-num-seqs 64 --enable-lora --max-loras 4 --max-lora-rank 32  --enable-auto-tool-choice --tool-call-parser ${TOOL_PARSER} --host 0.0.0.0 --port 8000`,
+    '-e', `ENGINE_ARGS=${engineArgsFromProfile().join(' ')}`,
   ]
   engineRunImage = process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0'
   const started = await sh('docker', ['run', '-d', '--name', ENGINE, ...engineRunArgs, engineRunImage], { timeoutMs: 200_000 })
@@ -965,7 +1003,7 @@ Cleanup performed by the run: ${x.cleanupNotes.join('; ') || 'nothing was create
 
 function planText(): string {
   return `harness-loop stages and their failure codes (no side effects):
-  preflight   gpu_unavailable | image_missing | port_conflict | already_running | profile_port_mismatch | profile_port_missing | worker_unavailable
+  preflight   gpu_unavailable | image_missing | profile_missing | profile_invalid | port_conflict | already_running | profile_port_mismatch | profile_port_missing | worker_unavailable
   storage     storage_unreachable | storage_credentials_missing | storage_unauthorized
   engine      engine_not_ready
   gateways    gateway_not_ready | gateway_auth | gateway_forbidden | model_unresolvable | adapter_load_failed

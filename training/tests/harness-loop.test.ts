@@ -432,6 +432,23 @@ describe('harness-loop as a program (#255)', () => {
     expect(block).toContain('Date.now() > deadline')
   })
 
+  it('engine argv comes from the shipped profile, not from a string in this script (#288)', () => {
+    /**
+     * The loop used to assemble ENGINE_ARGS by hand, which made its evidence worth less than it looked: a
+     * green §D run proved the *script's* flags, not the *deployment's*. After #288 that distinction is the
+     * whole question — the acceptance item is "a configured deployment serves tool calls", and #247 already
+     * taught me that a second definition of a contract drifts silently.
+     */
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('renderVllmArgs')
+    expect(src).toContain('engineArgsFromProfile()')
+    expect(src, 'no hand-built --max-model-len allowed; the profile owns it')
+      .not.toMatch(/ENGINE_ARGS=--model.*--max-model-len/s)
+    // A profile the file doesn't declare must be named, not defaulted silently.
+    expect(src).toContain('profile_missing')
+    expect(run(['--plan']).out).toContain('profile_invalid')
+  })
+
   it('cleanup cannot reach containers it did not create', () => {
     const src = readFileSync(script, 'utf8')
     // Only tracked names are removed; no blanket prune or project-wide down.
