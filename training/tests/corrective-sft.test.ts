@@ -422,3 +422,56 @@ async function createAppDefault() {
     adapters,
   })
 }
+
+/**
+ * #299/#301: a message can now carry two verdicts — the operator's arrow and a model self-rating —
+ * and the export must not decide between them by storage listing order.
+ *
+ * The plugin looked up the first matching record. Before #299 only one kind existed, so the
+ * nondeterminism was latent; with both, two identical jobs could produce different datasets depending on
+ * which `feedback/` key came back first, breaking #196b's determinism claim outright.
+ */
+describe('multi-source verdicts are resolved deterministically (#301)', () => {
+  const twoSources = async () => {
+    const storage = new MemoryStorage()
+    const conversation = [
+      msg('u1', 'user', 'make the suite pass'),
+      msg('a1', 'assistant', 'run pnpm -r test'),
+    ]
+    await storage.put('sessions/sess-2/conversation.jsonl', conversation.map((m) => JSON.stringify(m)).join('\n'))
+    await storage.put('sessions/sess-2/manifest.json', JSON.stringify({ id: 'sess-2', created_at: '2026-01-01T00:00:00Z' }))
+    // Written model-rating FIRST on purpose: an order-dependent implementation picks the wrong verdict.
+    await storage.put('feedback/fb-0-model.json', JSON.stringify({ id: 'fb-9', session_id: 'sess-2', message_id: 'a1', reward: 0, source: 'systemone', approval: -4, created_at: '2026-12-03T00:00:01Z' }))
+    await storage.put('feedback/fb-9-human.json', JSON.stringify({ id: 'fb-9-human', session_id: 'sess-2', message_id: 'a1', reward: 3, source: 'human', created_at: '2026-12-03T00:00:02Z' }))
+    await storage.put('feedback/_index.json', JSON.stringify({ records: {} }))
+    return storage
+  }
+
+  it('prefers the human verdict over a self-rating on the same message', async () => {
+    const ctx = new Context()
+    await ctx.plugin(CorrectiveSftService)
+    const rows = await (ctx as any).correctiveSft.build({ storage: await twoSources(), job: job() })
+    const rated = rows.filter((r: any) => r.provenance?.message_id === 'a1')
+    expect(rated.length, 'the rated assistant turn produced no row').toBeGreaterThan(0)
+    // A human ↑ is preference; a model self-rating of -4 is guidance. Weight/sign must come from the human.
+    expect(rated[0].label, 'the model self-rating overrode the human arrow').toBe('correct')
+    expect(rated[0].weight).toBeCloseTo(1)
+  })
+
+  it('uses a self-rating when no human verdict exists, and keeps negative rows', async () => {
+    // No human verdict on this message: delete the arrow record twoSources() wrote, so this case
+    // exercises the fallback rather than silently testing precedence again.
+    const storage = await twoSources()
+    await storage.delete('feedback/fb-9-human.json')
+    await storage.delete('feedback/fb-0-model.json')
+    await storage.put('feedback/fb-solo-model.json', JSON.stringify({ id: 'fb-1', session_id: 'sess-2', message_id: 'a1', reward: 0, source: 'systemone', approval: -3, feedback_text: 'cite the file', created_at: '2026-12-03T00:00:00Z' }))
+    const ctx = new Context()
+    await ctx.plugin(CorrectiveSftService)
+    const rows = await (ctx as any).correctiveSft.build({ storage, job: job() })
+    const rated = rows.filter((r: any) => r.provenance?.message_id === 'a1')
+    expect(rated.length, 'a negatively-rated turn was dropped instead of weighted').toBeGreaterThan(0)
+    expect(rated[0].label, 'a negative self-rating must weight the turn as corrected, not delete it').toBe('corrected')
+    // 3/5, not 4/5 — proves the row came from fb-solo-model, the only record left.
+    expect(rated[0].weight).toBeCloseTo(0.6)
+  })
+})
