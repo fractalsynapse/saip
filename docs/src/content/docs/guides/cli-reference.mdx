@@ -753,7 +753,7 @@ SAIP receives it. Sessions are what the harness container writes under its `$DSH
 
 ```bash
 saip bridge dsh <session-path-or-id> [adapter] [--url <url>]
-              [--token-secret <name>] [--caller <id>] [--corrections <file>] [--dry-run] [--json]
+              [--token-secret <name>] [--caller <id>] [--corrections <file>] [--session-id <id>] [--dry-run] [--json]
 ```
 
 ### Options
@@ -764,6 +764,8 @@ saip bridge dsh <session-path-or-id> [adapter] [--url <url>]
 | `--token-secret <name>` | none | **Secret name** holding the bearer token. Never the value: a token on argv lands in shell history and in `ps`. |
 | `--caller <id>` | `SAIP_CALLER`, else `local` | Attribution written into the session record. |
 | `--corrections <file>` | none | JSON array or JSONL of `{message_id, reward, confidence?, feedback_text?}`. |
+| `--session-id <id>` | generated | Export **into** this session id instead of letting the gateway mint `sess-YYYYMMDD-NNN` (#303). Use the dsh session id (for example `sess_1796299998215_31`) so verdicts clicked in the chat while the session was still open join the same record instead of being orphaned. Validated as `[A-Za-z0-9_.:-]`, ≤128 chars, no path separators; an existing id returns `409 session_exists` rather than overwriting. |
+| *(automatic)* | — | **Human verdicts recorded by dsh itself are exported without any flag** (#305). The harness's own message-rating control persists each choice as a `feedback/message-put` session event (`positive`/`negative` plus an optional note), and the bridge maps those to `reward ±3`, `source: human`, and `pair_message_id` set to the human message that followed the rated turn. A `feedback/message-delete` removes the verdict rather than exporting a zero. An unrecognised rating is counted in the skipped tally and **never** defaulted to approval. An explicit `--corrections` entry for the same message wins, and that precedence is reported. |
 | `--dry-run` | false | Parse, report, post nothing — including to `--url`. |
 | `--json` | false | JSONL records; see "How this output is shaped" above. |
 

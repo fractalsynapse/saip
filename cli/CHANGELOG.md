@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 ### Added
+- **`saip bridge dsh` exports the human verdicts dsh already records (#305).** The harness's own message-rating control (`client/ui-message-feedback`) persists every ↑/↓ as a `feedback/message-put` session event carrying `rating: 'positive' | 'negative'`, an optional verbatim `note`, and the durable `messageId` — so the judgement was already sitting in the archive the bridge reads, and the bridge **dropped it into `skippedTypes`**. Now each maps to a feedback record with `reward ±3`, `source: 'human'` and `pair_message_id` resolved to the next human message, posted through the same validated path as `--corrections` (orphan message ids are still reported, never posted). `feedback/message-delete` removes a verdict instead of exporting a zero — a retracted click must not train anything. An unrecognised rating is counted, **never** defaulted to positive. This also delivers #294's "arrow-key feedback" with no new UI and no fork: the plugin SAIP was about to write turns out to be a feature dsh already ships, and what was missing was the reader.
+
+### Added
 - **`saip bridge dsh … --session-id <id>` exports into an existing session instead of minting a new one (#303).** This is the seam that lets a human's in-chat arrow verdict and the later archive share one identity: without it the bucket holds 124 harness `conversation.jsonl` files, 2 indexed sessions, and no join between them. The id is validated client-side with the same rule as the API and reported in the `--dry-run` line (`→ session sess-dsh-42`), because the operator wiring the dsh plugin needs to see the identity before anything is written.
 
 ### Fixed
