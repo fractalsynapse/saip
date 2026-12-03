@@ -56,6 +56,12 @@ const stamp = new Date().toISOString().slice(0, 10)
 const reportPath = join(repo, 'docs', 'reports', `${stamp}-harness-loop.md`)
 
 const ADAPTER = process.env.SAIP_LOOP_ADAPTER ?? 'coding'
+/**
+ * Which strategy this iteration trains (#307). Default stays `corrective_sft` so the documented §D run is
+ * unchanged; the sleep-cycle objective needs all three strategies triggerable from one entry point, and a
+ * loop that can only ever run one of them would make that a code change per cycle rather than a config one.
+ */
+const STRATEGY = process.env.SAIP_LOOP_STRATEGY ?? 'corrective_sft'
 const LOOP_BUCKET = process.env.SAIP_LOOP_BUCKET ?? 'saip-loop'
 /** The engine image. Named once: it appeared three times as an inline default, which is how a
  * fix to one site (e.g. the entrypoint probe) fails to reach the others (#247's second-definition pattern). */
@@ -711,7 +717,7 @@ async function main(): Promise<void> {
   // ── train (GPU time-shared: engine stops) ─────────────────────────────────────────────────
   const stop = await sh('docker', ['stop', ENGINE], { timeoutMs: 200_000 })
   if (stop.code !== 0) throw new LoopError('engine_not_ready', 'engine did not stop before training (single-card contention)', 'train', stop.stderr.slice(-300))
-  const q = await http(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs`, { method: 'POST', headers: auth(), body: JSON.stringify({ adapter: 'coding' }) })
+  const q = await http(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs`, { method: 'POST', headers: auth(), body: JSON.stringify({ adapter: 'coding', ...(STRATEGY !== 'corrective_sft' ? { strategy: STRATEGY } : {}) }) })
   if (q.status !== 202 && q.status !== 201) throw new LoopError('dataset_empty', `job not accepted (${q.status}): ${JSON.stringify(q.body).slice(0, 300)}`, 'train')
   const jobId = q.body?.job_id ?? q.body?.id
   log(`job ${jobId} queued`)
