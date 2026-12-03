@@ -121,6 +121,29 @@ describe('knowledge_embedding rows (#317)', () => {
     expect(typeof first.provenance?.chunk).toBe('number')
   })
 
+  /**
+   * `api-training.mdx` documents row size as `params.chunk_chars` (default 1800). AGENTS.md treats a
+   * documented option as an interface claim that must be checked against the built program, so this case
+   * exists to prove the knob is wired rather than described.
+   */
+  it('honours the documented params.chunk_chars override', async () => {
+    const ke = await plugin()
+    const wide = await ke.build({ storage: await corpus(), job: job() })
+    const narrow = await ke.build({ storage: await corpus(), job: job({ params: { chunk_chars: 120 } }) })
+    expect(Math.max(...wide.map((r: any) => r.content.length)), 'default rows should fit 1800').toBeLessThanOrEqual(1800)
+    expect(Math.max(...narrow.map((r: any) => r.content.length)), 'chunk_chars was ignored — rows exceed the requested budget').toBeLessThanOrEqual(120)
+    // Smaller budget ⇒ strictly more rows: proof the value actually drives the split, not just a cap.
+    expect(narrow.length).toBeGreaterThan(wide.length)
+    // And still nothing lost: the same document's rows rejoin to its source under either budget.
+    const doc = 'doc-20261203-001'
+    const storage = await corpus()
+    const raw = (await storage.get(`knowledge/${doc}/source.md`))!
+    for (const rows of [wide, narrow]) {
+      const joined = rows.filter((r: any) => r.provenance?.doc_id === doc).map((r: any) => r.content).join('')
+      expect(joined, 'a chunk budget change lost or altered bytes').toBe(raw)
+    }
+  })
+
   it('a document with no extractable text reports instead of silently contributing nothing', async () => {
     const storage = await corpus()
     await storage.put('knowledge/doc-20261203-003/processed.md', '')
@@ -228,5 +251,42 @@ describe('knowledge_embedding is installed by default construction', () => {
     expect(installed, `installed plugins: ${JSON.stringify(installed)}`).toContain('knowledge_embedding')
     // #196b's invariant both ways: the accepted list is exactly what is installed, no name without a plugin.
     expect(listed).toEqual(installed)
+  })
+})
+
+/**
+ * The API boundary, because a knob the strategy reads but the API discards is the documented-but-dead
+ * pattern #230 exists to stop.
+ *
+ * `learning-api.ts` splits caller params in two: an explicit SAIP-owned set (`data_ids`,
+ * `include_libraries`, `weighting`, `sequence_len`) is lifted onto the record's own fields and stripped
+ * from `params`, everything else is validated against the Axolotl field list and kept. `chunk_chars` is
+ * deliberately **not** in that set: it selects a row size for this strategy and never reaches the trainer,
+ * so validating it as an Axolotl field would reject a legitimate SAIP knob. This case pins that choice —
+ * if someone adds `chunk_chars` to the SAIP set, or starts validating strategy params as trainer fields,
+ * the documented override silently stops working and this fails.
+ */
+describe('the API preserves the strategy knob (#317)', () => {
+  it('POST /v1/learning/jobs keeps params.chunk_chars on the job record', async () => {
+    const { createApp } = await import('../src/index.js')
+    // The adapter list is an input the composition root does not invent: without it `general` resolves to
+    // nothing and the API answers 404, which is correct behaviour, not a knob failure.
+    const adapters = [{ name: 'general', scope: 'global', trainable: true, base: 'Qwen/Qwen3.5-4B',
+      training: { strategy: 'knowledge_embedding', data_scopes: ['documents'] } }]
+    const storage = await corpus()
+    const ctx = await createApp({ storage, adapters: adapters as never, env: { SAIP_STORAGE: 'memory' }, security: { dev_mode: true } } as never) as any
+    const res = await ctx.learningApi.app.request('/v1/learning/jobs', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ adapter: 'general', strategy: 'knowledge_embedding', params: { chunk_chars: 160 } }),
+    })
+    const body = await res.json()
+    expect(res.status, JSON.stringify(body)).toBeLessThan(300)
+    expect(body.params?.chunk_chars, 'the API dropped the knob the strategy reads').toBe(160)
+    // And the strategy honours what arrived, end to end through the stored record.
+    // Use the instance the composition root installed — constructing another by hand is a cordis
+    // registration error, and it would also test a plugin the running gateway does not have.
+    const rows = await ctx.knowledgeEmbedding.build({ storage, job: body })
+    expect(rows.length, 'no rows from the API-created job').toBeGreaterThan(0)
+    expect(Math.max(...rows.map((r: any) => r.content.length))).toBeLessThanOrEqual(160)
   })
 })

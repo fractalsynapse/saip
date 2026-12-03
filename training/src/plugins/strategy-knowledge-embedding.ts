@@ -48,17 +48,29 @@ export interface KnowledgeManifest {
  * dropping a byte: the pieces rejoin to the input in order.
  */
 export function chunk(text: string, maxChars = DEFAULT_CHUNK_CHARS): string[] {
-  const blocks = text.split(/\n{2,}/)
+  // Separators are CAPTURED, not consumed. The first version used `text.split(/\n{2,}/)`, which discarded
+  // the blank lines between blocks, so the rows no longer rejoined to the source — the exact "nothing is
+  // discarded" invariant this file exists to guarantee, and it passed every earlier test because those
+  // compared normalized whitespace (`.replace(/\s+/g,' ')`) rather than the bytes.
+  const parts = text.split(/(\n{2,})/)
   const out: string[] = []
   let buf = ''
-  for (const b of blocks) {
-    if (!b.trim()) continue
-    if (buf && (buf.length + b.length + 2) > maxChars) { out.push(buf); buf = b }
-    else buf = buf ? `${buf}\n\n${b}` : b
-    // A single block larger than the budget is split further rather than dropped.
-    while (buf.length > maxChars) { out.push(buf.slice(0, maxChars)); buf = buf.slice(maxChars) }
+  const flush = (): void => {
+    if (!buf) return
+    // Trailing whitespace joins the previous row instead of becoming a whitespace-only record; Axolotl
+    // would tokenize a row of newlines as content, and a near-empty row is dataset noise.
+    if (!buf.trim() && out.length) out[out.length - 1] += buf
+    else out.push(buf)
+    buf = ''
   }
-  if (buf.trim()) out.push(buf)
+  for (const b of parts) {
+    if (b === '') continue
+    if (buf && (buf.length + b.length) > maxChars) flush()
+    buf += b
+    // A block larger than the budget is split further rather than dropped or truncated.
+    while (buf.length > maxChars) out.push(buf.slice(0, maxChars)), (buf = buf.slice(maxChars))
+  }
+  flush()
   return out
 }
 
