@@ -110,7 +110,7 @@ The training gateway orchestrates the flow:
 R2 (processed data) ──→ Training Strategy Plugins
                          ├── knowledge_embedding → completion datasets
                          ├── corrective_sft      → feedback-weighted SFT datasets
-                         ├── weighted_kto        → KTO datasets with magnitude weights
+                         ├── weighted_kto        → KTO pairs with per-bucket weights (registered #307)
                          └── ...extensible
                                 ↓
                           Axolotl Runner
@@ -118,6 +118,28 @@ R2 (processed data) ──→ Training Strategy Plugins
                            QLoRA Adapter
                                 ↓
                   Upload to R2 + update index
+
+### How `weighted_kto` weights a verdict (#307)
+
+Axolotl has **no per-sample weight** for KTO: `kto_desirable_weight` and `kto_undesirable_weight` are the
+only two knobs (verified in the installed package, `config.py:1457-1462`; no `kto_tag` column exists in the
+tree). Magnitude therefore reaches the trainer as **dataset files** — one per class × bucket, named
+`kto_desirable_strong.jsonl`, `kto_undesirable_light.jsonl`, and so on — each carrying a `weight` derived
+from `training.methods.weighted_kto.magnitude_weights` (`saip.yaml:208`). A row is a pair of
+`prompt` / `completion` / `label` (`KTODataset`, `utils/schemas/datasets.py:325`), where `label` is the
+boolean the trainer reads, so the JSON column names here are not ours to choose.
+
+- `↑` (reward `+3`) ⇒ `label: true`; `↓` (`-3`) ⇒ `label: false`. **Neither is discarded**: the downvote is
+  the undesirable class, which is half of what preference tuning learns from (#294).
+- A turn carrying both a human arrow and a model self-rating (#299) is classed by the **human** verdict, and
+  the self-rating is stored on the row's `dimensions.systemone_approval` — the same precedence `corrective_sft`
+  uses (#302), so the two strategies cannot disagree about whose judgement counts.
+- The generated config sets `rl: kto`, `remove_unused_columns: false` and `sample_packing: false`, which the
+  installed validator **requires** (`validation.py:1189-1193` raises otherwise). It never emits
+  `dataset_type: kto` — that spelling does not exist.
+- `training.methods.weighted_kto.enabled: false` removes the strategy from the accepted list at the
+  composition root rather than leaving a name that resolves to nothing (#196b).
+
 ```
 
 ---

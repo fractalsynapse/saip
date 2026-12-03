@@ -14,10 +14,9 @@
  */
 import { Service } from 'cordis'
 import { resolveScopes, type LearningJobRecord, type StorageProvider } from '@saip/shared'
-import type { StrategyInput, StrategyRow, TrainingStrategyPlugin } from '../lib/strategy.js'
+import { readConversation, readJson, sessionId, type SessionMessage, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
 import type { FeedbackRecord } from '@saip/shared'
 
-interface SessionMessage { id?: string; message_id?: string; role: string; content: string; created_at?: string }
 // FeedbackRecord is imported from @saip/shared (#301). This file kept its own copy, so the fields
 // added in #299 (source, approval, pair_message_id) were invisible to the only consumer that has to
 // distinguish a human arrow from a model self-rating. An additive shared field is additive only if
@@ -121,30 +120,9 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
   }
 }
 
-function sessionId(conversationKey: string): string {
-  return conversationKey.split('/')[1] ?? conversationKey
-}
 
-async function readJson<T>(storage: StorageProvider, key: string): Promise<T | undefined> {
-  const raw = await storage.get(key)
-  if (!raw) return undefined
-  try { return JSON.parse(raw) as T } catch { return undefined }
-}
 
-async function readConversation(storage: StorageProvider, key: string): Promise<SessionMessage[]> {
-  const raw = await storage.get(key)
-  if (!raw) return []
-  const out: SessionMessage[] = []
-  for (const line of raw.split('\n')) {
-    const t = line.trim()
-    if (!t) continue
-    try {
-      const parsed = JSON.parse(t) as SessionMessage
-      if (parsed && typeof parsed.content === 'string' && typeof parsed.role === 'string') out.push(parsed)
-    } catch { /* a malformed line is skipped, not fatal: one bad turn is not a lost corpus */ }
-  }
-  return out
-}
+
 
 /** Plain object form for registry composition, so `createApp()` can install it without a context. */
 export const CORRECTIVE_SFT_PROVIDER = CorrectiveSftService

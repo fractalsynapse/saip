@@ -164,6 +164,8 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
 
   // Built as an ordered object, then serialized: field order is part of byte-determinism, and YAML
   // emitted from a spread of unknowns would make two runs of the same job differ.
+  const ktoCfg = ((config as { training?: { methods?: Record<string, Record<string, unknown>> } } | undefined)
+    ?.training?.methods?.weighted_kto ?? {}) as Record<string, unknown>
   const doc: Record<string, unknown> = {
     base_model: adapter.base,
     adapter: 'lora',
@@ -173,13 +175,32 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
     // mistakes at full weight.
     datasets: opts_datasets.map((d) => ({
       path: containerPath(job.id, `dataset/${d.key.split('/').pop()}`),
-      type: 'alpaca',
+      // #307: a preference file declares its own type; defaulting everything to alpaca
+      // would hand the trainer labelled pairs it reads as instruction data — silently wrong, and
+      // exactly what `rl: kto` plus KTODataset exists to avoid.
+      // Preference files declare their type; a weighted_kto job whose entries forgot to say so still
+      // cannot be handed to the trainer as alpaca pairs, because that silently changes what the rows mean
+      // (#307). Inference is the safe direction: explicit `d.type` always wins.
+      type: d.type ?? (job.strategy === 'weighted_kto' ? 'kto' : 'alpaca'),
       weight: d.weight,
     })),
     // The adapter-output volume, not the job workspace: the runner harvests host
     // <SAIP_ADAPTER_OUTPUT_DIR>/<jobId>, so writing inside /app/data produced a trained adapter that
     // the harvest could not find and the job reported `no_artifact` after a successful 112-second run.
     output_dir: containerOutputPath(job.id),
+    // Preference tuning (#307). Verified against the installed trainer rather than recalled:
+    // `rl: kto` is the switch (`validation.py:1187`), it REQUIRES `remove_unused_columns: false`
+    // (`validation.py:1193` otherwise raises `Set remove_unused_columns: False when using kto`), and it
+    // rejects `sample_packing`. There is no top-level `dataset_type: kto`, and no per-sample weight —
+    // only these two loss factors (`config.py:1457-1462`) — which is why magnitude reaches the trainer as
+    // per-bucket dataset files rather than a column.
+    ...(job.strategy === 'weighted_kto' ? {
+      rl: 'kto',
+      remove_unused_columns: false,
+      sample_packing: false,
+      kto_desirable_weight: Number(ktoCfg.kto_desirable_weight ?? 1.0),
+      kto_undesirable_weight: Number(ktoCfg.kto_undesirable_weight ?? 1.0),
+    } : {}),
     learning_rate: learningRate,
     // The image ships no flash-attention kernel (it would have to be compiled against this exact
     // torch/cuda pair), so the generated config asks for SDPA explicitly instead of letting axolotl
