@@ -1,27 +1,27 @@
 # Acceptance B — real corrective_sft run on the RTX 3080
 
-Run: 2026-11-28T23:17:00.028Z · driver: `training/scripts/hardware-run.ts`
+Run: 2026-12-03T09:11:58.622Z · driver: `training/scripts/hardware-run.ts`
 
 | Field | Value |
 |---|---|
-| Job | `train-20261128-mx114kak-bj0d` |
+| Job | `train-20261203-mx7c5470-9sz4` |
 | Outcome | succeeded |
 | Wall clock | 31s |
-| **Peak VRAM** | **14914 MiB** (sampled every 2s from inside the worker, n=15) |
-| Dataset | 4 rows, sha256 `f3a4c32743ecee46…` |
+| **Peak VRAM** | **15320 MiB** (sampled every 2s from inside the worker, n=15) |
+| Dataset | 4 rows, sha256 `b10c9df0ba246ed5…` |
 | Sequence length | `4096` — read from `training.methods.<strategy>` (#230); a peak without its configuration is not a measurement |
-| Config | `jobs/train-20261128-mx114kak-bj0d/axolotl.yaml` |
-| Artifact | `/home/adrian/Projects/saip/var/adapter-output/train-20261128-mx114kak-bj0d` base `Qwen/Qwen3.5-4B` |
-| Promoted version | 2 |
+| Config | `jobs/train-20261203-mx7c5470-9sz4/axolotl.yaml` |
+| Artifact | `/home/adrian/Projects/saip/var/adapter-output/train-20261203-mx7c5470-9sz4` base `Qwen/Qwen3.5-4B` |
+| Promoted version | 1 |
 | Error | none |
 
 ## History
 
 ```
-2026-11-28T23:16:25.916Z  queued
-2026-11-28T23:16:28.687Z  running
-2026-11-28T23:16:55.664Z  succeeded
-        exit 0; artifact at /home/adrian/Projects/saip/var/adapter-output/train-20261128-mx114kak-bj0d
+2026-12-03T09:11:24.540Z  queued
+2026-12-03T09:11:27.170Z  running
+2026-12-03T09:11:53.352Z  succeeded
+        exit 0; artifact at /home/adrian/Projects/saip/var/adapter-output/train-20261203-mx7c5470-9sz4
 ```
 
 ## Run log (tail)
@@ -30,6 +30,8 @@ Run: 2026-11-28T23:17:00.028Z · driver: `training/scripts/hardware-run.ts`
 [saip-training] storage: R2StorageProvider
 [saip-training] claiming queued jobs every 3s
 [saip-training] Learning API listening on :8712
+[saip-training] composite "default-agent" not compiled: component "general" has no promoted version
+[saip-training] WARNING: 1 composite(s) failed to recompile: default-agent(merge_component_missing)
 
 ```
 
