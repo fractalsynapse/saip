@@ -153,7 +153,7 @@ describe('precision: 4bit (QLoRA) (#294)', () => {
   it('loads the base 4-bit through keys the trainer declares', () => {
     const yaml = cfg()
     expect(yaml).toMatch(/load_in_4bit:\s*true/)
-    expect(yaml).toMatch(/quantization:\s*'?bitsandbytes'?/)
+    expect(yaml).toMatch(/adapter:\s*qlora/)
     // Computed dtype stays bfloat16 so numerics survive the quantized load.
     expect(yaml).toMatch(/bnb_config_kwargs/)
     expect(yaml).toMatch(/bnb_4bit_quant_type:\s*'?nf4'?/)
@@ -170,6 +170,15 @@ describe('precision: 4bit (QLoRA) (#294)', () => {
      */
     const flat = emittedKeys(cfg()).filter((k) => k.startsWith('bnb_4bit'))
     expect(flat, `bnb_4bit_* must be nested under bnb_config_kwargs, not emitted as: ${flat.join(', ')}`).toEqual([])
+  })
+
+  it('does not emit quantization: a PTQConfig model, not a string', () => {
+    /**
+     * Live failure, recorded so it stays a test: emitting `quantization: bitsandbytes` made the job die in
+     * pydantic — this axolotl's `quantization` field is a PTQConfig (torchao fake-quant), and QLoRA is
+     * selected by `adapter: qlora` + `load_in_4bit` instead.
+     */
+    expect(cfg()).not.toMatch(/^quantization:/m)
   })
 
   it('still requests bf16 compute alongside the 4-bit weights', () => {

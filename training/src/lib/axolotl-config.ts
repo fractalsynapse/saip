@@ -196,8 +196,15 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
       : {}),
     ...(training.precision === '4bit'
       ? {
+          // `adapter: qlora`, not `adapter: lora` plus a quantization string. Verified against the
+          // installed package, not recalled: `axolotl/utils/schemas/config.py` gates on
+          // `adapter == "qlora" and data.get("load_in_4bit")`, and its `quantization` field is a
+          // **PTQConfig model** (torchao fake-quant, `weight_dtype`/`activation_dtype`) — passing the
+          // string 'bitsandbytes' there fails with
+          //   ValidationError: quantization Input should be a valid dictionary or instance of PTQConfig
+          // which is how this was discovered: a live job, not a mock.
+          adapter: 'qlora',
           load_in_4bit: true,
-          quantization: 'bitsandbytes',
           bnb_config_kwargs: {
             bnb_4bit_quant_type: 'nf4',
             bnb_4bit_compute_dtype: 'bfloat16',
