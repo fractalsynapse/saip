@@ -1,6 +1,9 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Added
+- **An opt-in real-GPU acceptance tier** (`training/tests/gpu-acceptance.test.ts`, #197). §B's hardware run had been executed on the 3080 many times — by hand. The box's form was "a real-GPU `corrective_sft` run on the `full-loop-12gb` profile is an opt-in tagged test", and no such tag existed: nothing in `training/tests` touched a GPU, and no script even referenced the profile by name. Now `GPU_ACCEPTANCE=1 pnpm --filter @saip/training test -- gpu-acceptance` starts its own storage tier, runs `hardware-run` against the real worker, and asserts the artifacts it left: dataset manifest records, 64-hex sha256 per file, weights over 1 MB on disk, and a measured `peak VRAM … MiB`. Without the flag it is reported **skipped**, never passed. Measured here: **1 passed in 36 s** (job `train-20261203-mx7bq1oq-pc4r`, peak 15,171 MiB over 15 samples), and 190 passed / 1 skipped in the default run with no orphaned processes.
+
 ### Fixed
 - **A live training job died as `No such container: HF_TOKEN`** (#288). The worker's `docker exec` list carried a conditional `PATH` spread followed by `args.splice(2, 0, '-e', 'HF_TOKEN')` — a fixed index into an array whose length varied. With `workerPath` set, the pair landed between `-e` and its value, so docker parsed a later token as the container name. Observed on the first §C run against real R2: engine ready, gateways verified, dsh session exported, job queued, then failed on argv construction. `workerEnvFlags()` builds the list instead; forwarding by name (#244) is unchanged, so the token still never enters argv, `ps`, or the recorded command.
 
