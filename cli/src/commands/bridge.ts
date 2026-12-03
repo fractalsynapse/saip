@@ -140,6 +140,7 @@ const spec: CommandSpec = {
     { flag: '--token-secret <name>', description: 'SECRET NAME holding the bearer token (never the value)' },
     { flag: '--caller <id>', description: 'Caller attribution (default SAIP_CALLER, then the local user)' },
     { flag: '--corrections <file>', description: 'JSON/JSONL records: message_id, reward, confidence, feedback_text' },
+    { flag: '--session-id <id>', description: 'Export into this session id instead of minting a new one — use the dsh session id so verdicts clicked live in the chat join the same record (#303)' },
     { flag: '--dry-run', description: 'Parse and report what would be posted; contact nothing' },
   ],
   action: async () => { /* replaced at registration */ },
@@ -179,6 +180,19 @@ export function createBridgePlugin(deps: BridgeDeps = {}) {
           uiOr(ctx).show({ kind: 'line', text, level, data } as Block)
         }
 
+        // #303: validated here rather than silently trimmed, because the id is the join key between a
+        // verdict clicked in the chat and the transcript exported later — a rewritten id breaks that join
+        // as surely as a rejected one, and far less visibly.
+        const requestedSessionId = options.sessionId === undefined || options.sessionId === null || options.sessionId === ''
+          ? undefined : String(options.sessionId)
+        if (requestedSessionId !== undefined
+          && (requestedSessionId.length > 128 || !/^[A-Za-z0-9_.:-]+$/.test(requestedSessionId))) {
+          emit('bridge: --session-id must be [A-Za-z0-9_.:-], up to 128 chars, and contain no path separators',
+            { ok: false, error: { code: 'invalid_session_id', flag: '--session-id' } }, 'error')
+          process.exitCode = 2
+          return
+        }
+
         const found = findSession(sessionRef, env)
         if ('error' in found) {
           emit(`bridge: ${found.error}`, { ok: false, error: found.error }, 'error')
@@ -206,6 +220,7 @@ export function createBridgePlugin(deps: BridgeDeps = {}) {
         if (options.dryRun) {
           // Parsed locally, nothing posted: the operator sees the mapping before committing experience.
           const probe = await bridgeDshSession({
+        sessionId: requestedSessionId,
             source: decoded.text, adapter, caller, corrections,
             transport: async (path, body) => ({ status: 201, body: path.includes('sessions') ? { id: '(dry-run)' } : (body as any) }),
           })
@@ -219,7 +234,11 @@ export function createBridgePlugin(deps: BridgeDeps = {}) {
           // reads like a successful parse of an empty session. `probe.error` already carries the reason
           // (no events, malformed lines) because the library refuses to post an empty export.
           if (probe.ok) {
-            emit(`would export ${out.messages} messages, ${corrections.length} corrections (decoded via ${decoded.how})`, out)
+            // The id is named in the dry run because it is the join key (#303): an operator wiring the
+            // dsh plugin needs to see which session the verdicts and this export will share.
+            emit(`would export ${out.messages} messages, ${corrections.length} corrections (decoded via ${decoded.how})`
+              + (requestedSessionId ? ` → session ${requestedSessionId}` : ' → session (assigned by the gateway)'),
+              { ...out, ...(requestedSessionId ? { sessionId: requestedSessionId } : {}) })
           } else {
             emit(`nothing to export: ${probe.error?.message ?? 'no session events'}`, { ...out, ok: false, error: probe.error }, 'error')
           }
@@ -256,6 +275,7 @@ export function createBridgePlugin(deps: BridgeDeps = {}) {
         }
 
         const res = await bridgeDshSession({
+          sessionId: requestedSessionId,
           source: decoded.text, adapter, caller, corrections,
           transport: async (path, body) => {
             const target = `${url.replace(/\/$/, '')}${path}`
