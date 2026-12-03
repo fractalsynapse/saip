@@ -105,7 +105,12 @@ const TRAIN_PORT = Number(process.env.SAIP_LOOP_TRAIN_PORT ?? 8732)
 const TOKEN = `${PREFIX}-${Date.now().toString(36)}`
 
 /** The task is machine-checkable on purpose: an exact number the script can verify independently. */
-const TASK = 'In this repository, count the test cases declared in cli/tests/dsh-bridge.test.ts by running '
+// Configurable (#307): the default is tool-heavy, and a small served adapter sometimes emits truncated
+// tool-call JSON, after which the harness truthfully reports the turn as errored and the run aborts before
+// training. Letting the operator point the loop at a simpler task turns "the model stumbled" into a
+// variable rather than a failure. Default keeps the documented §D run unchanged.
+const TASK = process.env.SAIP_LOOP_TASK
+  ?? 'In this repository, count the test cases declared in cli/tests/dsh-bridge.test.ts by running '
   + '`grep -c "  it(" cli/tests/dsh-bridge.test.ts` from the repository root, then state that exact number '
   + 'on its own line formatted as PASSED=<n>. Report only what the command printed.'
 // Why this phrasing: the harness mounts the repo **read-only** (`../:/workspace:ro` in
