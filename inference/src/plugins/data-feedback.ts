@@ -5,6 +5,7 @@
  */
 
 import { Service } from 'cordis'
+import type { FeedbackRecord } from '@saip/shared'
 import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
 import type { StorageProvider } from '../lib/backends.js'
@@ -19,9 +20,14 @@ import type { StorageProvider } from '../lib/backends.js'
 export interface DataFeedbackConfig {
   storage: StorageProvider
   rewardRange?: [number, number]
+  /** Validation bounds for a model self-rating (#299). Defaults to the operator's -5..5 scale. */
+  approvalRange?: [number, number]
   authMiddleware?: MiddlewareHandler<any>
 }
-interface FeedbackEntry { id: string; session_id: string; message_id?: string; reward: number; confidence?: number; dimensions?: Record<string, number>; feedback_text?: string; created_at: string }
+// #299: this used to be a local re-declaration of the record shape, which meant a field added to
+// `FeedbackRecord` in @saip/shared (source, approval, pair_message_id) was invisible here until a runtime
+// value silently dropped. Aliasing the shared type makes the drift impossible by construction (#247).
+type FeedbackEntry = FeedbackRecord
 
 declare module 'cordis' {
   interface Context { dataFeedback?: DataFeedbackService }
@@ -50,7 +56,8 @@ export class DataFeedbackService extends Service {
   private async create(c: any) {
     let body: any
     try { body = await c.req.json() } catch { return c.json({ error: { message: 'invalid JSON', code: 'invalid_request' } }, 400) }
-    const { session_id, message_id, reward, confidence, dimensions, feedback_text } = body ?? {}
+    const { session_id, message_id, reward, confidence, dimensions, feedback_text,
+      source, approval, pair_message_id } = body ?? {}
     if (!session_id || typeof reward !== 'number') {
       return c.json({ error: { message: 'session_id and numeric reward required', code: 'invalid_request' } }, 400)
     }
@@ -58,8 +65,30 @@ export class DataFeedbackService extends Service {
     if (reward < min || reward > max) {
       return c.json({ error: { message: `reward must be within [${min}, ${max}]`, code: 'reward_out_of_range' } }, 422)
     }
+    // Provenance and approval validation (#299). An unrecognised `source` is refused rather than defaulted:
+    // silently coercing it to 'human' would launder model self-ratings into user approvals, which is the
+    // exact conflation this field exists to prevent.
+    if (source !== undefined && source !== 'human' && source !== 'systemone') {
+      return c.json({ error: { message: `source must be 'human' or 'systemone', got ${JSON.stringify(source)}`, code: 'invalid_request' } }, 400)
+    }
+    const resolvedSource = source ?? 'human'
+    if (approval !== undefined) {
+      const [amin, amax] = this.cfg.approvalRange ?? [-5, 5]
+      if (typeof approval !== 'number' || !Number.isFinite(approval) || approval < amin || approval > amax) {
+        return c.json({ error: { message: `approval must be a finite number within [${amin}, ${amax}]`, code: 'invalid_request' } }, 400)
+      }
+      // A model rating stored as a human verdict would be indistinguishable downstream.
+      if (resolvedSource !== 'systemone') {
+        return c.json({ error: { message: 'approval requires source: "systemone"; a human verdict uses reward', code: 'invalid_request' } }, 400)
+      }
+    }
+    if (resolvedSource === 'systemone' && approval === undefined) {
+      return c.json({ error: { message: 'source "systemone" requires an approval on the -5..5 scale', code: 'invalid_request' } }, 400)
+    }
     const id = `fb-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(++this.counter).padStart(3, '0')}`
-    const entry: FeedbackEntry = { id, session_id, message_id, reward, confidence, dimensions, feedback_text, created_at: new Date().toISOString() }
+    const entry: FeedbackEntry = { id, session_id, message_id, reward, confidence, dimensions, feedback_text,
+      source: resolvedSource, ...(approval !== undefined ? { approval } : {}),
+      ...(pair_message_id ? { pair_message_id } : {}), created_at: new Date().toISOString() }
     await this.cfg.storage.put(`feedback/${id}.json`, JSON.stringify(entry, null, 2))
     const idx = await this.readIndex(); idx.records[id] = entry; await this.writeIndex(idx)
     this.ctx.emit('data/stored', { kind: 'feedback', id })
@@ -75,6 +104,10 @@ export class DataFeedbackService extends Service {
     if (sessionId) entries = entries.filter((e) => e.session_id === sessionId)
     if (minR != null) entries = entries.filter((e) => e.reward >= Number(minR))
     if (maxR != null) entries = entries.filter((e) => e.reward <= Number(maxR))
+    // #299: a caller must be able to ask for one provenance. Pre-existing records carry no `source`, so
+    // the filter treats absent as 'human' — the same reading the write path applies, not a second rule.
+    const srcFilter = c.req.query('source')
+    if (srcFilter) entries = entries.filter((e) => (e.source ?? 'human') === srcFilter)
     return c.json({ entries: entries.slice(offset, offset + limit), total: entries.length, limit, offset })
   }
 }

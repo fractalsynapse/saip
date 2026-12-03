@@ -1,6 +1,9 @@
 # Changelog — @saip/inference
 
 ## [Unreleased]
+### Added
+- **`feedback/` records now say who produced them (#299).** `source` (`'human' | 'systemone'`, defaulting to `human`, **rejecting** anything unrecognised rather than coercing it), `approval` (a model self-rating on the operator's −5..+5 scale, validated against `feedback.approvalRange`, and only valid with `source: 'systemone'`), and `pair_message_id` (the human message that made the rated turn consequential). The dsh ↑/↓ verdicts and the two `/v1/systemone/completions` calls behind weighted KTO both land in the same store; without provenance a trainer weights a model grading its own answer exactly like a user who approved it. `GET /v1/data/feedback` filters by `source`, and a rating with no approval (or an approval on a human record) is a `400`, not a silent shape. `FeedbackEntry` also stopped being a local re-declaration of `FeedbackRecord` and now aliases the shared type, so a field added upstream can no longer be silently dropped here (#247). Documented in `api-inference.mdx`, including that pre-existing records with no `source` read as `human` and that the response echoes the resolved value.
+
 ### Changed
 - `MemoryStorage` contract test aligned to the corrected seam (#267): delete is asserted idempotent and `exists()` answers presence, replacing an assertion that only the in-memory implementation could satisfy.
 
