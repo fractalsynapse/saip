@@ -1,27 +1,27 @@
 # Acceptance B — real corrective_sft run on the RTX 3080
 
-Run: 2026-12-03T09:11:58.622Z · driver: `training/scripts/hardware-run.ts`
+Run: 2026-12-03T12:14:30.000Z · driver: `training/scripts/hardware-run.ts`
 
 | Field | Value |
 |---|---|
-| Job | `train-20261203-mx7c5470-9sz4` |
+| Job | `train-20261203-mx7inuc4-peuu` |
 | Outcome | succeeded |
 | Wall clock | 31s |
-| **Peak VRAM** | **15320 MiB** (sampled every 2s from inside the worker, n=15) |
+| **Peak VRAM** | **11042 MiB** (sampled every 2s from inside the worker, n=15) |
 | Dataset | 4 rows, sha256 `b10c9df0ba246ed5…` |
 | Sequence length | `4096` — read from `training.methods.<strategy>` (#230); a peak without its configuration is not a measurement |
-| Config | `jobs/train-20261203-mx7c5470-9sz4/axolotl.yaml` |
-| Artifact | `/home/adrian/Projects/saip/var/adapter-output/train-20261203-mx7c5470-9sz4` base `Qwen/Qwen3.5-4B` |
+| Config | `jobs/train-20261203-mx7inuc4-peuu/axolotl.yaml` |
+| Artifact | `/home/adrian/Projects/saip/var/adapter-output/train-20261203-mx7inuc4-peuu` base `Qwen/Qwen3.5-4B` |
 | Promoted version | 1 |
 | Error | none |
 
 ## History
 
 ```
-2026-12-03T09:11:24.540Z  queued
-2026-12-03T09:11:27.170Z  running
-2026-12-03T09:11:53.352Z  succeeded
-        exit 0; artifact at /home/adrian/Projects/saip/var/adapter-output/train-20261203-mx7c5470-9sz4
+2026-12-03T12:13:55.924Z  queued
+2026-12-03T12:13:58.557Z  running
+2026-12-03T12:14:25.732Z  succeeded
+        exit 0; artifact at /home/adrian/Projects/saip/var/adapter-output/train-20261203-mx7inuc4-peuu
 ```
 
 ## Run log (tail)
