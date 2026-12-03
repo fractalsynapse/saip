@@ -181,7 +181,14 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
       // Preference files declare their type; a weighted_kto job whose entries forgot to say so still
       // cannot be handed to the trainer as alpaca pairs, because that silently changes what the rows mean
       // (#307). Inference is the safe direction: explicit `d.type` always wins.
-      type: d.type ?? (job.strategy === 'weighted_kto' ? 'kto' : 'alpaca'),
+      // #307, from a live failure: `type: kto` is NOT a loadable strategy in this build. The worker logged
+      //   unable to load strategy .kto: No module named 'axolotl.prompt_strategies.kto.kto'
+      // and exited 1. `prompt_strategies/kto/` ships `chatml`, `llama3` and `user_defined` but no `kto.py`,
+      // and the loader resolves the string after the dot to a module name — so the correct value is
+      // `kto.user_defined`, whose defaults are exactly the columns this repo writes (`prompt`,
+      // `completion`, `label`, verified in kto/user_defined.py:12-15). A schema-captured *field name* is
+      // not the same claim as a *value*, which is what #199 warns about and this run proved.
+      type: d.type ?? (job.strategy === 'weighted_kto' ? 'kto.user_defined' : 'alpaca'),
       weight: d.weight,
     })),
     // The adapter-output volume, not the job workspace: the runner harvests host

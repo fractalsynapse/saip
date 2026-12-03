@@ -1,6 +1,9 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Fixed
+- **`weighted_kto` emitted an unloadable dataset type (#307).** The generated config said `type: kto`, and the first real Axolotl run died with `ModuleNotFoundError: No module named 'axolotl.prompt_strategies.kto.kto'` after `unable to load strategy .kto`. `prompt_strategies/kto/` ships `chatml`, `llama3` and `user_defined` — there is no `kto.py` — and the loader resolves the text after the dot to a module path, so the working value is **`kto.user_defined`**, whose defaults (`prompt`, `completion`, `label`, verified at `kto/user_defined.py:12-15`) are exactly the columns this repo writes. The schema capture proves *field names*, not legal *values*; only a run on the hardware found this.
+
 ### Added
 - **`weighted_kto` is a registered strategy (#307).** It builds preference pairs from the verdicts already in `feedback/`: `↑` ⇒ `label: true`, `↓` ⇒ `label: false`, each with the rated turn's question and the user's next message folded into `prompt`, so a pair is analysable against what the human actually said (#294). Nothing is discarded — the `rejected` sidecar that `corrective_sft` keeps "for a future preference strategy" is now that future. Magnitude reaches Axolotl through per-class × per-bucket dataset files (`kto_desirable_strong.jsonl`, …) weighted from `training.methods.weighted_kto.magnitude_weights`, because the installed trainer exposes **no per-sample weight** — only `kto_desirable_weight`/`kto_undesirable_weight` (`config.py:1457-1462`) — and the generated config emits `rl: kto` with the `remove_unused_columns: false` / `sample_packing: false` that `validation.py:1189-1193` requires. Human verdicts decide the class and a model self-rating is recorded on `dimensions` instead, matching #302's precedence. `knowledge_embedding` remains deliberately unregistered.
 
