@@ -237,3 +237,34 @@ describe('the program emits the documented record (#271)', () => {
     expect(data.assistantIds.length, 'the fixture has assistant turns; an empty list is the #271 bug').toBeGreaterThan(0)
   })
 })
+
+/**
+ * #303: the bridge must be able to export into the session a live verdict already referenced.
+ *
+ * A ↑ clicked inside dsh is written against dsh's own session id before any export exists. If the bridge
+ * then mints `sess-YYYYMMDD-NNN`, that verdict is orphaned forever and `corrective_sft` resolves an empty
+ * scope — the join the whole #294 design depends on. `--session-id` is the seam.
+ */
+describe('bridge --session-id joins live verdicts (#303)', () => {
+  t('is a declared option, so it is discoverable and validated', () => {
+    const w = workspace()
+    const r = piped(['bridge', '--help'], w.env, w.dir)
+    expect(r.stdout + r.stderr, '--session-id is not documented on the command').toContain('--session-id')
+  })
+
+  t('dry-run reports the id it would export into', () => {
+    const w = workspace()
+    const r = piped(['bridge', 'dsh', FIXTURE, 'coding', '--dry-run', '--session-id', 'sess-dsh-42',
+      '--url', 'http://127.0.0.1:1/'], w.env, w.dir)
+    expect(r.code, r.stdout + r.stderr).toBe(0)
+    expect(r.stdout + r.stderr).toMatch(/sess-dsh-42/)
+  })
+
+  t('rejects an id that would escape the storage key namespace', () => {
+    const w = workspace()
+    const r = piped(['bridge', 'dsh', FIXTURE, 'coding', '--dry-run', '--session-id', '../escape',
+      '--url', 'http://127.0.0.1:1/'], w.env, w.dir)
+    expect(r.code).not.toBe(0)
+    expect(r.stdout + r.stderr).toMatch(/session-id/)
+  })
+})

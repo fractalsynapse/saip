@@ -1,6 +1,9 @@
 # Changelog — @saip/inference
 
 ## [Unreleased]
+### Added
+- **`POST /v1/data/sessions` accepts an optional `session_id` (#303).** A ↑/↓ clicked inside an open dsh chat is written *before* the bridge exports the transcript, and the platform previously minted `sess-YYYYMMDD-NNN` with no way to name it — so every live verdict belonged to an id nothing would ever create, and `corrective_sft` resolved an empty scope. Supplied ids are validated (`[A-Za-z0-9_.:-]`, ≤128, no path separators — refused rather than sanitised, because a rewritten join key breaks the link as silently as a rejected one) and an existing id returns **409 `session_exists`** instead of overwriting the transcript and orphaning its feedback. An explicit empty string is now a `400`, not "absent": treating a caller bug as a default yields an id the caller does not have. Omitting the field behaves exactly as before.
+
 ### Fixed
 - **`POST /v1/systemone/completions` now sends its schema to vLLM** (#301). The route has always *required* `schema` and then forwarded only `messages`, leaving conformance to `JSON.parse` — so on a reasoning model it essentially never validated: measured here against `coding@000002`, the turn came back `{"output":null,"valid":false}` because the model prepends `Thinking Process:`, which made #294's −5..+5 self-rating impossible to produce. The schema now maps to `response_format: {type:'json_schema', strict:true}` (verified supported by the pinned `v0.31.0`; a raw engine call returned conforming JSON where the free-form call rambled), `grammar` is refused with `501 unsupported_grammar` instead of being accepted and ignored, and `valid:false` responses include `raw` (capped at 2000 chars) so a schema miss is diagnosable rather than indistinguishable from an empty result. Live result after the change: `valid:true, output:{approval:5, reason:"…"}`.
 

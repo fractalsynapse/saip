@@ -63,6 +63,8 @@ export interface Correction {
 }
 
 export interface BridgeOptions {
+  /** #303: export into this session id so verdicts clicked during the chat join the same record. */
+  sessionId?: string
   /** The decoded JSONL text (see readSession for file/zstd sources). */
   source: string
   adapter: string
@@ -284,6 +286,8 @@ export async function bridgeDshSession(opts: BridgeOptions): Promise<BridgeResul
   const created = await opts.transport('/v1/data/sessions', {
     caller: opts.caller,
     adapter_id: opts.adapter,
+    // Absent means the gateway mints `sess-YYYYMMDD-NNN` as before (#303).
+    ...(opts.sessionId ? { session_id: opts.sessionId } : {}),
     // The gateway persists messages verbatim (#225's Data API), so ids must ride along for feedback to
     // have anything to point at.
     messages,
