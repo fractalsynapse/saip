@@ -42,8 +42,16 @@ export class ApiSystemOneService extends Service {
       if (!this.cfg.vllm) return c.json({ error: { message: 'no backend', code: 'backend_unavailable' } }, 503)
       let body: any
       try { body = await c.req.json() } catch { return c.json({ error: { message: 'invalid JSON', code: 'invalid_request' } }, 400) }
-      if (!Array.isArray(body.messages) || !body.schema && !body.grammar) {
-        return c.json({ error: { message: 'messages and schema|grammar required', code: 'invalid_request' } }, 400)
+      if (body.grammar && !body.schema) {
+        // `grammar` was accepted and then never forwarded — the same dead-field defect as #301's schema.
+        // Rather than keep promising it, refuse with the reason and the supported alternative.
+        return c.json({ error: {
+          message: 'grammar output control is not implemented; send `schema` (mapped to vLLM response_format json_schema)',
+          code: 'unsupported_grammar',
+        } }, 501)
+      }
+      if (!Array.isArray(body.messages) || !body.schema) {
+        return c.json({ error: { message: 'messages and schema required', code: 'invalid_request' } }, 400)
       }
       const principal = (c as any).get?.('principal') as { callerId?: string } | undefined
       const caller = principal?.callerId ?? ((c.req.header('authorization') || '').replace(/^Bearer\s+/i, '').trim() || undefined)
@@ -59,7 +67,25 @@ export class ApiSystemOneService extends Service {
       // on both endpoints.
       let resp: Awaited<ReturnType<NonNullable<VllmBackend['chat']>>>
       try {
-        resp = await this.cfg.vllm.chat({ model: serveId, messages: body.messages as Message[], temperature: 0 })
+        resp = await this.cfg.vllm.chat({
+          model: serveId,
+          messages: body.messages as Message[],
+          // #301: the schema must reach the engine. Requiring it and then dropping it is why `valid` was
+          // false on every reasoning-model turn — the model prepends `Thinking Process:` and the parse
+          // failed. vLLM v0.31.0 honours `response_format: {type:'json_schema'}` (verified on this box).
+          ...(body.schema ? {
+            response_format: {
+              type: 'json_schema',
+              json_schema: {
+                name: String(body.name ?? 'structured_output'),
+                strict: true,
+                schema: body.schema,
+              },
+            },
+          } : {}),
+          ...(typeof body.temperature === 'number' ? { temperature: body.temperature } : {}),
+          ...(typeof body.max_tokens === 'number' ? { max_tokens: body.max_tokens } : {}),
+        })
       } catch (err) {
         const mapped = mapBackendError(err)!
         return c.json(mapped.body, mapped.status as 502)
@@ -67,8 +93,17 @@ export class ApiSystemOneService extends Service {
       const raw = resp.choices[0]?.message.content ?? ''
       let output: unknown = null
       let valid = false
-      try { output = JSON.parse(raw); valid = true } catch { /* invalid json */ }
-      return c.json({ id: resp.id, object: 'systemone.completion', created: resp.created, model: serveId, output, valid }, 200)
+      // A failed parse leaves output null rather than an empty object: a caller that reads
+      // "no JSON" as "rating of zero" would poison the KTO signal (#294).
+      try { output = JSON.parse(raw); valid = true } catch { output = null; valid = false }
+      // `raw` joins the response (#301): with `valid: false` the caller otherwise cannot tell a
+      // reasoning preamble from an empty completion, and this text is what a feedback record
+      // stores. Capped because it is rendered in status output and persisted on records.
+      return c.json({
+        id: resp.id, object: 'systemone.completion', created: resp.created, model: serveId,
+        output, valid,
+        raw: raw.length > 2000 ? `${raw.slice(0, 2000)}\u2026` : raw,
+      }, 200)
     })
   }
 }

@@ -45,3 +45,78 @@ describe('POST /v1/systemone/completions', () => {
     expect(res.status).toBe(404)
   })
 })
+
+/**
+ * #301: `schema` is required by the route and never reached the engine.
+ *
+ * The fake above always answers with valid JSON, which is precisely why this stayed invisible: the test
+ * asserted the handler parsed a response, not that the handler **asked for** a constrained one. On real
+ * hardware the model thinks out loud first (`content: 'Thinking Process:\n\n1. **Analyze the Request:** …'`),
+ * so `output: null, valid: false` is the norm — the operator's −5..+5 self-rating (#294) had nothing to
+ * record. Verified on this box: adding `response_format: {type:'json_schema'}` to the engine request makes
+ * v0.31.0 return schema-conforming JSON.
+ */
+describe('the schema is forwarded to the engine (#301)', () => {
+  class RecordingVllm implements VllmBackend {
+    last: VllmChatRequest | undefined
+    content = '{ "approval": 4, "reason": "useful" }'
+    async chat(req: VllmChatRequest): Promise<VllmChatResponse> {
+      this.last = req
+      return { id: 'rec', created: 1, model: req.model, choices: [{ index: 0, message: { role: 'assistant', content: this.content } as never, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }
+    }
+  }
+
+  async function bootWith(vllm: RecordingVllm) {
+    const cfg = (await import('../src/lib/config.js')).loadConfig(repoConfig)
+    cfg.inference.systemone.enabled = true
+    cfg.security = { dev_mode: true, api_tokens: [] }
+    return await createApp({ storage: new MemoryStorage(), config: cfg, vllm: vllm as never, latestVersion: (n: string) => ({ general: 42, coding: 18, 'default-agent': 3 })[n] }) as any
+  }
+
+  const schema = { type: 'object', properties: { approval: { type: 'integer' }, reason: { type: 'string' } }, required: ['approval'] }
+
+  it('sends response_format with the caller schema', async () => {
+    const vllm = new RecordingVllm()
+    const ctx = await bootWith(vllm)
+    const res = await ctx.apiSystemOne.app.request('/v1/systemone/completions', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'rate it' }], schema }),
+    })
+    expect(res.status, await res.clone().text()).toBe(200)
+    const rf: any = vllm.last?.response_format
+    expect(rf, 'the schema never reached the backend — the engine produced free-form text').toBeTruthy()
+    expect(rf.type).toBe('json_schema')
+    expect(rf.json_schema.schema).toEqual(schema)
+    expect(rf.json_schema.strict).toBe(true)
+    expect(rf.json_schema.name).toBeTruthy()
+  })
+
+  it('reports valid:true when the engine conforms', async () => {
+    const vllm = new RecordingVllm()
+    const ctx = await bootWith(vllm)
+    const body = await (await ctx.apiSystemOne.app.request('/v1/systemone/completions', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'rate it' }], schema }),
+    })).json()
+    expect(body.valid).toBe(true)
+    expect(body.output.approval).toBe(4)
+  })
+
+  it('does not fabricate output when the model rambles — valid:false, raw kept', async () => {
+    /**
+     * The realistic failure this issue is about: a reasoning model prepending `Thinking Process:`. The
+     * contract must be a truthful `valid: false` with the raw text available for diagnosis, never a
+     * silently-empty object that a caller mistakes for a rating of zero.
+     */
+    const vllm = new RecordingVllm()
+    vllm.content = 'Thinking Process:\n\n1. **Analyze:** the turn looks fine.\napproval: 5'
+    const ctx = await bootWith(vllm)
+    const body = await (await ctx.apiSystemOne.app.request('/v1/systemone/completions', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'rate it' }], schema }),
+    })).json()
+    expect(body.valid).toBe(false)
+    expect(body.output).toBeNull()
+    expect(String(body.raw ?? '')).toContain('Thinking Process')
+  })
+})

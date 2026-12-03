@@ -37,6 +37,17 @@ export interface VllmChatRequest {
   tools?: unknown[]
   /** Selection policy for `tools` (`"auto" | "none" | "required"` or a forced-call object). */
   tool_choice?: unknown
+  /**
+   * Structured-output constraint forwarded to vLLM (#301).
+   *
+   * `POST /v1/systemone/completions` has always *required* a schema and then discarded it, forwarding only
+   * `messages` — so `valid` was whatever `JSON.parse` happened to accept. On a reasoning model that is
+   * almost never: measured on this box, the turn came back `Thinking Process:\n\n1. **Analyze…`, giving
+   * `output: null, valid: false`, which left #294's −5..+5 self-rating with nothing to store. vLLM
+   * v0.31.0 honours `response_format: {type: 'json_schema'}` (verified against the pinned image, not
+   * recalled — re-verify after any engine bump).
+   */
+  response_format?: Record<string, unknown>
   /** Sampling penalties and seed a caller may set; forwarded when present (#239). */
   presence_penalty?: number
   frequency_penalty?: number

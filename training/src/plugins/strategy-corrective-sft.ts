@@ -15,18 +15,38 @@
 import { Service } from 'cordis'
 import { resolveScopes, type LearningJobRecord, type StorageProvider } from '@saip/shared'
 import type { StrategyInput, StrategyRow, TrainingStrategyPlugin } from '../lib/strategy.js'
+import type { FeedbackRecord } from '@saip/shared'
 
 interface SessionMessage { id?: string; message_id?: string; role: string; content: string; created_at?: string }
-interface FeedbackRecord {
-  id: string
-  session_id: string
-  message_id?: string
-  reward: number
-  confidence?: number
-  created_at: string
-}
+// FeedbackRecord is imported from @saip/shared (#301). This file kept its own copy, so the fields
+// added in #299 (source, approval, pair_message_id) were invisible to the only consumer that has to
+// distinguish a human arrow from a model self-rating. An additive shared field is additive only if
+// every reader stops re-declaring the type (#247, same fix as the inference gateway's writer).
 
 const REWARD_MAGNITUDE = 3
+/** The model self-rating scale (#299/#301): -5..+5, so its weights normalise against 5, not 3. */
+const APPROVAL_MAGNITUDE = 5
+
+/**
+ * One verdict per message, chosen by meaning rather than by storage order (#301).
+ *
+ * `relevant.find(...)` took the first match — harmless while a message carried one record. Since #299 a
+ * turn can hold both an operator arrow (`source: 'human'`) and a model self-rating (`source: 'systemone'`),
+ * which are different facts: the arrow is user preference and belongs in corrective SFT; a self-rating is
+ * guidance about the turn. Left order-dependent, two identical jobs would build different datasets from the
+ * same bucket, so #196b's determinism claim becomes false and the failure is invisible in the bytes.
+ * Demonstrated in this package's corrective-`sft` test module: renaming the feedback keys flipped the chosen verdict.
+ *
+ * Precedence is explicit — human over systemone — with ties broken on created_at then id, so two human
+ * records on one message still resolve identically on every run.
+ */
+function pickVerdict(records: FeedbackRecord[]): FeedbackRecord | undefined {
+  if (records.length === 0) return undefined
+  const rank = (f: FeedbackRecord): number => ((f.source ?? 'human') === 'human' ? 0 : 1)
+  return [...records].sort((a, b) => rank(a) - rank(b)
+    || String(a.created_at ?? '').localeCompare(String(b.created_at ?? ''))
+    || String(a.id).localeCompare(String(b.id)))[0]
+}
 
 export class CorrectiveSftService extends Service implements TrainingStrategyPlugin {
   static readonly provide = 'correctiveSft'
@@ -59,7 +79,7 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
       const messages = await readConversation(storage, key)
       for (const message of messages) {
         const mid = message.id ?? message.message_id
-        const rated = relevant.find((f) => f.session_id === sid && (f.message_id === undefined || f.message_id === mid))
+        const rated = pickVerdict(relevant.filter((f) => f.session_id === sid && (f.message_id === undefined || f.message_id === mid)))
         const created = message.created_at ?? rated?.created_at ?? '0000-00-00T00:00:00Z'
         if (!rated) {
           // Context only: no weight, no label. See the header — this is the load-bearing branch.
@@ -73,14 +93,21 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
         // has calibrated, and the effect is invisible in the bytes: two runs differing only because
         // a user moved a slider would look like nondeterminism. It stays available to a later
         // strategy that earns it, and #196b's determinism claim is stronger for the restraint.
-        const weight = Math.min(Math.abs(rated.reward), REWARD_MAGNITUDE) / REWARD_MAGNITUDE
+        // Magnitude and sign come from whichever scale the verdict was written on (#301). A
+        // systemone self-rating carries `approval` on -5..5 and leaves `reward` at 0, so reading
+        // `reward` alone would label a -4 self-rating as a positive row: the sign is the signal, and
+        // taking it from the wrong field inverts the lesson. Human arrows keep |reward| / 3 unchanged.
+        const isSelfRating = (rated.source ?? 'human') === 'systemone'
+        const magnitude = isSelfRating ? APPROVAL_MAGNITUDE : REWARD_MAGNITUDE
+        const score = isSelfRating ? (rated.approval ?? 0) : rated.reward
+        const weight = Math.min(Math.abs(score), magnitude) / magnitude
         rows.push({
           role: message.role,
           content: message.content,
           provenance: { session_id: sid, ...(mid ? { message_id: mid } : {}) },
           created_at: created,
           weight,
-          label: rated.reward > 0 ? 'correct' : 'corrected',
+          label: score > 0 ? 'correct' : 'corrected',
         })
       }
     }
