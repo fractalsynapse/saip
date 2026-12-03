@@ -342,7 +342,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
     for (const [name, body] of Object.entries(ktoOut)) {
       const key = `${dir}/dataset/${name}.jsonl`
       written.set(key, body)
-      files.push({ key, sha256: createHash('sha256').update(body, 'utf8').digest('hex'), records: body.trim().split('\n').length, role: 'target', type: 'kto' })
+      files.push({ key, sha256: createHash('sha256').update(body, 'utf8').digest('hex'), records: body.trim().split('\n').length, role: 'target', type: 'user_defined' })
       digest.update(key).update('\0').update(body).update('\n')
       totalTargets += body.trim().split('\n').length
     }

@@ -181,7 +181,18 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
       // Preference files declare their type; a weighted_kto job whose entries forgot to say so still
       // cannot be handed to the trainer as alpaca pairs, because that silently changes what the rows mean
       // (#307). Inference is the safe direction: explicit `d.type` always wins.
-      type: d.type ?? (job.strategy === 'weighted_kto' ? 'kto' : 'alpaca'),
+      // #307, twice corrected by running the trainer. The RL data path calls
+      // `load_kto(ds_type, …)` where `load = partial(base.load, module_base="axolotl.prompt_strategies.kto")`
+      // (`utils/data/rl.py:13,374`), and `base.load` treats the LAST dotted segment as the function name and
+      // the one before it as the MODULE. So:
+      //   `kto`             -> imports `.kto` under package `axolotl.prompt_strategies.kto` -> no such module
+      //   `kto.user_defined` -> imports `.kto` and looks for attribute `user_defined`        -> the same failure
+      //   `user_defined`    -> imports `axolotl.prompt_strategies.kto.user_defined`, fn `default` ✓
+      // Both wrong spellings surfaced as `unable to load strategy .kto: No module named
+      // 'axolotl.prompt_strategies.kto.kto'`, which is why this comment states the resolution rule: the
+      // package is already in `module_base`, so the value must NOT repeat it. `kto/user_defined.py:12-15`
+      // defaults to exactly the columns this repo writes (`prompt`, `completion`, `label`).
+      type: d.type ?? (job.strategy === 'weighted_kto' ? 'user_defined' : 'alpaca'),
       weight: d.weight,
     })),
     // The adapter-output volume, not the job workspace: the runner harvests host

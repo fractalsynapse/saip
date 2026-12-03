@@ -145,5 +145,10 @@ describe('the two strategies are distinguishable in what they produce (#307)', (
     expect(cfg).toMatch(/^kto_undesirable_weight: 0.5/m)
     expect(cfg).not.toMatch(/^sample_packing: true$/m)
     expect(cfg).not.toMatch(/dataset_type:\s*kto/)
+    // The value that actually loads: `type: kto` is a dead module path (kto/ has no kto.py), proven by a
+    // worker run that exited 1 on ModuleNotFoundError.
+    expect(cfg).toMatch(/type: user_defined/)
+    // …and emphatically not the package-prefixed spellings, both of which the trainer refuses:
+    expect(cfg).not.toMatch(/type: kto/)
   })
 })
