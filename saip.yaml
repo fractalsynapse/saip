@@ -46,6 +46,14 @@ profiles:
       enable_lora: true
       max_loras: 4
       max_lora_rank: 16
+      # Tool calling must be enabled here or the gateway's forwarded `tools` (inference #239)
+      # reaches an engine that answers every request with
+      #   502 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser
+      # Both keys are required; profiles.ts refuses to render a half-configured engine rather
+      # than booting one that silently drops tool calls (#288). Parser names come from the
+      # pinned engine's own advertised list — regenerate it, never recall it.
+      enable_auto_tool_choice: true
+      tool_call_parser: qwen3_coder
   # Same card serves and trains, time-shared via awake/sleep — never concurrently.
   # bf16 LoRA is the documented path: 4-bit QLoRA on Qwen3.5 is discouraged upstream.
   full-loop-12gb:
@@ -67,6 +75,14 @@ profiles:
       enable_lora: true
       max_loras: 4
       max_lora_rank: 16
+      # Tool calling must be enabled here or the gateway's forwarded `tools` (inference #239)
+      # reaches an engine that answers every request with
+      #   502 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser
+      # Both keys are required; profiles.ts refuses to render a half-configured engine rather
+      # than booting one that silently drops tool calls (#288). Parser names come from the
+      # pinned engine's own advertised list — regenerate it, never recall it.
+      enable_auto_tool_choice: true
+      tool_call_parser: qwen3_coder
     training:
       precision: bf16
       sequence_len: 2048

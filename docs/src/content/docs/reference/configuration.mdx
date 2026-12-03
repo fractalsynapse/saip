@@ -33,6 +33,8 @@ constant cannot be correct across cards.
 | `dtype`          | `string` | `auto`  | Torch dtype (`float16`, `bfloat16`, `auto`). `bfloat16` needs compute capability ≥ 8.0. |
 | `language_model_only` | `boolean` | `true` | Skip the vision encoder (~0.6 GiB saved). Required on the 8 GB tier; disables image/video inputs. |
 | `kv_cache_dtype` | `string` | `auto`  | KV cache storage dtype. **Do not set `fp8*` or `int8_per_token_head` below compute capability 8.9** — validation rejects it, because the accepted-but-corrupting case produces garbage output with no error. |
+| `enable_auto_tool_choice` | `boolean` | `false` | Allow `tool_choice: "auto"` in chat requests. **Pair with `tool_call_parser`** — vLLM rejects an `"auto"` request without both, and SAIP refuses at composition time rather than booting an engine that answers every tool request with `502` (#288). |
+| `tool_call_parser` | `string` | — | How vLLM turns model output into structured tool calls. Names are vLLM-version-specific: on `v0.31.0` the engine itself lists `hermes`, `qwen3_coder`, `qwen3_xml`, `deepseek_v31`, … Validated against that set at composition; an unlisted name is an error, not a silent fallback. |
 
 ```yaml
 model:
