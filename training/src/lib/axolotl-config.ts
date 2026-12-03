@@ -310,8 +310,15 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   // `per_device_train_batch_size <= 1` while computing the KL term (`kto_trainer.py:896`), leaving a
   // degenerate objective that still reports success. `training.methods.weighted_kto.batch_size` may raise
   // the floor further, never below it. `corrective_sft` keeps its measured `batch_size: 1`.
-  if (job.strategy === 'weighted_kto' && Number(doc.batch_size ?? 1) < 2) {
-    doc.batch_size = ktoBatchSize
+  if (job.strategy === 'weighted_kto') {
+    // The gate is on `per_device_train_batch_size`, which axolotl fills from **`micro_batch_size`**
+    // (`core/trainer_builder.py:1049`), not from `batch_size`. Setting only `batch_size` — what #312 and
+    // two follow-ups did — produced a config with `batch_size: 2, micro_batch_size: 1` that TRL still
+    // refused, which is why five runs reported the identical error while every local render looked right.
+    if (Number(doc.micro_batch_size ?? 1) < 2) doc.micro_batch_size = ktoBatchSize
+    // `batch_size` is the global batch = micro × grad-accum × world; keep it a consistent multiple rather
+    // than leaving a value that contradicts the per-device one.
+    if (Number(doc.batch_size ?? 1) < Number(doc.micro_batch_size)) doc.batch_size = Number(doc.micro_batch_size)
   }
 
   // #307 — the KTO batch floor, applied after BOTH param merges. Getting it here took four identical live

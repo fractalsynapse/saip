@@ -183,8 +183,8 @@ describe('the KTO batch floor survives the adapter-param merge (#307)', () => {
 
   it('raises batch_size above the adapter default for KTO', async () => {
     const cfg = await withAdapterParams('weighted_kto', { learning_rate: 0.0002, batch_size: 1, micro_batch_size: 1 })
-    const batch = Number(cfg.match(/^batch_size:\s*(\d+)$/m)?.[1])
-    expect(batch, 'the adapter default of 1 overrode the strategy floor — TRL will refuse this config').toBeGreaterThanOrEqual(2)
+    const micro = Number(cfg.match(/^micro_batch_size:\s*(\d+)$/m)?.[1])
+    expect(micro, 'the adapter default of 1 overrode the strategy floor — TRL will refuse this config').toBeGreaterThanOrEqual(2)
   })
 
   it('leaves the SFT adapter default alone', async () => {
@@ -205,7 +205,7 @@ describe('job.params cannot silently lower the KTO floor (#307)', () => {
       datasets: [{ key: 'jobs/j2/dataset/kto_desirable_strong.jsonl', sha256: 'x', records: 1, role: 'target' }],
       config: {} as never,
     })
-    expect(Number(cfg.match(/^batch_size:\s*(\d+)$/m)?.[1])).toBeGreaterThanOrEqual(2)
+    expect(Number(cfg.match(/^micro_batch_size:\s*(\d+)$/m)?.[1])).toBeGreaterThanOrEqual(2)
   })
 })
 
@@ -234,8 +234,8 @@ describe('the floor survives the second merge (#307)', () => {
       datasets: [{ key: 'jobs/j3/dataset/kto_desirable_strong.jsonl', sha256: 'x', records: 2, role: 'target' }],
       config: { training: { precision: '4bit' } } as never,
     })
-    const batch = Number(cfg.match(/^batch_size:\s*(\d+)$/m)?.[1])
-    expect(batch, 'job.params re-applied the adapter default — the trainer will refuse this config').toBeGreaterThanOrEqual(2)
+    const micro = Number(cfg.match(/^micro_batch_size:\s*(\d+)$/m)?.[1])
+    expect(micro, 'job.params re-applied the adapter default — the trainer will refuse this config').toBeGreaterThanOrEqual(2)
     expect(cfg).toMatch(/^rl: kto$/m)
   })
 })
