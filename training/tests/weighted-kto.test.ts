@@ -318,3 +318,54 @@ describe('a KTO file cannot override the mapping type (#327)', () => {
     expect(cfg).toMatch(/^rl: kto$/m)
   })
 })
+
+/**
+ * Scope resolution must not download a corpus it cannot use (#335).
+ *
+ * Attributed on the live bucket with stack-grouped instrumentation: **78 `readConversation` calls in a
+ * single tick**, all from `strategy.ts`. Every session transcript in the bucket is fetched to discover that
+ * almost none of them carry a verdict — the strategies filter on feedback AFTER reading. With a bucket that
+ * has accumulated sessions from repeated §D runs, that is the dominant cost of an export and, next to a
+ * loaded vLLM engine on 16 GB, a plausible contributor to the gateway stalling (#335's unresolved symptom).
+ */
+describe('the KTO build reads only sessions that carry verdicts (#335)', () => {
+  it('bounds storage reads when most sessions have no feedback', async () => {
+    const { MemoryStorage } = await import('@saip/shared')
+    const storage = new MemoryStorage()
+    const get = storage.get.bind(storage)
+    let calls = 0
+    ;(storage as any).get = async (k: string) => { calls += 1; return get(k) }
+
+    // 60 sessions with full transcripts; verdicts on exactly two of them.
+    for (let i = 0; i < 60; i++) {
+      const sid = `sess-many-${i}`
+      const conv = [
+        { id: `u${i}`, role: 'user', content: `question ${i} `.repeat(40), created_at: '2026-01-01T00:00:00Z' },
+        { id: `a${i}`, role: 'assistant', content: `answer ${i} `.repeat(40), created_at: '2026-01-01T00:00:00Z' },
+      ]
+      await storage.put(`sessions/${sid}/conversation.jsonl`, conv.map((m) => JSON.stringify(m)).join('\n'))
+      await storage.put(`sessions/${sid}/manifest.json`, JSON.stringify({ id: sid, message_count: 2, created_at: '2026-01-01T00:00:00Z' }))
+    }
+    await storage.put('sessions/_index.json', JSON.stringify({
+      sessions: Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`sess-many-${i}`, { id: `sess-many-${i}` }])),
+    }))
+    const recs: Record<string, unknown> = {}
+    for (const i of [7, 41]) {
+      const id = `fb-many-${i}`
+      recs[id] = { id, session_id: `sess-many-${i}`, message_id: `a${i}`, reward: -3, source: 'human', created_at: '2026-01-01T00:00:00Z' }
+      await storage.put(`feedback/${id}.json`, JSON.stringify(recs[id]))
+    }
+    await storage.put('feedback/_index.json', JSON.stringify({ records: recs }))
+
+    calls = 0
+    const ctx = new Context()
+    await ctx.plugin(CorrectiveSftService)
+    const { WeightedKtoService } = await import('../src/plugins/strategy-weighted-kto.js')
+    await ctx.plugin(WeightedKtoService as never)
+    const rows = await (ctx as any).weightedKto.build({ storage, job: job('weighted_kto') })
+
+    // Two rated sessions exist, so a small number of transcripts is legitimate. Sixty is not.
+    expect(rows.length, 'no rows were produced from the two rated sessions').toBeGreaterThan(0)
+    expect(calls, `the build performed ${calls} storage reads to use 2 of 60 sessions`).toBeLessThan(20)
+  })
+})

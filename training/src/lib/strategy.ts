@@ -99,6 +99,31 @@ export function sessionId(conversationKey: string): string {
   return conversationKey.split('/')[1] ?? conversationKey
 }
 
+/**
+ * Session keys that actually carry a verdict (#335).
+ *
+ * Both feedback-driven strategies used to iterate EVERY resolved session key and `readConversation` it, then
+ * discover inside the loop that the session had no verdict and contribute nothing. Measured on the live
+ * bucket with stack-grouped instrumentation: **78 `readConversation` calls in one export**, i.e. the whole
+ * corpus is downloaded to find the handful of sessions the operator actually rated. On a bucket that has
+ * accumulated transcripts across §D runs, that is the single largest cost of an export, and on a 16 GB card
+ * sharing memory with a loaded vLLM engine (#331: 14,603 MiB peak for KTO) it is a plausible contributor to
+ * the gateway stalling that #335 is still tracking.
+ *
+ * `feedback` records already carry `session_id`, so the set membership decision needs no transcript at all.
+ * Filtering BEFORE reading keeps the semantics identical: an unrated session contributes no labelled row by
+ * design in both strategies (#302, #307), so the transcripts were being fetched purely to be discarded.
+ */
+export function sessionsWithVerdicts(
+  sessionKeys: string[],
+  feedback: Array<{ session_id?: string }>,
+  sessionId: (key: string) => string,
+): string[] {
+  const rated = new Set(feedback.map((f) => f.session_id).filter(Boolean) as string[])
+  if (!rated.size) return []
+  return sessionKeys.filter((k) => rated.has(sessionId(k)))
+}
+
 export async function readConversation(storage: StorageProvider, key: string): Promise<SessionMessage[]> {
   const raw = await storage.get(key)
   if (!raw) return []

@@ -31,6 +31,12 @@ const TOKEN = process.env.DBG_TOKEN ?? 'dbg-token'
 const hist = monitorEventLoopDelay({ resolution: 20 })
 hist.enable()
 
+const diff = (prev: Record<string, number>, now: Record<string, number>) => {
+  const out: Record<string, number> = {}
+  for (const k of Object.keys(now)) { const v = now[k] - (prev[k] ?? 0); if (v > 0) out[k] = v }
+  return out
+}
+
 const fmt = (ms: number) => `${ms.toFixed(0)}ms`
 const stamp = () => new Date().toISOString().slice(11, 23)
 const line = (m: string) => process.stdout.write(`${stamp()} ${m}\n`)
@@ -43,8 +49,10 @@ const snapshot = (tag: string) => {
   const kinds: Record<string, number> = {}
   for (const r of process.getActiveResourcesInfo()) kinds[r] = (kinds[r] ?? 0) + 1
   const st = (globalThis as any).__seamStats?.() ?? { n: 0, bytes: 0 }
+  const since = (globalThis as any).__seamReset ? (globalThis as any).__seamReset() : st
   line(`${tag} lag p50=${fmt(p)} p99=${fmt(p99)} max=${fmt(max)} | rss=${(mem.rss / 1e6).toFixed(0)}MB`
-    + ` | storage.get calls=${st.n} bytes=${(st.bytes / 1e6).toFixed(1)}MB top=${Object.entries(st.byPrefix ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k}:${v}`).join(',')}`
+    + ` | storage.get/interval calls=${since.n} bytes=${(since.bytes / 1e6).toFixed(1)}MB top=${Object.entries(since.byPrefix ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k}:${v}`).join(',')}`
+    + `\n     callers: ${Object.entries(since.byCaller ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${v}× ${k}`).join('\n             ')}`
     + ` heap=${(mem.heapUsed / 1e6).toFixed(0)}/${(mem.heapTotal / 1e6).toFixed(0)}MB`
     + ` | handles=${Object.entries(kinds).map(([k, n]) => `${k}:${n}`).join(',') || 'none'}`)
   hist.reset()
@@ -61,6 +69,7 @@ async function main() {
   process.env.SAIP_ENV_FILE = '/nope/dbg.env'
   process.env.SAIP_SECRETS_FILE = '/nope/dbg.json'
 
+  process.env.SAIP_LOOP_TOKEN=process.env.SAIP_LOOP_TOKEN ?? "attr-tok"
   const { createApp } = await import('../src/index.js')
   const ctx = (await createApp()) as any
   ctx.trainingServer.start(PORT)
@@ -81,15 +90,38 @@ async function main() {
     // Group by key PREFIX so a report says "jobs/ ×60, sessions/ ×18" rather than a bare count — the
     // difference between guessing where read amplification lives and knowing it.
     const byPrefix: Record<string, number> = {}
+    const byCaller: Record<string, number> = {}
     seam.get = async (k: string) => {
       const v = await orig(k)
       n += 1
       bytes += typeof v === 'string' ? v.length : (v?.byteLength ?? 0)
       const pre = k.split('/').slice(0, 2).join('/')
       byPrefix[pre] = (byPrefix[pre] ?? 0) + 1
+      // Attribute the call to the first frame that belongs to our own code, skipping the store itself and
+      // node internals: a prefix count says WHICH objects, this says WHO asked. (#335's remaining ~18
+      // reads/tick were unattributed, which is why the first fix only removed one of two callers.)
+      const frame = (new Error().stack ?? '')
+        .split('\n').slice(2)
+        .map((l) => l.trim())
+        .find((l) => /training[/\\](src|dist)[/\\]/.test(l) && !/job-store\.(ts|js)/.test(l))
+      const sig = frame ? frame.replace(/:\d+:\d+\)?$/, ')') : 'unknown'
+      byCaller[sig] = (byCaller[sig] ?? 0) + 1
       return v
     }
-    ;(globalThis as any).__seamStats = () => ({ n, bytes, byPrefix })
+    ;(globalThis as any).__seamStats = () => ({ n, bytes, byPrefix, byCaller })
+    // Per-INTERVAL deltas: a cumulative counter made 3 ticks and 30 ticks look identical, and I read a
+    // cumulative 64 as a per-tick cost. Grouping is useless if the rate is unreadable.
+    let lastN = 0
+    let lastB = 0
+    const lastP: Record<string, number> = {}
+    const lastC: Record<string, number> = {}
+    ;(globalThis as any).__seamReset = () => {
+      const d = { n: n - lastN, bytes: bytes - lastB, byPrefix: diff(lastP, byPrefix), byCaller: diff(lastC, byCaller) }
+      lastN = n; lastB = bytes
+      for (const k of Object.keys(byPrefix)) lastP[k] = byPrefix[k]
+      for (const k of Object.keys(byCaller)) lastC[k] = byCaller[k]
+      return d
+    }
   }
   const stats = () => ((globalThis as any).__seamStats?.() ?? { n: 0, bytes: 0 })
   const seconds = Number(process.env.SAIP_TRAINING_POLL_SECONDS ?? '3')

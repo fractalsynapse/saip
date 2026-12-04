@@ -15,8 +15,10 @@ import { randomBytes } from 'node:crypto'
 import type { LearningJobIndex, LearningJobRecord, LearningJobStatus, StorageProvider } from '@saip/shared'
 
 const INDEX_KEY = 'jobs/_index.json'
-/** When `nextQueued` last reconciled the whole index against the records (#335 rate limit). */
+/** When `nextQueued` last reconciled the index against the records (#335 rate limit). */
 let lastFullScanAt = 0
+/** How many records the recovery scan may read at a time — bounded, never the whole history (#335). */
+const MAX_SCAN = 12
 
 /** `train-<YYYYMMDD>-<base36-ms>-<base36-rand4>`. */
 export function newJobId(now: number = Date.now(), rand: () => string = randomSuffix): string {
@@ -125,7 +127,18 @@ export class JobStore {
     const cooldown = opts.scanCooldownMs ?? 60_000
     if (!opts.forceScan && now - lastFullScanAt < cooldown) return undefined
     lastFullScanAt = now
-    for (const id of ids) {
+    // Bounded: newest-first by `updated_at`, at most MAX_SCAN ids. A stale summary is almost always recent
+    // (the crash window is between the record write and the index write, so the job was just running), while
+    // walking all ~60 ids on every cooldown is what made the claim loop expensive in the first place — the
+    // fix for #335 must not recreate the thing it fixes. If a queued job is older than this window, the
+    // operator still sees it via `GET /v1/learning/jobs`, which lists correctly; claiming simply prefers
+    // recent work.
+    const byRecency = [...ids].sort((a2, b2) => {
+      const ua = String(index.jobs[a2]?.updated_at ?? index.jobs[a2]?.created_at ?? '')
+      const ub = String(index.jobs[b2]?.updated_at ?? index.jobs[b2]?.created_at ?? '')
+      return ua < ub ? 1 : ua > ub ? -1 : 0
+    }).slice(0, opts.scanLimit ?? MAX_SCAN)
+    for (const id of byRecency) {
       const rec = await this.get(id)
       if (rec && rec.status === 'queued') return rec
     }
