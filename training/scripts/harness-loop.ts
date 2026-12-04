@@ -122,7 +122,7 @@ const TASK = process.env.SAIP_LOOP_TASK
 const CORRECTION = 'Report the number the tool output actually contained, on its own line as PASSED=<n>, '
   + 'without inferring it from surrounding prose.'
 
-type Stage = 'preflight' | 'storage' | 'engine' | 'gateways' | 'run1' | 'export' | 'train' | 'promote' | 'serve' | 'run2' | 'report'
+type Stage = 'preflight' | 'storage' | 'engine' | 'gateways' | 'run1' | 'export' | 'knowledge' | 'train' | 'promote' | 'serve' | 'run2' | 'report'
 
 class LoopError extends Error {
   constructor(readonly code: string, message: string, readonly stage: Stage, readonly evidence?: string) {
@@ -1065,7 +1065,7 @@ function planText(): string {
   run1        harness_timeout | harness_no_request | harness_incomplete | harness_empty_response
   export      empty_export
   knowledge seed_missing          (only when SAIP_LOOP_STRATEGY=knowledge_embedding: uploads a document
-                                  through POST /v1/data/documents so the `documents` scope is non-empty)
+                                  via POST /v1/data/documents so the documents scope is non-empty)
   train       dataset_empty | job_failed
   promote     no_promotion
   serve       engine_not_ready | adapter_load_refused
