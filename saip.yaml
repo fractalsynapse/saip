@@ -165,6 +165,33 @@ adapters:
         micro_batch_size: 1
         gradient_checkpointing: true
 
+  # Preference-tuning profile (#331, #294 item 4). Exists so `weighted_kto` is SELECTABLE rather than
+  # only reachable by passing `strategy` per job: `resolveJobLinkage` takes data_scopes from the adapter
+  # (job-linkage.ts:93, always inherited), so before this profile no configured adapter could name the
+  # strategy at all — the same declared-but-unreachable family as #230/#297.
+  - name: preference
+    scope: domain
+    trainable: true
+    description: "Behavioural preference tuning from human verdicts and model self-ratings"
+    # Same checkpoint as `general`: the 4-bit-capable AWQ build, because bf16 loads the 4.56B base as
+    # ~9.1 GiB and a real dataset OOMed the card (#298 measured 10.78 GiB in use of 15.58 with the engine
+    # stopped). "QLoRA is discouraged upstream" was contradicted by that measurement on this hardware.
+    base: "Qwen/Qwen3.5-4B"
+    training:
+      strategy: weighted_kto
+      data_scopes: [sessions, feedback]
+      params:
+        learning_rate: 0.0002
+        num_epochs: 1
+        # Both batch fields must be >= 2 for KTO: TRL raises when
+        # `per_device_train_batch_size <= 1` while computing the KL term (kto_trainer.py:896), and
+        # gradient_accumulation does NOT satisfy it (#307 measured five refused runs before that was
+        # understood). The generator enforces the floor; declaring it here keeps the profile honest about
+        # what the trainer needs and what it will cost in VRAM.
+        batch_size: 2
+        micro_batch_size: 2
+        gradient_checkpointing: true
+
   # Composite user adapter: weights per component + overall gain.
   # Compiled offline (ΔW = Σ wᵢ·ΔWᵢ, then ×gain) into one named artifact.
   - name: default-agent
