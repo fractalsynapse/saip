@@ -127,10 +127,22 @@ adapters:
   # General-purpose components with independent training cadences
   - name: general
     scope: global
+    trainable: true
     description: "Baseline behaviors and general knowledge"
+    # Required for a training job: `no_base_model` is refused at config time, and the first live
+    # knowledge_embedding run reached that stage only after the scope rule of #322 let the job through.
+    # Same checkpoint as `coding` because it is the one that fits this card under 4-bit; a host with more
+    # VRAM can point this at the bf16 weights instead.
+    base: "Qwen/Qwen3.5-4B"
     training:
       strategy: knowledge_embedding
       data_scopes: [documents]
+      # Row size for continued-pretraining records. The strategy reads it from the job record, and it is
+      # NOT an Axolotl field — see training/src/plugins/strategy-knowledge-embedding.ts (#317).
+      params:
+        chunk_chars: 1600
+        num_epochs: 1
+        learning_rate: 0.00002
 
   - name: coding
     scope: domain
