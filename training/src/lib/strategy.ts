@@ -47,6 +47,16 @@ export interface StrategyInput {
 export interface TrainingStrategyPlugin {
   /** Canonical snake_case, matched against the adapter's `training.strategy`. */
   readonly name: string
+  /**
+   * Human-readable facts about what the build IGNORED, filled during `build()` (#327).
+   *
+   * Required because a silently skipped verdict is indistinguishable from a corpus that genuinely had no
+   * negative signal. Measured on the durable bucket: three `feedback/` records rated `user` messages, so
+   * every exported KTO dataset contained only a desirable class and nothing on the artifact said why.
+   * Sorted by the exporter so the manifest digest stays deterministic (#196b).
+   */
+  notes?: string[]
+
   /** Which resolved scopes this strategy reads. A scope set that cannot satisfy it fails the job. */
   readonly consumes: readonly ScopeKind[]
   /** Dataset format recorded in the job manifest. */

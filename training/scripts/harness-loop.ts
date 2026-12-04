@@ -988,7 +988,14 @@ async function buildPair(archive: string): Promise<string> {
   if (!users.length || !assistants.length) throw new LoopError('empty_export', 'the session has no user or assistant ids to attach a preference pair to', 'export')
   const out = join(repo, '.loop-pair.json')
   writeFileSync(out, JSON.stringify([
-    { message_id: users[0], reward: -3, confidence: 1, feedback_text: 'Answering with prose instead of the required PASSED=<n> line, or reporting a number the tool output did not contain, is wrong.' },
+    // Both verdicts must reference an ASSISTANT message (#327). This line used to attach the −3 to
+    // `users[0]`, which is how three records reached the durable bucket rating a human message: the
+    // strategies then produced no undesirable row at all, and every §D KTO dataset looked complete while
+    // carrying only one class. A verdict on the user's own text is not "rate this reply".
+    // The negative targets the FIRST assistant turn, the positive the LAST, so a multi-turn archive
+    // yields a real pair rather than two ratings of the same message.
+    { message_id: assistants[0], reward: -3, confidence: 1,
+      feedback_text: 'Answering with prose instead of the requested machine-readable line misses the ask.' },
     { message_id: assistants.at(-1), reward: 3, confidence: 1, feedback_text: CORRECTION },
   ]))
   return out

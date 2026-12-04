@@ -258,8 +258,12 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
       // field. Defaulting these files to `alpaca` would feed pretraining text to the instruction formatter
       // and train the wrong objective while the manifest named the right one.
       //
-      // An explicit per-file `d.type` always wins; the strategy only fills the gap.
-      type: d.type ?? (job.strategy === 'weighted_kto'
+      //
+      // **`d.type` is deliberately ignored for `weighted_kto`** (#327): the KTO type must be a mapping, and
+      // a file-level string cannot express it — an exporter that set `type: 'user_defined'` won through
+      // `d.type ?? …` in production and the trainer refused the job. Everywhere else the export's own
+      // declared type wins, because it is that file's statement about its own rows.
+      type: (job.strategy === 'weighted_kto'
         ? { field_prompt: 'prompt', field_completion: 'completion', field_label: 'label' }
         : job.strategy === 'knowledge_embedding' ? 'pretrain' : 'alpaca'),
       weight: d.weight,

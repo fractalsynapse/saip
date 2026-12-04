@@ -478,3 +478,53 @@ describe('multi-source verdicts are resolved deterministically (#301)', () => {
     expect(rated[0].weight).toBeCloseTo(0.6)
   })
 })
+
+/**
+ * #327: a verdict attached to a NON-assistant message must not become a training target.
+ *
+ * Observed in the durable bucket: three `↓`/`↑` records (fb-20261202-001, fb-20261203-001,
+ * fb-20261204-001) reference `user` message ids. `strategy-corrective-sft.ts:103` pushes
+ * `role: message.role` with no role check, so an ↑ on a human message would emit a labelled target
+ * containing the user's own text — the model trained to produce the prompt as an answer. Today only the
+ * accidental fact that `corrected` rows are excluded keeps this from shipping.
+ */
+describe('a verdict on a user message is never a target (#327)', () => {
+  const userRated = async () => {
+    const storage = new MemoryStorage()
+    const conversation = [
+      msg('u1', 'user', 'how do I rebase?'),
+      msg('a1', 'assistant', 'git pull --rebase'),
+    ]
+    await storage.put('sessions/sess-u/conversation.jsonl', conversation.map((m) => JSON.stringify(m)).join('\n'))
+    await storage.put('sessions/sess-u/manifest.json', JSON.stringify({ id: 'sess-u', created_at: '2026-01-01T00:00:00Z' }))
+    // The approval is on the HUMAN's message — the shape the live bucket actually contains.
+    await storage.put('feedback/fu.json', JSON.stringify({ id: 'fu', session_id: 'sess-u', message_id: 'u1', reward: 3, source: 'human', created_at: '2026-01-01T00:00:00Z' }))
+    await storage.put('feedback/_index.json', JSON.stringify({ records: {} }))
+    return storage
+  }
+
+  it('never targets the user message, and refuses rather than exporting context only', async () => {
+    const ctx = new Context()
+    await ctx.plugin(CorrectiveSftService, {})
+    const plugin = (ctx as any).correctiveSft
+    // The correct outcome for "the only verdict was unusable": refuse, with the reason. The pre-fix
+    // behaviour was a labelled row carrying the human's own text.
+    await expect(plugin.build({ storage: await userRated(), job: job() })).rejects.toThrow(/nothing to correct/i)
+    // The refusal must carry the reason, not just "nothing to correct".
+    expect(plugin.notes.length, 'nothing recorded WHY the corpus has no targets').toBeGreaterThan(0)
+    expect(String(plugin.notes.join(' '))).toMatch(/'user'/)
+  })
+
+  it('names the ignored verdict in the refusal, so the artifact says why', async () => {
+    const ctx = new Context()
+    await ctx.plugin(CorrectiveSftService, {})
+    const plugin = (ctx as any).correctiveSft
+    const err = await plugin.build({ storage: await userRated(), job: job() })
+      .then(() => null, (e: Error) => e.message)
+    expect(err, 'expected a refusal, not a silent success').toBeTruthy()
+    expect(err).toMatch(/verdict fu targets a 'user' message/)
+    expect(err, 'the message must locate the session and message').toMatch(/sess-u\/u1/)
+    // And the note survives on the plugin for the manifest to record when the build does succeed.
+    expect(plugin.notes.length).toBeGreaterThan(0)
+  })
+})

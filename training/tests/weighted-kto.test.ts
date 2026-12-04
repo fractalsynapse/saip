@@ -239,3 +239,82 @@ describe('the floor survives the second merge (#307)', () => {
     expect(cfg).toMatch(/^rl: kto$/m)
   })
 })
+
+/**
+ * #327: the negative half vanished in production, silently.
+ *
+ * Three records in the durable bucket (`fb-20261202-001`, `fb-20261203-001`, `fb-20261204-001`) attach
+ * `reward: -3` to `user` message ids, so every KTO dataset exported from this machine contained only
+ * `kto_desirable_strong.jsonl`. The plugin skipped those verdicts correctly and reported nothing — which is
+ * how a one-sided preference corpus passed as a complete one, and why #307's "a ↓ appears as label:false"
+ * acceptance item is still unproven on hardware.
+ */
+describe('a verdict on a user message is reported, not lost (#327)', () => {
+  it('emits no undesirable row from it and names it in notes', async () => {
+    const storage = await corpus()
+    // Re-point an existing verdict at the HUMAN message, the exact shape found in the bucket.
+    await storage.put('feedback/f2.json', JSON.stringify({ id: 'f2', session_id: 'sess-k', message_id: 'u2', reward: -3, source: 'human', created_at: '2026-01-01T00:00:00Z' }))
+    const ctx = new Context()
+    await ctx.plugin(CorrectiveSftService)
+    const { WeightedKtoService } = await import('../src/plugins/strategy-weighted-kto.js')
+    await ctx.plugin(WeightedKtoService as never)
+    const plugin = ctx.weightedKto as any
+    const rows = await plugin.build({ storage, job: job('weighted_kto') })
+    expect(rows.filter((r: any) => r.provenance?.message_id === 'u2'), 'a user message became a preference row').toHaveLength(0)
+    expect(plugin.notes.length, 'the verdict disappeared with no record on the artifact').toBeGreaterThan(0)
+    expect(String(plugin.notes.join(' '))).toMatch(/u2/)
+    expect(String(plugin.notes.join(' '))).toMatch(/'user'/)
+  })
+})
+
+/**
+ * The note must reach the artifact, not just the plugin instance — that is the whole point of #327.
+ */
+describe('the manifest records what the strategy ignored (#327)', () => {
+  it('writes strategy_notes into the dataset manifest', async () => {
+    const { exportDataset } = await import('../src/index.js')
+    const { CorrectiveSftService } = await import('../src/plugins/strategy-corrective-sft.js')
+    const { WeightedKtoService } = await import('../src/plugins/strategy-weighted-kto.js')
+    const storage = await corpus()
+    // Point the negative verdict at the user message: the shape found in the live bucket.
+    await storage.put('feedback/f2.json', JSON.stringify({ id: 'f2', session_id: 'sess-k', message_id: 'u2', reward: -3, source: 'human', created_at: '2026-01-01T00:00:00Z' }))
+    const ctx = new Context()
+    await ctx.plugin(CorrectiveSftService)
+    await ctx.plugin(WeightedKtoService as never)
+    const res = await exportDataset({
+      job: job('weighted_kto'), storage,
+      strategies: [(ctx as any).correctiveSft, (ctx as any).weightedKto],
+      config: { training: { methods: { weighted_kto: {} } } },
+    } as never)
+    expect(res.strategy_notes, 'the export reported nothing about the lost verdict').toBeTruthy()
+    const manifest = JSON.parse((await storage.get(res.key))!)
+    expect(Array.isArray(manifest.strategy_notes)).toBe(true)
+    expect(String(manifest.strategy_notes.join(' '))).toMatch(/targets a 'user' message/)
+  })
+})
+
+/**
+ * #327: the two owners of `datasets[].type` disagreed, and only a live run could tell.
+ *
+ * `dataset-export.ts` wrote KTO files with `type: 'user_defined'`; `axolotl-config.ts` resolved
+ * `d.type ?? (KTO ? mapping : 'alpaca')`. The string therefore won, and Axolotl refused:
+ *   ValueError: User-defined dataset type must be a dictionary. Got: user_defined
+ * Every unit test passed because each side was correct in isolation — the defect was the seam, which is
+ * why this case constructs a file entry that CARRIES a type and asserts the emitted config still uses the
+ * mapping.
+ */
+describe('a KTO file cannot override the mapping type (#327)', () => {
+  it('emits the mapping even when the file entry declares a string type', async () => {
+    const { buildAxolotlConfig } = await import('../src/lib/axolotl-config.js')
+    const cfg = buildAxolotlConfig({
+      job: job('weighted_kto'),
+      adapter: { name: 'coding', base: 'Qwen/Qwen3.5-4B', strategy: 'weighted_kto', trainable: true, scope: 'global' } as never,
+      datasets: [{ key: 'jobs/x/dataset/kto_desirable_strong.jsonl', sha256: 'x', records: 1, role: 'target',
+        type: 'user_defined' } as never],
+      config: { training: { precision: '4bit' } } as never,
+    } as never)
+    expect(cfg).toMatch(/field_label:\s*label/)
+    expect(cfg).not.toMatch(/type:\s*user_defined/)
+    expect(cfg).toMatch(/^rl: kto$/m)
+  })
+})
