@@ -22,7 +22,21 @@ export interface DataSessionsConfig {
   storage: StorageProvider
   authMiddleware?: MiddlewareHandler<any>
 }
-interface SessionEntry { id: string; caller: string; adapter_id: string; started_at: string; message_count: number; artifact_count: number }
+interface SessionEntry {
+  id: string
+  caller: string
+  adapter_id: string
+  started_at: string
+  message_count: number
+  artifact_count: number
+  /**
+   * Terminal state of the harness run that produced this transcript (#329). `kind: 'error'` means the
+   * archive is PARTIAL — the model's last turn never settled — so a verdict attached to it describes work
+   * that did not finish. Optional because records written before this field exist, and because an archive
+   * with no `turn/end` event carries no state to record.
+   */
+  terminal?: { kind: string; message?: string; code?: string; turn?: number }
+}
 
 declare module 'cordis' {
   interface Context { dataSessions?: DataSessionsService }
@@ -52,7 +66,7 @@ export class DataSessionsService extends Service {
   private async create(c: any) {
     let body: any
     try { body = await c.req.json() } catch { return c.json({ error: { message: 'invalid JSON', code: 'invalid_request' } }, 400) }
-    const { caller, adapter_id, messages, session_id } = body ?? {}
+    const { caller, adapter_id, messages, session_id, terminal } = body ?? {}
     if (!caller || !adapter_id || !Array.isArray(messages)) {
       return c.json({ error: { message: 'caller, adapter_id, messages required', code: 'invalid_request' } }, 400)
     }
@@ -77,7 +91,17 @@ export class DataSessionsService extends Service {
       }
       id = session_id
     }
-    const entry: SessionEntry = { id, caller, adapter_id, started_at: new Date().toISOString(), message_count: messages.length, artifact_count: 0 }
+    // #329: a session whose harness run ended in ERROR produced a PARTIAL transcript. Storing the terminal
+    // state on the record — rather than letting `terminal` be accepted and dropped, which is #230's exact
+    // defect — keeps the bucket honest and lets a later job or a human exclude it. Absent means an older
+    // record or a session the bridge saw complete; the reader must not invent a third meaning.
+    const entry: SessionEntry = {
+      id, caller, adapter_id, started_at: new Date().toISOString(),
+      message_count: messages.length, artifact_count: 0,
+      ...(terminal && typeof terminal === 'object'
+        ? { terminal: terminal as SessionEntry['terminal'] }
+        : {}),
+    }
     const conversation = (messages as Message[]).map((m) => JSON.stringify(m)).join('\n') + '\n'
     await this.cfg.storage.put(`sessions/${id}/conversation.jsonl`, conversation)
     await this.cfg.storage.put(`sessions/${id}/manifest.json`, JSON.stringify(entry, null, 2))

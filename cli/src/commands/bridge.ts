@@ -311,7 +311,7 @@ export function createBridgePlugin(deps: BridgeDeps = {}) {
             // The same fields the guide documents for --json. Omitting them here made the documented
             // output shape true of the library and false of the program, which is the class of defect
             // AGENTS.md calls an interface claim: unit tests passed, docs were written, nobody ran it.
-            { ok: true, sessionId: res.sessionId, adapter, caller, messages: res.messageCount, decodedVia: decoded.how,
+            { ok: true, sessionId: res.sessionId, adapter, caller, incomplete: res.incomplete, terminal: res.terminal, messages: res.messageCount, decodedVia: decoded.how,
               counts: res.counts, assistantIds: res.assistantIds, rejectedCorrections: res.rejectedCorrections ?? [] },
           )
           emit(
@@ -322,6 +322,16 @@ export function createBridgePlugin(deps: BridgeDeps = {}) {
           if (!corrections.length) {
             // Stated as fact, not a warning: an unannotated session is a normal, valid outcome.
             emit('no corrections supplied, so no feedback records were created — the bridge does not infer rewards (#252)', { noCorrections: true })
+          }
+          // #329: a partial transcript must announce itself at the same boundary that posted it. Without
+          // this, `saip bridge dsh` prints a success line for a session whose last turn never finished,
+          // and the §D loop trains on it as though the run had completed.
+          if (res.incomplete) {
+            emit(`session ${res.sessionId} is PARTIAL: the harness reported terminal kind `
+              + `"${res.terminal?.kind}"${res.terminal?.message ? ` (${res.terminal.message})` : ''} — `
+              + 'the exported transcript may end mid-turn, so verdicts on its last turn describe work '
+              + 'that never completed',
+              { terminal: res.terminal, incomplete: true })
           }
           for (const r of res.rejectedCorrections ?? []) {
             emit(`correction for ${r.messageId} not posted: ${r.reason}`, { rejectedCorrection: r }, 'warn')

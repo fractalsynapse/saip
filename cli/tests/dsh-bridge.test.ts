@@ -586,3 +586,58 @@ describe('a recorded verdict is posted on export (#305)', () => {
     expect(seen.find((s) => s.path === '/v1/data/feedback')!.body.session_id).toBe('sess-dsh-9')
   })
 })
+
+/**
+ * #329: a session that ended in ERROR is currently exported as if it finished.
+ *
+ * Observed on this machine with dsh 0.2.2-rc.5: after 53 steps the archive's final event was
+ *   {"type":"turn/end","data":{"reason":{"kind":"error","error":{"message":"… flush on a closed handle"}}}}
+ * while `ARCHIVE_COPIED` still succeeded — so SAIP read a truncated-but-valid transcript, exported it, and
+ * a verdict could attach to a turn that never completed. `turn/end` fell through to `skippedTypes`, which
+ * counts the event and discards its meaning. A partial transcript must never be indistinguishable from a
+ * complete one (#196b: output describes reality; #305: verdicts join a faithful archive).
+ */
+describe('the terminal state of a session is captured (#329)', () => {
+  const errored = readFileSync(join(here, '..', 'fixtures', 'dsh-session-errored.jsonl'), 'utf8')
+
+  it('reports the error reason instead of calling the session complete', async () => {
+    const res = await bridgeDshSession({
+      source: errored, adapter: 'coding', caller: 'adrian',
+      transport: async () => ({ status: 201, body: { id: 's' } }),
+    })
+    expect(res.terminal?.kind, `terminal was ${JSON.stringify(res.terminal)}`).toBe('error')
+    expect(res.incomplete).toBe(true)
+    expect(String(res.terminal?.message ?? '')).toMatch(/flush on a closed handle/)
+  })
+
+  it('sends the terminal state to the data API so the stored record carries it', async () => {
+    let sent: any = null
+    await bridgeDshSession({
+      source: errored, adapter: 'coding', caller: 'adrian',
+      transport: async (path: string, body: any) => { if (path === '/v1/data/sessions') sent = body; return { status: 201, body: { id: 's-err' } } },
+    })
+    expect(sent, 'no session POST was made').toBeTruthy()
+    expect(sent.terminal?.kind).toBe('error')
+  })
+
+  it('still marks a completed session as complete, so the check is not a blanket refusal', async () => {
+    let sent: any = null
+    const res = await bridgeDshSession({
+      source: readFileSync(join(here, '..', 'fixtures', 'dsh-session-retried.jsonl'), 'utf8'),
+      adapter: 'coding', caller: 'adrian',
+      transport: async (path: string, body: any) => { if (path === '/v1/data/sessions') sent = body; return { status: 201, body: { id: 's2' } } },
+    })
+    expect(res.incomplete, 'a normally finished session must not be flagged').toBe(false)
+    expect(sent.terminal?.kind ?? 'completed').toBe('completed')
+  })
+
+  it('exports the messages anyway — the transcript is evidence even when the turn failed', async () => {
+    let msgs: any[] = []
+    const res = await bridgeDshSession({
+      source: errored, adapter: 'coding', caller: 'adrian',
+      transport: async (_p: string, body: any) => { msgs = body.messages ?? msgs; return { status: 201, body: { id: 's3' } } },
+    })
+    expect(res.ok, 'an errored session must still be exportable and reported, not dropped').toBe(true)
+    expect(msgs.length, 'nothing was exported').toBeGreaterThan(0)
+  })
+})
