@@ -83,7 +83,23 @@ export const PARAM_ALIASES: Readonly<Record<string, string>> = {
  * The error names the entrance it came from, because the fix differs: a job param is a one-off
  * experiment typo, an adapter param is committed configuration affecting every job for that adapter.
  */
+/**
+ * Names this platform consumes itself, and therefore must not be rejected as unknown Axolotl fields
+ * (#322, found by the first live knowledge run).
+ *
+ * `chunk_chars` sets the row size for `knowledge_embedding` pretraining rows
+ * (`training/src/plugins/strategy-knowledge-embedding.ts`). It is deliberately NOT an Axolotl field, so
+ * putting it in `adapters[].training.params` — the natural place for a per-adapter training knob, and where
+ * `saip.yaml` documents it — tripped the `unknown_field` guard. The guard is correct in principle (a typo'd
+ * trainer field must not be silently ignored, #230) and simply needed to know which names are ours.
+ *
+ * Additions here must be read by some SAIP code path AND excluded from the emitted config; a name in this
+ * set that nothing reads is the exact defect the guard exists to catch.
+ */
+const SAIP_STRATEGY_PARAMS = new Set(['chunk_chars'])
+
 function assertKnownField(key: string, origin: string): void {
+  if (SAIP_STRATEGY_PARAMS.has(key)) return
   if (!AXOLOTL_FIELDS.has(key)) {
     throw new AxolotlConfigError(
       `unknown_field: ${origin} "${key}" is not a field Axolotl declares (${AXOLOTL_SCHEMA.fields.length} known, captured ${AXOLOTL_SCHEMA.capturedAt} from ${AXOLOTL_SCHEMA.image}); it would be written into the config and ignored by the trainer`,
@@ -292,6 +308,9 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   for (const [k, v] of Object.entries(adapterParams)) {
     const mapped = PARAM_ALIASES[k] ?? k
     assertKnownField(mapped, 'adapters[].training.params')
+    // SAIP-owned knobs are validated but never emitted: the trainer would ignore them, and a config that
+    // carries them makes the job record look as though Axolotl was told something it was not.
+    if (SAIP_STRATEGY_PARAMS.has(mapped)) continue
     doc[mapped] = v
   }
   
@@ -299,6 +318,7 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   for (const [k, v] of Object.entries(job.params ?? {})) {
     const mapped = PARAM_ALIASES[k] ?? k
     assertKnownField(mapped, 'job params')
+    if (SAIP_STRATEGY_PARAMS.has(mapped)) continue
     doc[mapped] = v
   }
 

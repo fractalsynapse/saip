@@ -323,3 +323,46 @@ describe('the API refuses a scope mismatch (#322)', () => {
     expect(good.status, JSON.stringify(await good.json())).toBeLessThan(300)
   })
 })
+
+/**
+ * #322, the guard collision the first live knowledge run hit.
+ *
+ * `chunk_chars` is a SAIP strategy knob and NOT an Axolotl field, so placing it in
+ * `adapters[].training.params` (the natural home for a per-adapter training default, and what saip.yaml now
+ * documents) tripped the `unknown_field` guard. The guard was right to fire — an unvalidated param silently
+ * ignored by the trainer is the #230 defect — but it needed to know which names are ours. Two properties must
+ * hold together, and a single assertion would let a wrong fix pass:
+ *   1. the config BUILDS (no unknown_field rejection);
+ *   2. the knob is NOT written into the emitted YAML, because Axolotl would ignore it and the config would
+ *      then claim something the trainer never saw.
+ */
+describe('SAIP strategy params are accepted but never emitted (#322)', () => {
+  const cfgFor = async (adapterParams: Record<string, unknown>) => {
+    const { buildAxolotlConfig } = await import('../src/lib/axolotl-config.js')
+    return buildAxolotlConfig({
+      job: { id: 'jk', strategy: 'knowledge_embedding', adapter: 'general', caller: 'a', status: 'queued',
+        history: [], created_at: '', updated_at: '', data_scopes: ['documents'], params: {}, inherited: {} } as never,
+      adapter: { name: 'general', base: 'Qwen/Qwen3.5-4B', strategy: 'knowledge_embedding', trainable: true,
+        scope: 'global', training: { params: adapterParams } } as never,
+      datasets: [{ key: 'jobs/jk/dataset/knowledge_embedding.jsonl', sha256: 'x', records: 2, role: 'target' }],
+      config: { training: { precision: '4bit' } } as never,
+    })
+  }
+
+  it('builds a config that carries an adapter-level chunk_chars', async () => {
+    const cfg = await cfgFor({ learning_rate: 0.00002, num_epochs: 1, chunk_chars: 1600 })
+    expect(cfg).toMatch(/^base_model: Qwen\/Qwen3.5-4B$/m)
+    expect(cfg).toMatch(/learning_rate: 0.00002/)
+  })
+
+  it('does NOT emit chunk_chars to the trainer, which would ignore it', async () => {
+    const cfg = await cfgFor({ chunk_chars: 1600, num_epochs: 1 })
+    expect(cfg, 'a SAIP-owned knob in the config claims the trainer was told something it was not')
+      .not.toMatch(/chunk_chars/)
+    expect(cfg).toMatch(/^num_epochs: 1$/m)
+  })
+
+  it('still rejects a genuinely unknown name, so the exemption is narrow', async () => {
+    await expect(cfgFor({ chunk_lenght: 1600 })).rejects.toThrow(/unknown_field/)
+  })
+})
