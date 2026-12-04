@@ -163,8 +163,11 @@ export class AxolotlRunnerService extends Service {
 
   async runNext(): Promise<{ jobId: string; status: 'succeeded' | 'failed' } | undefined> {
     if (this.busy) return undefined
-    const queued = await this.store.list({ status: 'queued', limit: 1 })
-    const next = queued.entries[0]
+    // #335: `nextQueued` instead of `list`. The old call read EVERY job record from storage to filter one,
+    // measured at 1,876 reads / 98 MB per minute on this bucket — the claim loop was the heaviest thing the
+    // gateway did, and it ran every few seconds all night during exactly the sleep cycles this platform is
+    // meant to use.
+    const next = await this.store.nextQueued()
     if (!next) return undefined
 
     this.busy = true
@@ -366,12 +369,39 @@ function tail(x: unknown): string {
   return text.length > LOG_TAIL_CHARS ? `…${text.slice(-LOG_TAIL_CHARS)}` : text
 }
 
-const defaultRun: RunCommand = (command, args, opts) => new Promise((resolve, reject) => {
+/**
+ * The default command runner.
+ *
+ * **Output is capped at `MAX_CAPTURE_CHARS` per stream, keeping the TAIL** (#335). Measured on this machine:
+ * while a `corrective_sft` job ran, every route in the training gateway — including `/health`, which reads
+ * no job state — timed out at 70 s, with load 2.83 on 20 cores. Axolotl's tqdm progress line reaches hundreds
+ * of MB, and `stdout += c.toString()` reallocates and copies the whole growing string on every chunk; the
+ * result is only ever consumed as a tail (`LOG_TAIL_CHARS`) that then goes through `redact`. Unbounded
+ * accumulation therefore bought no evidence and starved the event loop — so a human watching a run cannot
+ * tell training from a wedge, and `saip sleep` cannot poll while busy.
+ *
+ * Tail-preserving on purpose: #258's redaction and the job record quote this content, so keeping the head
+ * would present the wrong part of the log as the failure. The cap must stay well above `LOG_TAIL_CHARS` so
+ * normal logs lose nothing.
+ */
+export const MAX_CAPTURE_CHARS = 1_000_000
+
+/** Append `chunk` to a bounded tail buffer, trimming in one step rather than per byte. */
+export function appendBounded(current: string, chunk: string): string {
+  if (chunk.length >= MAX_CAPTURE_CHARS) return chunk.slice(-MAX_CAPTURE_CHARS)
+  const next = current + chunk
+  // Trim straight to the cap: the copy is bounded at MAX_CAPTURE_CHARS per chunk instead of growing with
+  // the log, which is the whole point. A looser threshold (trim at 1.5×) was my first cut and made the
+  // "bounded" claim depend on chunk timing — a bound you cannot assert exactly is a bound you cannot use.
+  return next.length > MAX_CAPTURE_CHARS ? next.slice(-MAX_CAPTURE_CHARS) : next
+}
+
+export const defaultRun: RunCommand = (command, args, opts) => new Promise((resolve, reject) => {
   const child = spawn(command, args, { env: { ...process.env, ...(opts.env ?? {}) } })
   let stdout = ''
   let stderr = ''
-  child.stdout?.on('data', (c) => { stdout += c.toString() })
-  child.stderr?.on('data', (c) => { stderr += c.toString() })
+  child.stdout?.on('data', (c) => { stdout = appendBounded(stdout, c.toString()) })
+  child.stderr?.on('data', (c) => { stderr = appendBounded(stderr, c.toString()) })
   child.on('error', reject)
   child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }))
 })
