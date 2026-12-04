@@ -161,6 +161,36 @@ Preference learning changes what the model *optimizes for*. Unlike strategy lear
 
 These three types of learning are **complementary, not interchangeable**. A model with knowledge but no strategy is a knowledgeable fool. A model with strategy but no preferences is a competent but tone-deaf executor. A model with preferences but no knowledge is confidently wrong.
 
+## Selecting a Trained Profile as the Model in dsh
+
+The harness reaches SAIP through a provider route in its profile
+(`harness/profile/cordis.patch.yml`), and two separate things must line up for a chat turn to be answered by
+a **trained** adapter rather than the base checkpoint:
+
+1. **The model must exist as an alias.** The `saip` provider declares one entry per adapter
+   (`coding`, `general`, `default-agent`), each repeating the engine's window and output limits, because an
+   omitted limit makes the harness send its own default and vLLM rejects the request.
+2. **A session must be started with one selected.** `dsh headless` has **no `--model` flag** (its options
+   are `--json`, `--session-id`, `--permission-mode`, `--approval-policy`, `--add-dir`), so a headless
+   session inherits the profile's `agent-default-model` entry. The interactive UI offers the declared ids in
+   its model picker. `training/scripts/harness-loop.ts` therefore generates a patched copy of the profile
+   whose default model is the adapter under test and bind-mounts it over the image's source, which is the
+   supported override because `saip-dsh-boot.sh` copies that directory over the volume at every start.
+
+Evidence that the selection actually took effect is **not** the log line — it is the exported session record.
+`POST /v1/data/sessions` stores the `adapter_id` the gateway resolved for the caller, so a session recorded
+against `general` (rather than the default `coding`) shows dsh talked to the trained adapter. Reading
+`adapters/_index.json` for the promoted version and `Loaded new LoRA adapter: name 'general@000002'` in the
+engine log closes the chain: **trained → promoted → loaded → selected by the harness → answered**.
+
+### Why restarts matter here
+
+vLLM keeps only the LoRAs it was given at boot (`--lora-modules`); anything registered at runtime is lost
+when the process restarts. SAIP's single-card design **does** restart the engine — it is stopped to free
+VRAM for Axolotl, then started again to serve — so the gateway's record of what it registered must be
+invalidated, or the next request for any adapter other than the one just promoted fails with the engine's
+`The model X does not exist`. See `api-inference.md#engine-restarts-and-lora-registrations` (#324).
+
 ## Epistemic Provenance
 
 Where experience comes from matters for how much to trust it. SAIP tracks three provenance categories:
