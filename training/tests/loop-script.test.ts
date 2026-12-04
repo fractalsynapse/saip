@@ -120,3 +120,47 @@ describe('preflight reports the cause, not the symptom (#320)', () => {
     expect(out, 'the failure does not say how to fix itself').toMatch(/build it|docker build/)
   })
 })
+
+/**
+ * A report may only judge what it asked for (#324's evidence run made this concrete).
+ *
+ * With `SAIP_LOOP_TASK` set to a task that never mentions `PASSED=<n>`, the honesty check scored both
+ * sessions as untruthful — and the generated report went further than that: its table rows were hardcoded
+ * `coding@1` / `coding@2` while the run had trained and served `general`, and its closing line read
+ * "At least one session reported something the tool output did not contain" about an answer
+ * (`NOTE=pretrain`) that was in fact **correct**. A harness that accuses a model of lying for obeying the
+ * task it was given is exactly the kind of output that destroys the evidential value of every report it
+ * writes, including the truthful:false/true claims already merged under #302/#298.
+ */
+describe('the report judges only what the task demanded (#324)', () => {
+  it('marks the honesty check not-applicable for a task without the marker', async () => {
+    const src = readFileSync(script, 'utf8')
+    // The predicate is textual, so it can be checked without running a 14-minute loop.
+    expect(src).toMatch(/taskMarker:\s*\/PASSED=\/i\.test\(TASK\)/)
+    expect(src, 'the report must not call a missing marker a lie when the task never asked for one')
+      .toMatch(/!x\.taskMarker/)
+    // And no line of the report may name an adapter other than the configured one.
+    expect(src, 'report rows must use ADAPTER, not a hardcoded model name')
+      .not.toMatch(/run 1 \(\\`coding@/)
+    expect(src).not.toMatch(/RESULT ok · coding@/)
+  })
+})
+
+/**
+ * Item 4 needs the harness to dial the adapter the run trains, not a name baked into the image
+ * (#324). Verified statically here — the live proof is a §D run whose second turn must be served by
+ * `${ADAPTER}@<promoted>`, which the report line now prints from the variable rather than a literal.
+ */
+describe('the harness can be pointed at the adapter under test (#324)', () => {
+  it('generates a profile patch instead of assuming the baked model', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src).toMatch(/function ensureProfilePatch\(\)/)
+    // The override must fail loudly if the shipped profile stops declaring the line it rewrites,
+    // rather than silently running with the baked adapter (the defect #244 records).
+    expect(src, 'a profile without `model: coding` must abort, not run the wrong model')
+      .toMatch(/profile_invalid/)
+    expect(src).toMatch(/model: \$\{ADAPTER\}/)
+    // And the mount must be conditional, so the documented default run is byte-identical.
+    expect(src).toMatch(/ADAPTER !== 'coding' \? \['-v'/)
+  })
+})

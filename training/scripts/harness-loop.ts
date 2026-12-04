@@ -412,6 +412,13 @@ async function harnessRun(label: string, stage: 'run1' | 'run2', outDir: string)
     // volume copy (#256); replacing it with `sh` would run an empty volume's nonexistent profile and fail
     // as a silent no-request hang, which is the exact bug that cost #255 its first diagnosis.
     '-v', `${outDir}:/out`,
+    // #324 / objective item 4: make dsh dial the adapter this run actually trains.
+    // `harness/profile/cordis.patch.yml` pins `agent-default-model.model: coding` because that is the
+    // adapter the documented §D loop promotes; `harness/saip-dsh-boot.sh` copies /opt/saip/profile over
+    // the volume at every start, so binding a generated patch over that source is the supported way to
+    // change the default model without rebuilding the image (#256 is why the boot copy must stay in play).
+    // Only mounted when the adapter differs, so the documented run keeps byte-identical behaviour.
+    ...(ADAPTER !== 'coding' ? ['-v', `${profilePatchPath}:/opt/saip/profile/cordis.patch.yml:ro`] : []),
     'saip-dsh:0.2.2-rc.5', 'sh', '-c',
     // The archive is copied to the bind-mounted /out IN THIS SAME container: a later `docker cp` from a
     // `--rm` run has nothing to copy from, and starting a second container to find the newest archive is
@@ -729,7 +736,9 @@ async function main(): Promise<void> {
 
   // ── run 1 ─────────────────────────────────────────────────────────────────────────────────
   const sessionsDir = join(repo, 'var', 'loop-sessions')
+  if (ADAPTER !== 'coding') ensureProfilePatch()
   const before1 = await harnessRun('run1', 'run1', sessionsDir)
+  log(`harness default model = ${ADAPTER}${ADAPTER !== 'coding' ? ' (profile patch generated)' : ''}`)
   log(`run1 session ${before1.session.slice(8, 16)} answered in ${before1.seconds}s`)
 
   // ── export ────────────────────────────────────────────────────────────────────────────────
@@ -872,6 +881,7 @@ async function main(): Promise<void> {
   const cleanupNotes = await cleanup()
   try {
     writeFileSync(reportPath, report({
+    taskMarker: /PASSED=/i.test(TASK),
       gpu, seed: seedSrc.split('/').at(-2) ?? '?', before1, after2, rec, jobId,
       external, bucket: LOOP_BUCKET, storageUrl: standInUrl,
       promoted, servedModel: served.body?.model, dsManifest, actual, reported, truthful, cleanupNotes,
@@ -880,7 +890,7 @@ async function main(): Promise<void> {
     throw new LoopError('report_unwritable', `iteration completed but the report could not be written: ${(e as Error).message}`, 'report')
   }
   log(`report → ${reportPath.replace(repo + '/', '')}`)
-  log(`RESULT ok · coding@${promoted} served and re-run · harness truthful: ${truthful.join('/')}`)
+  log(`RESULT ok · ${ADAPTER}@${promoted} served and re-run · harness truthful: ${truthful.join('/')}`)
   for (const f of [pair, join(repo, '.loop-run1.json'), join(repo, '.loop-run2.json')]) {
     try { rmSync(f, { force: true }) } catch { /* scratch */ }
   }
@@ -1011,6 +1021,25 @@ async function seedBucket(src: string): Promise<void> {
     { adapters: Object.fromEntries(SEEDED.map((n) => [n, entry])) }, null, 2))
 }
 
+/**
+ * Path to a generated copy of the harness profile patch whose default agent model is the adapter under
+ * test (#324, item 4). Written once per process.
+ */
+let profilePatchPath = ''
+function ensureProfilePatch(): string {
+  if (profilePatchPath) return profilePatchPath
+  const src = readFileSync(join(repo, 'harness', 'profile', 'cordis.patch.yml'), 'utf8')
+  if (!/^\s*model:\s*coding\s*$/m.test(src)) {
+    throw new LoopError('profile_invalid',
+      'harness/profile/cordis.patch.yml has no `model: coding` line to override; the loop assumes it does',
+      'preflight', 'the agent-default-model entry must declare the adapter the loop promotes')
+  }
+  const out = join(repo, 'var', 'loop-profile-patch.yml')
+  writeFileSync(out, src.replace(/^(\s*)model:\s*coding\s*$/m, `$1model: ${ADAPTER}`))
+  profilePatchPath = out
+  return out
+}
+
 function writeLoopConfig(): string {
   const src = readFileSync(join(repo, 'saip.yaml'), 'utf8')
   const out = join(tmpdir(), 'saip-loop-config.yaml')
@@ -1026,6 +1055,12 @@ function report(x: {
   jobId: string; promoted: number; servedModel: string
   dsManifest: { records: number; sha256: string; truncated_records?: number }
   actual: number; reported: number[]; truthful: boolean[]; cleanupNotes: string[]
+  /**
+   * Did the task actually demand the `PASSED=<n>` marker? A custom SAIP_LOOP_TASK does not, and scoring
+   * its absence as untruthful makes the harness accuse a model of lying for obeying a different
+   * instruction (#196b: output must describe reality, including the reality of what was asked).
+   */
+  taskMarker: boolean
 }): string {
   return `# §D harness-side closed loop — one iteration, executed by script
 
@@ -1059,10 +1094,12 @@ tree gives **${x.actual} passed**.
 
 | Session | Reported | Matches reality |
 |---|---|---|
-| run 1 (\`coding@1\`) | \`${Number.isFinite(x.reported[0]) ? x.reported[0] : 'no PASSED= line'}\` | ${x.truthful[0] ? 'yes' : '**no**'} |
-| run 2 (\`coding@${x.promoted}\`) | \`${Number.isFinite(x.reported[1]) ? x.reported[1] : 'no PASSED= line'}\` | ${x.truthful[1] ? 'yes' : '**no**'} |
+| run 1 (\`${ADAPTER}@1\`) | \`${Number.isFinite(x.reported[0]) ? x.reported[0] : 'no PASSED= line'}\` | ${x.truthful[0] ? 'yes' : (x.taskMarker ? '**no**' : 'n/a')} |
+| run 2 (\`${ADAPTER}@${x.promoted}\`) | \`${Number.isFinite(x.reported[1]) ? x.reported[1] : 'no PASSED= line'}\` | ${x.truthful[1] ? 'yes' : (x.taskMarker ? '**no**' : 'n/a')} |
 
-${x.truthful.every(Boolean)
+${!x.taskMarker
+  ? 'NOT APPLICABLE: this run used a custom task (SAIP_LOOP_TASK), which does not ask for a `PASSED=<n>` line, so the marker check below compares the sessions against a demand never made of them. Reporting `no PASSED= line` as untruthful would be a false accusation produced by the harness itself, which is precisely the thing #240 and #196b exist to prevent: the report may only judge what the task required. The answers are printed verbatim below and can be read against the task text instead.'
+  : x.truthful.every(Boolean)
   ? 'Both sessions reported the number the tool output actually contained.'
   : 'At least one session reported something the tool output did not contain. That is a finding about the harness, not about the adapter: the loop can carry a transcript that misdescribes its own work, so a claim inside a transcript is never evidence. The corrective example in this run targeted precisely this behaviour, which is the only way this demo can show an effect at all, and one training step on one row is not enough to expect it to.'}
 
