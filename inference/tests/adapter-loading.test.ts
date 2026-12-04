@@ -261,3 +261,58 @@ describe('an adapter that cannot be served is an error, never a base-model answe
     expect(backend.loaded, 'nothing was promoted, so nothing should be registered').toHaveLength(0)
   })
 })
+
+/**
+ * #324: the loader's registry must not outlive the engine it describes.
+ *
+ * Observed on a live §D run: the loop stopped the engine for training, restarted it, served the promoted
+ * adapter, and the second chat turn failed with vLLM's own words —
+ *   502 {"message":"The model `coding@000001` does not exist."}
+ * while `coding@000001` was correctly promoted in the bucket. `adapter-loader.ts` only ever *sets*
+ * `this.loaded` (line 227; grep finds no `delete`/`clear`), so after a restart the gateway "knew" it had
+ * registered an adapter that vLLM had forgotten entirely, returned the stale hit from `ensure()` without
+ * loading, and sent a request the engine could not honour. AGENTS.md: output describes reality — the
+ * gateway asserted a registration that was not true.
+ */
+describe('an engine restart invalidates the loader registry (#324)', () => {
+  const chat = (app: any, model: string) => app.request('/v1/chat/completions', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model, messages: [{ role: 'user', content: 'undo a rebase' }] }),
+  })
+
+  it('re-registers an adapter after the engine forgot it', async () => {
+    await promote(storage, 'coding', 1, LORA_FILES)
+    const app = await boot()
+
+    const first = await chat(app, 'coding@1')
+    expect(first.status, JSON.stringify(await first.json())).toBe(200)
+    expect(backend.loaded).toHaveLength(1)
+
+    // Simulate the restart the §D loop performs between train and serve. vLLM drops every runtime-loaded
+    // LoRA from BOTH views: the load log and the served-model registry. Nothing on the gateway side
+    // changes — the bucket, the cache and the adapter index are all intact, which is precisely why the
+    // gateway's own memo is the only thing left claiming the adapter is loaded.
+    backend.loaded.length = 0
+    backend.models.delete('coding@000001')
+
+    const second = await chat(app, 'coding@1')
+    const secondBody = await second.json()
+    expect(second.status, JSON.stringify(secondBody)).toBe(200)
+    // THE bug: today `ensure()` returns the memoized record and loadLora is never called again, so the
+    // engine 404s. The registry must not survive the thing it describes.
+    expect(backend.loaded.map((l) => l.name), 'the adapter was never re-registered after the restart')
+      .toContain('coding@000001')
+  })
+
+  it('reports a named SAIP error when re-registration is refused, not the engine raw message', async () => {
+    await promote(storage, 'coding', 2, LORA_FILES)
+    backend.loadRefusal = 'no free LoRA slot'
+    const app = await boot()
+    const res = await chat(app, 'coding@2')
+    const body = await res.json()
+    expect(res.status).toBeGreaterThanOrEqual(500)
+    // A relayed vLLM "model does not exist" sends the operator to the wrong component; the gateway knows
+    // it failed to load, and must say so (#320's lesson about naming the cause it actually observed).
+    expect(JSON.stringify(body.error ?? body)).toMatch(/adapter_not_loaded|adapter_load_refused|engine refused/i)
+  })
+})

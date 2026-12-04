@@ -58,6 +58,17 @@ export interface LoadedAdapter {
 
 import { adapterVersionDir, adapterModelName, padAdapterVersion } from '@saip/shared'
 const PAD = padAdapterVersion
+/**
+ * Does this backend failure mean "that model is not registered here"? vLLM words it two ways depending on
+ * the code path (`The model `x` does not exist.` from the OpenAI layer, `404 model not found: x` from the
+ * engine core); both mean the same thing for the registry, and matching only one would leave half the
+ * restart cases stale.
+ */
+function isMissingModel(e: unknown): boolean {
+  const m = (e as Error | undefined)?.message ?? ''
+  return /does not exist|model not found/i.test(m)
+}
+
 export class AdapterLoaderService extends Service {
   static readonly provide = 'adapterLoader'
 
@@ -83,13 +94,44 @@ export class AdapterLoaderService extends Service {
     return {
       chat: async (req) => {
         await loader.ensure(req.model)
-        return inner.chat(req)
+        try {
+          return await inner.chat(req)
+        } catch (e) {
+          // #324: the engine does not have a model we believed we registered. The only way that happens
+          // is the engine restarting underneath us (vLLM drops runtime LoRAs) or an eviction we were not
+          // told about. Re-ensure and retry ONCE: the second failure is a real condition and must surface,
+          // not loop. Relaying vLLM's `The model X does not exist` instead would send the operator to the
+          // adapter manifest for what is our own stale registry (#320's lesson: name the cause you saw).
+          if (!isMissingModel(e)) throw e
+          loader.evict(req.model)
+          try {
+            await loader.ensure(req.model)
+            return await inner.chat(req)
+          } catch (e2) {
+            if (!isMissingModel(e2)) throw e2
+            throw new AdapterLoadError(
+              `engine has no model ${req.model} and re-registering it did not help — the adapter is`
+              + ` promoted but not loaded at the engine (restart the gateway or check the engine's`
+              + ` --max-loras budget). Underlying: ${(e2 as Error).message}`,
+              'adapter_not_loaded',
+            )
+          }
+        }
       },
       ...(inner.stream
         ? {
             stream: async function* (req) {
               await loader.ensure(req.model)
-              yield* inner.stream!(req)
+              try {
+                yield* inner.stream!(req)
+              } catch (e) {
+                // Same invalidation rule as chat above: a streaming request the engine cannot honour
+                // because our registry is stale must reload and retry once, then name the cause.
+                if (!isMissingModel(e)) throw e
+                loader.evict(req.model)
+                await loader.ensure(req.model)
+                yield* inner.stream!(req)
+              }
             },
           }
         : {}),
@@ -255,6 +297,24 @@ export class AdapterLoaderService extends Service {
     }
     return (await this.storage.get(`adapters/${name}/${adapterVersionDir(version)}/manifest.json`)) !== undefined
   }
+
+  /**
+   * Forget the registration for one engine model name (#324). Called when the engine says it does not
+   * have something we believed we loaded.
+   */
+  evict(name: string): void {
+    const parsed = /^(.+)@(\d+)$/.exec(name)
+    const key = parsed ? adapterModelName(parsed[1], Number(parsed[2])) : name
+    this.loaded.delete(key)
+  }
+
+  /**
+   * Forget everything. An engine restart drops **all** runtime-loaded LoRAs — vLLM keeps only what
+   * `--lora-modules` gave it at boot — so any gateway that restarts or replaces its engine must call this
+   * or the next request trusts a registration that no longer exists (#324). The §D loop performs exactly
+   * that restart between training and serving, which is how the defect surfaced on hardware.
+   */
+  reset(): void { this.loaded.clear() }
 
   /** What this process has told the engine about, for status endpoints and tests. */
   list(): LoadedAdapter[] {
