@@ -292,3 +292,29 @@ describe('the manifest records what the strategy ignored (#327)', () => {
     expect(String(manifest.strategy_notes.join(' '))).toMatch(/targets a 'user' message/)
   })
 })
+
+/**
+ * #327: the two owners of `datasets[].type` disagreed, and only a live run could tell.
+ *
+ * `dataset-export.ts` wrote KTO files with `type: 'user_defined'`; `axolotl-config.ts` resolved
+ * `d.type ?? (KTO ? mapping : 'alpaca')`. The string therefore won, and Axolotl refused:
+ *   ValueError: User-defined dataset type must be a dictionary. Got: user_defined
+ * Every unit test passed because each side was correct in isolation — the defect was the seam, which is
+ * why this case constructs a file entry that CARRIES a type and asserts the emitted config still uses the
+ * mapping.
+ */
+describe('a KTO file cannot override the mapping type (#327)', () => {
+  it('emits the mapping even when the file entry declares a string type', async () => {
+    const { buildAxolotlConfig } = await import('../src/lib/axolotl-config.js')
+    const cfg = buildAxolotlConfig({
+      job: job('weighted_kto'),
+      adapter: { name: 'coding', base: 'Qwen/Qwen3.5-4B', strategy: 'weighted_kto', trainable: true, scope: 'global' } as never,
+      datasets: [{ key: 'jobs/x/dataset/kto_desirable_strong.jsonl', sha256: 'x', records: 1, role: 'target',
+        type: 'user_defined' } as never],
+      config: { training: { precision: '4bit' } } as never,
+    } as never)
+    expect(cfg).toMatch(/field_label:\s*label/)
+    expect(cfg).not.toMatch(/type:\s*user_defined/)
+    expect(cfg).toMatch(/^rl: kto$/m)
+  })
+})

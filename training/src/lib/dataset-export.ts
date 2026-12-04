@@ -389,7 +389,12 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
     for (const [name, body] of Object.entries(ktoOut)) {
       const key = `${dir}/dataset/${name}.jsonl`
       written.set(key, body)
-      files.push({ key, sha256: createHash('sha256').update(body, 'utf8').digest('hex'), records: body.trim().split('\n').length, role: 'target', type: 'user_defined' })
+      files.push({ key, sha256: createHash('sha256').update(body, 'utf8').digest('hex'), records: body.trim().split('\n').length, // No `type` here on purpose (#327/#307): for `rl: kto` the dataset type must be a MAPPING, and
+      // `rl.py:369-370` selects it by that shape. A string written by the exporter (an earlier fix set
+      // 'user_defined') silently outranked the generator's mapping via `d.type ?? …`, and the trainer
+      // refused with "User-defined dataset type must be a dictionary" — the same field-name-vs-value gap,
+      // now closed by making the config generator the single owner of KTO's dataset type.
+      role: 'target' })
       digest.update(key).update('\0').update(body).update('\n')
       totalTargets += body.trim().split('\n').length
     }
