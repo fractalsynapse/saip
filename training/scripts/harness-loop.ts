@@ -945,7 +945,13 @@ async function main(): Promise<void> {
     throw new LoopError('report_unwritable', `iteration completed but the report could not be written: ${(e as Error).message}`, 'report')
   }
   log(`report → ${reportPath.replace(repo + '/', '')}`)
-  log(`RESULT ok · ${ADAPTER}@${promoted} served and re-run · harness truthful: ${truthful.join('/')}`)
+  // #324: the honesty score is only meaningful when the task demanded the marker it measures.
+  // Printing `truthful: false/false` for a task that never asked for PASSED=<n> reads as a failure of the
+  // model when it is a property of the harness's own scoring — the same mislabeling this round fixed in
+  // the report body, at the one line an operator actually watches.
+  log(`RESULT ok · ${ADAPTER}@${promoted} served and re-run · harness truthful: `
+    + (/PASSED=/i.test(TASK) ? truthful.join('/') : 'n/a (task does not ask for PASSED=<n>)')
+    + ` · cycles: ${cycles.map((c) => c.n).join(',')}`)
   const scratch = [pair, join(repo, '.loop-run1.json'), join(repo, '.loop-run2.json')]
   for (let c = 3; c <= ITER + 1; c++) scratch.push(join(repo, `.loop-run${c}.json`))
   for (const f of scratch) {
