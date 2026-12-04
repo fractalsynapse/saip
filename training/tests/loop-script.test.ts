@@ -204,3 +204,23 @@ describe('the loop refuses a partial export (#329)', () => {
     expect(src).toMatch(/export      empty_export \| export_incomplete/)
   })
 })
+
+/**
+ * A §D run must not erase adapters it never touched (#331).
+ *
+ * Measured, not theoretical: after the `preference` loop ran, `adapters/_index.json` on the durable bucket
+ * listed only `preference@2` and `coding@1`. `general@2` — promoted by the previous knowledge run, with its
+ * manifest and safetensors still present in the bucket — had vanished from the index and became
+ * unresolvable (`no promoted version for "general"`). The seed step rebuilt the whole document from the
+ * two names it cares about. Textual here because the live shape needs a real bucket; the fix is that the
+ * seed reads the index first and only fills in an adapter that has no promoted version.
+ */
+describe('seeding merges the adapter index instead of replacing it (#331)', () => {
+  it('reads the existing index and skips adapters that already have a latest', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src, 'the seed still writes the index from scratch').toMatch(/await s\.get\('adapters\/_index\.json'\)/)
+    expect(src).toMatch(/if \(prev\?\.latest && Number\(prev\.latest\) >= 1\) continue/)
+    // The clobbering expression must be gone: it built the whole document from SEEDED alone.
+    expect(src).not.toMatch(/Object\.fromEntries\(SEEDED\.map\(\(n\) => \[n, entry\]\)\)/)
+  })
+})

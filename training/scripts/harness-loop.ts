@@ -1042,8 +1042,22 @@ async function seedBucket(src: string): Promise<void> {
   // trained adapter (`ADAPTER`) and the one the harness dials. Making the dials configurable is #317-item-4
   // work (selectable QLoRA profiles as models in dsh), which this deliberately does not half-implement here.
   const entry = { latest: 1, versions: { 1: { job_id: 'loop-seed', base_model: 'Qwen/Qwen3.5-4B', trained_at: new Date().toISOString() } } }
-  await s.put('adapters/_index.json', JSON.stringify(
-    { adapters: Object.fromEntries(SEEDED.map((n) => [n, entry])) }, null, 2))
+  // #331: MERGE, never replace. This used to write `{ adapters: { …SEEDED } }` outright, which deleted
+  // every other adapter's index entry — measured on the durable bucket: after a `preference` run,
+  // `adapters/_index.json` listed only `preference@2 coding@1`, and `general@2` (whose manifest and
+  // weights were still present in the bucket) became unresolvable: `no promoted version for "general"`.
+  // A registry write that erases unrelated work is the #197b class — the bytes survived, the record did
+  // not, and nothing downstream could find them.
+  const rawIdx = await s.get('adapters/_index.json')
+  const idx = rawIdx ? JSON.parse(rawIdx) as { adapters?: Record<string, { latest?: number; versions?: Record<string, unknown> }> } : {}
+  idx.adapters ??= {}
+  for (const name of SEEDED) {
+    const prev = idx.adapters[name]
+    // Seed only when the adapter has no promoted version; never downgrade or clobber a real one.
+    if (prev?.latest && Number(prev.latest) >= 1) continue
+    idx.adapters[name] = { latest: 1, versions: { 1: entry.versions[1] } }
+  }
+  await s.put('adapters/_index.json', JSON.stringify(idx, null, 2))
 }
 
 /**
