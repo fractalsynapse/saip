@@ -173,3 +173,4 @@ describe('host verbs resolve the target before announcing an action (#150)', () 
     expect(r.out).not.toMatch(/planned|applied/i)
   })
 })
+

@@ -748,6 +748,19 @@ async function main(): Promise<void> {
   { timeoutMs: 180_000, env: { ...baseEnv } })
   const rec = parseBridge(exp.stdout + exp.stderr)
   if (!rec?.sessionId) throw new LoopError('empty_export', `bridge produced no session: ${(exp.stdout + exp.stderr).slice(-400)}`, 'export')
+  // #329: an errored harness turn leaves a truncated archive that is otherwise indistinguishable from a
+  // finished one. The loop trains on this data, so it must stop rather than manufacture a training signal
+  // from a turn that never completed — the same "artifact describes something that did not happen" family
+  // as #196b and #247.
+  if (rec.incomplete === true) {
+    throw new LoopError('export_incomplete',
+      `the session ended with terminal kind "${rec.terminal?.kind}"`
+      + (rec.terminal?.message ? ` (${rec.terminal.message})` : '')
+      + ` — exporting it would train on a partial turn. This is the dsh-side failure recorded in #329;`
+      + ' a shorter or tool-free SAIP_LOOP_TASK avoids it while that is investigated.',
+      'export', (exp.stdout + exp.stderr).slice(-400))
+  }
+
   log(`exported ${rec.messages} messages → ${rec.sessionId}, ${rec.feedback} feedback records`)
 
   // ── knowledge: upload a document through the API (objective item 2, #317) ──────────────────
@@ -947,7 +960,7 @@ async function pollJob(id: string): Promise<{ status: string; error?: string; de
   return { status: 'timeout' }
 }
 
-function parseBridge(out: string): { sessionId?: string; messages: number; feedback: number; counts?: any } | undefined {
+function parseBridge(out: string): { sessionId?: string; messages: number; feedback: number; counts?: any; incomplete?: boolean; terminal?: { kind: string; message?: string } } | undefined {
   const lines = out.trim().split('\n').filter((l) => l.trim().startsWith('{'))
   const records: any[] = []
   for (const l of lines) {
@@ -966,6 +979,11 @@ function parseBridge(out: string): { sessionId?: string; messages: number; feedb
     messages: session.messages ?? 0,
     feedback: feedbackRecord?.feedback ?? feedbackRecord?.feedbackCount ?? 0,
     counts: session.counts,
+    // #329: read the terminal state the bridge now reports. Absent is treated as *unknown*, not as
+    // "complete": a bridge older than this change emits neither field, and silently assuming success
+    // would defeat the check entirely. `incomplete` is what the loop acts on.
+    incomplete: session.incomplete === true,
+    ...(session.terminal ? { terminal: session.terminal } : {}),
   }
 }
 
@@ -1152,7 +1170,7 @@ function planText(): string {
   engine      engine_not_ready
   gateways    gateway_not_ready | gateway_auth | gateway_forbidden | model_unresolvable | adapter_load_failed
   run1        harness_timeout | harness_no_request | harness_incomplete | harness_empty_response
-  export      empty_export
+  export      empty_export | export_incomplete
   knowledge seed_missing          (only when SAIP_LOOP_STRATEGY=knowledge_embedding: uploads a document
                                   via POST /v1/data/documents so the documents scope is non-empty)
   train       dataset_empty | job_failed

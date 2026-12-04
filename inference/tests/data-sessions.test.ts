@@ -110,3 +110,57 @@ describe('caller-supplied session id (#303)', () => {
     expect(rows.entries[0].source).toBe('human')
   })
 })
+
+/**
+ * #329: the API must actually store the terminal state the bridge sends.
+ *
+ * Accepting a field and dropping it is #230's defect — the caller believes the record says the transcript
+ * was partial while the bucket holds an ordinary session. The bridge side is covered in
+ * `cli/tests/dsh-bridge.test.ts`; this closes the storage half.
+ */
+describe('session terminal state is stored (#329)', () => {
+  const post = (app: any, over: Record<string, unknown> = {}) => app.request('/v1/data/sessions', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      caller: 'adrian', adapter_id: 'coding',
+      messages: [{ role: 'user', content: 'count the tests' }, { role: 'assistant', content: 'PASSED=16' }],
+      ...over,
+    }),
+  })
+
+  it('keeps a terminal object on the created entry and in the index', async () => {
+    const { app, storage } = await boot()
+    const terminal = { kind: 'error', message: 'session "s-1": flush on a closed handle', code: 'SERVER' }
+    const res = await post(app, { session_id: 'sess-partial', terminal })
+    expect(res.status).toBe(201)
+    expect((await res.json()).terminal?.kind).toBe('error')
+    const manifest = JSON.parse((await storage.get('sessions/sess-partial/manifest.json'))!)
+    expect(manifest.terminal?.message).toMatch(/flush on a closed handle/)
+    const idx = JSON.parse((await storage.get('sessions/_index.json'))!)
+    expect(idx.sessions['sess-partial'].terminal?.kind).toBe('error')
+  })
+
+  it('omits the field when the session completed normally, so records stay clean', async () => {
+    const { app, storage } = await boot()
+    const res = await post(app, { session_id: 'sess-fine', terminal: { kind: 'completed' } })
+    expect(res.status).toBe(201)
+    const manifest = JSON.parse((await storage.get('sessions/sess-fine/manifest.json'))!)
+    expect(manifest.terminal?.kind).toBe('completed')
+  })
+
+  it('ignores a non-object terminal rather than storing a scalar', async () => {
+    const { app, storage } = await boot()
+    const res = await post(app, { session_id: 'sess-junk', terminal: 'error' })
+    expect(res.status).toBe(201)
+    const manifest = JSON.parse((await storage.get('sessions/sess-junk/manifest.json'))!)
+    expect(manifest.terminal).toBeUndefined()
+  })
+
+  it('GET still reports sessions written before the field existed', async () => {
+    const { app } = await boot()
+    await post(app, { session_id: 'sess-old' })
+    const list = await (await app.request('/v1/data/sessions')).json()
+    expect(list.entries.find((e: any) => e.id === 'sess-old').terminal).toBeUndefined()
+    expect(list.total).toBe(1)
+  })
+})

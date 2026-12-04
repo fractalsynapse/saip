@@ -209,6 +209,44 @@ describe('saip bridge dsh runs as a program (#252)', () => {
     expect(r.stdout + r.stderr).toMatch(/--token-secret <name>/)
     expect(r.stdout + r.stderr).not.toMatch(/--token </)
   })
+
+/**
+ * #329 at the program boundary: the operator (and the §D loop) reads stdout, not the library's return
+ * value. A session whose harness run ended in error produced a PARTIAL transcript, and posting it printed
+ * the ordinary success line — so training consumed a turn that never finished. The announcement must come
+ * from the built program, which is why this uses the same spawned-listener shape as the tests above.
+ */
+
+  const erroredFixture = fileURLToPath(new URL('../fixtures/dsh-session-errored.jsonl', import.meta.url))
+
+  it('prints the terminal kind and the engine reason, and carries them in --json', async () => {
+    const w = workspace()
+    const srv = await listener()
+    // Same isolation as the passing case above: an absent env/secrets file plus the token in the
+    // environment, so the secret resolves without touching anyone's real store.
+    const dir = mkdtempSync(join(tmpdir(), 'saip-bridge-partial-'))
+    const env = {
+      ...process.env, SAIP_CONFIG: REPO_CONFIG, SAIP_LOOP_TEST_TOKEN: 'partial-token',
+      SAIP_ENV_FILE: join(dir, 'none.env'), SAIP_SECRETS_FILE: join(dir, 'store.json'),
+    }
+    const r = piped(['bridge', 'dsh', erroredFixture, 'coding', '--url', `http://127.0.0.1:${srv.port}`,
+      '--token-secret', 'SAIP_LOOP_TEST_TOKEN', '--json'], env as Record<string, string>, dir)
+    const out = r.stdout + r.stderr
+    expect(r.code, out.slice(-400)).toBe(0)              // export succeeded — the run reports, it does not hide
+    expect(out, 'a partial transcript must announce itself').toMatch(/PARTIAL/)
+    expect(out).toMatch(/flush on a closed handle/)
+    // The machine-readable record carries it too, or a script cannot branch on it.
+    const rec = r.stdout.split('\n').filter((l) => l.trim().startsWith('{'))
+      .map((l) => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean) as any[]
+    // The --json envelope is { kind, level, text, data } — asserting on top-level keys would fail against
+    // the real shape, which is exactly the "documented output shape vs program output" gap AGENTS.md
+    // treats as an interface claim.
+    const flagged = rec.find((x) => (x.data ?? x).incomplete === true)
+    expect(flagged, `no record carried data.incomplete:true; got ${JSON.stringify(rec.map(x => Object.keys(x.data ?? {})))}`).toBeTruthy()
+    expect(flagged.data.terminal.kind).toBe('error')
+  })
+
+
 })
 
 /**
@@ -268,3 +306,4 @@ describe('bridge --session-id joins live verdicts (#303)', () => {
     expect(r.stdout + r.stderr).toMatch(/session-id/)
   })
 })
+

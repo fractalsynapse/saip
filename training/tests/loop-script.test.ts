@@ -181,3 +181,26 @@ describe('the seed verdicts reference assistant turns (#327)', () => {
     expect(src).toMatch(/message_id:\s*assistants\.at\(-1\)/)
   })
 })
+
+/**
+ * #329: the loop must refuse a partial export rather than train on it.
+ *
+ * An errored dsh turn yields a truncated archive that `ARCHIVE_COPIED` still hands over, so without this
+ * check the §D iteration would produce a training signal from a message that never finished — and the
+ * report would read as a normal completed run.
+ */
+describe('the loop refuses a partial export (#329)', () => {
+  it('checks the terminal state between export and train', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src).toMatch(/export_incomplete/)
+    // Ordered: the refusal must come after the export record is parsed and before the job is queued.
+    const iParse = src.indexOf('if (!rec?.sessionId)')
+    const iCheck = src.indexOf('rec.incomplete === true')
+    const iQueue = src.indexOf('── train (GPU time-shared')
+    expect(iParse, 'the export guard moved').toBeGreaterThan(-1)
+    expect(iCheck, 'the partial-export guard is missing').toBeGreaterThan(iParse)
+    expect(iCheck, 'the partial check must not run after training started').toBeLessThan(iQueue)
+    // And the failure code is discoverable, or an operator sees a code with no documented meaning.
+    expect(src).toMatch(/export      empty_export \| export_incomplete/)
+  })
+})

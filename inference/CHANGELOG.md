@@ -1,6 +1,8 @@
 # Changelog — @saip/inference
 
 ## [Unreleased]
+- **`POST /v1/data/sessions` stores the harness run's `terminal` state (#329).** Accepting a field and dropping it is the exact #230 defect, and the field is what lets any later reader tell a complete transcript from a truncated one. A non-object value is ignored rather than coerced; sessions written before the field simply have none, which means *unknown*, not *complete*.
+
 ### Fixed
 - **The adapter loader no longer trusts its registry across an engine restart (#324).** `this.loaded` was only ever *set* (`adapter-loader.ts:227`; no `delete`, no `clear`), so after vLLM restarted — which drops every runtime-loaded LoRA, keeping only `--lora-modules` — the gateway still believed `coding@000001` was registered, returned the stale hit from `ensure()` **without loading it**, and sent the request to an engine that had never heard of it. Observed on a live §D run: `502 The model `coding@000001` does not exist.` on the second chat turn, while the same adapter served fine from a gateway whose engine had not restarted. The guarded backend now detects the engine's missing-model answer (both `does not exist` and `model not found` wordings), evicts the entry, re-ensures, and retries **once**; a retry that still fails returns a new `503 adapter_not_loaded` that names the gateway as the cause instead of relaying vLLM's words (#320's lesson). `reset()` is exposed for callers that know a restart happened, and the streaming path gets the same treatment. Documented in `api-inference.mdx` under "Engine restarts and LoRA registrations", because sleep-cycle automation (#294 item 5) makes restarts the normal case rather than an edge case.
 

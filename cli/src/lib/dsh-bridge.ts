@@ -96,6 +96,14 @@ export interface BridgeResult {
   /** Corrections that referenced nothing this session contains. */
   rejectedCorrections?: Array<{ messageId: string; reason: string }>
   /**
+   * The session's terminal state, read from its final `turn/end` (#329). `kind: 'error'` means the run
+   * died part-way — the transcript below is real but partial, and a verdict attached to its last turn
+   * describes work the model never finished.
+   */
+  terminal?: { kind: string; message?: string; code?: string; turn?: number }
+  /** Convenience for callers: true unless the session ended `completed` (or has no `turn/end` at all). */
+  incomplete?: boolean
+  /**
    * What the mapping actually produced, counted (#271). §D's demo needs "message and tool counts from the
    * archive, not a transcript quote", and `skippedTypes` exists so a partial export cannot be mistaken for
    * a complete one — the retried-session bug was precisely a silent omission.
@@ -153,11 +161,16 @@ export interface MappedSession {
    * the human's judgement was exported as nothing, and a trainer never saw a single arrow click.
    */
   feedback: BridgeFeedback[]
+  /** The archive's terminal state (#329); undefined when the archive carries no `turn/end`. */
+  terminal?: { kind: string; message?: string; code?: string; turn?: number }
 }
 
 export function toMessages(events: DshEvent[]): MappedSession {
   const out: BridgeMessage[] = []
   const skippedTypes: Record<string, number> = {}
+  /** The session's terminal state, from its final `turn/end` (#329). Undefined when the archive has none,
+   * which is itself a signal: a truncated archive ends without the event. */
+  let terminal: { kind: string; message?: string; code?: string; turn?: number } | undefined
   const retries: Array<Record<string, unknown>> = []
   // Rating events keyed by the assistant message they judge, last write wins (dsh's own CAS semantics:
   // every material create or update replaces the item's version).
@@ -285,6 +298,27 @@ export function toMessages(events: DshEvent[]): MappedSession {
         // Sequencing, permission, sandbox, title and request-envelope events describe the harness run
         // rather than the conversation. They are skipped — but counted and named, because a partial
         // export must not be mistaken for a complete one (#271).
+        // #329: `turn/end` carries the session's terminal reason, so counting it as "not conversation"
+        // and discarding it let a session that DIED mid-run export as a finished one. Observed on this
+        // machine with dsh 0.2.2-rc.5: after 53 steps the last event was
+        //   {"type":"turn/end","data":{"reason":{"kind":"error","error":{…}}}}
+        // and `ARCHIVE_COPIED` still succeeded, so a truncated transcript reached training looking
+        // complete — and a verdict could attach to a turn that never finished. The event stays out of
+        // `messages` (it is not conversation) but its meaning is now carried out.
+        if (e.type === 'turn/end') {
+          const kind = String(d?.reason?.kind ?? d?.reason ?? 'unknown')
+          const err = d?.reason?.error
+          terminal = {
+            kind,
+            ...(err?.message ? { message: String(err.message) } : {}),
+            ...(err?.code ? { code: String(err.code) } : {}),
+            turn: d?.turn,
+          }
+          // Falls through to the counter on purpose (#271): `turn/end` is genuinely not conversation, so
+          // it stays in `skippedTypes` whether or not it completed. An earlier version returned early on
+          // `completed` and silently removed the count — a pre-existing test caught it, which is exactly
+          // what that test exists for. Capturing the reason must never cost the visibility.
+        }
         skippedTypes[e.type] = (skippedTypes[e.type] ?? 0) + 1
         break
     }
@@ -308,7 +342,7 @@ export function toMessages(events: DshEvent[]): MappedSession {
     })
   }
 
-  return { messages: out, skippedTypes, retries, feedback }
+  return { messages: out, skippedTypes, retries, feedback, ...(terminal ? { terminal } : {}) }
 }
 
 /** Parse a decoded JSONL archive; malformed lines are counted, never silently dropped. */
@@ -345,10 +379,14 @@ export async function bridgeDshSession(opts: BridgeOptions): Promise<BridgeResul
   const mapped = toMessages(events)
   const messages = mapped.messages
   const created = await opts.transport('/v1/data/sessions', {
+    // #329: stored with the transcript so the record itself says whether the run finished. Without this
+    // a truncated archive and a complete one are identical in the bucket, and any later job (or human)
+    // reading it has no way to know the last turn was never settled.
     caller: opts.caller,
     adapter_id: opts.adapter,
     // Absent means the gateway mints `sess-YYYYMMDD-NNN` as before (#303).
     ...(opts.sessionId ? { session_id: opts.sessionId } : {}),
+    ...(mapped.terminal ? { terminal: mapped.terminal } : {}),
     // The gateway persists messages verbatim (#225's Data API), so ids must ride along for feedback to
     // have anything to point at.
     messages,
@@ -432,5 +470,10 @@ export async function bridgeDshSession(opts: BridgeOptions): Promise<BridgeResul
     counts,
     assistantIds: messages.filter((m) => m.role === 'assistant').map((m) => m.id),
     ...(rejected.length ? { rejectedCorrections: rejected } : {}),
+    // #329: reported even though the export succeeded — a partial transcript is legitimate evidence,
+    // but only when it says so. `incomplete` is explicit rather than left for callers to derive:
+    // an archive with NO turn/end is also incomplete (it ended before the harness wrote one).
+    ...(mapped.terminal ? { terminal: mapped.terminal } : {}),
+    incomplete: mapped.terminal?.kind !== 'completed',
   }
 }

@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+- **The §D loop refuses a partial export (`export_incomplete`) instead of training on it (#329).** It reads the bridge's new `incomplete`/`terminal` fields between the export and train stages, and names the dsh-side issue in the message rather than letting the failure surface later as an unexplained quality regression. `--plan` documents the new code.
+
 - **`datasets[].type` for KTO now has a single owner (#327).** `dataset-export.ts` wrote KTO file entries with the *string* `type: 'user_defined'` while `axolotl-config.ts` resolved `d.type ?? (KTO ? mapping : 'alpaca')`, so the string won in production and Axolotl refused: `User-defined dataset type must be a dictionary. Got: user_defined`. Each side was defensible alone — the seam was the bug, and no unit test crossed it. KTO entries now carry no type, the generator ignores `d.type` for `weighted_kto` (a mapping cannot be expressed as a file-level string, `rl.py:369-370`), and a new test constructs a file entry that *does* declare a string and asserts the emitted config still uses the mapping. Found by a live §D run, not by reading.
 
 ### Fixed

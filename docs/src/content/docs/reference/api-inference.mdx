@@ -406,6 +406,7 @@ Upload a session history for corrective SFT training. Sessions contain conversat
 | Field       | Type        | Required | Description                                    |
 |-------------|-------------|----------|------------------------------------------------|
 | `session_id`| `string`    | No       | **Optional** (#303). Export into this id instead of letting the gateway mint `sess-YYYYMMDD-NNN` — required so a verdict clicked live in the dsh chat shares an identity with the transcript written later. Validated as `[A-Za-z0-9_.:-]`, ≤128 chars, no path separators (refused, never rewritten). If the id already exists the request returns **409 `session_exists`** rather than overwriting.                     |
+| `terminal`  | `object`    | No       | The harness run's terminal state, as recorded by the final `turn/end` event: `{ kind, message?, code?, turn? }` (#329). `kind: "error"` means the transcript is **partial** — the last turn never finished, so a verdict attached to it describes work that did not complete. Stored on the session record and returned by `GET`. Non-object values are ignored rather than coerced. |
 | `messages`  | `Message[]` | Yes      | Array of conversation messages.                |
 | `metadata`  | `object`    | No       | Additional session context.                    |
 
