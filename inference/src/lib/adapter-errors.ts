@@ -15,6 +15,14 @@ export type AdapterLoadCode =
   | 'adapter_hash_mismatch'
   | 'adapter_load_refused'
   | 'adapter_load_unsupported'
+  /**
+   * The engine does not have a model the gateway believed it registered, and re-registering did not
+   * help (#324). Distinct from `adapter_load_refused` (the engine said no to a specific adapter, e.g.
+   * DoRA or no free LoRA slot): here nothing is wrong with the adapter, the gateway's own registry went
+   * stale because the engine restarted underneath it. Deliberately NOT in the 502 list above, so it maps
+   * to 503 — a later request, or an engine restart, can legitimately change the answer.
+   */
+  | 'adapter_not_loaded'
   | 'adapter_cache_unwritable'
 
 export class AdapterLoadError extends Error {

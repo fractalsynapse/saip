@@ -555,11 +555,27 @@ All endpoints return standard HTTP error codes with a JSON body:
 | `503`  | `backend_unavailable` | No engine is attached (`SAIP_VLLM_BASE_URL` unset) or GPU offline. |
 | `502`  | `adapter_hash_mismatch` | Promoted adapter bytes do not match the promotion manifest — refuse rather than serve base weights under the adapter's name (#233). |
 | `502`  | `adapter_load_refused` | The engine rejected the adapter (DoRA magnitude vectors, `embed_tokens`/`lm_head` modules, no free LoRA slot). The engine's message is passed through verbatim: the fix is in the compiler (#233). |
+| `503`  | `adapter_not_loaded` | The engine has no such model **and** re-registering it did not help (#324). Distinct from `adapter_load_refused`: nothing is wrong with the adapter — the gateway's own registry went stale because the engine restarted underneath it. |
 | `502`  | `adapter_manifest_invalid` | A promotion manifest exists but names no files. |
 | `503`  | `adapter_unavailable` | The named adapter version has no manifest in the bucket (unpromoted, stale pin, or an interrupted promotion) (#233). |
 | `503`  | `adapter_incomplete` | The manifest lists an object that the bucket does not have yet — replication still in flight (#233). |
 | `502`  | `compile_backend_missing` | A composite was asked to compile but no merge backend is installed in this build. The response names what is absent instead of returning a success that produced nothing (#244). |
 | `503`  | `adapter_cache_unwritable` | The gateway cannot write its adapter cache mount; check the `/app/adapters` volume (#233). |
+
+### Engine restarts and LoRA registrations (#324)
+
+vLLM forgets every **runtime-loaded** LoRA when its process restarts; only modules passed to
+`--lora-modules` at boot survive. The gateway therefore treats a "model not found" answer from the engine as
+a stale memo: it forgets its own registration, loads the adapter again, and retries the request **once**. If
+the retry still fails, the caller gets `503 adapter_not_loaded` rather than a relayed vLLM message, because
+the honest cause lives on the gateway side.
+
+This matters for any deployment that restarts the engine — including SAIP's own single-card §D cycle, which
+stops the engine to free VRAM for training and starts it again to serve: without the invalidation, the first
+chat turn after a restart that asks for an adapter other than the one just promoted fails with
+`The model <name> does not exist` while the bucket, the adapter cache and the index are all correct. The
+loader also exposes `reset()` for callers that know a restart happened and want to invalidate eagerly rather
+than reactively.
 | `503`  | `adapter_load_unsupported` | The configured backend cannot register LoRA at runtime (a non-HTTP `VllmBackend` without `loadLora`) (#233). |
 | `504`  | `backend_timeout`     | The engine did not answer within `SAIP_VLLM_TIMEOUT_MS`.       |
 
