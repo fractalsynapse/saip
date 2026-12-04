@@ -343,7 +343,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     process.stderr.write('quality-gate: no SAIP_R2_ENDPOINT/SAIP_LOOP_BUCKET — writing the artifact locally only\n')
   }
   if (env.SAIP_QG_OUT) {
-    mkdirSync(dirname(env.SAIP_QG_OUT)), writeFileSync(env.SAIP_QG_OUT, JSON.stringify(cmp, null, 2))
+    // `recursive: true` or an existing directory throws EEXIST and the whole comparison is lost
+    // after ten minutes of GPU time — the artifact write must not be the thing that fails the run.
+    mkdirSync(dirname(env.SAIP_QG_OUT), { recursive: true })
+    writeFileSync(env.SAIP_QG_OUT, JSON.stringify(cmp, null, 2))
     stored = stored ?? env.SAIP_QG_OUT
   }
 
