@@ -163,8 +163,11 @@ export class AxolotlRunnerService extends Service {
 
   async runNext(): Promise<{ jobId: string; status: 'succeeded' | 'failed' } | undefined> {
     if (this.busy) return undefined
-    const queued = await this.store.list({ status: 'queued', limit: 1 })
-    const next = queued.entries[0]
+    // #335: `nextQueued` instead of `list`. The old call read EVERY job record from storage to filter one,
+    // measured at 1,876 reads / 98 MB per minute on this bucket — the claim loop was the heaviest thing the
+    // gateway did, and it ran every few seconds all night during exactly the sleep cycles this platform is
+    // meant to use.
+    const next = await this.store.nextQueued()
     if (!next) return undefined
 
     this.busy = true

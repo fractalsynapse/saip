@@ -15,6 +15,8 @@ import { randomBytes } from 'node:crypto'
 import type { LearningJobIndex, LearningJobRecord, LearningJobStatus, StorageProvider } from '@saip/shared'
 
 const INDEX_KEY = 'jobs/_index.json'
+/** When `nextQueued` last reconciled the whole index against the records (#335 rate limit). */
+let lastFullScanAt = 0
 
 /** `train-<YYYYMMDD>-<base36-ms>-<base36-rand4>`. */
 export function newJobId(now: number = Date.now(), rand: () => string = randomSuffix): string {
@@ -83,6 +85,51 @@ export class JobStore {
     index.jobs[record.id] = this.summary(record)
     index.updated_at = record.updated_at
     await this.writeIndex(index)
+  }
+
+  /**
+   * The oldest queued job, found WITHOUT downloading every record (#335).
+   *
+   * `list({status:'queued', limit:1})` reads every job object in the index to filter them — measured on this
+   * machine at **1,876 `storage.get` calls and 98 MB per minute** from the claim ticks alone, with ~55 jobs
+   * (some carrying multi-MB `history[].detail` log tails) and a 5 s interval. The claim loop is meant to be
+   * the cheap "am I allowed to work?" check a sleep cycle runs all night; instead it hammered the bucket and
+   * allocated garbage until the gateway stopped answering even `/health` beside vLLM on a 16 GB card.
+   *
+   * So: use the index summary as a HINT, then read only the candidates to CONFIRM. Confirmation is not
+   * optional — `list`'s existing invariant is that a stale index can drop a job but never invent one, and a
+   * hint-only version would silently lose work if a process died between the record write and the index
+   * write. Because that same staleness can hide the only queued job, an empty hint result triggers a full
+   * scan, rate-limited so idle ticks stay cheap. `forceScan` exists for tests and for an operator asking
+   * "is anything actually queued?" after a suspicious idle period.
+   */
+  async nextQueued(opts: { forceScan?: boolean; now?: number; scanCooldownMs?: number } = {}): Promise<LearningJobRecord | undefined> {
+    const index = await this.readIndex()
+    const ids = Object.keys(index.jobs).sort((a, b) => {
+      const ka = `${index.jobs[a]?.created_at ?? ''}|${a}`
+      const kb = `${index.jobs[b]?.created_at ?? ''}|${b}`
+      return ka < kb ? -1 : ka > kb ? 1 : 0
+    })
+
+    // Pass 1 — hint from summaries, confirmed by reading each candidate. Cost is O(queued), not O(history).
+    for (const id of ids) {
+      if (index.jobs[id]?.status !== 'queued') continue
+      const rec = await this.get(id)
+      if (rec && rec.status === 'queued') return rec
+    }
+
+    // Pass 2 — the index lied, or there is genuinely nothing. Reconcile by reading everything, but at most
+    // once per cooldown: an idle bucket polled every 5 s must not fall back into the behaviour this method
+    // exists to remove.
+    const now = opts.now ?? Date.now()
+    const cooldown = opts.scanCooldownMs ?? 60_000
+    if (!opts.forceScan && now - lastFullScanAt < cooldown) return undefined
+    lastFullScanAt = now
+    for (const id of ids) {
+      const rec = await this.get(id)
+      if (rec && rec.status === 'queued') return rec
+    }
+    return undefined
   }
 
   async get(id: string): Promise<LearningJobRecord | undefined> {

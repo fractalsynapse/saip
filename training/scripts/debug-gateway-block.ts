@@ -42,7 +42,9 @@ const snapshot = (tag: string) => {
   const mem = process.memoryUsage()
   const kinds: Record<string, number> = {}
   for (const r of process.getActiveResourcesInfo()) kinds[r] = (kinds[r] ?? 0) + 1
+  const st = (globalThis as any).__seamStats?.() ?? { n: 0, bytes: 0 }
   line(`${tag} lag p50=${fmt(p)} p99=${fmt(p99)} max=${fmt(max)} | rss=${(mem.rss / 1e6).toFixed(0)}MB`
+    + ` | storage.get calls=${st.n} bytes=${(st.bytes / 1e6).toFixed(1)}MB top=${Object.entries(st.byPrefix ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k}:${v}`).join(',')}`
     + ` heap=${(mem.heapUsed / 1e6).toFixed(0)}/${(mem.heapTotal / 1e6).toFixed(0)}MB`
     + ` | handles=${Object.entries(kinds).map(([k, n]) => `${k}:${n}`).join(',') || 'none'}`)
   hist.reset()
@@ -65,6 +67,31 @@ async function main() {
   // The entry point's own guard does this (`index.ts`); importing createApp bypasses it, so a script that
   // forgets it never claims a job and appears healthy for the wrong reason. That is exactly what my first
   // two runs of this script did — "no reproduction" was my harness, not the platform.
+  // Count what the claim tick actually costs: how many objects the storage seam is asked for and how many
+  // bytes they carry. `JobStore.list()` reads EVERY record to filter, even though the index summary already
+  // contains `status`, so a tick against a bucket with dozens of jobs (each record carrying a log tail in
+  // `history[].detail`) is dozens of multi-KB-to-multi-MB downloads every few seconds. That is the shape of
+  // the growth measured at 4 MB/s, and it is what a sleep-cycle poller does all night.
+  const store = (ctx as any).jobStore ?? (ctx as any).learningApi?.store
+  const seam = store?.storage ?? ctx.storage
+  if (seam && typeof seam.get === 'function') {
+    const orig = seam.get.bind(seam)
+    let n = 0
+    let bytes = 0
+    // Group by key PREFIX so a report says "jobs/ ×60, sessions/ ×18" rather than a bare count — the
+    // difference between guessing where read amplification lives and knowing it.
+    const byPrefix: Record<string, number> = {}
+    seam.get = async (k: string) => {
+      const v = await orig(k)
+      n += 1
+      bytes += typeof v === 'string' ? v.length : (v?.byteLength ?? 0)
+      const pre = k.split('/').slice(0, 2).join('/')
+      byPrefix[pre] = (byPrefix[pre] ?? 0) + 1
+      return v
+    }
+    ;(globalThis as any).__seamStats = () => ({ n, bytes, byPrefix })
+  }
+  const stats = () => ((globalThis as any).__seamStats?.() ?? { n: 0, bytes: 0 })
   const seconds = Number(process.env.SAIP_TRAINING_POLL_SECONDS ?? '3')
   if (process.env.SAIP_TRAINING_RUN === '1' && ctx.axolotlRunner) {
     ctx.trainingServer.startClaiming(ctx.axolotlRunner, seconds)
