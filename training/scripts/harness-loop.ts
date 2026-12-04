@@ -260,6 +260,7 @@ function engineEvidence(container: string): string {
 
 const log = (m: string): void => { process.stderr.write(`[loop] ${m}\n`) }
 
+/** Poll `url` until it answers 2xx, then return; otherwise fail with `failCode`. */
 async function waitHttp(url: string, headers: Record<string, string>, ms: number, failCode: string, stage: Stage, lastError: () => string | Promise<string>): Promise<void> {
   const t0 = Date.now()
   while (Date.now() - t0 < ms) {
