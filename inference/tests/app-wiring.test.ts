@@ -12,7 +12,10 @@ describe('createApp wiring', () => {
     const ctx = (await createApp({ storage, configPath: repoConfig })) as any
     expect(ctx.adapterRegistry).toBeDefined()
     expect(typeof ctx.gatewayState?.storage?.put).toBe('function')
-    expect(ctx.gatewayState.config.adapters.length).toBe(3)
+    // Asserted as the SET, not a count: a numeric assert breaks on every legitimate new profile and
+    // tells an reader nothing about which adapters the gateway actually loaded (#331 added `preference`).
+    expect(ctx.gatewayState.config.adapters.map((a: { name: string }) => a.name).sort())
+      .toEqual(['coding', 'default-agent', 'general', 'preference'])
     // same storage instance is shared across plugins
     await ctx.gatewayState.storage.put('x', 'y')
     expect(await storage.get('x')).toBe('y')
