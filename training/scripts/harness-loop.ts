@@ -639,7 +639,7 @@ async function main(): Promise<void> {
     throw new LoopError('seed_failed', `seeding ${ADAPTER}@1 into ${LOOP_BUCKET} failed: ${String((e as Error).message).slice(0, 220)}`, 'storage',
       'a 400 InvalidArgument from R2 on a large PUT means the request is missing a header R2 requires but fake-s3 does not (#284-tier difference between the storage tiers)')
   }
-  log('seeded coding@1')
+  log(`seeded ${ADAPTER}@1`)
 
   // ── gateways ──────────────────────────────────────────────────────────────────────────────
   const cfgPath = writeLoopConfig()
@@ -985,11 +985,11 @@ async function seedBucket(src: string): Promise<void> {
   const files: Array<{ name: string; sha256: string; size: number }> = []
   for (const name of ['adapter_model.safetensors', 'adapter_config.json']) {
     const buf = readFileSync(join(dir, name))
-    await s.put(`adapters/coding/v000001/${name}`, new Uint8Array(buf))
+    await s.put(`adapters/${ADAPTER}/v000001/${name}`, new Uint8Array(buf))
     files.push({ name, sha256: createHash('sha256').update(buf).digest('hex'), size: buf.length })
   }
-  await s.put('adapters/coding/v000001/manifest.json', JSON.stringify({ adapter: 'coding', version: 1, base_model: 'Qwen/Qwen3.5-4B', files }))
-  await s.put('adapters/_index.json', JSON.stringify({ adapters: { coding: { latest: 1, versions: { 1: { job_id: 'loop-seed', base_model: 'Qwen/Qwen3.5-4B', trained_at: new Date().toISOString() } } } } }, null, 2))
+  await s.put(`adapters/${ADAPTER}/v000001/manifest.json`, JSON.stringify({ adapter: ADAPTER, version: 1, base_model: 'Qwen/Qwen3.5-4B', files }))
+  await s.put('adapters/_index.json', JSON.stringify({ adapters: { [ADAPTER]: { latest: 1, versions: { 1: { job_id: 'loop-seed', base_model: 'Qwen/Qwen3.5-4B', trained_at: new Date().toISOString() } } } } }, null, 2))
 }
 
 function writeLoopConfig(): string {
@@ -1015,7 +1015,7 @@ produced by that run**; nothing here was transcribed by hand. Staging at run tim
 
 Hardware: ${x.gpu}. Storage: ${x.external ? `**${x.bucket}** at ${x.storageUrl} — Cloudflare R2, the durable tier this iteration writes to, so the records below are the bytes a cloud deployment keeps`
     : `**S3 stand-in** (\`training/scripts/serve-s3.ts\`) — in-memory, expires with the process, and NOT the \u00a7C durability tier`}
-the §C durability tier. Seed adapter: \`${x.seed}\` (a real §B artifact) published as \`coding@1\`.
+the §C durability tier. Seed adapter: \`${x.seed}\` (a real §B artifact) published as \`${ADAPTER}@1\` (the adapter this run trains, from SAIP_LOOP_ADAPTER).
 
 ## The iteration
 
