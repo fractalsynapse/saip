@@ -72,6 +72,28 @@ export interface Comparison {
 const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
 
 /**
+ * Extract an approval from a systemone response (#334).
+ *
+ * The rater returns the validated object under `output`; the chat route returns text under `content`. Both
+ * are accepted, a JSON string is parsed, out-of-scale integers are clamped to the documented -5..5, and
+ * anything that yields no integer THROWS — a missing rating must surface as `insufficient_evidence`, never
+ * as a silent 0 that would read as "neutral" in the artifact.
+ */
+export function parseApproval(body: unknown): number {
+  const b = body as Record<string, any> | null
+  const raw = b?.output ?? b?.content ?? b?.choices?.[0]?.message?.content
+  if (raw == null) throw new Error('rater returned neither output nor content')
+  let obj: any = raw
+  if (typeof raw === 'string') {
+    try { obj = JSON.parse(raw) } catch { throw new Error(`rater returned unparsable content: ${raw.slice(0, 80)}`) }
+  }
+  if (typeof obj === 'number') obj = { approval: obj }
+  const v = Number(obj?.approval)
+  if (!Number.isFinite(v)) throw new Error(`rater returned no integer approval: ${JSON.stringify(obj ?? {}).slice(0, 120)}`)
+  return Math.max(-5, Math.min(5, Math.trunc(v)))
+}
+
+/**
  * The whole comparison, with its collaborators injected.
  *
  * `ask`/`score` are parameters rather than module-level HTTP so the gate's most important guarantees —
@@ -293,7 +315,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     required: ['approval', 'reason'],
     additionalProperties: false,
   }
-  let scorer: string | null = env.SAIP_QG_SCORER ?? null
+  // Default the rater to the CANDIDATE rather than letting the gateway resolve it per caller: an operator
+  // caller resolves to `default-agent`, the composite, and systemone then 404s with
+  // `no compiled version for composite "default-agent"` — measured on this machine, and #250's recompile
+  // gap in a new place. Self-rating on the served adapter is also what production systemone does (#299),
+  // and the chosen id is recorded in the artifact so the bias is visible, not hidden.
+  let scorer: string | null = env.SAIP_QG_SCORER ?? candidateModel
   const score: ScoreFn = async (prompt, text) => {
     const r = await httpJson(`${url}/v1/systemone/completions`, {
       method: 'POST', headers,
@@ -312,10 +339,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     })
     if (r.status !== 200) throw new Error(`systemone → HTTP ${r.status}: ${JSON.stringify(r.body).slice(0, 200)}`)
     scorer = scorer ?? (r.body?.model ? String(r.body.model) : null)
-    const parsed = typeof r.body?.content === 'string' ? JSON.parse(r.body.content) : r.body?.content
-    const v = Number(parsed?.approval)
-    if (!Number.isFinite(v)) throw new Error(`rater returned no integer approval: ${JSON.stringify(r.body).slice(0, 200)}`)
-    return Math.max(-5, Math.min(5, v))
+    // The systemone contract returns the validated object under `output` (`{ approval, reason }`), NOT
+    // `content` like the chat route — a live run proved it: ratings were present and my parser read a field
+    // that does not exist, so every prompt came back "unscored". Accept both shapes, prefer `output`, and
+    // still fail loudly when neither yields an integer: silently rating 0 would fabricate a verdict.
+    return parseApproval(r.body)
   }
 
   const cmp = await evaluateComparison({
