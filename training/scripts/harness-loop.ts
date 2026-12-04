@@ -819,6 +819,16 @@ async function main(): Promise<void> {
   // ── train (GPU time-shared: engine stops) ─────────────────────────────────────────────────
   const stop = await sh('docker', ['stop', ENGINE], { timeoutMs: 200_000 })
   if (stop.code !== 0) throw new LoopError('engine_not_ready', 'engine did not stop before training (single-card contention)', 'train', stop.stderr.slice(-300))
+  // #324: capture the promoted version BEFORE the job exists. Waiting for `latest > 1` was wrong on any
+  // bucket that had been used before — it reports and serves a version this run did not create, which is
+  // exactly what happened here: cycle 1 logged `promoted preference@2` when v2 belonged to an earlier
+  // round's job and this cycle had produced v3. The serve probe then passed against a stale artifact, so
+  // the run looked green while proving nothing about the promotion it claimed.
+  const idxBefore = await http(`http://127.0.0.1:${WEB_PORT}/v1/adapters`, { headers: auth() })
+  const entryBefore = (idxBefore.body?.adapters ?? []).find((a: any) => a.name === ADAPTER)
+  const baseline = Number(entryBefore?.latest ?? 0)
+  log(`cycle ${cycle}: ${ADAPTER} baseline latest=${baseline}`)
+
   const q = await http(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs`, { method: 'POST', headers: auth(), body: JSON.stringify({ adapter: ADAPTER, ...(STRATEGY !== 'corrective_sft' ? { strategy: STRATEGY } : {}) }) })
   if (q.status !== 202 && q.status !== 201) throw new LoopError('dataset_empty', `job not accepted (${q.status}): ${JSON.stringify(q.body).slice(0, 300)}`, 'train')
   const jobId = q.body?.job_id ?? q.body?.id
@@ -848,13 +858,13 @@ async function main(): Promise<void> {
   for (;;) {
     const idx = await http(`http://127.0.0.1:${WEB_PORT}/v1/adapters`, { headers: auth() })
     coding = (idx.body?.adapters ?? []).find((a: any) => a.name === ADAPTER)
-    if (coding?.latest && coding.latest > 1) break
+    if (coding?.latest && Number(coding.latest) > baseline) break
     if (Date.now() > deadline) break
     await new Promise((r) => setTimeout(r, 4000))
   }
-  if (!coding?.latest || coding.latest <= 1) {
+  if (!coding?.latest || Number(coding.latest) <= baseline) {
     throw new LoopError('no_promotion',
-      `${ADAPTER}@latest did not advance past 1 within ${PROMOTE_SETTLE_MS / 1000}s (reports ${coding?.latest ?? 'none'}) — the promotion chain is async, so this either timed out mid-upload or genuinely failed`,
+      `${ADAPTER}@latest did not advance past ${baseline} within ${PROMOTE_SETTLE_MS / 1000}s (reports ${coding?.latest ?? 'none'}) — the promotion chain is async, so this either timed out mid-upload or genuinely failed`,
       'promote', 'read the training gateway stderr for promotion_failed / verify_failed before blaming the trainer')
 }
   const promoted = coding.latest as number

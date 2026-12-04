@@ -254,3 +254,26 @@ describe('the loop resets the registry between restart and serve (#324)', () => 
     expect(src.includes('c <= ITER + 1'), 'cycle scratch files are not cleaned').toBe(true)
   })
 })
+
+/**
+ * A promotion must be measured against the state this run started from (#324).
+ *
+ * Live proof of the bug: a two-cycle run on a bucket that already held v1 and v2 logged
+ * `promoted preference@2` in cycle 1 while cycle 1's job had actually produced **v3**, then served
+ * `preference@000002` — an artifact from an earlier round. The serve probe passed, the engine log
+ * matched, and the report claimed a promotion that never happened in that cycle. Any §D run on a
+ * non-empty bucket could do this, so the earlier reports' promoted versions are suspect until re-run.
+ */
+describe('the promotion wait is relative to a captured baseline (#324)', () => {
+  it('reads the latest version before queueing and requires it to increase', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src.includes('const baseline = Number(entryBefore?.latest ?? 0)'), 'no baseline capture').toBe(true)
+    // The queue call must come AFTER the baseline read, or the value is not a baseline.
+    const iBase = src.indexOf('const baseline = Number(entryBefore')
+    const iQueue = src.indexOf('const q = await http(')
+    expect(iQueue).toBeGreaterThan(iBase)
+    // And no comparison to the literal 1 may survive anywhere in the promote stage.
+    expect(src.includes('coding.latest > 1'), 'the wait still compares against a hardcoded 1').toBe(false)
+    expect(src.includes('Number(coding.latest) <= baseline')).toBe(true)
+  })
+})
