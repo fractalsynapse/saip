@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 ### Fixed
+- **Knowledge files are declared under `pretraining_dataset:`, not `datasets:` (#322).** The third live knowledge run died inside Axolotl with `TypeError: 'NoneType' object is not subscriptable`, because `prompt_strategies/pretrain.py:61` reads `cfg.pretraining_dataset[0]["text_column"]` — so a file declared `type: pretrain` inside `datasets` leaves that key `None`. The config now emits `pretraining_dataset: [{path, type: pretrain, text_column: text}]` for `knowledge_embedding` jobs and no `datasets:` section at all. The 418-field capture contained `pretraining_dataset` as a *name*; nothing in a schema capture states which section a strategy reads, which is #199 demonstrated for the third time in this goal.
+
+### Fixed
 - **Job creation now refuses a strategy the adapter's scopes cannot feed (#322).** `POST /v1/learning/jobs` accepted `{adapter: "coding", strategy: "knowledge_embedding"}` with 202, then the job failed ~30 s later — after the GPU was claimed — with `no processed document content in the resolved scope`, because `coding` declares `[sessions, feedback]` while the strategy consumes `[documents]`. The API knew both facts at creation and said nothing: a control that reads as configurable and is half-wired (#297/#288) plus a diagnosis delivered late and at the wrong layer (#320/#307). Creation now returns **422 `scope_mismatch`** naming the strategy's needs and the adapter's declarations, derived from the installed plugins' `consumes` so it cannot drift from what is registered (#196b). A satisfied check is skipped when no consumes map is supplied, so no caller is refused on a guess. `harness-loop` also threads `SAIP_LOOP_ADAPTER` through the probes, the bridge export, the job POST and the promotion wait — the variable previously seeded one adapter while training and promoting `coding`.
 
 ### Added

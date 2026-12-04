@@ -203,6 +203,19 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
     // Rejected rows are deliberately absent: the export writes them to `rejected.jsonl` for provenance
     // and for a future preference strategy, and listing one here would train the model on its own
     // mistakes at full weight.
+    // #322/#317: a knowledge job's files live under **`pretraining_dataset`**, not `datasets`. Proved by
+    // the live run's traceback, not by the schema: `prompt_strategies/pretrain.py:61` reads
+    //     text_column=cfg.pretraining_dataset[0]["text_column"] or "text"
+    // so declaring `type: pretrain` inside `datasets` leaves `pretraining_dataset` None and Axolotl dies
+    // with `TypeError: 'NoneType' object is not subscriptable`. The field name existed in the 418-field
+    // capture, which is exactly why the capture is not a contract (#199, third time this goal).
+    ...(job.strategy === 'knowledge_embedding' ? {
+      pretraining_dataset: opts_datasets.map((d) => ({
+        path: containerPath(job.id, `dataset/${d.key.split('/').pop()}`),
+        type: 'pretrain',
+        text_column: 'text',
+      })),
+    } : {
     datasets: opts_datasets.map((d) => ({
       path: containerPath(job.id, `dataset/${d.key.split('/').pop()}`),
       // #307: a preference file declares its own type; defaulting everything to alpaca
@@ -230,6 +243,7 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
         : job.strategy === 'knowledge_embedding' ? 'pretrain' : 'alpaca'),
       weight: d.weight,
     })),
+    }),
     // The adapter-output volume, not the job workspace: the runner harvests host
     // <SAIP_ADAPTER_OUTPUT_DIR>/<jobId>, so writing inside /app/data produced a trained adapter that
     // the harvest could not find and the job reported `no_artifact` after a successful 112-second run.

@@ -171,9 +171,15 @@ describe('the generated config for a knowledge job (#317)', () => {
       datasets: [{ key: 'jobs/train-20261203-kep-0001/dataset/knowledge_embedding.jsonl', sha256: 'x', records: 4, role: 'target', type: 'pretrain' }],
       config: { training: { precision: '4bit' } } as never,
     } as never)
-    const datasetsBlock = cfg.slice(cfg.indexOf('datasets:'), cfg.indexOf('output_dir'))
-    expect(datasetsBlock, 'dataset block was: ' + JSON.stringify(datasetsBlock)).toMatch(/type:\s*pretrain/)
-    expect(datasetsBlock).not.toMatch(/type:\s*alpaca/)
+    // The live traceback in #322 is why this asserts the SECTION, not just a type value:
+    // `prompt_strategies/pretrain.py:61` reads `cfg.pretraining_dataset[0]["text_column"]`, so a file
+    // declared as `type: pretrain` under `datasets:` leaves that key None and Axolotl dies with
+    // `TypeError: 'NoneType' object is not subscriptable`.
+    const block = cfg.slice(cfg.indexOf('pretraining_dataset:'), cfg.indexOf('output_dir'))
+    expect(block, 'knowledge files must be declared under pretraining_dataset, not datasets').toContain('pretraining_dataset:')
+    expect(block).toMatch(/type:\s*pretrain/)
+    expect(block).toMatch(/text_column:\s*text/)
+    expect(cfg, 'a knowledge job must not populate datasets:').not.toMatch(/^datasets:/m)
     // Knowledge is not a preference objective.
     expect(cfg).not.toMatch(/^rl:/m)
   })
