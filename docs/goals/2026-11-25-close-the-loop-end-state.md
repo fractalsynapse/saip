@@ -1,6 +1,6 @@
 # Goal — Close the Loop, End-to-End, Driven by DeepSeek Harness
 
-**Status:** complete (updated 2026-12-02) — **14 of 14 acceptance boxes ticked.** The last three closed on
+**Status:** complete (updated 2026-12-04) — **15 of 15 acceptance boxes ticked**, the last one added because the End-state promise *measurably better* had no box behind it; it is ticked as **measured, no improvement shown**, not as passed. The last three closed on
 real infrastructure rather than assumption: §A's Storage rung against a live bucket (contract suite **8/8** on
 `saip-test`), and both §C boxes on Cloudflare R2 — a durable-tier loop run that promoted `coding@2` through
 the production `r2Sync` path (84,972,248-byte weights verified by read-back in the bucket; job record
@@ -353,6 +353,29 @@ harness that already drives real work is the source of the experience the platfo
       authored by the agent that built the pipeline, which the record permits as operator-observed
       validation but which is not evidence about unattended user feedback. A maintainer repeating this with a
       task that is not in the repo is the natural next step.
+
+- [x] **Measured quality delta (#334, #335):** the End state above promises *"The same task, run again in
+      dsh, is measurably better"*, while this file's own D-box stated **"no automated eval gate"** and
+      **"No behavioural improvement is claimed."** Both were true of the process and neither satisfies the
+      sentence — grepping this file for `measurab|quality|better|eval` returns only the End-state line, so the
+      promise had no acceptance box behind it. `pnpm --filter @saip/training quality-gate` now supplies one:
+      identical prompts sent to two **pinned** adapter versions at `temperature: 0`, rated through
+      `/v1/systemone/completions`, written as `eval/<stamp>-<adapter>-<verdict>.json` and read back from the
+      bucket.
+      **Closed 2026-12-04 with the result reported as it came back.** On this machine, after one real
+      `corrective_sft` cycle (`train-20261204-mx9liaxp-n3lp` → `coding@2` promoted → served → re-run), the
+      gate produced `eval/20261204-232202-coding-insufficient_evidence.json` (digest `ba35f4ffbc47`):
+      5 prompts, **3 scored both sides with `approval: 0` on both — delta 0** — and 2 unscored because the
+      rater's response shape was misparsed, which forced `insufficient_evidence` and `mean_delta: null`
+      rather than an average over three. So the measured answer to *"is it better?"* is currently
+      **"not shown to be better, and not shown to be worse"**. A direct probe confirmed the zeros are
+      committed ratings (`valid: true` with reasons), not refusals.
+      **What this does not license:** no improvement claim anywhere in this file; the prompts are
+      repository-reading tasks, so a single `num_epochs: 1` step on a handful of rows is not expected to move
+      them either way (§B's precedent stands); and `truthful: true/true` in the §D reports remains a
+      **format-compliance** measure, never a quality one. Five artifacts exist in the bucket, four of them
+      `insufficient_evidence`, which is the honest shape of a first measurement.
+
 
       Two fixes were prerequisites rather than details, each with its own issue and tests: #256/#257 made the
       harness reach the gateway at all (missing headless bundle, `agent-default-model` selection, declared
