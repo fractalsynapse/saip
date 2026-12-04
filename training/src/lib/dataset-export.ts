@@ -37,9 +37,18 @@ export interface DatasetFile {
   weight?: number
   role: 'target' | 'rejected'
   /**
-   * Axolotl dataset type for this file (#307). Default `'alpaca'`; KTO files say `'kto'` because the
-   * trainer reads `KTODataset` for them (`utils/schemas/datasets.py:325`) and would otherwise be handed
-   * prompt/completion/label rows labelled as alpaca pairs.
+   * Axolotl dataset type for this file, when the export has one to declare (#307, #317).
+   *
+   * Currently only continued-pretraining files set it, to `'pretrain'`, because their rows carry a single
+   * `text` field and the trainer must not read them as instruction pairs.
+   *
+   * It is deliberately **absent on KTO files**. For `rl: kto` the trainer's dataset `type` is not a string
+   * at all — `utils/data/rl.py:369-370` turns a *mapping* into `user_defined.default` — and
+   * `axolotl-config.ts` emits that mapping itself, ignoring `d.type` for KTO. An earlier version of this
+   * comment claimed KTO files "say `'kto'`", which was untrue in three ways: `'kto'` is not a loadable
+   * value, no KTO file ever set it, and a file-level string cannot express it. Five live runs established
+   * all of that; the comment was corrected rather than left to mislead the next reader (#230's class — a
+   * documented claim nothing implements).
    */
   type?: string
 }
