@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+- **The loop escalates an unresponsive training gateway instead of waiting an hour for it (#335).** `JOB_WAIT_MS` defaults to 3,600,000 ms, so a gateway that accepted a job and then answered nothing — measured: 27+ minutes, every route including `/health`, worker container healthy, `docker exec` returning in 0 s, GPU idle, no job directory ever created — would have ended in a generic timeout long after the evidence was gone. Six consecutive failed polls now raise `gateway_unresponsive` naming the claim/export path as the place to look; a single success resets the counter, so an occasionally slow read still just waits (#334's tolerance is preserved). Registered in `--plan`.
+
 - **A slow status poll no longer destroys a training cycle (#334).** `http()` carried a fixed 30 s abort and both wait loops (`/v1/learning/jobs/<id>`, `/v1/adapters`) called it raw, so one R2 round-trip lagging behind an 8–12 minute job threw `The operation was aborted due to timeout` and ended the run — observed **twice** on this machine, once losing a cycle whose 235-message session had already trained successfully. Polls now go through `pollHttp()`, which logs the transient failure, keeps waiting under the caller's own deadline, and lets the real terminal status decide.
 
 ### Added

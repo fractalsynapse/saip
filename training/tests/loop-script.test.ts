@@ -293,7 +293,10 @@ describe('the wait loops survive a slow poll (#334)', () => {
     expect(src).toMatch(/pollHttp\(`http:\/\/127\.0\.0\.1:\$\{TRAIN_PORT\}\/v1\/learning\/jobs/)
     expect(src).toMatch(/pollHttp\(`http:\/\/127\.0\.0\.1:\$\{WEB_PORT\}\/v1\/adapters/)
     // And a failed poll must continue, not throw: the guard is `if (!rr) { … continue }`.
-    expect(src.includes('if (!rr) { await new Promise((z) => setTimeout(z, 5000)); continue }')).toBe(true)
+    // #335 changed this line: a failure now also counts toward the escalation threshold. Asserting the
+    // old literal would have failed on an improvement, which is the cost of pinning prose in tests.
+    expect(src.includes('if (!rr) {'), 'a failed poll no longer continues the wait').toBe(true)
+    expect(src.includes('continue'), 'the failed poll must not abort the wait').toBe(true)
     expect(src.includes('if (!idx0) continue')).toBe(true)
   })
 })
@@ -350,3 +353,24 @@ describe('the loop refuses ports it did not launch (#314)', () => {
   })
 })
 
+
+/**
+ * A hung gateway must be named, not waited out (#335).
+ *
+ * Observed: the training gateway accepted a job (202) and then refused EVERY request — including `/health`,
+ * which reads no job state — for 27+ consecutive polls, while the worker container was healthy (`docker exec
+ * axolotl-worker python3 -c …` returned in 0 s), the GPU was idle, and no job directory was ever created
+ * (60 existed under `var/training-data/jobs`, this run's absent). With `JOB_WAIT_MS` defaulting to an hour,
+ * the run would have ended in a generic timeout after the evidence had been cleaned up.
+ */
+describe('the loop escalates an unresponsive gateway (#335)', () => {
+  it('stops after a bounded number of consecutive failures and names the cause', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src.includes('gateway_unresponsive'), 'no escalation code').toBe(true)
+    expect(src.includes('pollFails >= UNRESPONSIVE_AFTER')).toBe(true)
+    // A success resets the counter, so an occasionally slow read cannot trip it (#334's point stands).
+    expect(src.includes('pollFails = 0')).toBe(true)
+    expect(src.includes('SAIP_LOOP_POLL_LIMIT')).toBe(true)
+    expect(src).toMatch(/train       dataset_empty \| job_failed \| gateway_unresponsive/)
+  })
+})

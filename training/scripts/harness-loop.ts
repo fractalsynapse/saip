@@ -990,9 +990,30 @@ async function pollJob(id: string): Promise<{ status: string; error?: string; de
   // loop reported its own wall clock as `unhandled_error: The operation was aborted due to timeout` —
   // leaving a job stuck at `running` because the aborted exec meant nobody wrote a terminal state. The
   // timeout belongs to the work, so it is named and configurable rather than buried in a comparison.
+  let pollFails = 0
+  const UNRESPONSIVE_AFTER = Number(process.env.SAIP_LOOP_POLL_LIMIT ?? 6)
   while (Date.now() - t0 < JOB_WAIT_MS) {
     const rr = await pollHttp(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs/${id}`, { headers: auth() }, 'job')
-    if (!rr) { await new Promise((z) => setTimeout(z, 5000)); continue }
+    if (!rr) {
+      // #335: tolerate ONE slow read, never an hour of it. Measured on this machine: the training gateway
+      // answered `/health` in 0.0 s before the job, then refused every request for 27+ minutes while the
+      // worker container was healthy, `docker exec` returned in 0 s, the GPU sat idle and NO job directory
+      // was ever created (60 existed, this one absent). That is a gateway hung before starting the job, so
+      // waiting the full JOB_WAIT_MS would end in a generic timeout with the interesting part already
+      // gone. Escalate with the observation instead (#320: name the cause that was seen).
+      pollFails += 1
+      if (pollFails >= UNRESPONSIVE_AFTER) {
+        throw new LoopError('gateway_unresponsive',
+          `the training gateway has answered nothing for ${pollFails} consecutive polls (~${Math.round(pollFails * 65 / 60)}s) while job ${id} made no progress `
+          + `— it accepted the job (202) but never created its dataset, so the block is in the claim/export `
+          + 'path, not in training. Check whether the worker was ever exec-ed, and see #335 before blaming '
+          + 'the trainer.',
+          'train', `probe with: curl -m 10 http://127.0.0.1:${TRAIN_PORT}/health`)
+      }
+      await new Promise((z) => setTimeout(z, 5000))
+      continue
+    }
+    pollFails = 0
     const r = rr
     const st = r.body?.status
     if (st === 'succeeded') return { status: st }
@@ -1272,7 +1293,7 @@ function planText(): string {
   export      empty_export | export_incomplete
   knowledge seed_missing          (only when SAIP_LOOP_STRATEGY=knowledge_embedding: uploads a document
                                   via POST /v1/data/documents so the documents scope is non-empty)
-  train       dataset_empty | job_failed
+  train       dataset_empty | job_failed | gateway_unresponsive
   promote     no_promotion
   serve       engine_not_ready | adapter_load_refused
   run2        harness_timeout | harness_no_request | archive_unreadable | harness_incomplete | harness_empty_response
