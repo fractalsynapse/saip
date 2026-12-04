@@ -29,6 +29,9 @@ import { Service } from 'cordis'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
+// #335: the same tail-preserving bounded capture the axolotl runner uses, shared rather than duplicated —
+// two copies of a cap is how one of them ends up unbounded.
+import { appendBounded } from './axolotl-runner.js'
 import type { CompilePlan, CompositionRecord, StorageProvider } from '@saip/shared'
 import { adapterVersionDir, padAdapterVersion } from '@saip/shared'
 import { CONTAINER_DATA_ROOT } from '../lib/workspace.js'
@@ -98,8 +101,11 @@ export class CompositeMergeService extends Service {
       const child = spawn(cmd, args)
       let stdout = ''
       let stderr = ''
-      child.stdout?.on('data', (c) => { stdout += c })
-      child.stderr?.on('data', (c) => { stderr += c })
+      // #335: same starvation risk as the axolotl runner — `merge_lora.py` prints progress and this runs
+      // INSIDE the gateway during a recompile, so an unbounded `+=` here can block the route that reports
+      // it. Tail-preserving for the same reason: the recorded tail is the evidence (#258).
+      child.stdout?.on('data', (c) => { stdout = appendBounded(stdout, c.toString()) })
+      child.stderr?.on('data', (c) => { stderr = appendBounded(stderr, c.toString()) })
       child.on('error', reject)
       child.on('exit', (code) => resolve({ code: code ?? -1, stdout, stderr }))
     })
