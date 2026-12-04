@@ -719,6 +719,14 @@ async function main(): Promise<void> {
   if (!rec?.sessionId) throw new LoopError('empty_export', `bridge produced no session: ${(exp.stdout + exp.stderr).slice(-400)}`, 'export')
   log(`exported ${rec.messages} messages → ${rec.sessionId}, ${rec.feedback} feedback records`)
 
+  // ── knowledge: upload a document through the API (objective item 2, #317) ──────────────────
+  // A knowledge_embedding job resolves a `documents` scope, and the bucket starts empty on a fresh
+  // checkout — so without an upload the job is refused at `422 empty_scope`. That refusal is correct, but
+  // it means the loop could never produce #317's hardware evidence. The content is generated from real
+  // repository source rather than embedded, so the corpus is never a fixture and it changes when the code
+  // does. Only runs when the selected strategy is knowledge_embedding, leaving the documented §D run
+  // untouched.
+  if (STRATEGY === 'knowledge_embedding') {
     const docPath = join(repo, 'training', 'src', 'lib', 'dataset-export.ts')
     let doc = ''
     try {
@@ -740,17 +748,9 @@ async function main(): Promise<void> {
       throw new LoopError('seed_missing',
         `document upload rejected (${up.status}): ${JSON.stringify(up.body).slice(0, 220)}`, 'knowledge')
     }
-    log(`uploaded knowledge doc ${up.body?.id} (${String(up.body?.size_bytes ?? doc.length)} bytes, `
-      + `processed by ${up.body?.processed_by ?? 'unknown'})`)
+    log(`uploaded knowledge doc ${String(up.body?.id ?? '?')} `
+      + `(${String(up.body?.size_bytes ?? doc.length)} bytes, processed by ${String(up.body?.processed_by ?? 'unknown')})`)
   }
-
-
-  // ── knowledge: upload a document through the API (objective item 2) ──────────────────────
-  // Built from real repository source so the corpus is never a fixture. Without this the loop can only
-  // ever train on sessions, and "all three strategies in a sleep cycle" stays a claim: a
-  // knowledge_embedding job would resolve an empty `documents` scope and be refused at 422 — which is the
-  // correct refusal, but not a run.
-  if (STRATEGY === 'knowledge_embedding') {
 
   // ── train (GPU time-shared: engine stops) ─────────────────────────────────────────────────
   const stop = await sh('docker', ['stop', ENGINE], { timeoutMs: 200_000 })
@@ -1064,6 +1064,8 @@ function planText(): string {
   gateways    gateway_not_ready | gateway_auth | gateway_forbidden | model_unresolvable | adapter_load_failed
   run1        harness_timeout | harness_no_request | harness_incomplete | harness_empty_response
   export      empty_export
+  knowledge seed_missing          (only when SAIP_LOOP_STRATEGY=knowledge_embedding: uploads a document
+                                  through POST /v1/data/documents so the `documents` scope is non-empty)
   train       dataset_empty | job_failed
   promote     no_promotion
   serve       engine_not_ready | adapter_load_refused
