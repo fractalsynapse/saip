@@ -192,6 +192,15 @@ List registered training strategy plugins.
 
 ## POST /v1/learning/jobs
 
+A job's `data_scopes` always come from the adapter declaration (`job-linkage.ts`), so **the adapter must be
+one whose scopes the strategy can read**. Creation validates this and returns **422 `scope_mismatch`** rather
+than accepting a job that would resolve no data (#322): `knowledge_embedding` reads `documents`, so
+`{adapter: "coding", strategy: "knowledge_embedding"}` is refused because `coding` declares
+`[sessions, feedback]`. Use the adapter the strategy belongs to — `general` declares
+`[documents]` (`saip.yaml:128-133`). The check is derived from the installed plugins' `consumes`, so it
+cannot drift from what is actually registered (#196b).
+
+
 Trigger a new training job. Jobs target a **leaf adapter** in the registry; when `strategy` and data selection are omitted, they are inherited from the adapter's declared [training linkage](/saip/reference/adapter-definitions/#training-linkage-training).
 
 ### Request Body

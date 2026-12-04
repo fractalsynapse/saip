@@ -83,7 +83,23 @@ export const PARAM_ALIASES: Readonly<Record<string, string>> = {
  * The error names the entrance it came from, because the fix differs: a job param is a one-off
  * experiment typo, an adapter param is committed configuration affecting every job for that adapter.
  */
+/**
+ * Names this platform consumes itself, and therefore must not be rejected as unknown Axolotl fields
+ * (#322, found by the first live knowledge run).
+ *
+ * `chunk_chars` sets the row size for `knowledge_embedding` pretraining rows
+ * (`training/src/plugins/strategy-knowledge-embedding.ts`). It is deliberately NOT an Axolotl field, so
+ * putting it in `adapters[].training.params` — the natural place for a per-adapter training knob, and where
+ * `saip.yaml` documents it — tripped the `unknown_field` guard. The guard is correct in principle (a typo'd
+ * trainer field must not be silently ignored, #230) and simply needed to know which names are ours.
+ *
+ * Additions here must be read by some SAIP code path AND excluded from the emitted config; a name in this
+ * set that nothing reads is the exact defect the guard exists to catch.
+ */
+const SAIP_STRATEGY_PARAMS = new Set(['chunk_chars'])
+
 function assertKnownField(key: string, origin: string): void {
+  if (SAIP_STRATEGY_PARAMS.has(key)) return
   if (!AXOLOTL_FIELDS.has(key)) {
     throw new AxolotlConfigError(
       `unknown_field: ${origin} "${key}" is not a field Axolotl declares (${AXOLOTL_SCHEMA.fields.length} known, captured ${AXOLOTL_SCHEMA.capturedAt} from ${AXOLOTL_SCHEMA.image}); it would be written into the config and ignored by the trainer`,
@@ -164,6 +180,7 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
 
   // Built as an ordered object, then serialized: field order is part of byte-determinism, and YAML
   // emitted from a spread of unknowns would make two runs of the same job differ.
+  const doc0Batch = input.job.params?.micro_batch_size ?? adapterParams.micro_batch_size ?? input.job.params?.batch_size ?? adapterParams.batch_size ?? 1
   const ktoCfg = ((config as { training?: { methods?: Record<string, Record<string, unknown>> } } | undefined)
     ?.training?.methods?.weighted_kto ?? {}) as Record<string, unknown>
   // KTO needs a real per-device batch, not merely a large effective one. The exact gate is
@@ -187,6 +204,39 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
     // Rejected rows are deliberately absent: the export writes them to `rejected.jsonl` for provenance
     // and for a future preference strategy, and listing one here would train the model on its own
     // mistakes at full weight.
+    // #322/#317: a knowledge job's files live under **`pretraining_dataset`**, not `datasets`. Proved by
+    // the live run's traceback, not by the schema: `prompt_strategies/pretrain.py:61` reads
+    //     text_column=cfg.pretraining_dataset[0]["text_column"] or "text"
+    // so declaring `type: pretrain` inside `datasets` leaves `pretraining_dataset` None and Axolotl dies
+    // with `TypeError: 'NoneType' object is not subscriptable`. The field name existed in the 418-field
+    // capture, which is exactly why the capture is not a contract (#199, third time this goal).
+    ...(job.strategy === 'knowledge_embedding' ? {
+      // `utils/data/sft.py:252-258` calls
+      //     load_dataset(pretraining_config["path"], split=…, data_files=pretraining_config["data_files"])
+      // so `path` is a HF **builder name**, not a file: passing the jsonl path there produced
+      //   FileNotFoundError: Couldn't find any data file at /app/data/jobs/<id>/dataset/….jsonl
+      // while the file was mounted and readable — verified by `docker exec ls` in the worker, not assumed.
+      // Local JSONL therefore goes as `path: json` + `data_files: <the file>`. `text_column: text` is
+      // Axolotl's own default (`datasets.py:270`) but stated, so a renamed column fails loudly instead of
+      // loading an empty stream.
+      pretraining_dataset: opts_datasets.map((d) => ({
+        path: 'json',
+        data_files: containerPath(job.id, `dataset/${d.key.split('/').pop()}`),
+        type: 'pretrain',
+        text_column: 'text',
+      })),
+      // #322: Axolotl refuses an iterable pretraining dataset without a step budget —
+      //   "max_steps must be set when using iterable pretraining_dataset, Trainer can't infer length and
+      //    schedule optimizer/learning rate without it!"
+      // The export already knows how many rows it wrote, so the number is derived from the artifact rather
+      // than guessed from a config default: rows × epochs ÷ (per-device batch × gradient accumulation).
+      // Flooring to 1 keeps a single-row corpus trainable instead of producing max_steps=0, which the
+      // trainer would treat as "do nothing" and report as success.
+      max_steps: Math.max(1, Math.floor(
+        (opts_datasets.reduce((n, d) => n + Number(d.records ?? 0), 0)
+          * Number(adapterParams.num_epochs ?? training.num_epochs ?? 1))
+        / (Math.max(1, Number(doc0Batch ?? 1)) * Math.max(1, Number(adapterParams.gradient_accumulation_steps ?? training.gradient_accumulation_steps ?? 1))))),
+    } : {
     datasets: opts_datasets.map((d) => ({
       path: containerPath(job.id, `dataset/${d.key.split('/').pop()}`),
       // #307: a preference file declares its own type; defaulting everything to alpaca
@@ -214,6 +264,7 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
         : job.strategy === 'knowledge_embedding' ? 'pretrain' : 'alpaca'),
       weight: d.weight,
     })),
+    }),
     // The adapter-output volume, not the job workspace: the runner harvests host
     // <SAIP_ADAPTER_OUTPUT_DIR>/<jobId>, so writing inside /app/data produced a trained adapter that
     // the harvest could not find and the job reported `no_artifact` after a successful 112-second run.
@@ -292,6 +343,9 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   for (const [k, v] of Object.entries(adapterParams)) {
     const mapped = PARAM_ALIASES[k] ?? k
     assertKnownField(mapped, 'adapters[].training.params')
+    // SAIP-owned knobs are validated but never emitted: the trainer would ignore them, and a config that
+    // carries them makes the job record look as though Axolotl was told something it was not.
+    if (SAIP_STRATEGY_PARAMS.has(mapped)) continue
     doc[mapped] = v
   }
   
@@ -299,6 +353,7 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   for (const [k, v] of Object.entries(job.params ?? {})) {
     const mapped = PARAM_ALIASES[k] ?? k
     assertKnownField(mapped, 'job params')
+    if (SAIP_STRATEGY_PARAMS.has(mapped)) continue
     doc[mapped] = v
   }
 

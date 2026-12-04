@@ -57,6 +57,13 @@ const reportPath = join(repo, 'docs', 'reports', `${stamp}-harness-loop.md`)
 
 const ADAPTER = process.env.SAIP_LOOP_ADAPTER ?? 'coding'
 /**
+ * Adapters the run needs seeded (#322): the training target, plus `coding`, because the harness profile's
+ * provider route dials that fixed model name (harness/profile/cordis.patch.yml) regardless of which adapter
+ * is being trained. Selectable profiles in dsh is #317's item-4 work; until then a run must satisfy both or
+ * the first chat turn fails with `no promoted version for "coding"`.
+ */
+const SEEDED = [...new Set([ADAPTER, 'coding'])]
+/**
  * Which strategy this iteration trains (#307). Default stays `corrective_sft` so the documented §D run is
  * unchanged; the sleep-cycle objective needs all three strategies triggerable from one entry point, and a
  * loop that can only ever run one of them would make that a code change per cycle rather than a config one.
@@ -267,6 +274,17 @@ async function waitHttp(url: string, headers: Record<string, string>, ms: number
 
 /** GPU probed *inside* the image: the host may expose no /dev/nvidia* while docker works (#235). */
 async function gpuProbe(): Promise<string> {
+  // #320: check the image exists BEFORE launching from it. When `saip-vllm:v0.31.0` was pruned, the daemon
+  // answered this run with an *image* error, and the code reported `gpu_unavailable: no GPU reachable` —
+  // sending the operator to debug a driver that was fine. A probe that starts a container cannot
+  // distinguish "no device" from "no image" from the exit code alone, so the distinction is established
+  // first instead of inferred afterwards. `requireImages()` also runs earlier now; this guard means the
+  // claim holds wherever gpuProbe is called.
+  if (sh0('docker', ['image', 'inspect', VLLM_IMAGE]) !== 0) {
+    throw new LoopError('image_missing', `required image absent: ${VLLM_IMAGE} — build it before running §D`,
+      'preflight', 'docker build -f inference/Dockerfile.vllm --build-arg VLLM_VERSION=v0.31.0 -t '
+        + `${VLLM_IMAGE} inference  (a plain retag of upstream is not enough: #286)`)
+  }
   const r = await sh('docker', ['run', '--rm', '--gpus', 'all', '--entrypoint', 'nvidia-smi', 'saip-vllm:v0.31.0',
     '--query-gpu=name,memory.total', '--format=csv,noheader'], { timeoutMs: 180_000 })
   if (r.code !== 0) {
@@ -521,8 +539,12 @@ async function main(): Promise<void> {
     }
   }
 
-  const gpu = await gpuProbe()
+  // #320: images first, then the device. `gpuProbe()` launches a container from VLLM_IMAGE, so when that
+  // image is absent the only honest finding is `image_missing` — and `requireImages()` is the check that
+  // says so, with the build command. Running it after the probe meant the loop always reported
+  // `gpu_unavailable` for a pruned image.
   await requireImages()
+  const gpu = await gpuProbe()
   for (const d of [join(repo, 'var/model-cache'), join(repo, 'var/adapter-cache'), join(repo, 'var/training-data'), join(repo, 'var/adapter-output')]) mkdirSync(d, { recursive: true })
   const seedSrc = newestAdapter()
   if (!seedSrc) throw new LoopError('image_missing', 'no promoted adapter on disk to seed coding@1 (expected under var/adapter-output/*/adapter_model.safetensors)', 'preflight')
@@ -614,7 +636,7 @@ async function main(): Promise<void> {
     () => engineEvidence(ENGINE))
   log('engine ready')
 
-  // Seed coding@1 from a real §B artifact so the loop starts on a genuine promoted adapter.
+  // Seed ${ADAPTER}@1 from a real §B artifact so the loop starts on a genuine promoted adapter.
   // Named, because an unguarded throw here surfaces as `unhandled_error` and blames the orchestrator for
   // a storage-server rejection — the exact confusion #284 records for wrong-bucket 403s.
   try {
@@ -624,7 +646,7 @@ async function main(): Promise<void> {
     throw new LoopError('seed_failed', `seeding ${ADAPTER}@1 into ${LOOP_BUCKET} failed: ${String((e as Error).message).slice(0, 220)}`, 'storage',
       'a 400 InvalidArgument from R2 on a large PUT means the request is missing a header R2 requires but fake-s3 does not (#284-tier difference between the storage tiers)')
   }
-  log('seeded coding@1')
+  log(`seeded ${SEEDED.join(', ')}`)
 
   // ── gateways ──────────────────────────────────────────────────────────────────────────────
   const cfgPath = writeLoopConfig()
@@ -663,7 +685,7 @@ async function main(): Promise<void> {
   // checks taught: a green test that cannot fail is not evidence.
   const chatProbe = await http(`http://127.0.0.1:${WEB_PORT}/v1/chat/completions`, {
     method: 'POST', headers: auth(),
-    body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'probe' }], max_tokens: 1 }),
+    body: JSON.stringify({ model: ADAPTER, messages: [{ role: 'user', content: 'probe' }], max_tokens: 1 }),
   })
   if (chatProbe.status === 401) {
     throw new LoopError('gateway_auth',
@@ -696,7 +718,7 @@ async function main(): Promise<void> {
   }
   const anonProbe = await http(`http://127.0.0.1:${WEB_PORT}/v1/chat/completions`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'probe' }] }),
+    body: JSON.stringify({ model: ADAPTER, messages: [{ role: 'user', content: 'probe' }] }),
   })
   if (anonProbe.status !== 401) {
     throw new LoopError('gateway_auth',
@@ -712,7 +734,7 @@ async function main(): Promise<void> {
 
   // ── export ────────────────────────────────────────────────────────────────────────────────
   const pair = await buildPair(before1.archive)
-  const exp = await sh(process.execPath, [join(repo, 'cli/dist/bin.js'), 'bridge', 'dsh', before1.archive, 'coding',
+  const exp = await sh(process.execPath, [join(repo, 'cli/dist/bin.js'), 'bridge', 'dsh', before1.archive, ADAPTER,
     '--url', `http://127.0.0.1:${WEB_PORT}`, '--token-secret', 'SAIP_LOOP_TOKEN', '--corrections', pair, '--json'],
   { timeoutMs: 180_000, env: { ...baseEnv } })
   const rec = parseBridge(exp.stdout + exp.stderr)
@@ -752,10 +774,21 @@ async function main(): Promise<void> {
       + `(${String(up.body?.size_bytes ?? doc.length)} bytes, processed by ${String(up.body?.processed_by ?? 'unknown')})`)
   }
 
+  // #322: the API now refuses a strategy whose data the adapter cannot supply, so a knowledge run must
+  // target an adapter that declares the documents scope. `SAIP_LOOP_ADAPTER` is honoured end to end after
+  // this change; before it, the variable seeded one adapter and trained/promoted `coding`, which is a knob
+  // that changes half the pipeline — the same half-wiring #322 is about.
+  if (STRATEGY === 'knowledge_embedding' && ADAPTER === 'coding') {
+    throw new LoopError('adapter_strategy_mismatch',
+      `knowledge_embedding needs an adapter declaring the documents scope; ${ADAPTER} declares sessions/feedback. `
+      + 'Run with SAIP_LOOP_ADAPTER=general (saip.yaml:128-133).',
+      'preflight', 'the API would reject this combination with 422 scope_mismatch (#322)')
+  }
+
   // ── train (GPU time-shared: engine stops) ─────────────────────────────────────────────────
   const stop = await sh('docker', ['stop', ENGINE], { timeoutMs: 200_000 })
   if (stop.code !== 0) throw new LoopError('engine_not_ready', 'engine did not stop before training (single-card contention)', 'train', stop.stderr.slice(-300))
-  const q = await http(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs`, { method: 'POST', headers: auth(), body: JSON.stringify({ adapter: 'coding', ...(STRATEGY !== 'corrective_sft' ? { strategy: STRATEGY } : {}) }) })
+  const q = await http(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs`, { method: 'POST', headers: auth(), body: JSON.stringify({ adapter: ADAPTER, ...(STRATEGY !== 'corrective_sft' ? { strategy: STRATEGY } : {}) }) })
   if (q.status !== 202 && q.status !== 201) throw new LoopError('dataset_empty', `job not accepted (${q.status}): ${JSON.stringify(q.body).slice(0, 300)}`, 'train')
   const jobId = q.body?.job_id ?? q.body?.id
   log(`job ${jobId} queued`)
@@ -783,18 +816,18 @@ async function main(): Promise<void> {
   const deadline = Date.now() + PROMOTE_SETTLE_MS
   for (;;) {
     const idx = await http(`http://127.0.0.1:${WEB_PORT}/v1/adapters`, { headers: auth() })
-    coding = (idx.body?.adapters ?? []).find((a: any) => a.name === 'coding')
+    coding = (idx.body?.adapters ?? []).find((a: any) => a.name === ADAPTER)
     if (coding?.latest && coding.latest > 1) break
     if (Date.now() > deadline) break
     await new Promise((r) => setTimeout(r, 4000))
   }
   if (!coding?.latest || coding.latest <= 1) {
     throw new LoopError('no_promotion',
-      `coding@latest did not advance past 1 within ${PROMOTE_SETTLE_MS / 1000}s (reports ${coding?.latest ?? 'none'}) — the promotion chain is async, so this either timed out mid-upload or genuinely failed`,
+      `${ADAPTER}@latest did not advance past 1 within ${PROMOTE_SETTLE_MS / 1000}s (reports ${coding?.latest ?? 'none'}) — the promotion chain is async, so this either timed out mid-upload or genuinely failed`,
       'promote', 'read the training gateway stderr for promotion_failed / verify_failed before blaming the trainer')
 }
   const promoted = coding.latest as number
-  log(`promoted coding@${promoted}`)
+  log(`promoted ${ADAPTER}@${promoted}`)
 
   // ── serve ─────────────────────────────────────────────────────────────────────────────────
   const restart = await sh('docker', ['start', ENGINE], { timeoutMs: 200_000 })
@@ -816,11 +849,11 @@ async function main(): Promise<void> {
     })
   const served = await http(`http://127.0.0.1:${WEB_PORT}/v1/chat/completions`, {
     method: 'POST', headers: auth(),
-    body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'Say exactly: LOOP-OK' }], max_tokens: 24, temperature: 0 }),
+    body: JSON.stringify({ model: ADAPTER, messages: [{ role: 'user', content: 'Say exactly: LOOP-OK' }], max_tokens: 24, temperature: 0 }),
   })
   if (served.status !== 200) throw new LoopError('adapter_load_refused', `gateway refused the promoted adapter (${served.status}): ${JSON.stringify(served.body).slice(0, 250)}`, 'serve')
   const logs = await sh('docker', ['logs', ENGINE], { timeoutMs: 60_000 })
-  const padded = `coding@${String(promoted).padStart(6, '0')}`
+  const padded = `${ADAPTER}@${String(promoted).padStart(6, '0')}`
   const loaded = new RegExp(`Loaded new LoRA adapter: name '${padded}'`).test(logs.stdout)
   if (!loaded) throw new LoopError('adapter_load_refused', `engine log shows no "Loaded new LoRA adapter: name '${padded}'"`, 'serve', logs.stdout.slice(-500))
   log(`served ${served.body?.model}`)
@@ -959,11 +992,23 @@ async function seedBucket(src: string): Promise<void> {
   const files: Array<{ name: string; sha256: string; size: number }> = []
   for (const name of ['adapter_model.safetensors', 'adapter_config.json']) {
     const buf = readFileSync(join(dir, name))
-    await s.put(`adapters/coding/v000001/${name}`, new Uint8Array(buf))
     files.push({ name, sha256: createHash('sha256').update(buf).digest('hex'), size: buf.length })
+    for (const adapterName of [...new Set([ADAPTER, 'coding'])]) {
+      await s.put(`adapters/${adapterName}/v000001/${name}`, new Uint8Array(buf))
+    }
   }
-  await s.put('adapters/coding/v000001/manifest.json', JSON.stringify({ adapter: 'coding', version: 1, base_model: 'Qwen/Qwen3.5-4B', files }))
-  await s.put('adapters/_index.json', JSON.stringify({ adapters: { coding: { latest: 1, versions: { 1: { job_id: 'loop-seed', base_model: 'Qwen/Qwen3.5-4B', trained_at: new Date().toISOString() } } } } }, null, 2))
+  for (const adapterName of [...new Set([ADAPTER, 'coding'])]) {
+    await s.put(`adapters/${adapterName}/v000001/manifest.json`, JSON.stringify({ adapter: adapterName, version: 1, base_model: 'Qwen/Qwen3.5-4B', files }))
+  }
+  // #322: the harness profile's provider route dials a FIXED model name (`coding`) baked into
+  // harness/profile/cordis.patch.yml, so run1 asks for `coding` even when this run trains another adapter.
+  // Seeding only the training target therefore produced `404 no promoted version for "coding"` from the
+  // provider — a correct refusal, and a knob that still did not work. Both names get a version 1: the
+  // trained adapter (`ADAPTER`) and the one the harness dials. Making the dials configurable is #317-item-4
+  // work (selectable QLoRA profiles as models in dsh), which this deliberately does not half-implement here.
+  const entry = { latest: 1, versions: { 1: { job_id: 'loop-seed', base_model: 'Qwen/Qwen3.5-4B', trained_at: new Date().toISOString() } } }
+  await s.put('adapters/_index.json', JSON.stringify(
+    { adapters: Object.fromEntries(SEEDED.map((n) => [n, entry])) }, null, 2))
 }
 
 function writeLoopConfig(): string {
@@ -989,7 +1034,7 @@ produced by that run**; nothing here was transcribed by hand. Staging at run tim
 
 Hardware: ${x.gpu}. Storage: ${x.external ? `**${x.bucket}** at ${x.storageUrl} — Cloudflare R2, the durable tier this iteration writes to, so the records below are the bytes a cloud deployment keeps`
     : `**S3 stand-in** (\`training/scripts/serve-s3.ts\`) — in-memory, expires with the process, and NOT the \u00a7C durability tier`}
-the §C durability tier. Seed adapter: \`${x.seed}\` (a real §B artifact) published as \`coding@1\`.
+the §C durability tier. Seed adapter: \`${x.seed}\` (a real §B artifact) published as \`${ADAPTER}@1\` (the adapter this run trains, from SAIP_LOOP_ADAPTER).
 
 ## The iteration
 

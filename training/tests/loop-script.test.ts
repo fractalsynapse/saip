@@ -21,6 +21,7 @@
 import { describe, it, expect } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const repo = join(__dirname, '..', '..')
@@ -83,5 +84,39 @@ describe('the loop script is typechecked', () => {
     expect(cfg.include).toContain('scripts/harness-loop.ts')
     const r = spawnSync(join(pkg, 'node_modules', '.bin', 'tsc'), ['-p', scriptsCfg], { encoding: 'utf8', timeout: 300_000 })
     expect(r.status, `harness-loop.ts no longer typechecks:\n${r.stdout.slice(0, 800)}`).toBe(0)
+  })
+})
+
+/**
+ * Preflight must name the cause it actually found (#320).
+ *
+ * Observed on this machine when `saip-vllm:v0.31.0` had been pruned: the loop reported
+ * `gpu_unavailable: no GPU reachable through docker run --gpus all`, because `gpuProbe()` launches a
+ * container FROM that image, and a daemon's answer to a missing image is an image error. The check that
+ * would have named it — `requireImages()` → `image_missing`, carrying the build command — runs afterwards,
+ * so it never executed. An operator told "no GPU" goes and debugs the driver. Same class as #307's OOM text
+ * and #255's `engine_not_ready`: a diagnosis that asserts a cause it has not established.
+ */
+describe('preflight reports the cause, not the symptom (#320)', () => {
+  const dockerUp = spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], { encoding: 'utf8' }).status === 0
+  const test = dockerUp ? it : it.skip
+
+  test('a nonexistent engine image yields image_missing, never gpu_unavailable', () => {
+    const r = spawnSync(join(pkg, 'node_modules', '.bin', 'tsx'), [script], {
+      encoding: 'utf8',
+      timeout: 240_000,
+      env: {
+        ...process.env,
+        // Private lock path: this must never collide with, or delete, a real run's lock.
+        SAIP_LOOP_LOCK: join(tmpdir(), `saip-loop-test-${process.pid}-${Date.now()}.lock`),
+        SAIP_LOOP_VLLM_IMAGE: 'saip-vllm:definitely-not-here',
+        SAIP_LOOP_STORAGE_URL: '',
+      },
+    })
+    const out = r.stderr + r.stdout
+    expect(out, `preflight exited ${r.status} without naming the image:\n${out.slice(-400)}`).toContain('image_missing')
+    expect(out, 'preflight still blames the GPU for a missing image').not.toContain('gpu_unavailable')
+    // The remedy travels with the diagnosis.
+    expect(out, 'the failure does not say how to fix itself').toMatch(/build it|docker build/)
   })
 })

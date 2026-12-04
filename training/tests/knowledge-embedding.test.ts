@@ -167,13 +167,30 @@ describe('the generated config for a knowledge job (#317)', () => {
     const { buildAxolotlConfig } = await import('../src/lib/axolotl-config.js')
     const cfg = buildAxolotlConfig({
       job: job(),
-      adapter: { name: 'general', base: 'Qwen/Qwen3.5-4B', strategy: 'knowledge_embedding', trainable: true, scope: 'global' } as never,
+      // Batch values are stated here so the derived max_steps is deterministic: 4 records x 1 epoch
+      // / (micro 2 x accum 1) = 2.
+      adapter: { name: 'general', base: 'Qwen/Qwen3.5-4B', strategy: 'knowledge_embedding', trainable: true,
+        scope: 'global', training: { params: { num_epochs: 1, micro_batch_size: 2, batch_size: 2 } } } as never,
       datasets: [{ key: 'jobs/train-20261203-kep-0001/dataset/knowledge_embedding.jsonl', sha256: 'x', records: 4, role: 'target', type: 'pretrain' }],
       config: { training: { precision: '4bit' } } as never,
     } as never)
-    const datasetsBlock = cfg.slice(cfg.indexOf('datasets:'), cfg.indexOf('output_dir'))
-    expect(datasetsBlock, 'dataset block was: ' + JSON.stringify(datasetsBlock)).toMatch(/type:\s*pretrain/)
-    expect(datasetsBlock).not.toMatch(/type:\s*alpaca/)
+    // The live traceback in #322 is why this asserts the SECTION, not just a type value:
+    // `prompt_strategies/pretrain.py:61` reads `cfg.pretraining_dataset[0]["text_column"]`, so a file
+    // declared as `type: pretrain` under `datasets:` leaves that key None and Axolotl dies with
+    // `TypeError: 'NoneType' object is not subscriptable`.
+    const block = cfg.slice(cfg.indexOf('pretraining_dataset:'), cfg.indexOf('output_dir'))
+    expect(block, 'knowledge files must be declared under pretraining_dataset, not datasets').toContain('pretraining_dataset:')
+    expect(block).toMatch(/type:\s*pretrain/)
+    expect(block).toMatch(/text_column:\s*text/)
+    // #322: `path` is the HF builder name; the file belongs in `data_files`. Swapping them produces
+    // FileNotFoundError inside the worker even though the file is mounted and readable.
+    expect(block).toMatch(/-\s*path:\s*json/)
+    expect(block).toMatch(/data_files:\s*\/app\/data\/jobs\/.+knowledge_embedding\.jsonl/)
+    expect(cfg, 'a knowledge job must not populate datasets:').not.toMatch(/^datasets:/m)
+    // #322: Axolotl rejects an iterable pretraining_dataset without a step budget
+    // ("max_steps must be set when using iterable pretraining_dataset"). Derived from the export's own row
+    // count, not guessed: 4 records x 1 epoch / (micro 2 x accum 1) = 2.
+    expect(cfg).toMatch(/^max_steps: 2$/m)
     // Knowledge is not a preference objective.
     expect(cfg).not.toMatch(/^rl:/m)
   })
@@ -288,5 +305,81 @@ describe('the API preserves the strategy knob (#317)', () => {
     const rows = await ctx.knowledgeEmbedding.build({ storage, job: body })
     expect(rows.length, 'no rows from the API-created job').toBeGreaterThan(0)
     expect(Math.max(...rows.map((r: any) => r.content.length))).toBeLessThanOrEqual(160)
+  })
+})
+
+/**
+ * The API boundary for #322: creation must refuse the mismatched pair, not the strategy 30 seconds later.
+ */
+describe('the API refuses a scope mismatch (#322)', () => {
+  it('POST /v1/learning/jobs rejects coding + knowledge_embedding with 422 scope_mismatch', async () => {
+    const { createApp } = await import('../src/index.js')
+    const adapters = [
+      { name: 'coding', scope: 'global', trainable: true, base: 'Qwen/Qwen3.5-4B',
+        training: { strategy: 'corrective_sft', data_scopes: ['sessions', 'feedback'] } },
+      { name: 'general', scope: 'global', trainable: true, base: 'Qwen/Qwen3.5-4B',
+        training: { strategy: 'knowledge_embedding', data_scopes: ['documents'] } },
+    ]
+    const ctx = await createApp({ storage: await corpus(), adapters: adapters as never,
+      env: { SAIP_STORAGE: 'memory' }, security: { dev_mode: true } } as never) as any
+
+    const bad = await ctx.learningApi.app.request('/v1/learning/jobs', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ adapter: 'coding', strategy: 'knowledge_embedding' }),
+    })
+    const badBody = await bad.json()
+    expect(bad.status, JSON.stringify(badBody)).toBe(422)
+    expect(badBody.error.code).toBe('scope_mismatch')
+    expect(badBody.error.message).toContain('documents')
+
+    // The matching pair still works, and reaches the queue rather than being refused for want of a rule.
+    const good = await ctx.learningApi.app.request('/v1/learning/jobs', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ adapter: 'general', strategy: 'knowledge_embedding' }),
+    })
+    expect(good.status, JSON.stringify(await good.json())).toBeLessThan(300)
+  })
+})
+
+/**
+ * #322, the guard collision the first live knowledge run hit.
+ *
+ * `chunk_chars` is a SAIP strategy knob and NOT an Axolotl field, so placing it in
+ * `adapters[].training.params` (the natural home for a per-adapter training default, and what saip.yaml now
+ * documents) tripped the `unknown_field` guard. The guard was right to fire — an unvalidated param silently
+ * ignored by the trainer is the #230 defect — but it needed to know which names are ours. Two properties must
+ * hold together, and a single assertion would let a wrong fix pass:
+ *   1. the config BUILDS (no unknown_field rejection);
+ *   2. the knob is NOT written into the emitted YAML, because Axolotl would ignore it and the config would
+ *      then claim something the trainer never saw.
+ */
+describe('SAIP strategy params are accepted but never emitted (#322)', () => {
+  const cfgFor = async (adapterParams: Record<string, unknown>) => {
+    const { buildAxolotlConfig } = await import('../src/lib/axolotl-config.js')
+    return buildAxolotlConfig({
+      job: { id: 'jk', strategy: 'knowledge_embedding', adapter: 'general', caller: 'a', status: 'queued',
+        history: [], created_at: '', updated_at: '', data_scopes: ['documents'], params: {}, inherited: {} } as never,
+      adapter: { name: 'general', base: 'Qwen/Qwen3.5-4B', strategy: 'knowledge_embedding', trainable: true,
+        scope: 'global', training: { params: adapterParams } } as never,
+      datasets: [{ key: 'jobs/jk/dataset/knowledge_embedding.jsonl', sha256: 'x', records: 2, role: 'target' }],
+      config: { training: { precision: '4bit' } } as never,
+    })
+  }
+
+  it('builds a config that carries an adapter-level chunk_chars', async () => {
+    const cfg = await cfgFor({ learning_rate: 0.00002, num_epochs: 1, chunk_chars: 1600 })
+    expect(cfg).toMatch(/^base_model: Qwen\/Qwen3.5-4B$/m)
+    expect(cfg).toMatch(/learning_rate: 0.00002/)
+  })
+
+  it('does NOT emit chunk_chars to the trainer, which would ignore it', async () => {
+    const cfg = await cfgFor({ chunk_chars: 1600, num_epochs: 1 })
+    expect(cfg, 'a SAIP-owned knob in the config claims the trainer was told something it was not')
+      .not.toMatch(/chunk_chars/)
+    expect(cfg).toMatch(/^num_epochs: 1$/m)
+  })
+
+  it('still rejects a genuinely unknown name, so the exemption is narrow', async () => {
+    await expect(cfgFor({ chunk_lenght: 1600 })).rejects.toThrow(/unknown_field/)
   })
 })
