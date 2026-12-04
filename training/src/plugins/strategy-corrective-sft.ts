@@ -52,6 +52,8 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
   readonly name = 'corrective_sft'
   readonly consumes = ['sessions', 'feedback'] as const
   readonly format = 'axolotl_sft'
+  /** Set during `build()`; see TrainingStrategyPlugin.notes (#327). */
+  notes: string[] = []
 
   constructor(ctx: any) {
     super(ctx, 'correctiveSft')
@@ -79,8 +81,20 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
       for (const message of messages) {
         const mid = message.id ?? message.message_id
         const rated = pickVerdict(relevant.filter((f) => f.session_id === sid && (f.message_id === undefined || f.message_id === mid)))
-        const created = message.created_at ?? rated?.created_at ?? '0000-00-00T00:00:00Z'
-        if (!rated) {
+        let verdict = rated
+        // #327: a verdict on a non-assistant message says nothing about the model's output. Without
+        // this, the row below carried `role: message.role`, so an ↑ the operator meant for a reply
+        // would make the HUMAN'S OWN TEXT a labelled target. Measured on the durable bucket: three
+        // records (fb-20261202-001, fb-20261203-001, fb-20261204-001) reference `user` message ids.
+        // The verdict is dropped from targeting and REPORTED — a corpus that quietly lost its only
+        // negative signal is worse than one that says it has none.
+        if (verdict && message.role !== 'assistant') {
+          this.notes.push(`${this.name}: verdict ${verdict.id} targets a '${message.role}' message`
+            + ` (${sid}/${String(mid).slice(0, 12)}) — kept as context, not a target`)
+          verdict = undefined
+        }
+        const created = message.created_at ?? verdict?.created_at ?? '0000-00-00T00:00:00Z'
+        if (!verdict) {
           // Context only: no weight, no label. See the header — this is the load-bearing branch.
           rows.push({ role: message.role, content: message.content, ...(mid ? { provenance: { session_id: sid, message_id: mid } } : {}), created_at: created })
           continue
@@ -96,9 +110,9 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
         // systemone self-rating carries `approval` on -5..5 and leaves `reward` at 0, so reading
         // `reward` alone would label a -4 self-rating as a positive row: the sign is the signal, and
         // taking it from the wrong field inverts the lesson. Human arrows keep |reward| / 3 unchanged.
-        const isSelfRating = (rated.source ?? 'human') === 'systemone'
+        const isSelfRating = (verdict.source ?? 'human') === 'systemone'
         const magnitude = isSelfRating ? APPROVAL_MAGNITUDE : REWARD_MAGNITUDE
-        const score = isSelfRating ? (rated.approval ?? 0) : rated.reward
+        const score = isSelfRating ? (verdict.approval ?? 0) : verdict.reward
         const weight = Math.min(Math.abs(score), magnitude) / magnitude
         rows.push({
           role: message.role,
@@ -114,7 +128,9 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
     if (!rows.some((r) => r.label)) {
       // Every row being context means the join produced nothing to learn from — a dataset of pure
       // context trains the model on its own past answers. Fail the export instead.
-      throw new Error(`${this.name}: resolved ${rows.length} messages but none carry feedback — nothing to correct. Refusing to export a context-only dataset.`)
+      throw new Error(`${this.name}: resolved ${rows.length} messages but none carry usable feedback`
+        + (this.notes.length ? ` (${this.notes.length} verdict(s) ignored — ${this.notes[0]})` : '')
+        + ' — nothing to correct. Refusing to export a context-only dataset.')
     }
     return rows
   }

@@ -76,6 +76,11 @@ export interface DatasetExportResult {
    * reproduce the training command inside the worker container to learn why.
    */
   skipped?: Array<{ message_id: string; chars: number; limit: number; reason: string }>
+  /**
+   * What the strategy ignored, from `TrainingStrategyPlugin.notes` (#327) — e.g. a verdict attached to a
+   * user message, which can never be a training target.
+   */
+  strategy_notes?: string[]
   /** Rows whose older context was shed to fit the budget, with the pre-trim length (#255). */
   truncated?: Array<{ message_id: string; from: number; to: number }>
 }
@@ -331,6 +336,9 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
 
   const { applied: weights, requested: weightsRequested, clamped: weightsClamped } = resolveWeights(opts.magnitudeWeights)
   const rows = await plugin.build({ storage: opts.storage, job: opts.job })
+  // Sorted and de-duplicated (#327): a plugin rebuilt in one process must not make the manifest digest
+  // drift, and an unreported skip is what let a one-sided KTO corpus look complete.
+  const notes = [...new Set(plugin.notes ?? [])].sort()
   const ordered = opts.unsortForCanary ? [...rows].reverse() : [...rows].sort(compareRows)
   const isKto = plugin.format === 'kto'
   const isPretrain = plugin.format === 'pretrain'
@@ -408,6 +416,9 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
       weights,
       // Named explicitly so this manifest can never be read as claiming a loss-weighting mechanism.
       ...(isKto ? { kto_weights: ktoLossWeights(opts.config) } : {}),
+      // #327: what the strategy ignored, so a manifest can never read as complete when a class of signal
+      // silently produced nothing. Sorted and de-duplicated above for digest stability (#196b).
+      ...(notes.length ? { strategy_notes: notes } : {}),
       weights_semantics: 'axolotl dataset sampling fraction in (0,1]; 1.0 keeps every row',
       weights_requested: weightsRequested,
       weights_clamped: weightsClamped,
@@ -445,5 +456,6 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
   return { key: manifestKey, sha256, records: totalTargets, format: plugin.format, files, mirror,
     ...(skipped.length ? { skipped } : {}),
     ...(trimmed.length ? { truncated: trimmed } : {}),
-    ...(isKto ? { kto_weights: ktoLossWeights(opts.config as never) } : {}) }
+    ...(isKto ? { kto_weights: ktoLossWeights(opts.config as never) } : {}),
+    ...(notes.length ? { strategy_notes: notes } : {}) }
 }

@@ -50,6 +50,8 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
   readonly name = 'weighted_kto'
   readonly consumes = ['sessions', 'feedback'] as const
   readonly format = 'kto'
+  /** Set during `build()`; see TrainingStrategyPlugin.notes (#327). */
+  notes: string[] = []
 
   constructor(ctx: any) {
     super(ctx, 'weightedKto')
@@ -72,8 +74,19 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
       const sid = sessionId(key)
       const messages = await readConversation(storage, key)
       for (const message of messages) {
-        if (message.role !== 'assistant') continue
         const mid = message.id ?? message.message_id
+        if (message.role !== 'assistant') {
+          // #327: report the skip. The live bucket contains three verdicts attached to `user`
+          // messages, which is why every exported KTO dataset so far held only a desirable class —
+          // correct behaviour, invisible reason. A one-sided preference set that reads as complete is
+          // the #247/#314 failure mode: the artifact describes something that did not happen.
+          const ratedHere = relevant.find((f) => f.session_id === sid && f.message_id === mid)
+          if (ratedHere) {
+            this.notes.push(`${this.name}: verdict ${ratedHere.id} targets a '${message.role}' message`
+              + ` (${sid}/${String(mid).slice(0, 12)}) — no preference row can be built from it`)
+          }
+          continue
+        }
         const verdicts = relevant.filter((f) => f.session_id === sid && (f.message_id === mid))
         if (!verdicts.length) continue // unrated: context inside a pair, never its own preference row
         // Same precedence as #302 established: a human arrow decides the class; a model self-rating is

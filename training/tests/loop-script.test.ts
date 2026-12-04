@@ -164,3 +164,20 @@ describe('the harness can be pointed at the adapter under test (#324)', () => {
     expect(src).toMatch(/ADAPTER !== 'coding' \? \['-v'/)
   })
 })
+
+/**
+ * The loop must not create the very records #327 had to report.
+ *
+ * `buildPair()` attached the −3 correction to `users[0]`, and that is how three verdicts rating a HUMAN
+ * message reached the durable bucket — after which every §D KTO dataset contained only a desirable class
+ * and nothing said why. Asserted on the source because running a real loop costs ~14 minutes and this is a
+ * textual invariant.
+ */
+describe('the seed verdicts reference assistant turns (#327)', () => {
+  it('never sends a user message id to --corrections', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src, 'a verdict was pointed at a user message again').not.toMatch(/message_id:\s*users\[/)
+    expect(src).toMatch(/message_id:\s*assistants\[0\]/)
+    expect(src).toMatch(/message_id:\s*assistants\.at\(-1\)/)
+  })
+})
