@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+- **`pretraining_dataset` entries use `path: json` + `data_files`, not the file as `path` (#322).** The next live run failed `FileNotFoundError: Couldn't find any data file at /app/data/jobs/<id>/dataset/knowledge_embedding.jsonl` while the file was mounted and readable in the worker (verified by `docker exec ls`). `utils/data/sft.py` calls `load_dataset(cfg["path"], split=…, data_files=cfg["data_files"])`, so `path` is a HuggingFace **builder name**; a local JSONL goes in `data_files`. Also states `text_column: text` explicitly rather than relying on the default, so a renamed column fails loudly instead of streaming empty.
+
 - **`max_steps` is derived for knowledge jobs (#322).** The next live run failed Axolotl's validator: *"max_steps must be set when using iterable pretraining_dataset, Trainer can't infer length and schedule optimizer/learning rate without it!"* A pretraining dataset is streamed, so the row count is not knowable to the trainer — but the export knows it. `max_steps = floor(rows × epochs ÷ (micro_batch × grad_accum))`, floored at 1 so a one-row corpus trains something instead of emitting `max_steps: 0` and reporting a successful no-op.
 
 ### Fixed

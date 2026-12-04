@@ -211,8 +211,17 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
     // with `TypeError: 'NoneType' object is not subscriptable`. The field name existed in the 418-field
     // capture, which is exactly why the capture is not a contract (#199, third time this goal).
     ...(job.strategy === 'knowledge_embedding' ? {
+      // `utils/data/sft.py:252-258` calls
+      //     load_dataset(pretraining_config["path"], split=…, data_files=pretraining_config["data_files"])
+      // so `path` is a HF **builder name**, not a file: passing the jsonl path there produced
+      //   FileNotFoundError: Couldn't find any data file at /app/data/jobs/<id>/dataset/….jsonl
+      // while the file was mounted and readable — verified by `docker exec ls` in the worker, not assumed.
+      // Local JSONL therefore goes as `path: json` + `data_files: <the file>`. `text_column: text` is
+      // Axolotl's own default (`datasets.py:270`) but stated, so a renamed column fails loudly instead of
+      // loading an empty stream.
       pretraining_dataset: opts_datasets.map((d) => ({
-        path: containerPath(job.id, `dataset/${d.key.split('/').pop()}`),
+        path: 'json',
+        data_files: containerPath(job.id, `dataset/${d.key.split('/').pop()}`),
         type: 'pretrain',
         text_column: 'text',
       })),

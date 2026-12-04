@@ -182,6 +182,10 @@ describe('the generated config for a knowledge job (#317)', () => {
     expect(block, 'knowledge files must be declared under pretraining_dataset, not datasets').toContain('pretraining_dataset:')
     expect(block).toMatch(/type:\s*pretrain/)
     expect(block).toMatch(/text_column:\s*text/)
+    // #322: `path` is the HF builder name; the file belongs in `data_files`. Swapping them produces
+    // FileNotFoundError inside the worker even though the file is mounted and readable.
+    expect(block).toMatch(/-\s*path:\s*json/)
+    expect(block).toMatch(/data_files:\s*\/app\/data\/jobs\/.+knowledge_embedding\.jsonl/)
     expect(cfg, 'a knowledge job must not populate datasets:').not.toMatch(/^datasets:/m)
     // #322: Axolotl rejects an iterable pretraining_dataset without a step budget
     // ("max_steps must be set when using iterable pretraining_dataset"). Derived from the export's own row
