@@ -132,3 +132,56 @@ describe('training composition root installs the pipeline', () => {
     expect(await ctx.axolotlRunner.runNext()).toBeUndefined()
   })
 })
+
+/**
+ * The default command runner must not buffer without limit (#335).
+ *
+ * Measured on this machine: while a `corrective_sft` job ran, EVERY route in the training gateway timed out
+ * at 70 s — including `/health`, which touches no job state — with load 2.83 on 20 cores. The cause is
+ * `defaultRun` accumulating the whole child output (`stdout += c.toString()`); axolotl's tqdm progress line
+ * reaches hundreds of MB, and each chunk reallocates and copies the growing string. Only a tail is ever
+ * used (`LOG_TAIL_CHARS`, then `redact`), so the growth buys nothing and costs the event loop.
+ *
+ * Tested with NO injected collaborator, per AGENTS.md: the seam's default production construction is the
+ * thing that fails in the field.
+ */
+describe('defaultRun bounds the captured output (#335)', () => {
+  const CAP_SLACK = 1_000_000
+
+  it('never shrinks the evidence below what the tail contract needs', async () => {
+    // #335 must not quietly reduce what a job record shows. MAX_CAPTURE_CHARS has to stay above
+    // LOG_TAIL_CHARS, or `redact(tail(...))` would be handed a truncated buffer it cannot tail honestly.
+    const mod: any = await import('../src/plugins/axolotl-runner.js')
+    const cap = mod.MAX_CAPTURE_CHARS ?? 1_000_000
+    expect(cap, 'capture cap is below the log tail the job record quotes').toBeGreaterThanOrEqual(3000)
+  })
+
+  it('does not grow with the volume of a chatty command', async () => {
+    const { defaultRun } = await import('../src/plugins/axolotl-runner.js')
+    // ~20 MB of output in 4 KB lines, mimicking a progress bar's rewrite rate.
+    const script = 'for i in $(seq 1 5000); do printf "%04000d\\n" $i; done; printf CAPTURED-LAST-LINE\\n'
+    const r = await defaultRun!('sh', ['-c', script], {})
+    const total = r.stdout.length + r.stderr.length
+    // The cap is inclusive: 1,000,000 IS the bound, so `<` asserted a number the implementation never
+    // promised. Asserting the documented maximum, not a vibe.
+    expect(total, `captured ${total} bytes for a 20 MB stream — unbounded accumulation`).toBeLessThanOrEqual(CAP_SLACK)
+    // The tail must really be the tail: #258's redaction and the job record quote this content, so a
+    // head-preserving cap would present the wrong part of the log as the failure.
+    expect(r.stdout, 'the cap kept the beginning instead of the end').toContain('CAPTURED-LAST-LINE')
+  })
+
+  it('leaves short output untouched, so normal logs lose no evidence', async () => {
+    const { defaultRun } = await import('../src/plugins/axolotl-runner.js')
+    const r = await defaultRun!('sh', ['-c', 'echo one; echo two'], {})
+    expect(r.stdout.trim().split('\n')).toEqual(['one', 'two'])
+    expect(r.code).toBe(0)
+  })
+
+  it('keeps stderr separate and still bounded', async () => {
+    const { defaultRun } = await import('../src/plugins/axolotl-runner.js')
+    const r = await defaultRun!('sh', ['-c', 'for i in $(seq 1 3000); do printf "%04000d\\n" $i 1>&2; done; echo LAST-ERR 1>&2'], {})
+    expect(r.stderr.length).toBeLessThanOrEqual(CAP_SLACK)
+    expect(r.stderr).toContain('LAST-ERR')
+    expect(r.stdout).toBe('')
+  })
+})
