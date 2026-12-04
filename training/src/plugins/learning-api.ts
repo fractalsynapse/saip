@@ -196,6 +196,10 @@ export class LearningApiService extends Service {
         adapters: this.adapters,
         defaultAdapter: this.defaultAdapterFor(caller),
         registeredStrategies: this.strategies,
+        // #322: derived from the installed plugins rather than declared in configuration, so the accepted
+        // scope rule and the accepted strategy list come from the same source of truth (#196b). An empty
+        // map simply disables the check, which is why composition-root tests cover it end to end.
+        strategyConsumes: Object.fromEntries(this.plugins.map((pl) => [pl.name, pl.consumes ?? []])),
       })
       if (!result.ok) {
         return c.json({ error: { code: result.error.code, message: result.error.message } }, result.error.status as 404 | 422)

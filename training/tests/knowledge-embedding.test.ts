@@ -290,3 +290,36 @@ describe('the API preserves the strategy knob (#317)', () => {
     expect(Math.max(...rows.map((r: any) => r.content.length))).toBeLessThanOrEqual(160)
   })
 })
+
+/**
+ * The API boundary for #322: creation must refuse the mismatched pair, not the strategy 30 seconds later.
+ */
+describe('the API refuses a scope mismatch (#322)', () => {
+  it('POST /v1/learning/jobs rejects coding + knowledge_embedding with 422 scope_mismatch', async () => {
+    const { createApp } = await import('../src/index.js')
+    const adapters = [
+      { name: 'coding', scope: 'global', trainable: true, base: 'Qwen/Qwen3.5-4B',
+        training: { strategy: 'corrective_sft', data_scopes: ['sessions', 'feedback'] } },
+      { name: 'general', scope: 'global', trainable: true, base: 'Qwen/Qwen3.5-4B',
+        training: { strategy: 'knowledge_embedding', data_scopes: ['documents'] } },
+    ]
+    const ctx = await createApp({ storage: await corpus(), adapters: adapters as never,
+      env: { SAIP_STORAGE: 'memory' }, security: { dev_mode: true } } as never) as any
+
+    const bad = await ctx.learningApi.app.request('/v1/learning/jobs', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ adapter: 'coding', strategy: 'knowledge_embedding' }),
+    })
+    const badBody = await bad.json()
+    expect(bad.status, JSON.stringify(badBody)).toBe(422)
+    expect(badBody.error.code).toBe('scope_mismatch')
+    expect(badBody.error.message).toContain('documents')
+
+    // The matching pair still works, and reaches the queue rather than being refused for want of a rule.
+    const good = await ctx.learningApi.app.request('/v1/learning/jobs', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ adapter: 'general', strategy: 'knowledge_embedding' }),
+    })
+    expect(good.status, JSON.stringify(await good.json())).toBeLessThan(300)
+  })
+})

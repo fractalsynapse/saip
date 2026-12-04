@@ -267,6 +267,17 @@ async function waitHttp(url: string, headers: Record<string, string>, ms: number
 
 /** GPU probed *inside* the image: the host may expose no /dev/nvidia* while docker works (#235). */
 async function gpuProbe(): Promise<string> {
+  // #320: check the image exists BEFORE launching from it. When `saip-vllm:v0.31.0` was pruned, the daemon
+  // answered this run with an *image* error, and the code reported `gpu_unavailable: no GPU reachable` —
+  // sending the operator to debug a driver that was fine. A probe that starts a container cannot
+  // distinguish "no device" from "no image" from the exit code alone, so the distinction is established
+  // first instead of inferred afterwards. `requireImages()` also runs earlier now; this guard means the
+  // claim holds wherever gpuProbe is called.
+  if (sh0('docker', ['image', 'inspect', VLLM_IMAGE]) !== 0) {
+    throw new LoopError('image_missing', `required image absent: ${VLLM_IMAGE} — build it before running §D`,
+      'preflight', 'docker build -f inference/Dockerfile.vllm --build-arg VLLM_VERSION=v0.31.0 -t '
+        + `${VLLM_IMAGE} inference  (a plain retag of upstream is not enough: #286)`)
+  }
   const r = await sh('docker', ['run', '--rm', '--gpus', 'all', '--entrypoint', 'nvidia-smi', 'saip-vllm:v0.31.0',
     '--query-gpu=name,memory.total', '--format=csv,noheader'], { timeoutMs: 180_000 })
   if (r.code !== 0) {
@@ -521,8 +532,12 @@ async function main(): Promise<void> {
     }
   }
 
-  const gpu = await gpuProbe()
+  // #320: images first, then the device. `gpuProbe()` launches a container from VLLM_IMAGE, so when that
+  // image is absent the only honest finding is `image_missing` — and `requireImages()` is the check that
+  // says so, with the build command. Running it after the probe meant the loop always reported
+  // `gpu_unavailable` for a pruned image.
   await requireImages()
+  const gpu = await gpuProbe()
   for (const d of [join(repo, 'var/model-cache'), join(repo, 'var/adapter-cache'), join(repo, 'var/training-data'), join(repo, 'var/adapter-output')]) mkdirSync(d, { recursive: true })
   const seedSrc = newestAdapter()
   if (!seedSrc) throw new LoopError('image_missing', 'no promoted adapter on disk to seed coding@1 (expected under var/adapter-output/*/adapter_model.safetensors)', 'preflight')
@@ -663,7 +678,7 @@ async function main(): Promise<void> {
   // checks taught: a green test that cannot fail is not evidence.
   const chatProbe = await http(`http://127.0.0.1:${WEB_PORT}/v1/chat/completions`, {
     method: 'POST', headers: auth(),
-    body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'probe' }], max_tokens: 1 }),
+    body: JSON.stringify({ model: ADAPTER, messages: [{ role: 'user', content: 'probe' }], max_tokens: 1 }),
   })
   if (chatProbe.status === 401) {
     throw new LoopError('gateway_auth',
@@ -696,7 +711,7 @@ async function main(): Promise<void> {
   }
   const anonProbe = await http(`http://127.0.0.1:${WEB_PORT}/v1/chat/completions`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'probe' }] }),
+    body: JSON.stringify({ model: ADAPTER, messages: [{ role: 'user', content: 'probe' }] }),
   })
   if (anonProbe.status !== 401) {
     throw new LoopError('gateway_auth',
@@ -712,7 +727,7 @@ async function main(): Promise<void> {
 
   // ── export ────────────────────────────────────────────────────────────────────────────────
   const pair = await buildPair(before1.archive)
-  const exp = await sh(process.execPath, [join(repo, 'cli/dist/bin.js'), 'bridge', 'dsh', before1.archive, 'coding',
+  const exp = await sh(process.execPath, [join(repo, 'cli/dist/bin.js'), 'bridge', 'dsh', before1.archive, ADAPTER,
     '--url', `http://127.0.0.1:${WEB_PORT}`, '--token-secret', 'SAIP_LOOP_TOKEN', '--corrections', pair, '--json'],
   { timeoutMs: 180_000, env: { ...baseEnv } })
   const rec = parseBridge(exp.stdout + exp.stderr)
@@ -752,10 +767,21 @@ async function main(): Promise<void> {
       + `(${String(up.body?.size_bytes ?? doc.length)} bytes, processed by ${String(up.body?.processed_by ?? 'unknown')})`)
   }
 
+  // #322: the API now refuses a strategy whose data the adapter cannot supply, so a knowledge run must
+  // target an adapter that declares the documents scope. `SAIP_LOOP_ADAPTER` is honoured end to end after
+  // this change; before it, the variable seeded one adapter and trained/promoted `coding`, which is a knob
+  // that changes half the pipeline — the same half-wiring #322 is about.
+  if (STRATEGY === 'knowledge_embedding' && ADAPTER === 'coding') {
+    throw new LoopError('adapter_strategy_mismatch',
+      `knowledge_embedding needs an adapter declaring the documents scope; ${ADAPTER} declares sessions/feedback. `
+      + 'Run with SAIP_LOOP_ADAPTER=general (saip.yaml:128-133).',
+      'preflight', 'the API would reject this combination with 422 scope_mismatch (#322)')
+  }
+
   // ── train (GPU time-shared: engine stops) ─────────────────────────────────────────────────
   const stop = await sh('docker', ['stop', ENGINE], { timeoutMs: 200_000 })
   if (stop.code !== 0) throw new LoopError('engine_not_ready', 'engine did not stop before training (single-card contention)', 'train', stop.stderr.slice(-300))
-  const q = await http(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs`, { method: 'POST', headers: auth(), body: JSON.stringify({ adapter: 'coding', ...(STRATEGY !== 'corrective_sft' ? { strategy: STRATEGY } : {}) }) })
+  const q = await http(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs`, { method: 'POST', headers: auth(), body: JSON.stringify({ adapter: ADAPTER, ...(STRATEGY !== 'corrective_sft' ? { strategy: STRATEGY } : {}) }) })
   if (q.status !== 202 && q.status !== 201) throw new LoopError('dataset_empty', `job not accepted (${q.status}): ${JSON.stringify(q.body).slice(0, 300)}`, 'train')
   const jobId = q.body?.job_id ?? q.body?.id
   log(`job ${jobId} queued`)
@@ -783,7 +809,7 @@ async function main(): Promise<void> {
   const deadline = Date.now() + PROMOTE_SETTLE_MS
   for (;;) {
     const idx = await http(`http://127.0.0.1:${WEB_PORT}/v1/adapters`, { headers: auth() })
-    coding = (idx.body?.adapters ?? []).find((a: any) => a.name === 'coding')
+    coding = (idx.body?.adapters ?? []).find((a: any) => a.name === ADAPTER)
     if (coding?.latest && coding.latest > 1) break
     if (Date.now() > deadline) break
     await new Promise((r) => setTimeout(r, 4000))
@@ -816,7 +842,7 @@ async function main(): Promise<void> {
     })
   const served = await http(`http://127.0.0.1:${WEB_PORT}/v1/chat/completions`, {
     method: 'POST', headers: auth(),
-    body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'Say exactly: LOOP-OK' }], max_tokens: 24, temperature: 0 }),
+    body: JSON.stringify({ model: ADAPTER, messages: [{ role: 'user', content: 'Say exactly: LOOP-OK' }], max_tokens: 24, temperature: 0 }),
   })
   if (served.status !== 200) throw new LoopError('adapter_load_refused', `gateway refused the promoted adapter (${served.status}): ${JSON.stringify(served.body).slice(0, 250)}`, 'serve')
   const logs = await sh('docker', ['logs', ENGINE], { timeoutMs: 60_000 })
