@@ -14,7 +14,7 @@
  */
 import { Service } from 'cordis'
 import { resolveScopes, type LearningJobRecord, type StorageProvider } from '@saip/shared'
-import { readConversation, readJson, sessionId, type SessionMessage, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
+import { readConversation, sessionsWithVerdicts, readJson, sessionId, type SessionMessage, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
 import type { FeedbackRecord } from '@saip/shared'
 
 // FeedbackRecord is imported from @saip/shared (#301). This file kept its own copy, so the fields
@@ -75,7 +75,12 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
     const relevant = feedback.filter((f) => sessionsInView.has(f.session_id))
 
     const rows: StrategyRow[] = []
-    for (const key of sessionKeys) {
+    // #335: fetch only the sessions that carry a verdict. Transcripts of unrated sessions cannot contribute
+    // a labelled row here, and reading all of them cost 78 `readConversation` calls in one export on the live
+    // bucket. Context rows are unaffected: they come from the turns AROUND a rated message, inside the same
+    // session — an unrated session contributes nothing by design (#302/#307).
+    const ratedKeys = sessionsWithVerdicts(sessionKeys, relevant, sessionId)
+    for (const key of ratedKeys) {
       const sid = sessionId(key)
       const messages = await readConversation(storage, key)
       for (const message of messages) {

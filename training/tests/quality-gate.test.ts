@@ -134,3 +134,26 @@ describe('the gate runs as a program (#334)', () => {
     expect(out).toMatch(/baseline|candidate/)
   })
 })
+
+/**
+ * The scorer's response shape is a contract, and I got it wrong against the live gateway.
+ *
+ * First real run returned `{"object":"systemone.completion","output":{"approval":0,"reason":"…"}}` and my
+ * parser looked for `content`, so all five prompts were recorded as unscored. The gate degraded honestly
+ * (`insufficient_evidence`), but it should have produced a delta. Pinned here so a shape change is a test
+ * failure rather than a silently empty artifact.
+ */
+describe('the scorer response shape is parsed (#334)', () => {
+  it('accepts an `output` object, a JSON string in `content`, and rejects neither', async () => {
+    const mod: any = await import(script)  // the same absolute path the other cases load
+    const parse = mod.parseApproval
+    expect(typeof parse, 'parseApproval must be exported for the contract to be testable').toBe('function')
+    expect(parse({ output: { approval: 3, reason: 'ok' } })).toBe(3)
+    expect(parse({ output: '{"approval":-4,"reason":"ignored the ask"}' })).toBe(-4)
+    expect(parse({ content: { approval: 1 } })).toBe(1)
+    expect(() => parse({ content: 'not json at all' })).toThrow()
+    expect(() => parse({})).toThrow()
+    // Out-of-scale values are clamped, not passed through: the scale is part of the contract (#299).
+    expect(parse({ output: { approval: 99 } })).toBe(5)
+  })
+})

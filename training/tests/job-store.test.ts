@@ -67,3 +67,40 @@ describe('nextQueued finds work without reading the whole history (#335)', () =>
     expect(found?.id, 'a job whose index entry is stale was lost').toBe('train-20261101-job6')
   })
 })
+
+  /**
+   * The bound the issue is actually about: a tick against a 60-job bucket must stay small even when the
+   * hint finds nothing and the recovery scan runs. Measured live at 1,876 reads / 98 MB per minute before
+   * these changes; the acceptance target is under 10 reads per tick (#335).
+   */
+  it('stays under 10 reads per tick with 60 jobs in the bucket', async () => {
+    const { JobStore } = await import('../src/lib/job-store.js')
+    const { MemoryStorage } = await import('@saip/shared')
+    const storage = new MemoryStorage()
+    const store = new (JobStore as any)(storage)
+    const at = (i: number) => new Date(Date.UTC(2026, 10, 2, 0, i)).toISOString()
+    for (let i = 0; i < 60; i++) {
+      const id = `train-2026110${i % 5}-job${i}`
+      await store.create({ id, adapter: 'coding', strategy: 'corrective_sft', caller: 'loop',
+        status: 'succeeded', created_at: at(i), updated_at: at(i), params: {}, inherited: {},
+        data_scopes: ['sessions', 'feedback'],
+        history: [{ status: 'queued', at: at(i) }, { status: 'succeeded', at: at(i) }] } as never)
+    }
+    const get = storage.get.bind(storage)
+    let calls = 0
+    ;(storage as any).get = async (k: string) => { calls += 1; return get(k) }
+
+    // Nothing queued at all — the steady state of an idle platform, polled every few seconds all night.
+    calls = 0
+    const first = await store.nextQueued({ now: 1_000_000, scanLimit: 12 })
+    expect(first).toBeUndefined()
+    const idleReads = calls
+    expect(idleReads, `an idle tick cost ${idleReads} reads`).toBeLessThan(10)
+
+    // And the hint path is still exact: mark one queued, the next tick must find it.
+    await store.transition('train-20261101-job6', 'queued')
+    calls = 0
+    const found = await store.nextQueued({ now: 1_000_001, scanLimit: 12 })
+    expect(found?.id).toBe('train-20261101-job6')
+    expect(calls, `the hint path cost ${calls} reads`).toBeLessThanOrEqual(3)
+  })

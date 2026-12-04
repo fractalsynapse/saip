@@ -528,3 +528,48 @@ describe('a verdict on a user message is never a target (#327)', () => {
     expect(plugin.notes.length).toBeGreaterThan(0)
   })
 })
+
+/**
+ * A session with no verdict contributes nothing, so it must not even be fetched (#335).
+ *
+ * Context rows come from the turns AROUND a rated message within the same session; an unrelated transcript
+ * has nothing to correct. Before the filter, every such session was downloaded and then discarded — 78
+ * `readConversation` calls measured on the live bucket. The existing tests already pin the in-session
+ * context contract, which this must not break.
+ */
+describe('unrated sessions are skipped at the source (#335)', () => {
+  it('emits no rows from a session that carries no feedback', async () => {
+    const storage = new MemoryStorage()
+    const mk = async (sid: string, rated: boolean) => {
+      const conv = [
+        { id: `${sid}-u`, role: 'user', content: `ask ${sid}`, created_at: '2026-01-01T00:00:00Z' },
+        { id: `${sid}-a`, role: 'assistant', content: `reply ${sid}`, created_at: '2026-01-01T00:00:00Z' },
+      ]
+      await storage.put(`sessions/${sid}/conversation.jsonl`, conv.map((m) => JSON.stringify(m)).join('\n'))
+      await storage.put(`sessions/${sid}/manifest.json`, JSON.stringify({ id: sid, message_count: 2, created_at: '2026-01-01T00:00:00Z' }))
+      if (rated) await storage.put(`feedback/fb-${sid}.json`, JSON.stringify({ id: `fb-${sid}`, session_id: sid, message_id: `${sid}-a`, reward: 3, source: 'human', created_at: '2026-01-01T00:00:00Z' }))
+    }
+    await mk('sess-rated', true)
+    await mk('sess-quiet-1', false)
+    await mk('sess-quiet-2', false)
+    await storage.put('sessions/_index.json', JSON.stringify({ sessions: Object.fromEntries(['sess-rated', 'sess-quiet-1', 'sess-quiet-2'].map((id) => [id, { id }])) }))
+    await storage.put('feedback/_index.json', JSON.stringify({ records: { 'fb-sess-rated': { id: 'fb-sess-rated', session_id: 'sess-rated', message_id: 'sess-rated-a', reward: 3, source: 'human', created_at: '2026-01-01T00:00:00Z' } } }))
+
+    const get = storage.get.bind(storage)
+    let fetched: string[] = []
+    ;(storage as any).get = async (k: string) => { fetched.push(k); return get(k) }
+
+    const ctx = new Context()
+    await ctx.plugin(CorrectiveSftService, {})
+    const rows = await (ctx as any).correctiveSft.build({ storage, job: job() })
+
+    expect(fetched.some((k) => k.includes('sess-quiet')), 'an unrated session transcript was downloaded').toBe(false)
+    const fromQuiet = rows.filter((r: any) => String(r.provenance?.session_id ?? '').includes('sess-quiet'))
+    expect(fromQuiet, 'an unrated session produced rows').toHaveLength(0)
+    expect(rows.some((r: any) => r.provenance?.session_id === 'sess-rated'), 'the rated session was lost').toBe(true)
+    // In-session context is still carried: the rated session's user turn appears without a label.
+    const ctxRow = rows.find((r: any) => r.provenance?.message_id === 'sess-rated-u')
+    expect(ctxRow, 'context inside the rated session was dropped').toBeTruthy()
+    expect((ctxRow as any).label).toBeUndefined()
+  })
+})
