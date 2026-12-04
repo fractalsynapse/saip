@@ -16,7 +16,8 @@
     "dump-worker-schema": "tsx scripts/dump-axolotl-schema.ts",
     "serve-proof": "tsx scripts/serve-proof.ts",
     "harness-loop": "tsx scripts/harness-loop.ts",
-    "durability-rehearsal": "tsx scripts/durability-rehearsal.ts"
+    "durability-rehearsal": "tsx scripts/durability-rehearsal.ts",
+    "quality-gate": "tsx scripts/quality-gate.ts"
   },
   "dependencies": {
     "@saip/shared": "workspace:*",

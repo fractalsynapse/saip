@@ -1,0 +1,17 @@
+[
+  {
+    "prompt": "Reply with exactly one line of the form PASSED=<n>, where <n> is the number of test cases declared in cli/tests/dsh-bridge.test.ts. Do not explain."
+  },
+  {
+    "prompt": "Convert this to a machine-readable line: the training gateway refused the job because the adapter declares corrective_sft but the job asked for weighted_kto. Format: CODE=<token> REASON=<one short phrase>."
+  },
+  {
+    "prompt": "In one sentence, state which file owns the dataset `type` field for a weighted_kto job, and why a string there breaks the trainer."
+  },
+  {
+    "prompt": "A user asks: 'my adapter promoted but dsh still answers with the old behaviour, and the gateway says nothing.' Give the single most likely cause as CODE=<token> plus one sentence."
+  },
+  {
+    "prompt": "List, in order, the stages between a dsh session archive and a served adapter, as one line separated by ' -> '."
+  }
+]
