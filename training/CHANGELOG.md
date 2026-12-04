@@ -1,6 +1,9 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Added
+- **`knowledge_embedding` is a registered strategy (#317).** `POST /v1/data/documents` already stored uploads as `knowledge/<id>/source<ext>` + `processed.md` + a manifest, and the `documents` scope already resolved keys — **but no strategy read them**, so a document could be uploaded, indexed, materialized into a library, and never train anything (#230's pattern on a data path). The plugin resolves the scope, takes each document's processed text, packs it into `pretrain` rows of ≤`params.chunk_chars` (default 1800) on paragraph boundaries, and writes `knowledge_embedding.jsonl` with rows of exactly `{"text": …}` — Axolotl's continued-pretraining type has no instruction/output columns. **Nothing is discarded**: concatenating a document's rows reproduces its source verbatim (asserted), every row carries `doc_id`/chunk position, and the manifest records per-document counts. A document whose processed text is empty is **reported** rather than silently contributing zero rows, because that usually means a processor returned nothing. `exportDataset` and `buildAxolotlConfig` both branch on the strategy now: without that, a knowledge job would export alpaca and train instruction-following while its manifest claimed knowledge.
+
 ### Fixed
 - **The KTO batch floor is now applied after *both* param merges (#307).** #312 set the value inside the strategy block (lost to the adapter merge), and the follow-up placed it between the two merges — still lost, because the training API fills `job.params` with the adapter's inherited params, so `batch_size: 1` arrives **twice**. Four live runs failed with `Actual (not effective) batch size must be > 1` before the second source was found. Tests now cover all three shapes: adapter params only, job params only, and both — and removing the floor makes all three fail, verified rather than asserted.
 

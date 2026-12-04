@@ -108,7 +108,7 @@ The training gateway orchestrates the flow:
 
 ```
 R2 (processed data) ──→ Training Strategy Plugins
-                         ├── knowledge_embedding → completion datasets
+                         ├── knowledge_embedding → pretrain rows ({text}) from uploaded documents
                          ├── corrective_sft      → feedback-weighted SFT datasets
                          ├── weighted_kto        → KTO pairs with per-bucket weights (registered #307)
                          └── ...extensible
@@ -118,6 +118,19 @@ R2 (processed data) ──→ Training Strategy Plugins
                            QLoRA Adapter
                                 ↓
                   Upload to R2 + update index
+
+### How `knowledge_embedding` reads documents (#317)
+
+`POST /v1/data/documents` stores each upload as `knowledge/<id>/source<ext>` (the bytes), `knowledge/<id>/processed.md` (the processor's normalized text) and a manifest (#198 keeps them apart so changing a processor never destroys the corpus). The strategy then:
+
+1. resolves the `documents` scope, which selects **processed text first** for each document (`selectKnowledgeObject`);
+2. packs it into `pretrain` rows of at most `params.chunk_chars` characters (default 1800), splitting on paragraph boundaries;
+3. writes one dataset file, `knowledge_embedding.jsonl`, whose rows are **`{"text": …}` only** — Axolotl's `pretrain` type has no instruction/output columns, and shaping these rows as `alpaca` would train instruction-following while the manifest claimed knowledge;
+4. records `doc_id` and chunk position on every row, and the per-document chunk count in the manifest, so the exported corpus can be reassembled and audited against the source.
+
+**Nothing is discarded.** Chunking is a formatting decision: concatenating a document's rows reproduces its source text, which the test suite asserts directly. A document whose processed text is empty is **reported** — it means the processor produced nothing, which is a data fault, not an empty corpus to train on.
+
+Type-aware parsing (the operator's design: markdown, code, and model-assisted structuring per file type) is the intended next step and replaces only step 2; the verbatim-reassembly invariant applies to whatever replaces it.
 
 ### How `weighted_kto` weights a verdict (#307)
 
@@ -157,7 +170,7 @@ List registered training strategy plugins.
   "strategies": [
     {
       "name": "knowledge_embedding",
-      "description": "Continued pretraining on completion-format datasets",
+      "description": "Continued pretraining on `pretrain` datasets — one `text` field per row, built from uploaded documents (#317)",
       "accepted_source_types": ["document", "repository", "dataset"],
       "configurable_params": ["epochs", "learning_rate", "sequence_len"]
     },

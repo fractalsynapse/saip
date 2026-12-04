@@ -122,7 +122,7 @@ const TASK = process.env.SAIP_LOOP_TASK
 const CORRECTION = 'Report the number the tool output actually contained, on its own line as PASSED=<n>, '
   + 'without inferring it from surrounding prose.'
 
-type Stage = 'preflight' | 'storage' | 'engine' | 'gateways' | 'run1' | 'export' | 'train' | 'promote' | 'serve' | 'run2' | 'report'
+type Stage = 'preflight' | 'storage' | 'engine' | 'gateways' | 'run1' | 'export' | 'knowledge' | 'train' | 'promote' | 'serve' | 'run2' | 'report'
 
 class LoopError extends Error {
   constructor(readonly code: string, message: string, readonly stage: Stage, readonly evidence?: string) {
@@ -719,6 +719,39 @@ async function main(): Promise<void> {
   if (!rec?.sessionId) throw new LoopError('empty_export', `bridge produced no session: ${(exp.stdout + exp.stderr).slice(-400)}`, 'export')
   log(`exported ${rec.messages} messages → ${rec.sessionId}, ${rec.feedback} feedback records`)
 
+  // ── knowledge: upload a document through the API (objective item 2, #317) ──────────────────
+  // A knowledge_embedding job resolves a `documents` scope, and the bucket starts empty on a fresh
+  // checkout — so without an upload the job is refused at `422 empty_scope`. That refusal is correct, but
+  // it means the loop could never produce #317's hardware evidence. The content is generated from real
+  // repository source rather than embedded, so the corpus is never a fixture and it changes when the code
+  // does. Only runs when the selected strategy is knowledge_embedding, leaving the documented §D run
+  // untouched.
+  if (STRATEGY === 'knowledge_embedding') {
+    const docPath = join(repo, 'training', 'src', 'lib', 'dataset-export.ts')
+    let doc = ''
+    try {
+      const raw = readFileSync(docPath, 'utf8')
+      const head = raw.split('\n').slice(0, 120).map((l) => `// ${l}`).join('\n')
+      doc = '# SAIP dataset export\n\n' + head
+        + '\n\n## Contract\n\nRows are shaped per strategy: corrective SFT writes instruction and output '
+        + 'pairs, KTO writes prompt, completion and label, and continued pretraining writes a single text '
+        + 'field. The dataset type in the generated config must match the row shape, or the trainer reads '
+        + 'something other than what the manifest claims (#230, #307, #317).'
+    } catch { doc = '' }
+    if (!doc) throw new LoopError('seed_missing', 'no source available for the knowledge corpus', 'knowledge')
+    const up = await http(`http://127.0.0.1:${WEB_PORT}/v1/data/documents`, {
+      method: 'POST',
+      headers: { ...auth(), 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'dataset-export.ts', source_type: 'repository', content: doc }),
+    })
+    if (up.status !== 201 && up.status !== 200) {
+      throw new LoopError('seed_missing',
+        `document upload rejected (${up.status}): ${JSON.stringify(up.body).slice(0, 220)}`, 'knowledge')
+    }
+    log(`uploaded knowledge doc ${String(up.body?.id ?? '?')} `
+      + `(${String(up.body?.size_bytes ?? doc.length)} bytes, processed by ${String(up.body?.processed_by ?? 'unknown')})`)
+  }
+
   // ── train (GPU time-shared: engine stops) ─────────────────────────────────────────────────
   const stop = await sh('docker', ['stop', ENGINE], { timeoutMs: 200_000 })
   if (stop.code !== 0) throw new LoopError('engine_not_ready', 'engine did not stop before training (single-card contention)', 'train', stop.stderr.slice(-300))
@@ -1031,6 +1064,8 @@ function planText(): string {
   gateways    gateway_not_ready | gateway_auth | gateway_forbidden | model_unresolvable | adapter_load_failed
   run1        harness_timeout | harness_no_request | harness_incomplete | harness_empty_response
   export      empty_export
+  knowledge seed_missing          (only when SAIP_LOOP_STRATEGY=knowledge_embedding: uploads a document
+                                  via POST /v1/data/documents so the documents scope is non-empty)
   train       dataset_empty | job_failed
   promote     no_promotion
   serve       engine_not_ready | adapter_load_refused

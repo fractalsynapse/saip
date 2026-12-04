@@ -12,6 +12,7 @@ import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYa
   type AuthProvider, type AdapterDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider } from '@saip/shared'
 import { LearningApiService } from './plugins/learning-api.js'
 import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sft.js'
+import { KnowledgeEmbeddingService } from './plugins/strategy-knowledge-embedding.js'
 import { WeightedKtoService } from './plugins/strategy-weighted-kto.js'
 import { AxolotlRunnerService } from './plugins/axolotl-runner.js'
 import { R2SyncService } from './plugins/r2-sync.js'
@@ -180,9 +181,14 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // name is refused rather than silently falling back to another strategy — the same rule #199 applies to
   // `methods.<strategy>.enabled` everywhere else.
   await ctx.plugin(WeightedKtoService)
-  const ktoEnabled = (fileConfig as { training?: { methods?: Record<string, { enabled?: boolean }> } })?.training?.methods?.weighted_kto?.enabled !== false
+  await ctx.plugin(KnowledgeEmbeddingService)
+  const methods = (fileConfig as { training?: { methods?: Record<string, { enabled?: boolean }> } })?.training?.methods ?? {}
+  const ktoEnabled = methods.weighted_kto?.enabled !== false
   const plugins: TrainingStrategyPlugin[] = [asPlugin((ctx as any).correctiveSft)]
   if (ktoEnabled) plugins.push(asPlugin((ctx as any).weightedKto))
+  // #317: same rule as the other two — an `enabled: false` in `saip.yaml` removes the name from the
+  // accepted list rather than leaving a strategy that resolves to a plugin nobody installed (#196b).
+  if (methods.knowledge_embedding?.enabled !== false) plugins.push(asPlugin((ctx as any).knowledgeEmbedding))
 
 
   const registryAdapters = opts.adapters ?? fileConfig?.adapters ?? []

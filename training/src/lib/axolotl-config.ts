@@ -193,22 +193,25 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
       // would hand the trainer labelled pairs it reads as instruction data — silently wrong, and
       // exactly what `rl: kto` plus KTODataset exists to avoid.
       // Preference files declare their type; a weighted_kto job whose entries forgot to say so still
-      // cannot be handed to the trainer as alpaca pairs, because that silently changes what the rows mean
-      // (#307). Inference is the safe direction: explicit `d.type` always wins.
-      // #307, corrected by three failed trainer runs. For `rl: kto` the dataset `type` is NOT a strategy
-      // name at all — `utils/data/rl.py:369-370` reads
+      // Dataset type is the trainer's contract, and two strategies need it stated (#307, #317).
+      //
+      // KTO: `type` is NOT a strategy name. `utils/data/rl.py:369-370` reads
       //     if isinstance(_type, DictDefault): _type = "user_defined.default"
-      // so the strategy function is chosen by `type` being a **mapping**, and the mapping itself is then
-      // re-read as the column configuration (`kto/user_defined.py:6-15`, which raises
-      // `User-defined dataset type must be a dictionary` for any string). What each earlier spelling did:
-      //   `kto` / `kto.user_defined`  -> `unable to load strategy .kto` (module path does not exist)
-      //   `user_defined`             -> loads, then raises "must be a dictionary"
-      // Emitting the keys explicitly rather than `{}` also pins the column contract: axolotl's own defaults
-      // happen to match (`prompt`/`completion`/`label`), but a silent rename upstream would otherwise
-      // change what our rows mean with nothing in our config to contradict it.
-      type: job.strategy === 'weighted_kto'
+      // so the transform is selected by `type` being a **mapping**, which is then re-read as the column
+      // configuration (`kto/user_defined.py:6-15` raises "User-defined dataset type must be a dictionary"
+      // for any string). Three spellings failed on hardware before that was understood: `kto` and
+      // `kto.user_defined` both resolved to the non-existent module `…prompt_strategies.kto.kto`, and the
+      // bare string `user_defined` loaded and then rejected itself. The keys are written out rather than
+      // `{}` so a silent column rename upstream cannot change what our rows mean unnoticed.
+      //
+      // knowledge_embedding: Axolotl's continued-pretraining type is `pretrain`, whose row is one `text`
+      // field. Defaulting these files to `alpaca` would feed pretraining text to the instruction formatter
+      // and train the wrong objective while the manifest named the right one.
+      //
+      // An explicit per-file `d.type` always wins; the strategy only fills the gap.
+      type: d.type ?? (job.strategy === 'weighted_kto'
         ? { field_prompt: 'prompt', field_completion: 'completion', field_label: 'label' }
-        : (d.type ?? 'alpaca'),
+        : job.strategy === 'knowledge_embedding' ? 'pretrain' : 'alpaca'),
       weight: d.weight,
     })),
     // The adapter-output volume, not the job workspace: the runner harvests host
