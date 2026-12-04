@@ -425,7 +425,13 @@ describe('harness-loop as a program (#255)', () => {
      */
     const src = readFileSync(script, 'utf8')
     expect(src).toContain('PROMOTE_SETTLE_MS')
-    expect(src).toContain('did not advance past 1 within')
+    // #324: the wait is relative to a baseline captured before the job was queued, not to a hardcoded 1.
+    // On a reused bucket `latest > 1` was already true, so a cycle reported and served a version an
+    // earlier round had produced (cycle 1 logged preference@2 while its own job made v3) and the serve
+    // probe passed against the stale artifact. The message names the baseline it compared against.
+    expect(src).toContain('did not advance past ${baseline} within')
+    expect(src, 'the promotion must be measured against a captured baseline, not the literal 1')
+      .not.toContain('coding.latest > 1')
     // It must be a bounded wait, not an unconditional sleep, and it must not be a single read.
     const block = src.slice(src.indexOf('const PROMOTE_SETTLE_MS'))
     expect(block.indexOf('for (;;)') < block.indexOf('if (!coding?.latest'), 'the read must be inside the wait loop').toBe(true)

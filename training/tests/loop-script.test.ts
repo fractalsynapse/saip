@@ -224,3 +224,56 @@ describe('seeding merges the adapter index instead of replacing it (#331)', () =
     expect(src).not.toMatch(/Object\.fromEntries\(SEEDED\.map\(\(n\) => \[n, entry\]\)\)/)
   })
 })
+
+/**
+ * #324: the loop must call the reset it wired, at the point the registry is known stale.
+ *
+ * Ordering is the whole claim. A reset issued before `docker start ENGINE` would clear a registry the
+ * still-running engine had no reason to forget, and a reset after the serve probe would arrive after the
+ * first request already failed. Asserted textually because the live shape needs a GPU cycle.
+ */
+describe('the loop resets the registry between restart and serve (#324)', () => {
+  it('calls POST /v1/adapters/reset after the engine returns and before the serve probe', () => {
+    const src = readFileSync(script, 'utf8')
+    const iRestart = src.indexOf("const restart = await sh('docker', ['start', ENGINE]")
+    const iReset = src.indexOf('/v1/adapters/reset')
+    const iServe = src.indexOf('const served = await http(')
+    expect(iRestart, 'the engine restart moved or disappeared').toBeGreaterThan(-1)
+    expect(iReset, 'the reset call is missing').toBeGreaterThan(iRestart)
+    expect(iReset, 'the reset must precede the serve probe that would otherwise fail first').toBeLessThan(iServe)
+    // A non-200 must not abort the cycle: older gateways have no such route, and the reactive path exists.
+    expect(src).toMatch(/registry reset unavailable/)
+  })
+
+  it('can repeat the cycle, which is the only way to prove more than one restart', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src).toMatch(/SAIP_LOOP_ITERATIONS/)
+    expect(src).toMatch(/const runCycle = async \(cycle: number\): Promise<CycleResult>/)
+    // Cycle scratch archives must be cleaned, or a 3-cycle run leaves .loop-run3.json behind (#317's
+    // ARCHIVE_COPIED discipline: the run that creates a file is the run that removes it).
+    expect(src.includes('c <= ITER + 1'), 'cycle scratch files are not cleaned').toBe(true)
+  })
+})
+
+/**
+ * A promotion must be measured against the state this run started from (#324).
+ *
+ * Live proof of the bug: a two-cycle run on a bucket that already held v1 and v2 logged
+ * `promoted preference@2` in cycle 1 while cycle 1's job had actually produced **v3**, then served
+ * `preference@000002` — an artifact from an earlier round. The serve probe passed, the engine log
+ * matched, and the report claimed a promotion that never happened in that cycle. Any §D run on a
+ * non-empty bucket could do this, so the earlier reports' promoted versions are suspect until re-run.
+ */
+describe('the promotion wait is relative to a captured baseline (#324)', () => {
+  it('reads the latest version before queueing and requires it to increase', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src.includes('const baseline = Number(entryBefore?.latest ?? 0)'), 'no baseline capture').toBe(true)
+    // The queue call must come AFTER the baseline read, or the value is not a baseline.
+    const iBase = src.indexOf('const baseline = Number(entryBefore')
+    const iQueue = src.indexOf('const q = await http(')
+    expect(iQueue).toBeGreaterThan(iBase)
+    // And no comparison to the literal 1 may survive anywhere in the promote stage.
+    expect(src.includes('coding.latest > 1'), 'the wait still compares against a hardcoded 1').toBe(false)
+    expect(src.includes('Number(coding.latest) <= baseline')).toBe(true)
+  })
+})
