@@ -6,6 +6,7 @@
 
 import { Service } from 'cordis'
 import { Hono } from 'hono'
+import type { MiddlewareHandler } from 'hono'
 import type { AdapterDefinition } from '@saip/shared'
 
 export interface ApiCoreConfig {
@@ -17,6 +18,29 @@ export interface ApiCoreConfig {
    * alias can end up disagreeing with the version it names.
    */
   latest?: (name: string) => number | undefined
+  /**
+   * The adapter registry, passed in rather than read off the context (#324).
+   *
+   * Two reasons this cannot be an `inject`: the loader exists **only when a vLLM backend is attached**
+   * (`index.ts:219`), and declaring it mandatory made api-core uninstallable in an engine-less gateway —
+   * which is a configuration this repo supports (`systemone.enabled: false`, memory storage, `saip status`
+   * against config alone). I introduced that regression in this branch and caught it by diffing a boot
+   * against `origin/staging`, not by reasoning about it.
+   *
+   * The same "passed in, not reached for" rule the `latest` resolver above already states (#244), so the
+   * route resets the registry the request path actually uses rather than a second one.
+   */
+  adapterLoader?: { reset(): void; list(): unknown[] }
+  /**
+   * Bearer guard for the one MUTATING route here (`POST /v1/adapters/reset`). The reads stay open as
+   * they have always been, because that is the documented contract of this plugin
+   * (`api-inference.mdx`: "GET /health is intentionally public", the protected list names the
+   * inference/data subtrees). A reset is different in kind: forcing LoRA re-registration is a
+   * latency/DoS lever on a single-GPU deployment, so it cannot ride the unauthenticated surface —
+   * the same reasoning #196 applied to `POST /v1/data/feedback`. Optional so unit callers can mount
+   * the sub-app directly; production always passes it (index.ts).
+   */
+  authMiddleware?: MiddlewareHandler<any>
 }
 
 declare module 'cordis' {
@@ -33,9 +57,12 @@ export class ApiCoreService extends Service {
   // the dependency part of the composition, so boot order and presence are guaranteed rather than hopeful.
   static readonly inject = ['adapterCompiler'] as const
   readonly app = new Hono()
+  /** Kept so the guard on the mutating route can be mounted at construction (#324). */
+  private readonly cfg: ApiCoreConfig
 
   constructor(ctx: any, config: ApiCoreConfig = { modelBase: '', adapters: [] }) {
     super(ctx, 'apiCore')
+    this.cfg = config
     const { modelBase, adapters } = config
 
     this.app.get('/health', (c) => c.json({ status: 'ok', model: modelBase }))
@@ -53,6 +80,29 @@ export class ApiCoreService extends Service {
     //   never_compiled   resolvable plan, no artifact yet
     //   unresolvable     cannot even plan (a component was never promoted, base mismatch)
     // Conflating "never compiled" with "stale" tells an operator to re-run something that never ran.
+    // #324: explicit invalidation for the moment the gateway's registry is known to be stale —
+    // an engine restart drops every runtime-loaded LoRA (vLLM keeps only `--lora-modules` from boot).
+    // The reactive path exists (evict-on-404 + one retry in `adapter-loader.guardedBackend`), but a
+    // caller that is ABOUT to restart the engine should say so rather than let the next user request
+    // discover it. Returns how many registrations were forgotten, so a caller can assert the effect
+    // instead of trusting that something happened.
+    if (this.cfg.authMiddleware) (this.app as any).use('/v1/adapters/reset', this.cfg.authMiddleware)
+    this.app.post('/v1/adapters/reset', (c) => {
+      const loader = this.cfg.adapterLoader
+      if (!loader) {
+        // 503, not 404: the route exists and the deployment simply has no engine attached. A 404 would
+        // send an operator wiring a restart to hunt for a routing bug instead of reading the cause
+        // (#320's lesson, learned the hard way on this same file family).
+        return c.json({ error: {
+          message: 'no inference engine is attached to this gateway, so there are no LoRA registrations to reset',
+          code: 'backend_unavailable',
+        } }, 503)
+      }
+      const before = loader.list().length
+      loader.reset()
+      return c.json({ evicted: before, remaining: loader.list().length }, 200)
+    })
+
     this.app.get('/v1/adapters', async (c) => {
       const compiler = (this.ctx as any).adapterCompiler
       // Re-read the index before reporting, or this endpoint serves boot-time state forever and calls it

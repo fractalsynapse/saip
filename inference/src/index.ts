@@ -230,7 +230,9 @@ export async function createApp(opts: CreateAppOptions = {}) {
   await ctx.plugin(UserResolverService, { users: config.users })
   await ctx.plugin(AuthService, { security: config.security, secrets: (ctx as any).secrets })
   const authMiddleware = (ctx as any).auth.require()
-  await ctx.plugin(ApiCoreService, { modelBase: config.model.base, adapters: config.adapters, latest: (name: string) => latestVersion(name) })
+  await ctx.plugin(ApiCoreService, { modelBase: config.model.base, adapters: config.adapters, latest: (name: string) => latestVersion(name), authMiddleware,
+    // #324: present only when an engine is attached; the route reports 503 when it is not.
+    adapterLoader: (ctx as any).adapterLoader })
   await ctx.plugin(ApiChatService, { users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })
   await ctx.plugin(ApiSystemOneService, { enabled: config.inference.systemone.enabled, users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })
   await ctx.plugin(SessionCollectorService, { storage })

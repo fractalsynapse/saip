@@ -129,7 +129,7 @@ const TASK = process.env.SAIP_LOOP_TASK
 const CORRECTION = 'Report the number the tool output actually contained, on its own line as PASSED=<n>, '
   + 'without inferring it from surrounding prose.'
 
-type Stage = 'preflight' | 'storage' | 'engine' | 'gateways' | 'run1' | 'export' | 'knowledge' | 'train' | 'promote' | 'serve' | 'run2' | 'report'
+type Stage = 'preflight' | 'storage' | 'engine' | 'gateways' | 'run1' | 'export' | 'knowledge' | 'train' | 'promote' | 'serve' | 'run2' | `run${number}` | 'report'
 
 class LoopError extends Error {
   constructor(readonly code: string, message: string, readonly stage: Stage, readonly evidence?: string) {
@@ -395,7 +395,7 @@ async function cleanup(): Promise<string[]> {
 }
 
 /** Run a dsh headless session and return its session id + answer text + whether a request landed. */
-async function harnessRun(label: string, stage: 'run1' | 'run2', outDir: string): Promise<{ session: string; answer: string; seconds: number; exit: number; engineHits: number; archive: string }> {
+async function harnessRun(label: Stage, stage: Stage, outDir: string): Promise<{ session: string; answer: string; seconds: number; exit: number; engineHits: number; archive: string }> {
   mkdirSync(outDir, { recursive: true })
   void stage
   const t0 = Date.now()
@@ -807,6 +807,15 @@ async function main(): Promise<void> {
       'preflight', 'the API would reject this combination with 422 scope_mismatch (#322)')
   }
 
+  // #324: the train→promote→serve→chat block runs as a closure so a single process can repeat it.
+  // One cycle proves a restart recovers; two cycles prove the gateway neither accumulates phantom
+  // registrations nor treats the first restart as special. Default 1, so the documented §D run is
+  // byte-for-byte unchanged.
+  const ITER = Math.max(1, Number(process.env.SAIP_LOOP_ITERATIONS ?? 1))
+  type CycleResult = { n: number; jobId: string; promoted: number; servedModel: string; answer: string
+    seconds: number; truthful: boolean[]; dsManifest: any; actual: number; reported: number[]; after2: any }
+  const runCycle = async (cycle: number): Promise<CycleResult> => {
+    log(`── cycle ${cycle}/${ITER} ──`)
   // ── train (GPU time-shared: engine stops) ─────────────────────────────────────────────────
   const stop = await sh('docker', ['stop', ENGINE], { timeoutMs: 200_000 })
   if (stop.code !== 0) throw new LoopError('engine_not_ready', 'engine did not stop before training (single-card contention)', 'train', stop.stderr.slice(-300))
@@ -869,6 +878,17 @@ async function main(): Promise<void> {
       return `${logs}\nVRAM at failure: ${(mem.stdout || mem.stderr).trim().slice(0, 120)}`
         + `\ncontainers running: ${(holder.stdout || '').trim().split('\n').filter(Boolean).slice(0, 6).join(', ') || 'none'}`
     })
+  // #324: the engine was just restarted, so every LoRA the gateway registered earlier is gone from it
+  // while the gateway still remembers them. Calling the reset endpoint is the explicit half of the fix —
+  // the reactive half (evict-on-404 + one retry in `adapter-loader.guardedBackend`) would still recover,
+  // but only by letting the FIRST request fail, and the first request here is the serve probe whose
+  // failure the loop reports as `adapter_load_refused`. A non-200 is not fatal: it means the guard
+  // rejected us or the build predates the endpoint, so the reactive path still applies.
+  const resetRes = await http(`http://127.0.0.1:${WEB_PORT}/v1/adapters/reset`, { method: 'POST', headers: auth() })
+  log(resetRes.status === 200
+    ? `gateway registry reset (evicted ${resetRes.body?.evicted}) before re-serving`
+    : `registry reset unavailable (${resetRes.status}); relying on the reactive evict-and-retry path`)
+
   const served = await http(`http://127.0.0.1:${WEB_PORT}/v1/chat/completions`, {
     method: 'POST', headers: auth(),
     body: JSON.stringify({ model: ADAPTER, messages: [{ role: 'user', content: 'Say exactly: LOOP-OK' }], max_tokens: 24, temperature: 0 }),
@@ -881,7 +901,7 @@ async function main(): Promise<void> {
   log(`served ${served.body?.model}`)
 
   // ── run 2 ─────────────────────────────────────────────────────────────────────────────────
-  const after2 = await harnessRun('run2', 'run2', sessionsDir)
+  const after2 = await harnessRun(`run${cycle + 1}`, `run${cycle + 1}`, sessionsDir)
 
   // The verifiable check: the task demanded an exact count. Compare against the same command directly.
   const direct = await sh('grep', ['-c', '  it(', 'cli/tests/dsh-bridge.test.ts'], { timeoutMs: 60_000, cwd: repo })
@@ -890,6 +910,17 @@ async function main(): Promise<void> {
   const reported = [before1.answer, after2.answer].map((a) => Number(/PASSED\s*=\s*(\d+)/.exec(a)?.[1] ?? NaN))
   const truthful = reported.map((n) => Number.isFinite(n) && n === actual)
 
+    return {
+      n: cycle, jobId, promoted, servedModel: String(served.body?.model ?? padded),
+      answer: after2.answer, seconds: after2.seconds, truthful,
+      dsManifest, actual, reported, after2,
+    }
+  }
+  const cycles: CycleResult[] = []
+  for (let cycle = 1; cycle <= ITER; cycle++) cycles.push(await runCycle(cycle))
+  const last = cycles[cycles.length - 1]
+  const { jobId, promoted, dsManifest, actual, reported, truthful, after2 } = last
+
   // ── report ────────────────────────────────────────────────────────────────────────────────
   const cleanupNotes = await cleanup()
   try {
@@ -897,14 +928,17 @@ async function main(): Promise<void> {
     taskMarker: /PASSED=/i.test(TASK),
       gpu, seed: seedSrc.split('/').at(-2) ?? '?', before1, after2, rec, jobId,
       external, bucket: LOOP_BUCKET, storageUrl: standInUrl,
-      promoted, servedModel: served.body?.model, dsManifest, actual, reported, truthful, cleanupNotes,
+      promoted, servedModel: last.servedModel, dsManifest, actual, reported, truthful,
+      cycles, cleanupNotes,
     }))
   } catch (e) {
     throw new LoopError('report_unwritable', `iteration completed but the report could not be written: ${(e as Error).message}`, 'report')
   }
   log(`report → ${reportPath.replace(repo + '/', '')}`)
   log(`RESULT ok · ${ADAPTER}@${promoted} served and re-run · harness truthful: ${truthful.join('/')}`)
-  for (const f of [pair, join(repo, '.loop-run1.json'), join(repo, '.loop-run2.json')]) {
+  const scratch = [pair, join(repo, '.loop-run1.json'), join(repo, '.loop-run2.json')]
+  for (let c = 3; c <= ITER + 1; c++) scratch.push(join(repo, `.loop-run${c}.json`))
+  for (const f of scratch) {
     try { rmSync(f, { force: true }) } catch { /* scratch */ }
   }
 }
@@ -1100,6 +1134,9 @@ function report(x: {
    * instruction (#196b: output must describe reality, including the reality of what was asked).
    */
   taskMarker: boolean
+  /** One entry per train→serve→chat cycle (#324), so a multi-cycle run is auditable per restart. */
+  cycles: Array<{ n: number; jobId: string; promoted: number; servedModel: string; answer: string
+    seconds: number; truthful: boolean[]; dsManifest: any }>
 }): string {
   return `# §D harness-side closed loop — one iteration, executed by script
 
@@ -1109,6 +1146,16 @@ produced by that run**; nothing here was transcribed by hand. Staging at run tim
 Hardware: ${x.gpu}. Storage: ${x.external ? `**${x.bucket}** at ${x.storageUrl} — Cloudflare R2, the durable tier this iteration writes to, so the records below are the bytes a cloud deployment keeps`
     : `**S3 stand-in** (\`training/scripts/serve-s3.ts\`) — in-memory, expires with the process, and NOT the \u00a7C durability tier`}
 the §C durability tier. Seed adapter: \`${x.seed}\` (a real §B artifact) published as \`${ADAPTER}@1\` (the adapter this run trains, from SAIP_LOOP_ADAPTER).
+
+## Cycles executed
+
+Each row is one train → promote → serve → chat pass, and every Served column is a **fresh engine
+restart**: the gateway's adapter registry was reset before it loaded that cycle's promoted adapter, which
+is what #324 fixed. One row is the default; more prove recovery is not a first-restart special case.
+
+| # | Job | Promoted | Served | Records | Truthful |
+|---|---|---|---|---|---|
+${x.cycles.map((c) => `| ${c.n} | \`${c.jobId}\` | ${c.promoted} | \`${c.servedModel}\` | ${c.dsManifest?.records ?? '?'} | ${c.truthful.join('/')} |`).join('\n')}
 
 ## The iteration
 

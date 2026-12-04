@@ -1,6 +1,8 @@
 # Changelog — @saip/inference
 
 ## [Unreleased]
+- **`POST /v1/adapters/reset` gives the restart path an explicit invalidation (#324).** `adapterLoader.reset()` had no caller, so stale registrations were only repaired reactively — after a request had already failed and been retried. The route calls it, returns `{ evicted, remaining }` so the caller can assert an effect, requires the bearer guard (forcing LoRA re-registration is a latency/DoS lever on a single-GPU box, and api-core's other routes are unauthenticated reads by design), and answers **503 rather than 404 when no engine is attached** (#320's rule: name the cause that was observed). The loader is **passed in** as an optional collaborator rather than declared in `inject`: it only exists when a vLLM backend is attached (`index.ts:219`), and making it a hard dependency silently removed api-core from engine-less boots — a regression I introduced here, caught by booting the same config against `origin/staging` and diffing which services existed, not by reasoning about it.
+
 - **`POST /v1/data/sessions` stores the harness run's `terminal` state (#329).** Accepting a field and dropping it is the exact #230 defect, and the field is what lets any later reader tell a complete transcript from a truncated one. A non-object value is ignored rather than coerced; sessions written before the field simply have none, which means *unknown*, not *complete*.
 
 ### Fixed
