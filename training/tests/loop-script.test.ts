@@ -277,3 +277,23 @@ describe('the promotion wait is relative to a captured baseline (#324)', () => {
     expect(src.includes('Number(coding.latest) <= baseline')).toBe(true)
   })
 })
+
+/**
+ * A transient poll failure must not end a training cycle (#334).
+ *
+ * Observed twice on this machine: `FAILED orchestrator · unhandled_error: The operation was aborted due to
+ * timeout` — thrown by the fixed 30 s abort inside `http()` while waiting on `/v1/learning/jobs/<id>` and
+ * `/v1/adapters`, on a host whose R2 round-trip lagged behind an 8-12 minute training job. The work was
+ * progressing; one slow read killed a 12-minute run and destroyed the evidence with it.
+ */
+describe('the wait loops survive a slow poll (#334)', () => {
+  it('routes both polls through the tolerant helper instead of raw http()', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src.includes('async function pollHttp('), 'no tolerant poll helper').toBe(true)
+    expect(src).toMatch(/pollHttp\(`http:\/\/127\.0\.0\.1:\$\{TRAIN_PORT\}\/v1\/learning\/jobs/)
+    expect(src).toMatch(/pollHttp\(`http:\/\/127\.0\.0\.1:\$\{WEB_PORT\}\/v1\/adapters/)
+    // And a failed poll must continue, not throw: the guard is `if (!rr) { … continue }`.
+    expect(src.includes('if (!rr) { await new Promise((z) => setTimeout(z, 5000)); continue }')).toBe(true)
+    expect(src.includes('if (!idx0) continue')).toBe(true)
+  })
+})

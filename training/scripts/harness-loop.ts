@@ -344,8 +344,8 @@ function sh0(cmd: string, args: string[]): number {
   return spawnSync(cmd, args, { stdio: 'ignore' }).status ?? -1
 }
 
-async function http(url: string, init: RequestInit = {}): Promise<{ status: number; body: any }> {
-  const r = await fetch(url, { ...init, signal: AbortSignal.timeout(30_000) })
+async function http(url: string, init: RequestInit = {}, timeoutMs = 30_000): Promise<{ status: number; body: any }> {
+  const r = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) })
   return { status: r.status, body: await r.json().catch(() => null) }
 }
 const auth = (): Record<string, string> => ({ authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' })
@@ -856,8 +856,9 @@ async function main(): Promise<void> {
   const PROMOTE_SETTLE_MS = 240_000
   const deadline = Date.now() + PROMOTE_SETTLE_MS
   for (;;) {
-    const idx = await http(`http://127.0.0.1:${WEB_PORT}/v1/adapters`, { headers: auth() })
-    coding = (idx.body?.adapters ?? []).find((a: any) => a.name === ADAPTER)
+    const idx0 = await pollHttp(`http://127.0.0.1:${WEB_PORT}/v1/adapters`, { headers: auth() }, 'adapters')
+    if (!idx0) continue
+    coding = (idx0.body?.adapters ?? []).find((a: any) => a.name === ADAPTER)
     if (coding?.latest && Number(coding.latest) > baseline) break
     if (Date.now() > deadline) break
     await new Promise((r) => setTimeout(r, 4000))
@@ -989,7 +990,9 @@ async function pollJob(id: string): Promise<{ status: string; error?: string; de
   // leaving a job stuck at `running` because the aborted exec meant nobody wrote a terminal state. The
   // timeout belongs to the work, so it is named and configurable rather than buried in a comparison.
   while (Date.now() - t0 < JOB_WAIT_MS) {
-    const r = await http(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs/${id}`, { headers: auth() })
+    const rr = await pollHttp(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs/${id}`, { headers: auth() }, 'job')
+    if (!rr) { await new Promise((z) => setTimeout(z, 5000)); continue }
+    const r = rr
     const st = r.body?.status
     if (st === 'succeeded') return { status: st }
     if (st === 'failed') {
@@ -1034,6 +1037,24 @@ function parseBridge(out: string): { sessionId?: string; messages: number; feedb
     // would defeat the check entirely. `incomplete` is what the loop acts on.
     incomplete: session.incomplete === true,
     ...(session.terminal ? { terminal: session.terminal } : {}),
+  }
+}
+
+/**
+ * Poll a status endpoint without letting one slow round-trip end the run (#334).
+ *
+ * Both wait loops (job status, adapter index) called `http()` with a fixed 30 s abort and no recovery, so a
+ * single R2 read that lagged behind a busy GPU threw `The operation was aborted due to timeout` **out of the
+ * middle of a 12-minute training cycle** — observed on this machine while a 235-message session was being
+ * trained. A transient poll failure is not a state change: report it, keep waiting until the caller's own
+ * deadline, and let the real terminal status decide.
+ */
+async function pollHttp(url: string, init: RequestInit, note: string): Promise<{ status: number; body: any } | null> {
+  try {
+    return await http(url, init, 60_000)
+  } catch (e) {
+    log(`poll ${note} failed transiently: ${(e as Error).message}; continuing to wait`)
+    return null
   }
 }
 
