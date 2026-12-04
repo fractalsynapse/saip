@@ -167,7 +167,10 @@ describe('the generated config for a knowledge job (#317)', () => {
     const { buildAxolotlConfig } = await import('../src/lib/axolotl-config.js')
     const cfg = buildAxolotlConfig({
       job: job(),
-      adapter: { name: 'general', base: 'Qwen/Qwen3.5-4B', strategy: 'knowledge_embedding', trainable: true, scope: 'global' } as never,
+      // Batch values are stated here so the derived max_steps is deterministic: 4 records x 1 epoch
+      // / (micro 2 x accum 1) = 2.
+      adapter: { name: 'general', base: 'Qwen/Qwen3.5-4B', strategy: 'knowledge_embedding', trainable: true,
+        scope: 'global', training: { params: { num_epochs: 1, micro_batch_size: 2, batch_size: 2 } } } as never,
       datasets: [{ key: 'jobs/train-20261203-kep-0001/dataset/knowledge_embedding.jsonl', sha256: 'x', records: 4, role: 'target', type: 'pretrain' }],
       config: { training: { precision: '4bit' } } as never,
     } as never)
@@ -180,6 +183,10 @@ describe('the generated config for a knowledge job (#317)', () => {
     expect(block).toMatch(/type:\s*pretrain/)
     expect(block).toMatch(/text_column:\s*text/)
     expect(cfg, 'a knowledge job must not populate datasets:').not.toMatch(/^datasets:/m)
+    // #322: Axolotl rejects an iterable pretraining_dataset without a step budget
+    // ("max_steps must be set when using iterable pretraining_dataset"). Derived from the export's own row
+    // count, not guessed: 4 records x 1 epoch / (micro 2 x accum 1) = 2.
+    expect(cfg).toMatch(/^max_steps: 2$/m)
     // Knowledge is not a preference objective.
     expect(cfg).not.toMatch(/^rl:/m)
   })

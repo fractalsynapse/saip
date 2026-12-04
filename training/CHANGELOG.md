@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+- **`max_steps` is derived for knowledge jobs (#322).** The next live run failed Axolotl's validator: *"max_steps must be set when using iterable pretraining_dataset, Trainer can't infer length and schedule optimizer/learning rate without it!"* A pretraining dataset is streamed, so the row count is not knowable to the trainer — but the export knows it. `max_steps = floor(rows × epochs ÷ (micro_batch × grad_accum))`, floored at 1 so a one-row corpus trains something instead of emitting `max_steps: 0` and reporting a successful no-op.
+
 ### Fixed
 - **Knowledge files are declared under `pretraining_dataset:`, not `datasets:` (#322).** The third live knowledge run died inside Axolotl with `TypeError: 'NoneType' object is not subscriptable`, because `prompt_strategies/pretrain.py:61` reads `cfg.pretraining_dataset[0]["text_column"]` — so a file declared `type: pretrain` inside `datasets` leaves that key `None`. The config now emits `pretraining_dataset: [{path, type: pretrain, text_column: text}]` for `knowledge_embedding` jobs and no `datasets:` section at all. The 418-field capture contained `pretraining_dataset` as a *name*; nothing in a schema capture states which section a strategy reads, which is #199 demonstrated for the third time in this goal.
 

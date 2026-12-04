@@ -180,6 +180,7 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
 
   // Built as an ordered object, then serialized: field order is part of byte-determinism, and YAML
   // emitted from a spread of unknowns would make two runs of the same job differ.
+  const doc0Batch = input.job.params?.micro_batch_size ?? adapterParams.micro_batch_size ?? input.job.params?.batch_size ?? adapterParams.batch_size ?? 1
   const ktoCfg = ((config as { training?: { methods?: Record<string, Record<string, unknown>> } } | undefined)
     ?.training?.methods?.weighted_kto ?? {}) as Record<string, unknown>
   // KTO needs a real per-device batch, not merely a large effective one. The exact gate is
@@ -215,6 +216,17 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
         type: 'pretrain',
         text_column: 'text',
       })),
+      // #322: Axolotl refuses an iterable pretraining dataset without a step budget —
+      //   "max_steps must be set when using iterable pretraining_dataset, Trainer can't infer length and
+      //    schedule optimizer/learning rate without it!"
+      // The export already knows how many rows it wrote, so the number is derived from the artifact rather
+      // than guessed from a config default: rows × epochs ÷ (per-device batch × gradient accumulation).
+      // Flooring to 1 keeps a single-row corpus trainable instead of producing max_steps=0, which the
+      // trainer would treat as "do nothing" and report as success.
+      max_steps: Math.max(1, Math.floor(
+        (opts_datasets.reduce((n, d) => n + Number(d.records ?? 0), 0)
+          * Number(adapterParams.num_epochs ?? training.num_epochs ?? 1))
+        / (Math.max(1, Number(doc0Batch ?? 1)) * Math.max(1, Number(adapterParams.gradient_accumulation_steps ?? training.gradient_accumulation_steps ?? 1))))),
     } : {
     datasets: opts_datasets.map((d) => ({
       path: containerPath(job.id, `dataset/${d.key.split('/').pop()}`),
