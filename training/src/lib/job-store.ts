@@ -105,7 +105,7 @@ export class JobStore {
    * scan, rate-limited so idle ticks stay cheap. `forceScan` exists for tests and for an operator asking
    * "is anything actually queued?" after a suspicious idle period.
    */
-  async nextQueued(opts: { forceScan?: boolean; now?: number; scanCooldownMs?: number } = {}): Promise<LearningJobRecord | undefined> {
+  async nextQueued(opts: { forceScan?: boolean; now?: number; scanCooldownMs?: number; scanLimit?: number } = {}): Promise<LearningJobRecord | undefined> {
     const index = await this.readIndex()
     const ids = Object.keys(index.jobs).sort((a, b) => {
       const ka = `${index.jobs[a]?.created_at ?? ''}|${a}`
