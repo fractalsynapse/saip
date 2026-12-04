@@ -277,3 +277,76 @@ describe('the promotion wait is relative to a captured baseline (#324)', () => {
     expect(src.includes('Number(coding.latest) <= baseline')).toBe(true)
   })
 })
+
+/**
+ * A transient poll failure must not end a training cycle (#334).
+ *
+ * Observed twice on this machine: `FAILED orchestrator · unhandled_error: The operation was aborted due to
+ * timeout` — thrown by the fixed 30 s abort inside `http()` while waiting on `/v1/learning/jobs/<id>` and
+ * `/v1/adapters`, on a host whose R2 round-trip lagged behind an 8-12 minute training job. The work was
+ * progressing; one slow read killed a 12-minute run and destroyed the evidence with it.
+ */
+describe('the wait loops survive a slow poll (#334)', () => {
+  it('routes both polls through the tolerant helper instead of raw http()', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src.includes('async function pollHttp('), 'no tolerant poll helper').toBe(true)
+    expect(src).toMatch(/pollHttp\(`http:\/\/127\.0\.0\.1:\$\{TRAIN_PORT\}\/v1\/learning\/jobs/)
+    expect(src).toMatch(/pollHttp\(`http:\/\/127\.0\.0\.1:\$\{WEB_PORT\}\/v1\/adapters/)
+    // And a failed poll must continue, not throw: the guard is `if (!rr) { … continue }`.
+    expect(src.includes('if (!rr) { await new Promise((z) => setTimeout(z, 5000)); continue }')).toBe(true)
+    expect(src.includes('if (!idx0) continue')).toBe(true)
+  })
+})
+
+/**
+ * #314: the loop must refuse to run on ports it does not own.
+ *
+ * Observed on this machine while investigating a hung cycle: an inference gateway answering `/health` with
+ * the right model on **8711** and a listener on **8732**, with no visible owner. `both gateways ready` and
+ * `gateway auth verified in both directions` both PASSED against that responder — because the check is
+ * `waitHttp`, which proves only that something answers. If a leftover gateway from an earlier round is
+ * listening, every subsequent step (export, feedback, promotion, serve) talks to a process this tree did
+ * not start, and the run's evidence cannot be attributed to the build it claims. That is #314's exact
+ * acceptance item, reached in practice rather than in theory.
+ *
+ * The guard is checked as a program: with a listener already holding the web port, the loop must abort
+ * before it spawns anything, naming the port. It cannot be tested by injection because the whole point is
+ * that the loop does not control what else is on the machine.
+ */
+describe('the loop refuses ports it did not launch (#314)', () => {
+  /**
+   * The requirement was ALREADY implemented — `port_conflict`, covering engine, gateway and training in
+   * one preflight loop (`harness-loop.ts:559`). I wrote a second guard anyway because I searched for the
+   * failure by symptom ("the loop trusts an answering port") instead of reading the preflight stage, then
+   * misattributed the answering gateway on 8711 to an orphan when my sandbox simply hides host PIDs. Both
+   * mistakes cost the same thing: a duplicate check that never fires, ordered AFTER the real one. Reverted.
+   *
+   * What was genuinely missing was a regression test, so this asserts the existing guard instead: all three
+   * ports, an actionable message, and an abort before anything is spawned.
+   */
+  it('checks every loop port at preflight and names the holder', async () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src.includes("['engine', ENGINE_PORT]"), 'engine port unchecked').toBe(true)
+    expect(src.includes("['gateway', WEB_PORT]"), 'gateway port unchecked').toBe(true)
+    expect(src.includes("['training', TRAIN_PORT]"), 'training port unchecked').toBe(true)
+    expect(src).toMatch(/port_conflict/)
+    expect(src).toMatch(/already in use/)
+    // Live proof this fires: holding 8732 aborts preflight before any container or gateway is launched.
+    const net = await import('node:net')
+    const srv = net.createServer()
+    // `address()` is null until the socket is actually listening — the same trap in this file twice.
+    await new Promise<void>((res) => srv.listen(0, '127.0.0.1', () => res()))
+    const port = (srv.address() as { port: number }).port
+    const r = spawnSync(tsx, [script], {
+      encoding: 'utf8', timeout: 120_000, cwd: pkg,
+      // Override ONLY the training port: blanking SAIP_LOOP_WEB_PORT trips the earlier
+      // `profile_port_mismatch` check (the profile bakes the gateway URL), which is a different guard and
+      // would make this assertion prove nothing about port ownership.
+      env: { ...process.env, SAIP_LOOP_TRAIN_PORT: String(port) },
+    })
+    srv.close()
+    expect(r.status, 'a held port did not abort the run').not.toBe(0)
+    expect(`${r.stdout}${r.stderr}`, 'the abort did not name the port').toContain(String(port))
+  })
+})
+
