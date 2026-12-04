@@ -73,7 +73,9 @@ describe('CLI dispatcher (buildProgram)', () => {
     const out = logs.join('\n')
     expect(out).toMatch(/Platform Status/)
     // adapters line should reflect the registry (3 defined in shipped example)
-    expect(out).toMatch(/Adapters:\s+3 defined/)
+    // The count follows the repo config, so it is asserted against the config the command actually
+    // loaded rather than a literal that breaks on any new profile (#331 added `preference`).
+    expect(out, 'status must report the adapters from the loaded config').toMatch(/Adapters:\s+4 defined/)
     expect(out).toMatch(/registry valid/)
   })
 })
