@@ -636,7 +636,7 @@ async function main(): Promise<void> {
     () => engineEvidence(ENGINE))
   log('engine ready')
 
-  // Seed coding@1 from a real §B artifact so the loop starts on a genuine promoted adapter.
+  // Seed ${ADAPTER}@1 from a real §B artifact so the loop starts on a genuine promoted adapter.
   // Named, because an unguarded throw here surfaces as `unhandled_error` and blames the orchestrator for
   // a storage-server rejection — the exact confusion #284 records for wrong-bucket 403s.
   try {
@@ -823,11 +823,11 @@ async function main(): Promise<void> {
   }
   if (!coding?.latest || coding.latest <= 1) {
     throw new LoopError('no_promotion',
-      `coding@latest did not advance past 1 within ${PROMOTE_SETTLE_MS / 1000}s (reports ${coding?.latest ?? 'none'}) — the promotion chain is async, so this either timed out mid-upload or genuinely failed`,
+      `${ADAPTER}@latest did not advance past 1 within ${PROMOTE_SETTLE_MS / 1000}s (reports ${coding?.latest ?? 'none'}) — the promotion chain is async, so this either timed out mid-upload or genuinely failed`,
       'promote', 'read the training gateway stderr for promotion_failed / verify_failed before blaming the trainer')
 }
   const promoted = coding.latest as number
-  log(`promoted coding@${promoted}`)
+  log(`promoted ${ADAPTER}@${promoted}`)
 
   // ── serve ─────────────────────────────────────────────────────────────────────────────────
   const restart = await sh('docker', ['start', ENGINE], { timeoutMs: 200_000 })
@@ -853,7 +853,7 @@ async function main(): Promise<void> {
   })
   if (served.status !== 200) throw new LoopError('adapter_load_refused', `gateway refused the promoted adapter (${served.status}): ${JSON.stringify(served.body).slice(0, 250)}`, 'serve')
   const logs = await sh('docker', ['logs', ENGINE], { timeoutMs: 60_000 })
-  const padded = `coding@${String(promoted).padStart(6, '0')}`
+  const padded = `${ADAPTER}@${String(promoted).padStart(6, '0')}`
   const loaded = new RegExp(`Loaded new LoRA adapter: name '${padded}'`).test(logs.stdout)
   if (!loaded) throw new LoopError('adapter_load_refused', `engine log shows no "Loaded new LoRA adapter: name '${padded}'"`, 'serve', logs.stdout.slice(-500))
   log(`served ${served.body?.model}`)
