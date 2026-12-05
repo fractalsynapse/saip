@@ -39,7 +39,7 @@ import { R2StorageProvider } from '@saip/shared'
 import { startFakeS3, FAKE_ACCESS_KEY, FAKE_SECRET_KEY } from '@saip/shared/testing'
 
 const repoRoot = join(import.meta.dirname, '..', '..')
-const log = (line: string): void => process.stderr.write(`[loop] ${line}\n`)
+const log = (line: string): void => { process.stderr.write(`[loop] ${line}\n`) }
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 interface Step { name: string; done: () => Promise<boolean> }
@@ -270,7 +270,7 @@ async function main(): Promise<number> {
       const r = await http(`http://127.0.0.1:${trainingPort}/v1/learning/jobs`, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'coding' }),
       })
-      if (r.status === 202) { globalThis.__jobId = r.body.id as string; return true }
+      if (r.status === 202) { (globalThis as any).__jobId = r.body.id as string; return true }
       // The corpus is eventually visible (inference writes on request), so a refusal is retried.
       return false
     })
@@ -395,7 +395,7 @@ async function main(): Promise<number> {
 
     let lastServeError = ''
     // A bind failure must not be mistaken for a slow serve: state which one happened.
-    const bindFault = (): string => (/EADDRINUSE/.test(progOut('inference-restarted')) ? 'EADDRINUSE on the chosen port (harness collision, not a serving bug)' : (progOut('inference-restarted').slice(-200) || 'no output yet'))
+    const bindFault = (): string => (/EADDRINUSE/.test(String((restarted as any).__out?.() ?? '')) ? 'EADDRINUSE on the chosen port (harness collision, not a serving bug)' : (String((restarted as any).__out?.() ?? '').slice(-200) || 'no output yet'))
     // waitForWithJobReport rather than record(): a bare timeout here reads as "the gateway is slow", when
     // the usual truth since #233 is a typed adapter_* refusal the loader produced. The response body is the
     // diagnosis, so it must reach the failure message.

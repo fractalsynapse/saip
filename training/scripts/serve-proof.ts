@@ -121,8 +121,12 @@ async function containerProbe(): Promise<{ name: string; total_gib: number; free
 async function resolvedEngineArgs(): Promise<{ args: string[]; label: string; ceilingGiB: number }> {
   const { Context } = await import('cordis')
   const { ProfileService, FakeGpuProbe, renderVllmArgs } = await import('@saip/shared')
-  const { loadConfig } = await import('../../inference/src/lib/config.js')
-  const config = loadConfig(process.env.SAIP_HW_CONFIG ?? join(repoRoot, 'saip.yaml'))
+  // Shared raw loader, not a cross-package deep import: reaching into ../../inference/src violated the
+  // scripts tsconfig rootDir — and the file had not been typechecked since it merged, which is how that
+  // AND the duplicate SAIP_ENV_FILE below both survived (#319). This script reads only plain YAML fields
+  // (profiles, model.base); loadYamlConfig interpolates them exactly as the gateways see them.
+  const { loadYamlConfig } = await import('@saip/shared')
+  const config = loadYamlConfig<any>(process.env.SAIP_HW_CONFIG ?? join(repoRoot, 'saip.yaml'))
   const gpu = await containerProbe()
   const ctx = new Context() as any
   await ctx.plugin(ProfileService, { profiles: config.profiles, profile: config.profile, probe: new FakeGpuProbe(gpu) })
@@ -294,7 +298,6 @@ async function main(): Promise<number> {
       SAIP_HW_TOKEN: TOKEN,
       SAIP_ENV_FILE: envFile,
       SAIP_SECRETS_FILE: join(tmpdir(), 'saip-serve-none.json'),
-      SAIP_ENV_FILE: envFile,
       SAIP_INFERENCE_PORT: String(GW_PORT),
       SAIP_VLLM_BASE_URL: reuse ?? `http://127.0.0.1:${ENGINE_PORT}/v1`,
       SAIP_ADAPTER_CACHE_DIR: hostAdapterCache,
@@ -383,7 +386,7 @@ Run: ${new Date().toISOString()} · script: \`training/scripts/serve-proof.ts\` 
 | Gateway HTTP status | ${adapted.status} |
 | Base control | model \`${baseName}\` (from the engine's own list), HTTP ${base.status} |
 | **Outputs differ** | **${differ ? 'YES — the adapter changed the answer' : 'NO — identical bytes; adapter effect not demonstrated'}** |
-| LoRA kernel executed during inference | ${loraKernel ? `**yes — \\`${loraKernel}\\`** (vLLM applied the adapter's weights; this line cannot appear if it did not run)` : 'not observed in the captured logs'} |
+| LoRA kernel executed during inference | ${loraKernel ? `**yes — \`${loraKernel}\`** (vLLM applied the adapter's weights; this line cannot appear if it did not run)` : 'not observed in the captured logs'} |
 | Gateway registered the adapter with the engine | ${adapted.status === 200 ? 'yes (`/v1/load_lora_adapter` 200)' : `no — gateway returned ${adapted.status}`} |
 
 ## Prompt (identical, temperature 0)
