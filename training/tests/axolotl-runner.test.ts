@@ -724,6 +724,49 @@ describe('the claim is gated on free VRAM (#345)', () => {
     expect(detail, 'the observed free memory was not recorded alongside the requirement').toMatch(/free/i)
   })
 
+  /**
+   * #362 box 3: strategy priority must not become a head-of-line block. A KTO job that the gate defers
+   * (its adapter declares a higher floor than the card can meet) sits at rank 0 forever if the tick ends
+   * at the first deferral — every corrective job behind it starves while the card has room for them.
+   * The runner must keep asking, excluding what it declined this tick.
+   */
+  it('a deferred KTO job does not block a claimable corrective job behind it (#362)', async () => {
+    const { seededStore } = await import('./helpers/corpus.js')
+    const storage = await seededStore()
+    const { JobStore } = await import('../src/lib/job-store.js')
+    const store = new JobStore(storage)
+    const at = (sec: number) => new Date(Date.UTC(2026, 11, 5, 0, 0, sec)).toISOString()
+    const mk = (id: string, adapter: string, strategy: string, created: string) => ({
+      id, adapter, strategy, caller: 'loop', status: 'queued', created_at: created, updated_at: created,
+      params: {}, inherited: {}, data_scopes: ['sessions', 'feedback'],
+      history: [{ status: 'queued', at: created }],
+    } as never)
+    // KTO created FIRST and ranked first (#362); its adapter floor (14,000) exceeds the card's free
+    // 12.9 GiB ≈ 13,210 MiB, while the corrective job's default floor (12,000) does not.
+    await store.create(mk('kto-first', 'preference', 'weighted_kto', at(0)))
+    await store.create(mk('corrective-second', 'coding', 'corrective_sft', at(1)))
+    let executed = false
+    const ctx = new Context()
+    await ctx.plugin(AxolotlRunnerService, {
+      storage,
+      adapters: [
+        { name: 'preference', scope: 'global', trainable: true, base: 'Qwen/Qwen3.5-4B', training: { strategy: 'weighted_kto', data_scopes: ['sessions', 'feedback'], params: { min_free_mib: 14_000 } } },
+        { name: 'coding', scope: 'global', trainable: true, base: 'Qwen/Qwen3.5-4B', training: { strategy: 'corrective_sft', data_scopes: ['sessions', 'feedback'] } },
+      ],
+      config: profileConfig, dataDir: mkdtempSync(join(tmpdir(), 'saip-g362-')),
+      outputDir: mkdtempSync(join(tmpdir(), 'saip-g362o-')),
+      gpu: { probe: async () => ({ name: 'RTX 3080 Laptop GPU', total_gib: 16, free_gib: 12.9 }) },
+      run: async () => { executed = true; return { code: 1, stdout: '', stderr: 'claim proof — stop here' } },
+    })
+    const r = (ctx as any).axolotlRunner
+    const res = await r.runNext()
+    expect(res?.jobId, 'the deferred KTO job blocked the claimable corrective job behind it').toBe('corrective-second')
+    expect(executed, 'the worker was never asked to run the claimable job').toBe(true)
+    const ktoAfter = await store.get('kto-first')
+    expect(ktoAfter?.status, 'a deferral must leave the KTO job queued, not failed').toBe('queued')
+    expect(JSON.stringify(ktoAfter?.history ?? []), 'the deferral reason was not recorded').toMatch(/insufficient_free_vram/)
+  })
+
   it('the composition root supplies a real probe (AGENTS.md: default production construction)', async () => {
     const src = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
     expect(src.includes('NvidiaSmiProbe'), 'training/src/index.ts wires no real probe').toBe(true)
@@ -768,3 +811,105 @@ describe('the claim is gated on free VRAM (#345)', () => {
   })
 })
 
+
+/**
+ * #297 — `profiles.<tier>.training` is validated but never applied: a real job
+ * (train-20261203-mx7hwonm-xlci) emitted an axolotl.yaml with NO precision, NO optimizer, and a
+ * sequence_len that came from `training.methods`, while the tier declared all three. The decision this
+ * implements (the issue's box 1, option A): the tier block becomes the LOWEST precedence layer of
+ * training defaults — tier < top-level `training:` < `training.methods.<strategy>` < adapter
+ * `training.params` < job `params` — resolved once, at the composition root, into the same config
+ * object the generator already reads (no second copy, #230). Profile selection uses the top-level
+ * `profile:` key that the config schema already parses, or `SAIP_PROFILE`; with neither, the tier
+ * blocks are inert and a warning says so — the #230 failure mode must not return silently.
+ */
+describe('tier training defaults reach the emitted config (#297)', () => {
+  const tiered = (over: Record<string, unknown> = {}) => ({
+    profile: 'full-loop-12gb',
+    profiles: {
+      'full-loop-12gb': { training: { sequence_len: 2048, optimizer: 'adamw_bnb_8bit', precision: 'bf16', gradient_checkpointing: true } },
+    },
+    training: {
+      precision: '4bit', // top-level host choice must BEAT the tier's bf16
+      methods: { corrective_sft: { sequence_len: 4096 } }, // method must BEAT the tier's 2048
+    },
+    adapter: { default_rank: 16 },
+    ...over,
+  })
+
+  it('merges the selected tier UNDER the top-level training block, excluding tier methods', async () => {
+    const { applyTierTrainingDefaults } = await import('../src/lib/axolotl-config.js')
+    const merged: any = applyTierTrainingDefaults(tiered() as never, {})
+    expect(merged.training.precision, 'top-level precision must win over the tier').toBe('4bit')
+    expect(merged.training.optimizer, 'the tier optimizer never arrived').toBe('adamw_bnb_8bit')
+    expect(merged.training.gradient_checkpointing).toBe(true)
+    expect(merged.training.methods?.corrective_sft?.sequence_len, 'methods must survive the merge').toBe(4096)
+    // tier-declared methods are NOT merged (documented scope: flat TrainingArgs keys only)
+    const withTierMethods: any = applyTierTrainingDefaults(tiered({
+      profiles: { 'full-loop-12gb': { training: { optimizer: 'x', methods: { corrective_sft: { sequence_len: 1 } } } } },
+    }) as never, {})
+    expect(withTierMethods.training.methods?.corrective_sft?.sequence_len).toBe(4096)
+  })
+
+  it('selects via SAIP_PROFILE over the file key, throws on an undeclared profile, warns when none selected', async () => {
+    const { applyTierTrainingDefaults } = await import('../src/lib/axolotl-config.js')
+    const envd: any = applyTierTrainingDefaults(tiered({ profile: 'nope-not-declared' }) as never, { SAIP_PROFILE: 'full-loop-12gb' })
+    expect(envd.training.optimizer, 'SAIP_PROFILE did not select the tier').toBe('adamw_bnb_8bit')
+    expect(() => applyTierTrainingDefaults(tiered({ profile: 'nope-not-declared' }) as never, {}),
+      'an undeclared profile must fail loudly, not silently train with different defaults').toThrow(/not declared/)
+    const warns: string[] = []
+    const origWarn = process.stderr.write.bind(process.stderr)
+    ;(process.stderr as any).write = (c: string) => { warns.push(String(c)); return true }
+    try {
+      const none: any = applyTierTrainingDefaults(tiered({ profile: undefined }) as never, {})
+      expect(none.training.optimizer, 'an unselected tier must stay inert').toBeUndefined()
+      expect(warns.join(''), 'inert tier blocks must warn, per the #230 lesson').toMatch(/SAIP_PROFILE|profile/)
+    } finally { (process.stderr as any).write = origWarn }
+  })
+
+  it('the MIRRORED axolotl.yaml of a job under a selected tier carries the tier keys', async () => {
+    const { applyTierTrainingDefaults } = await import('../src/lib/axolotl-config.js')
+    const { seededStore } = await import('./helpers/corpus.js')
+    const storage = await seededStore()
+    const { JobStore } = await import('../src/lib/job-store.js')
+    const store = new JobStore(storage)
+    const at = new Date().toISOString()
+    const jobId = 'train-20261205-tier297'
+    await store.create({ id: jobId, adapter: 'coding', strategy: 'corrective_sft', caller: 'loop',
+      status: 'queued', created_at: at, updated_at: at, params: {}, inherited: {},
+      data_scopes: ['sessions', 'feedback'], history: [{ status: 'queued', at }] } as never)
+    const outDir = mkdtempSync(join(tmpdir(), 'saip-297-'))
+    const ctx = new Context()
+    await ctx.plugin(AxolotlRunnerService, {
+      storage, adapters,
+      config: applyTierTrainingDefaults(tiered() as never, {}),
+      dataDir: mkdtempSync(join(tmpdir(), 'saip-297d-')), outputDir: outDir,
+      run: async () => {
+        const dir = join(outDir, jobId)
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(join(dir, 'adapter_config.json'), '{}')
+        writeFileSync(join(dir, 'adapter_model.safetensors'), 'bytes')
+        return { code: 0, stdout: 'done', stderr: '' }
+      },
+    })
+    const res = await (ctx as any).axolotlRunner.runNext()
+    expect(res?.jobId, `the job never ran: ${JSON.stringify(res)}`).toBe(jobId)
+    const yaml = await storage.get(`jobs/${jobId}/axolotl.yaml`)
+    expect(yaml, 'no mirrored config was written').toBeTruthy()
+    // The issue's measured absences, now present — read from the artifact, not from code shape:
+    expect(yaml).toContain('optimizer: adamw_bnb_8bit')     // tier — ABSENT before #297
+    // 4bit (top-level) beats the tier's bf16. The discriminator is load_in_4bit: `bf16: true` alone
+    // cannot distinguish, because QLoRA deliberately emits bf16: true as the COMPUTE dtype alongside
+    // load_in_4bit (axolotl-config.ts:300) — my first draft asserted not.toContain('bf16: true') and
+    // was wrong about the generator, not the other way round.
+    expect(yaml).toContain('load_in_4bit: true')
+    expect(yaml).toContain('bf16: true')
+    expect(yaml).toContain('sequence_len: 4096')             // method beats tier, per documented chain
+    expect(yaml).toContain('gradient_checkpointing: true')   // tier value, uncontested
+  })
+
+  it('the composition root resolves tier defaults exactly once (textual)', async () => {
+    const src = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
+    expect(src.includes('applyTierTrainingDefaults'), 'index.ts never resolves the tier block').toBe(true)
+  })
+})

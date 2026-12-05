@@ -203,6 +203,16 @@ cannot drift from what is actually registered (#196b).
 
 Trigger a new training job. Jobs target a **leaf adapter** in the registry; when `strategy` and data selection are omitted, they are inherited from the adapter's declared [training linkage](/saip/reference/adapter-definitions/#training-linkage-training).
 
+### Claim order
+
+The queue is **strategy-ranked FIFO** (#362), not plain FIFO: a queued `weighted_kto` job claims before
+older `corrective_sft` / `knowledge_embedding` jobs — the operator directed that live human-verdict
+signal reaches the card first. Every other strategy (including future ones) keeps FIFO by `created_at`,
+so a new strategy can never silently preempt the queue. A job the VRAM gate (#345) defers does **not**
+block the tick: the runner keeps asking with declined candidates excluded and claims the first job the
+card can hold, so a deferred KTO job waits without starving feasible work behind it. Deferral remains
+non-destructive — the job stays `queued`, and `POST /v1/learning/jobs/:id/cancel` (#355) can stop it.
+
 ### Request Body
 
 | Field           | Type     | Required | Description                                          |

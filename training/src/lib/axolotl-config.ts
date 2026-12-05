@@ -134,6 +134,46 @@ export function resolveSequenceLen(
   return typeof v === 'number' && v > 0 ? v : undefined
 }
 
+/**
+ * #297 — resolve `profiles.<tier>.training` into the training defaults, ONCE, at the composition root.
+ *
+ * The decision (issue box 1, option A): the tier block is the LOWEST layer of one precedence chain —
+ *
+ *   tier training  <  top-level `training:`  <  `training.methods.<strategy>`  <  adapter `training.params`  <  job `params`
+ *
+ * — merged into the same `training` object the generator already reads, so there is no second copy
+ * (#230) and no second code path. Selection: `SAIP_PROFILE` (env, wins) or the top-level `profile:` key
+ * the config schema already parses; with neither, tier blocks stay inert AND a warning says so — a
+ * declared-but-unread key is the exact failure mode #230 existed for, and it must never return silently.
+ * Tier-declared `methods` are deliberately not merged: the tier schema (shared `TrainingArgs`) is flat,
+ * and per-strategy tier overrides would need their own precedence decision nobody has made.
+ */
+export function applyTierTrainingDefaults<T extends {
+  profile?: string
+  profiles?: Record<string, { training?: Record<string, unknown> } | undefined>
+  training?: Record<string, unknown>
+}>(config: T, env: Record<string, string | undefined>): T {
+  const selected = env.SAIP_PROFILE ?? config.profile
+  const tiers = config.profiles ?? {}
+  if (!selected) {
+    const inert = Object.entries(tiers).filter(([, t]) => t?.training && Object.keys(t.training).length > 0)
+    if (inert.length) {
+      process.stderr.write(`[saip-training] WARNING: profiles.{${inert.map(([n]) => n).join(', ')}} declare`
+        + ' training defaults but no profile is selected (set the top-level `profile:` key or SAIP_PROFILE);'
+        + ' tier training defaults are NOT applied (#297)\n')
+    }
+    return config
+  }
+  const tier = tiers[selected]
+  if (!tier) {
+    throw new Error(`profile "${selected}" is not declared under profiles: — refusing to train with`
+      + ' defaults nobody chose (#297)')
+  }
+  const { methods: _tierMethods, ...tierTraining } = (tier.training ?? {}) as Record<string, unknown>
+  if (Object.keys(tierTraining).length === 0) return config
+  return { ...config, training: { ...tierTraining, ...(config.training ?? {}) } }
+}
+
 export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   const { job, adapter, config, datasets: opts_datasets } = input
   void input.dataDir // retained on the input type for callers that mirror; the config never embeds it

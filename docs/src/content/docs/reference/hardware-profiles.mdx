@@ -281,6 +281,14 @@ The `full-loop-12gb` tier trains on the same GPU it serves, time-shared through
 [awake/sleep mode](/saip/explanation/architecture/#awakesleep-mode-single-gpu-time-sharing),
 never concurrently.
 
+The tier's `training:` block (`sequence_len: 2048`, `gradient_checkpointing: true`,
+`optimizer: adamw_bnb_8bit`) is applied since #297 **when the tier is selected** — via the top-level
+`profile:` key or `SAIP_PROFILE` — as the lowest layer of the precedence chain: tier defaults lose to
+the top-level `training:` block, to `training.methods.<strategy>`, to adapter `training.params`, and to
+per-job params. The tier deliberately declares no `precision`: 4-bit QLoRA is this deployment's host
+choice (top-level `precision: 4bit`), not a property of every 12 GB card. Full semantics:
+[configuration reference](/saip/reference/configuration/#profilesnametraining).
+
 Because it is never concurrent, contention is the **expected** outcome of training while the engine serves,
 and the training gateway says so: a job whose worker output reports CUDA out of memory fails as
 `training_oom` with the remedy in the message — stop the serving engine (`saip sleep`) or lower
