@@ -65,7 +65,9 @@ export class ApiCoreService extends Service {
     this.cfg = config
     const { modelBase, adapters } = config
 
-    this.app.get('/health', (c) => c.json({ status: 'ok', model: modelBase }))
+    // #314: `build` echoes SAIP_LOOP_SHA so the loop can prove WHICH tree answered — a stale gateway
+    // passes liveness checks while serving old behavior. Null when the launcher sets nothing.
+    this.app.get('/health', (c) => c.json({ status: 'ok', model: modelBase, build: process.env.SAIP_LOOP_SHA ?? null }))
 
     // Composite state, surfaced rather than assumed (#244).
     //

@@ -77,8 +77,9 @@ beforeEach(() => {
     SAIP_LOOP_LOCK: join(dir, 'loop.lock'),
     // WEB_PORT deliberately stays default (8711): the profile-port consistency check must pass so the
     // run REACHES (and passes) the sweep and dies at image_missing, the same trick #320's test uses.
-    SAIP_LOOP_ENGINE_PORT: String(41500 + (process.pid % 400)),
-    SAIP_LOOP_TRAIN_PORT: String(43500 + (process.pid % 400)),
+    // Below 32768: outside the Linux ephemeral range (see loop-script.test.ts — same flake class).
+    SAIP_LOOP_ENGINE_PORT: String(21500 + (process.pid % 400)),
+    SAIP_LOOP_TRAIN_PORT: String(23500 + (process.pid % 400)),
     SAIP_LOOP_STORAGE_URL: '',
     SHIM_PS: join(dir, 'ps'),
     SHIM_INSPECT_DIR: join(dir, 'inspect'),

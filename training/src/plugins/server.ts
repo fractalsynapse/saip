@@ -46,7 +46,10 @@ export class TrainingServerService extends Service {
 
     // Health first: an orchestrator needs to distinguish "container up" from "service answering",
     // which is exactly the distinction that let a non-listening process look healthy.
-    this.app.get('/health', (h) => h.json({ status: 'ok', service: 'training' }))
+    // #314: liveness is not provenance. `build` echoes the tree the launcher claims to have started
+    // (SAIP_LOOP_SHA) so an orchestrator can refuse a stale gateway that passes every health check while
+    // serving old behavior. Null in deployments that do not set it — a fabricated version would be worse.
+    this.app.get('/health', (h) => h.json({ status: 'ok', service: 'training', build: process.env.SAIP_LOOP_SHA ?? null }))
   }
 
   /**
