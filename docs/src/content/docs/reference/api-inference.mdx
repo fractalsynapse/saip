@@ -63,6 +63,7 @@ OpenAI-compatible chat completion endpoint. Automatically selects the caller's c
 | `max_tokens`     | `number`   | No       | Maximum tokens in the response.                                  |
 | `top_p`          | `number`   | No       | Nucleus sampling threshold.                                      |
 | `stream`         | `boolean`  | No       | If `true`, response is SSE. Default `false`.                     |
+| `chat_template_kwargs` | `object` | No | Forwarded verbatim to vLLM (#342). `{"enable_thinking": false}` suppresses the served checkpoint's reasoning trace — measured on this machine at **3 completion tokens versus 117** for the same prompt. Absent keeps today's behaviour. `POST /v1/systemone/completions` sends `enable_thinking: false` **by default**, since every caller there wants a schema-constrained value; send `thinking: true` to restore it. |
 | `stop`           | `string \| string[]` | No | Stop sequences.                                        |
 | `tools`          | `Tool[]` | No | OpenAI function-tool definitions, forwarded to the engine unchanged (#239). |
 | `tool_choice`    | `"auto" \| "none" \| "required" \| object` | No | Selection policy for `tools`; ignored when `tools` is absent, and rejected with `400 unsupported_option` when `tools` is absent but a policy demands one (#239). |

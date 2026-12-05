@@ -74,7 +74,7 @@ export interface Comparison {
   baseline_model: string
   candidate_model: string
   threshold: number
-  scoring: { endpoint: string; model: string | null; scale: string }
+  scoring: { endpoint: string; model: string | null; scale: string; thinking?: boolean }
   rows: Row[]
   wins: number
   losses: number
@@ -179,6 +179,8 @@ export async function evaluateComparison(opts: {
   threshold: number
   adapter?: string
   scoringModel?: string | null
+  /** #342: whether reasoning traces were requested. Recorded so a verdict can be read in context. */
+  thinking?: boolean
   now?: string
 }): Promise<Comparison> {
   const rows: Row[] = []
@@ -282,6 +284,7 @@ export async function evaluateComparison(opts: {
       endpoint: '/v1/systemone/completions',
       model: opts.scoringModel ?? null,
       scale: 'approval -5..5 (#299/#301)',
+      thinking: opts.thinking ?? false, // #342: recorded so a verdict can be read in context
     },
     rows, wins, losses, ties, unscored,
     truncated: rows.filter((r) => r.baseline_finish === 'length' || r.candidate_finish === 'length').length,
@@ -320,7 +323,10 @@ Configuration (environment):
   SAIP_QG_CANDIDATE   the promoted version                  (required, e.g. 2)
   SAIP_QG_THRESHOLD   mean approval delta to call a change real (default 1, on the -5..5 scale)
   SAIP_QG_PROMPTS     JSON file of [{prompt}]               (required)
-  SAIP_QG_SCORER      model id used for self-rating         (default: the gateway's resolved default)
+  SAIP_QG_THINKING    1 = keep the model's reasoning trace. Default: suppressed through
+                    chat_template_kwargs {enable_thinking:false} (#342) — the trace is what
+                    truncated graded replies and made an A/B cost more than training.
+  SAIP_QG_MAX_TOKENS  output budget per call (default 1024; 8192 when thinking is on)
   SAIP_QG_JOB         job id that produced the candidate, recorded for provenance
   SAIP_QG_OUT         write the artifact here as well as the bucket (optional)
   SAIP_R2_* / SAIP_LOOP_* storage variables as in harness-loop (bucket keys: eval/<stamp>-<adapter>.json)
@@ -366,7 +372,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     process.stderr.write(`quality-gate: no credential — set ${tokenName} (a name is never a value, #198)\n`)
     return 2
   }
-  const maxTokens = Number(env.SAIP_QG_MAX_TOKENS ?? 2048)
+  const thinking = /^(1|true|yes)$/i.test(env.SAIP_QG_THINKING ?? '')
+  // 2048 was still truncating 11 of 12 rows because of the trace; with the trace suppressed the answer fits
+  // comfortably, and the budget no longer has to be sized for narration.
+  const maxTokens = Number(env.SAIP_QG_MAX_TOKENS ?? (thinking ? 8192 : 1024))
   if (!Number.isFinite(maxTokens) || maxTokens <= 0) {
     process.stderr.write('quality-gate: SAIP_QG_MAX_TOKENS must be a positive number\n')
     return 2
@@ -392,7 +401,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       // "both were truncated by my harness" is worse than no number, so the budget is generous and
       // configurable, and finish_reason is recorded below so truncation can never hide again (#334).
       body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: 0,
-        max_tokens: maxTokens }),
+        max_tokens: maxTokens,
+        // #342: graded replies must not be reasoning traces. Without this the engine narrates (117 tokens
+        // measured vs 3 for the same prompt), my max_tokens truncates the narration instead of the answer,
+        // and the rater fairly scores -5 — which is what produced `truncated=11` at a 2048-token budget.
+        // `SAIP_QG_THINKING=1` restores the trace for anyone measuring the model unaided.
+        chat_template_kwargs: thinking ? { enable_thinking: true } : { enable_thinking: false } }),
     })
     if (r.status !== 200) throw new Error(`chat ${model} → HTTP ${r.status}: ${JSON.stringify(r.body).slice(0, 200)}`)
     const text = r.body?.choices?.[0]?.message?.content ?? ''
@@ -451,6 +465,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const cmp = await evaluateComparison({
     turns, ask, score, baselineModel, candidateModel, threshold, adapter,
     scoringModel: scorer,
+    thinking,
   })
 
   const stamp = cmp.created_at.replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-')

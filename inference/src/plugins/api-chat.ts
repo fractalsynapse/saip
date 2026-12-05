@@ -31,6 +31,8 @@ interface ChatBody {
   messages: Message[]
   temperature?: number
   max_tokens?: number
+  /** Passed through to the engine; see `VllmChatRequest.chat_template_kwargs` (#342). */
+  chat_template_kwargs?: Record<string, unknown>
   top_p?: number
   stop?: string | string[]
   stream?: boolean
@@ -124,6 +126,7 @@ export class ApiChatService extends Service {
       // Forwarded only when the caller sent them, so an absent field stays absent rather than becoming
       // an explicit null the engine may read as "no tools" instead of "unspecified" (#239).
       ...(body.tools !== undefined ? { tools: body.tools } : {}),
+      ...(body.chat_template_kwargs !== undefined ? { chat_template_kwargs: body.chat_template_kwargs } : {}),
       ...(body.tool_choice !== undefined ? { tool_choice: body.tool_choice } : {}),
       ...(body.presence_penalty !== undefined ? { presence_penalty: body.presence_penalty } : {}),
       ...(body.frequency_penalty !== undefined ? { frequency_penalty: body.frequency_penalty } : {}),
