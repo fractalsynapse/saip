@@ -25,6 +25,7 @@
  *   SAIP_R2_ACCESS_KEY_ID=… SAIP_R2_SECRET_ACCESS_KEY=… \
  *   pnpm --filter @saip/training hardware-run
  */
+import { withApiToken } from '@saip/shared'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -45,10 +46,7 @@ const dataDir = join(repoRoot, 'var', 'training-data')
 const TOKEN_CALLER = 'adrian'
 const TOKEN_VALUE = `hw-${Date.now().toString(36)}-acceptance-b`
 const RUN_CONFIG = (() => {
-  const src = readFileSync(join(repoRoot, 'saip.yaml'), 'utf8').replace(
-    'api_tokens: []',
-    `api_tokens:\n    - caller: ${TOKEN_CALLER}\n      token_secret: SAIP_HW_TOKEN`,
-  )
+  const src = withApiToken(readFileSync(join(repoRoot, 'saip.yaml'), 'utf8'), { caller: TOKEN_CALLER, token_secret: 'SAIP_HW_TOKEN' }) // #372
   const dir = mkdtempSync(join(tmpdir(), 'saip-hw-'))
   const p = join(dir, 'saip.yaml')
   writeFileSync(p, src)

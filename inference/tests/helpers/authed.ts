@@ -14,7 +14,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { MemoryStorage, type StorageProvider } from '@saip/shared'
+import { MemoryStorage, withApiToken, type StorageProvider } from '@saip/shared'
 import { createApp } from '../../src/index.js'
 
 export const TEST_TOKEN_CALLER = 'adrian'
@@ -24,10 +24,11 @@ const repoConfig = fileURLToPath(new URL('../../../saip.yaml', import.meta.url))
 
 /** A copy of the committed config that names one API caller, so bearer auth is exercised for real. */
 export function tokenConfigPath(): string {
-  const src = readFileSync(repoConfig, 'utf8').replace(
-    'api_tokens: []',
-    `api_tokens:\n    - caller: ${TEST_TOKEN_CALLER}\n      token_secret: SAIP_SUITE_TOKEN`,
-  )
+  // YAML-aware injection (#372): this used to string-replace `api_tokens: []`, which silently no-oped
+  // the day the committed config grew a real entry — booting the suite against a secret CI cannot
+  // resolve, so every request 401'd. withApiToken replaces the whole list with exactly this test
+  // caller, keeping the contract "one named caller, value from the injected env".
+  const src = withApiToken(readFileSync(repoConfig, 'utf8'), { caller: TEST_TOKEN_CALLER, token_secret: 'SAIP_SUITE_TOKEN' })
   const p = join(mkdtempSync(join(tmpdir(), 'saip-auth-')), 'saip.yaml')
   writeFileSync(p, src)
   return p

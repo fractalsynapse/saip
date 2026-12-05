@@ -43,7 +43,7 @@
  * useful observation §D has produced.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { R2StorageProvider, decodeZstdFrames, renderVllmArgs } from '@saip/shared'
+import { R2StorageProvider, decodeZstdFrames, renderVllmArgs, withApiToken } from '@saip/shared'
 import { FAKE_ACCESS_KEY, FAKE_SECRET_KEY } from '@saip/shared/testing'
 import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, statSync, writeFileSync, rmSync } from 'node:fs'
@@ -1403,7 +1403,7 @@ function ensureProfilePatch(): string {
 function writeLoopConfig(): string {
   const src = readFileSync(join(repo, 'saip.yaml'), 'utf8')
   const out = join(tmpdir(), 'saip-loop-config.yaml')
-  writeFileSync(out, src.replace('api_tokens: []', `api_tokens:\n    - caller: loop\n      token_secret: SAIP_LOOP_TOKEN`))
+  writeFileSync(out, withApiToken(src, { caller: 'loop', token_secret: 'SAIP_LOOP_TOKEN' })) // #372: YAML-aware; the string replace silently no-oped once the real config named a token
   return out
 }
 

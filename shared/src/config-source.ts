@@ -19,7 +19,7 @@
 import { readFileSync, existsSync, writeFileSync, chmodSync, renameSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parse as parseYaml } from 'yaml'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 
 /** Thrown for interpolation failures. `errors` lists every problem, not just the first. */
 export class ConfigInterpolationError extends Error {
@@ -274,4 +274,28 @@ export function removeEnvValues(path: string, keys: string[]): string[] {
     renameSync(tmp, path)
   }
   return [...new Set(removed)]
+}
+
+/**
+ * Inject one API-token entry into a config TEXT, YAML-aware (parse → mutate → serialize) — #372.
+ *
+ * Five call sites used to do this by string-replacing the literal `api_tokens: []` in the committed
+ * config. The moment the real deployment populated that list (exactly what the security block tells
+ * operators to do), every replace silently degraded to a no-op — `String.replace` does not throw on a
+ * missed needle — and loops, scripts and test suites booted gateways whose token nobody could present.
+ * This appends to whatever list exists, replaces an entry with the same caller (idempotent: rerunning a
+ * loop must not grow the list), and THROWS when the key is absent, because a missed injection must be
+ * loud. Comments in the source config do not survive the round-trip; every caller writes a temp config,
+ * where that costs nothing.
+ */
+export function withApiToken(src: string, entry: { caller: string; token_secret: string }): string {
+  let doc: any
+  try { doc = parseYaml(src) } catch (e) { throw new Error(`withApiToken: config does not parse: ${(e as Error).message}`) }
+  if (!doc?.security || !Array.isArray(doc.security.api_tokens)) {
+    throw new Error('withApiToken: config has no security.api_tokens list to inject into')
+  }
+  const list = doc.security.api_tokens.filter((t: any) => t?.caller !== entry.caller)
+  list.push({ caller: entry.caller, token_secret: entry.token_secret })
+  doc.security.api_tokens = list
+  return stringifyYaml(doc)
 }
