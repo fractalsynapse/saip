@@ -106,3 +106,30 @@ describe('Learning API auth covers the whole jobs subtree', () => {
     }
   })
 })
+
+describe('GET /v1/learning/jobs?order=desc pages newest-first (#365)', () => {
+  it('returns the newest jobs on page 1, where the default returns the oldest', async () => {
+    for (const [i, adapter] of [[0, 'coding'], [1, 'coding'], [2, 'coding']] as const) {
+      void i; void adapter
+    }
+    const ids: string[] = []
+    for (let i = 0; i < 3; i++) {
+      const res = await authed('/v1/learning/jobs', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ adapter: 'coding', caller: 'alice' }),
+      })
+      expect(res.status).toBe(202)
+      ids.push((await res.json()).id)
+      // Distinct created_at values: the store stamps at creation, and same-millisecond ties would make
+      // the ordering assertion ambiguous rather than wrong.
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    const asc = await authed('/v1/learning/jobs?limit=2')
+    const ascBody = await asc.json()
+    expect(ascBody.entries.map((e: any) => e.id)).toEqual(ids.slice(0, 2))
+    const desc = await authed('/v1/learning/jobs?limit=2&order=desc')
+    const descBody = await desc.json()
+    expect(descBody.entries.map((e: any) => e.id), 'the API ignored order=desc').toEqual([ids[2], ids[1]])
+    expect(descBody.total).toBe(3)
+  })
+})

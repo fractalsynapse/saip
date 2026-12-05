@@ -393,6 +393,7 @@ pages both.
 | `status` | `string` | Filter by status (`queued`, `running`, `succeeded`, `failed`, `cancelled`). |
 | `limit` | `number` | Maximum records to return. Default `50`. |
 | `offset` | `number` | Pagination offset. Default `0`. |
+| `order` | `string` | `asc` (default) or `desc` — `desc` pages from the **newest** end, which is what `saip jobs` asks for (#365). |
 
 ### Response `200 OK`
 

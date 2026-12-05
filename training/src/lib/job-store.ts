@@ -36,6 +36,8 @@ export interface JobListQuery {
   status?: string
   limit?: number
   offset?: number
+  /** #365: 'desc' pages from the NEWEST end — the operator question is 'what is happening now'. Default 'asc' preserves every existing caller. */
+  order?: 'asc' | 'desc'
 }
 
 export interface JobListResult {
@@ -208,10 +210,11 @@ export class JobStore {
    */
   async list(query: JobListQuery = {}): Promise<JobListResult> {
     const index = await this.readIndex()
+    const desc = query.order === 'desc'
     const ids = Object.keys(index.jobs).sort((a, b) => {
       const ka = `${index.jobs[a].created_at}|${a}`
       const kb = `${index.jobs[b].created_at}|${b}`
-      return ka < kb ? -1 : ka > kb ? 1 : 0
+      return desc ? (ka < kb ? 1 : ka > kb ? -1 : 0) : (ka < kb ? -1 : ka > kb ? 1 : 0)
     })
     const records: LearningJobRecord[] = []
     for (const id of ids) {
