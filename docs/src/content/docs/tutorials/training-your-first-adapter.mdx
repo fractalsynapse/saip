@@ -138,6 +138,12 @@ Start with `knowledge_embedding` for your first adapter to establish domain grou
 
 ## Monitor Progress
 
+:::tip[The operator surface for this is `saip jobs`]
+`saip jobs` lists the queue newest-first, `saip jobs <id>` shows the full history — including any VRAM-gate
+deferral line ("needs 12000 MiB free, card reports 2304 MiB") — and `saip jobs cancel <id>` stops a queued
+job. The curl calls below remain the API-level truth; the CLI is the same calls with credentials handled.
+:::
+
 1. Check learning job status at any time:
 
 ```bash

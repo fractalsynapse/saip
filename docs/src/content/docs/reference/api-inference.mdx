@@ -68,6 +68,24 @@ OpenAI-compatible chat completion endpoint. Automatically selects the caller's c
 | `tools`          | `Tool[]` | No | OpenAI function-tool definitions, forwarded to the engine unchanged (#239). |
 | `tool_choice`    | `"auto" \| "none" \| "required" \| object` | No | Selection policy for `tools`; ignored when `tools` is absent, and rejected with `400 unsupported_option` when `tools` is absent but a policy demands one (#239). |
 
+#### Thinking mode: both directions, thinking by default
+
+The served checkpoint emits **thinking narration by default** (measured on the pinned
+`QuantTrio/Qwen3.5-4B-AWQ`: 117 tokens of narration before the answer when nothing is passed, 3 with
+suppression). That default is the contract, per the operator's decision on #342:
+
+- **Chat (`/v1/chat/completions`)**: omit `chat_template_kwargs` and you get the model's own default —
+  thinking on. Pass `{"enable_thinking": false}` to suppress it for that request (faster, cheaper, and
+  safer for fixed-format answers); pass `{"enable_thinking": true}` to insist on it even where a
+  downstream caller suppressed. Both modes, every request, no profile bookkeeping.
+- **Structured output (`/v1/systemone/completions`)**: suppression is the default for the opposite
+  reason — narration is fatal to machine-parsed output (a schema extraction that swallows 117 thinking
+  tokens fails), so this route suppresses unless the body says `"thinking": true` to restore it.
+
+There is deliberately **no adapter-level thinking setting**: a declared default no consumer reads is
+the #230/#297 failure class, and per-request covers both modes on both routes. If a future serving
+mix needs per-adapter defaults, that is a new decision with a named consumer, not this one.
+
 #### Messages
 
 `messages` entries are OpenAI-shaped and are passed through so a tool-calling conversation can be replayed (#239):
