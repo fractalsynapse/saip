@@ -19,7 +19,15 @@ services:
     restart: unless-stopped
 
   axolotl-worker:
-    image: winglian/axolotl:main-latest
+    # Built from training/Dockerfile.worker, pinned to axolotl main + transformers 5.22 (registers
+    # qwen3_5) on a torch/CUDA pair that matches. The previous pin, winglian/axolotl:main-latest, is
+    # axolotl 0.5.0 with transformers 4.46.1: it cannot load the base model SAIP serves, and `docker
+    # exec` into it found no axolotl console script at all. Run `docker compose -f <this file> build
+    # axolotl-worker` once before `up -d`.
+    image: saip-axolotl:worker-2026-11-28
+    build:
+      context: ..
+      dockerfile: training/Dockerfile.worker
     runtime: nvidia
     env_file:
       - ../.env

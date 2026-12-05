@@ -2,6 +2,7 @@
 /examples/
 /context/
 /.dsh-*
+/.dsh/logs/
 /.codegraph/
 
 # Environment / secrets
@@ -40,3 +41,44 @@ inference/.engine-args.env
 
 # throwaway copy used to inject build provenance (#125)
 cli/.build-provenance/
+
+# node-gyp / npx caches for the native node-pty build (#154)
+.gyp-cache/
+.npm-cache/
+
+# Hardware acceptance tier scratch: bind-mounted volumes for the local worker.
+/var/
+
+# Docker CLI state redirected into the workspace for sandboxed builds.
+/.dockerhome/
+/.build.log
+# Scratch output from a locally started storage stand-in.
+/.standin.out
+# Scratch output from engine bring-up diagnostics.
+/.vllm*.log
+/.serve-proof-envfile
+/.standin.log
+# Demo scratch: harness session archives, generated loop configs and correction pairs.
+# Left in the tree by `git add -A` once (#255's report commit) — a 33 KB session blob and a
+# generated config have no business being tracked.
+/.leg*.zst
+/.loop*.yaml
+/.pair*.json
+/.cor*.json
+/.hs*.zst
+/.h[0-9].zst
+/.posted.json
+/.standin.log
+# Loop-run artifacts: decoded harness archives, engine evidence, per-run session copies.
+# All scratch, all reproducible, none of them source (#255).
+/var/loop-evidence/
+/var/loop-sessions/
+/.loop-run*.json
+/.loop-pair.json
+# Commit-message scratch files. `git add -A` swept one into a commit the third time this
+# pattern bit me (#263 then #255 again) — the message belongs in a temp path or stdin, never staged.
+/.cm.txt
+/.cm[0-9].txt
+/.pr[0-9]*.md
+/.i[0-9]*.md
+/.c[0-9]*.md

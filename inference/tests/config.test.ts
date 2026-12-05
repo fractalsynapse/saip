@@ -10,7 +10,11 @@ describe('loadConfig', () => {
     // The reference checkpoint must already be AWQ-quantized: vLLM cannot AWQ-quantize a
     // BF16 repo at load time, and `Qwen/Qwen3.5-4B` is BF16.
     expect(cfg.model.base).toBe('QuantTrio/Qwen3.5-4B-AWQ')
-    expect(cfg.adapters.length).toBe(3)
+    // One selectable profile per training strategy (#331): without `preference` the KTO strategy was
+    // reachable only by an explicit per-job override, so a profile-driven deploy could not ask for it.
+    expect(cfg.adapters.map((a) => a.name).sort()).toEqual(['coding', 'default-agent', 'general', 'preference'])
+    const stratOf = Object.fromEntries(cfg.adapters.map((a) => [a.name, a.training?.strategy]))
+    expect(stratOf).toMatchObject({ coding: 'corrective_sft', general: 'knowledge_embedding', preference: 'weighted_kto' })
     expect(cfg.users[0].adapters.inference).toBe('default-agent@latest')
     expect(cfg.inference.systemone.enabled).toBe(true)
     expect(cfg.inference.maxLoras).toBe(4)
@@ -74,7 +78,10 @@ describe('deprecation warnings reach output (#90)', () => {
     const written: string[] = []
     const real = process.stderr.write.bind(process.stderr)
     ;(process as any).stderr.write = (c: any) => { written.push(String(c)); return true }
-    try { await createApp({ configPath: p }) } finally { (process as any).stderr.write = real }
+    // Storage is opted into by name so this test measures what it claims — whether the deprecation
+    // reaches output, not whether an unconfigured bucket refuses to boot (#198).
+    try { await createApp({ configPath: p, env: { SAIP_STORAGE: 'memory' } }) }
+    finally { (process as any).stderr.write = real }
     const text = written.join('')
     expect(text).toMatch(/WARNING/)
     expect(text).toMatch(/security\.ui\.admin_secret/)

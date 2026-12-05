@@ -1,0 +1,136 @@
+# syntax=docker/dockerfile:1
+# SAIP training worker (#197b, acceptance B).
+#
+# Why this file exists. `training/docker-compose.yml` has pinned `winglian/axolotl:main-latest`, and the
+# tag lies: it is axolotl 0.5.0 with **transformers 4.46.1 / torch 2.3.1+cu121**, which cannot load the
+# checkpoint `saip.yaml` names as an adapter base. Measured inside that container:
+#
+#   ValueError: The checkpoint you are trying to load has model type `qwen3_5` but Transformers does
+#   not recognize this architecture.
+#
+# Bumping transformers there is not available either — 4.57.6 also rejects `qwen3_5`, and 5.x refuses to
+# use PyTorch below 2.6 ("PyTorch >= 2.6 is required but found 2.3.1"), so the whole stack has to move
+# together. Axolotl's own release line had not made that move at 0.9.2 (transformers 4.51.3); v0.21.1
+# pins transformers 5.20.1, which does support the architecture.
+#
+# Pinned by digest and commit, not by tag, because a tag is a mutable pointer and an image whose
+# training behaviour changes overnight is worse than one that fails to build. Both were resolved on
+# 2026-11-28:
+#   base      pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime  (linux/amd64)
+#             sha256:3c0b174a1339193a5bcc4b37d737c9f5ca3c4782a2293d3888e4271367eddf44
+#             Chosen so the image's own torch IS the one Python imports. The first attempt used a
+#             cuda12.8 base while axolotl's dependency resolution installed torch 2.14.1+cu130 into the
+#             venv; with --system-site-packages the venv copy shadows the image's, leaving a CUDA 13
+#             binary against a 12.8 runtime, and transformers' lazy imports then fail with
+#             "Could not import module 'PreTrainedModel'" — an environment bug wearing a library error.
+#             Verified on this host: driver 595.99.02, RTX 3080 Laptop 16384 MiB, capability (8,6),
+#             torch.cuda.is_available() True inside the container.
+#   axolotl   v0.21.1  ->  commit 240c1b22e0556b54f90f282fae7621ba91f15b9b
+#
+# The build verifies the combination rather than trusting it: the RUN step imports axolotl and asserts
+# that transformers can actually construct a config for `qwen3_5`. If upstream breaks, the build fails
+# here instead of at 03:00 inside a training run on rented hardware.
+
+FROM pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime@sha256:3c0b174a1339193a5bcc4b37d737c9f5ca3c4782a2293d3888e4271367eddf44
+
+ARG AXOLOTL_COMMIT=de8549a4406327ab5311f7187a8afaa232645487
+# The version set that works, established by testing each candidate rather than by reading a changelog:
+#   axolotl 0.21.1  -> transformers 5.20.1 -> registers no qwen3_5 class path axolotl can use
+#   axolotl 0.21.1  -> transformers 5.24.1 -> build probe fails: axolotl imports BloomPreTrainedModel,
+#                                           which 5.24 removed
+#   axolotl main    -> transformers 5.22.0 -> has qwen3_5 in CONFIG_MAPPING and no Bloom import
+# Pinned to what that release line itself asks for, so this image is not carrying a private fork of the
+# dependency graph; the RUN below still asserts the outcome instead of trusting the pin.
+ARG TRANSFORMERS_VERSION=5.22.0
+
+# The venv's python wins on PATH; torch and CUDA still come from the system site-packages.
+ENV PATH="/opt/axolotl/bin:${PATH}" \
+    PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/root/.cache/huggingface
+# No attention knob lives here: axolotl reads `attn_implementation` from the training config, which
+# `lib/axolotl-config.ts` generates. An earlier draft of this file set an `AXOLOTL_SDP` environment
+# variable that does not exist anywhere in axolotl — verified by grepping the installed package —
+# which is the "documented as shipped, never wired" failure the repo keeps having to name.
+
+# `git` is required to install from a commit; the base image does not guarantee it.
+RUN <<'EOS'
+#!/bin/bash
+set -euo pipefail
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends git ca-certificates python3-venv
+rm -rf /var/lib/apt/lists/*
+EOS
+
+# The base image's interpreter is PEP 668 "externally managed", so a bare `pip install` refuses to
+# touch it. A venv with --system-site-packages is deliberate: `PIP_BREAK_SYSTEM_PACKAGES` would let
+# axolotl's resolver overwrite the distro-managed torch this image exists for, and a plain venv would
+# download a second multi-gigabyte torch build that may not match the CUDA the image ships.
+# Installed from the commit rather than the tag: a moving ref re-resolved between builds is how a
+# "pinned" image drifts.
+RUN <<'EOS'
+#!/bin/bash
+set -euo pipefail
+python3 -m venv --system-site-packages /opt/axolotl
+/opt/axolotl/bin/pip install --no-cache-dir --upgrade pip
+/opt/axolotl/bin/pip install --no-cache-dir "axolotl @ git+https://github.com/axolotl-ai-cloud/axolotl.git@${AXOLOTL_COMMIT}"
+EOS
+
+# Installed explicitly at the version verified to register the architecture, rather than whatever
+# axolotl's transitive resolution happens to pick up today.
+RUN /opt/axolotl/bin/pip install --no-cache-dir "transformers==${TRANSFORMERS_VERSION}"
+
+RUN <<'EOS'
+#!/bin/bash
+set -euo pipefail
+python - <<'PY'
+import torch, transformers, axolotl
+
+print("torch", torch.__version__, "built against cuda", torch.version.cuda)
+print("transformers", transformers.__version__)
+# A build has no GPU: `docker build` does not expose one, so asserting device access here would fail
+# spuriously on a host that trains fine. What IS checkable at build time is that this torch is a CUDA
+# build at all — an accidental cpu-only wheel would train on CPU at a fraction of the speed and nobody
+# would notice until a run took all night. Device visibility is asserted at run time instead
+# (`training/scripts/hardware-run.ts` samples the worker's own nvidia-smi).
+assert torch.version.cuda, "torch in this image has no CUDA support"
+
+# The exact failure the old image had: `qwen3_5` must be a known model type.
+#
+# `MODEL_MAPPING.model_type_to_module_name` does not exist in transformers 5.x — the first version of
+# this probe used getattr(...) with a default and therefore asserted against an empty set, failing a
+# build that was actually fine. CONFIG_MAPPING membership is the honest, checkable claim: it is what
+# AutoConfig resolves through, and it is exactly what 4.46.1 lacked.
+#
+# What this CANNOT prove is that a trainable class is registered for the architecture — the auto
+# modelling maps in this image are inconsistent (AutoModel raises on an unrelated missing class), and
+# the checkpoint is a conditional-generation model that SAIP serves with language_model_only. Whether
+# Axolotl can build it is an empirical question answered by running a training, which is what
+# `pnpm --filter @saip/training hardware-run` does; a green build here does not mean acceptance B.
+from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+assert "qwen3_5" in CONFIG_MAPPING, f"qwen3_5 unregistered by transformers {transformers.__version__}"
+
+# Axolotl must still work against the overridden transformers: import the entry point SAIP execs and
+# the config validator that raised during the first real run. Both paths are named from that observed
+# traceback rather than guessed — an earlier version of this probe imported `axolotl.models.model`, a
+# module that does not exist in 0.21.1, and failed a build whose environment was actually fine.
+import importlib
+importlib.import_module("axolotl.cli.train")
+importlib.import_module("axolotl.utils.config")
+print("axolotl", getattr(axolotl, "__version__", "unknown"), "entry point and config validator import ok;",
+      "qwen3_5 supported by transformers", transformers.__version__)
+PY
+EOS
+
+# The composite merge backend (#245). Copied into the image rather than mounted from the repo: the
+# training gateway reaches this container only through `docker exec`, so a script it needs must be part of
+# the artifact — otherwise a host path assumption reproduces #197b's `dataset:` bug (a path that exists
+# outside and nowhere inside).
+COPY training/scripts/merge_lora.py /usr/local/bin/saip-merge-lora.py
+RUN chmod 0755 /usr/local/bin/saip-merge-lora.py \
+    # Same standard as the version probe below: run it, don't trust that it parses.
+    && python /usr/local/bin/saip-merge-lora.py --help >/dev/null
+
+WORKDIR /app
+# The container idles; the training API executes into it (`docker exec axolotl-worker …`), which is the
+# contract lib/workspace.ts and hardware-run.ts both depend on.
+CMD ["tail", "-f", "/dev/null"]

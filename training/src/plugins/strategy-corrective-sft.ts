@@ -1,0 +1,164 @@
+/**
+ * `corrective_sft` — the first strategy plugin, and the one that closes the loop (#196b).
+ *
+ * It joins sessions to feedback on the keys the records actually carry (`session_id`,
+ * `message_id`, `reward ∈ [-3, 3]`, `confidence`) and produces weighted SFT rows. The rule that
+ * makes this *learning* rather than *memorizing the transcript* is the one that is easy to get
+ * wrong: a message nobody rated is context. It stays in the conversation so the model sees what it
+ * was asked, and it carries no weight and no label, so it is never a target. Rate one reply and the
+ * surrounding turns should not become training signal for it.
+ *
+ * Weight is `|reward| / 3` with the sign moved into `label`, so a strong correction and a strong
+ * confirmation have the same magnitude — the trainer decides how to use each, the dataset does not
+ * hide the difference in a negative number a loss function would treat as "less important".
+ */
+import { Service } from 'cordis'
+import { resolveScopes, type LearningJobRecord, type StorageProvider } from '@saip/shared'
+import { correctionStreakTracker, readConversation, sessionsWithVerdicts, readJson, sessionId, type SessionMessage, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
+import type { FeedbackRecord } from '@saip/shared'
+
+// FeedbackRecord is imported from @saip/shared (#301). This file kept its own copy, so the fields
+// added in #299 (source, approval, pair_message_id) were invisible to the only consumer that has to
+// distinguish a human arrow from a model self-rating. An additive shared field is additive only if
+// every reader stops re-declaring the type (#247, same fix as the inference gateway's writer).
+
+const REWARD_MAGNITUDE = 3
+/** The model self-rating scale (#299/#301): -5..+5, so its weights normalise against 5, not 3. */
+const APPROVAL_MAGNITUDE = 5
+
+/**
+ * One verdict per message, chosen by meaning rather than by storage order (#301).
+ *
+ * `relevant.find(...)` took the first match — harmless while a message carried one record. Since #299 a
+ * turn can hold both an operator arrow (`source: 'human'`) and a model self-rating (`source: 'systemone'`),
+ * which are different facts: the arrow is user preference and belongs in corrective SFT; a self-rating is
+ * guidance about the turn. Left order-dependent, two identical jobs would build different datasets from the
+ * same bucket, so #196b's determinism claim becomes false and the failure is invisible in the bytes.
+ * Demonstrated in this package's corrective-`sft` test module: renaming the feedback keys flipped the chosen verdict.
+ *
+ * Precedence is explicit — human over systemone — with ties broken on created_at then id, so two human
+ * records on one message still resolve identically on every run.
+ */
+function pickVerdict(records: FeedbackRecord[]): FeedbackRecord | undefined {
+  if (records.length === 0) return undefined
+  const rank = (f: FeedbackRecord): number => ((f.source ?? 'human') === 'human' ? 0 : 1)
+  return [...records].sort((a, b) => rank(a) - rank(b)
+    || String(a.created_at ?? '').localeCompare(String(b.created_at ?? ''))
+    || String(a.id).localeCompare(String(b.id)))[0]
+}
+
+export class CorrectiveSftService extends Service implements TrainingStrategyPlugin {
+  static readonly provide = 'correctiveSft'
+  readonly name = 'corrective_sft'
+  readonly consumes = ['sessions', 'feedback'] as const
+  readonly format = 'axolotl_sft'
+  /** Set during `build()`; see TrainingStrategyPlugin.notes (#327). */
+  notes: string[] = []
+
+  constructor(ctx: any) {
+    super(ctx, 'correctiveSft')
+  }
+
+  async build({ storage, job }: StrategyInput): Promise<StrategyRow[]> {
+    const resolution = await resolveScopes(job, storage)
+    if (!resolution.ok) throw new Error(`${this.name}: ${resolution.error.message}`)
+
+    const byKind = new Map(resolution.scopes.map((s) => [s.kind, s.keys]))
+    const sessionKeys = byKind.get('sessions') ?? []
+    const feedbackKeys = byKind.get('feedback') ?? []
+
+    const feedback = (await Promise.all(feedbackKeys.map((k) => readJson<FeedbackRecord>(storage, k))))
+      .filter((f): f is FeedbackRecord => !!f && typeof f.reward === 'number')
+    // Only feedback pointing at a session this job actually resolved. Rating a conversation in
+    // another user's session must not silently import it into this dataset.
+    const sessionsInView = new Set(sessionKeys.map(sessionId))
+    const relevant = feedback.filter((f) => sessionsInView.has(f.session_id))
+
+    const rows: StrategyRow[] = []
+    // #335: fetch only the sessions that carry a verdict. Transcripts of unrated sessions cannot contribute
+    // a labelled row here, and reading all of them cost 78 `readConversation` calls in one export on the live
+    // bucket. Context rows are unaffected: they come from the turns AROUND a rated message, inside the same
+    // session — an unrated session contributes nothing by design (#302/#307).
+    const ratedKeys = sessionsWithVerdicts(sessionKeys, relevant, sessionId)
+    // One tracker per session below: the correction sequence cannot span sessions (#350).
+    for (const key of ratedKeys) {
+      const sid = sessionId(key)
+      const messages = await readConversation(storage, key)
+      const streak = correctionStreakTracker()
+      for (const message of messages) {
+        const mid = message.id ?? message.message_id
+        const rated = pickVerdict(relevant.filter((f) => f.session_id === sid && (f.message_id === undefined || f.message_id === mid)))
+        let verdict = rated
+        // #327: a verdict on a non-assistant message says nothing about the model's output. Without
+        // this, the row below carried `role: message.role`, so an ↑ the operator meant for a reply
+        // would make the HUMAN'S OWN TEXT a labelled target. Measured on the durable bucket: three
+        // records (fb-20261202-001, fb-20261203-001, fb-20261204-001) reference `user` message ids.
+        // The verdict is dropped from targeting and REPORTED — a corpus that quietly lost its only
+        // negative signal is worse than one that says it has none.
+        if (verdict && message.role !== 'assistant') {
+          this.notes.push(`${this.name}: verdict ${verdict.id} targets a '${message.role}' message`
+            + ` (${sid}/${String(mid).slice(0, 12)}) — kept as context, not a target`)
+          verdict = undefined
+        }
+        const created = message.created_at ?? verdict?.created_at ?? '0000-00-00T00:00:00Z'
+        if (!verdict) {
+          // Context only: no weight, no label. See the header — this is the load-bearing branch.
+          if (message.role === 'user') streak.observeUser(message.content)
+          else streak.observeAssistant(undefined) // unrated assistant: keeps a streak open, anchors nothing
+          rows.push({ role: message.role, content: message.content, ...(mid ? { provenance: { session_id: sid, message_id: mid } } : {}), created_at: created })
+          continue
+        }
+        // |reward| / 3, clamped — the design record's formula, applied literally.
+        //
+        // `confidence` is read from the record and deliberately NOT multiplied in. Scaling loss
+        // weights by a self-reported 0–1 figure would make the dataset depend on a number nothing
+        // has calibrated, and the effect is invisible in the bytes: two runs differing only because
+        // a user moved a slider would look like nondeterminism. It stays available to a later
+        // strategy that earns it, and #196b's determinism claim is stronger for the restraint.
+        // Magnitude and sign come from whichever scale the verdict was written on (#301). A
+        // systemone self-rating carries `approval` on -5..5 and leaves `reward` at 0, so reading
+        // `reward` alone would label a -4 self-rating as a positive row: the sign is the signal, and
+        // taking it from the wrong field inverts the lesson. Human arrows keep |reward| / 3 unchanged.
+        const isSelfRating = (verdict.source ?? 'human') === 'systemone'
+        const magnitude = isSelfRating ? APPROVAL_MAGNITUDE : REWARD_MAGNITUDE
+        const score = isSelfRating ? (verdict.approval ?? 0) : verdict.reward
+        const weight = Math.min(Math.abs(score), magnitude) / magnitude
+        // #350: recall extraction — a positive completing a correction sequence trains from the QUESTION
+        // alone, never from the correction that spells out the answer (#347 measured copy-shaped rows
+        // installing nothing). Negatives and ordinary positives are untouched.
+        const anchor = streak.observeAssistant(score)
+        rows.push({
+          role: message.role,
+          content: message.content,
+          provenance: { session_id: sid, ...(mid ? { message_id: mid } : {}) },
+          created_at: created,
+          weight,
+          label: score > 0 ? 'correct' : 'corrected',
+          ...(anchor && score > 0 ? { instruction_context: [{ role: 'user', content: anchor.question }] } : {}),
+        })
+      }
+    }
+
+    if (!rows.some((r) => r.label)) {
+      // Every row being context means the join produced nothing to learn from — a dataset of pure
+      // context trains the model on its own past answers. Fail the export instead.
+      throw new Error(`${this.name}: resolved ${rows.length} messages but none carry usable feedback`
+        + (this.notes.length ? ` (${this.notes.length} verdict(s) ignored — ${this.notes[0]})` : '')
+        + ' — nothing to correct. Refusing to export a context-only dataset.')
+    }
+    return rows
+  }
+}
+
+
+
+
+
+/** Plain object form for registry composition, so `createApp()` can install it without a context. */
+export const CORRECTIVE_SFT_PROVIDER = CorrectiveSftService
+
+export function asPlugin(service: CorrectiveSftService): TrainingStrategyPlugin {
+  return { name: service.name, consumes: [...service.consumes], format: service.format, build: (i: StrategyInput) => service.build(i) }
+}
+
+export type { LearningJobRecord }

@@ -7,7 +7,7 @@
 import type { AdapterDefinition } from '@saip/shared'
 import { parseRef } from '@saip/shared'
 
-const pad = (n: number) => String(n).padStart(6, '0')
+import { padAdapterVersion as pad } from '@saip/shared'
 
 export function serveVersionFor(
   ref: string,
@@ -15,8 +15,22 @@ export function serveVersionFor(
   latestFor: (name: string) => number | undefined,
 ): string {
   const { name, version } = parseRef(ref)
-  // Explicit pin wins verbatim.
-  if (version && version !== 'latest') return `${name}@${version.replace(/^@/, '')}`
+  // An explicit numeric pin is normalized to the padded form rather than passed through verbatim.
+  //
+  // It was `return \`${name}@${version}\`` before #233, which meant one adapter had two engine names:
+  // `@latest` resolution produced `coding@000012` while a client asking for `coding@12` got `coding@12`,
+  // and vLLM — which registers whatever `lora_name` it was handed — treats those as different models. The
+  // loader then registered the padded name and the unpadded request 404'd, which surfaces as a missing
+  // adapter rather than a naming bug. Padding is the storage convention (`adapters/<name>/v000012/`), so
+  // the request name has to agree with it, and `padAdapterVersion` rejects non-numeric pins instead of
+  // inventing a name.
+  if (version && version !== 'latest') {
+    const digits = version.replace(/^@/, '')
+    if (!/^\d+$/.test(digits)) {
+      throw new Error(`adapter version "${digits}" is not a number; expected "<name>@<version>" or "<name>@latest"`)
+    }
+    return `${name}@${pad(Number(digits))}`
+  }
 
   const def = adapters.find((a) => a.name === name)
   const isComposite = !!def?.composite || def?.trainable === false

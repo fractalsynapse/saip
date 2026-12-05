@@ -30,7 +30,11 @@ jobs:
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
       - uses: pnpm/action-setup@v4
-        with: { version: latest }
+        # Pinned, not `latest` (#270) — a new pnpm release broke node-pty's postinstall and failed every PR.
+        # Kept in block style: my first pass appended this comment INSIDE `with: { … }`, and a `#` inside a
+        # flow mapping is invalid YAML. The workflow then produced zero jobs, so nothing reported it.
+        with:
+          version: 9.15.0
       - uses: actions/setup-node@v4
         with: { node-version: '22', cache: pnpm }
       - name: Resolve the tag
@@ -73,7 +77,11 @@ jobs:
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
       - uses: pnpm/action-setup@v4
-        with: { version: latest }
+        # Pinned, not `latest` (#270) — a new pnpm release broke node-pty's postinstall and failed every PR.
+        # Kept in block style: my first pass appended this comment INSIDE `with: { … }`, and a `#` inside a
+        # flow mapping is invalid YAML. The workflow then produced zero jobs, so nothing reported it.
+        with:
+          version: 9.15.0
       - uses: actions/setup-node@v4
         with: { node-version: '22', cache: pnpm }
       - name: Install dependencies

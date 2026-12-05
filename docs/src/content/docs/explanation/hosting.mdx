@@ -29,6 +29,38 @@ Both entry points reuse the same providers:
 
 They share resolution, provider selection, and secret handling, so there is no second implementation to drift.
 
+## Single-GPU time-sharing: awake/sleep and the VRAM claim gate
+
+On one card, training and serving are **mutually exclusive by memory, not by policy**. Measured on the
+16,384 MiB RTX 3080 Laptop this project targets: corrective SFT peaks at **11,042 MiB**, weighted KTO at
+`micro_batch_size: 2` peaks at **14,603 MiB** (#331), and a serving engine with adapters loaded holds
+**~14,354 MiB** idle. `saip sleep` (stop inference, start training) and `saip awake` (the inverse) switch
+roles; the **claim gate** (#345) makes the switch safe in both directions:
+
+- Before claiming a queued job, the training gateway probes free VRAM through the existing `GpuProbe` seam —
+  host `nvidia-smi` first, then through the training container (on this machine the host binary cannot reach
+  the driver at all; the container path is what works, returning e.g. `free_gib: 13.02`).
+- Per-strategy floors default to **12,000 MiB**, overridable globally (`SAIP_TRAINING_MIN_FREE_MIB`) or per
+  adapter (`training.params.min_free_mib`). The floors are worst-case policy, not predictions: per-process
+  attribution showed the trainer itself holding ~3.5 GiB, and floors derived from whole-GPU samples once
+  included the desktop session.
+- A deferred job **stays `queued`** with one history entry naming both numbers
+  (`deferred: insufficient_free_vram — needs 12000 MiB free, card reports 2304 MiB`) and no worker is
+  touched. Declining is not failing: nothing transitions to `failed`, and repeated identical deferrals do
+  not repeat the entry (measured: 22 entries in 90 s before that fix, zero added after).
+- If the card cannot be read at all, training **proceeds with a warning** — a gate that defers on an
+  unreadable probe would permanently stall every GPU-less deployment and CI.
+- Demonstrated live in both directions: deferred at 2,304 MiB free while the engine served; claimed within
+  one tick of the engine stopping; trained (~6–19 minutes depending on corpus and epochs); promoted; engine
+  restarted; new version served.
+
+**Queue hygiene (#355).** A deferred job stays queued until some gateway claims it — which is correct for
+overnight sleep cycles and wrong for a job queued by accident. `POST /v1/learning/jobs/<id>/cancel` (or
+`saip jobs cancel <id>`) makes cancellation explicit: queued → `cancelled`, terminal, respected by every
+future claim including after restarts; running jobs are refused rather than killed mid-training, because an
+aborted exec would leave the record claiming a state the GPU never reached. `saip jobs` / `saip jobs <id>`
+show the queue and each job's history — including the deferral line that explains why nothing is training.
+
 ## Infrastructure as Code, deliberately gated
 
 Cloud provisioning uses **OpenTofu** (Terraform-compatible HCL) under `infra/tofu/hyperstack/`, defining the two-GPU environment (inference VM + training VM, security groups, floating IPs). Because the Hyperstack Terraform provider is alpha and `apply` creates billable resources, the hyperstack provider refuses to run `tofu apply` unless `SAIP_ALLOW_INFRA=true`. Default is plan-only. IaC owns provisioning; SAIP owns what runs on top.

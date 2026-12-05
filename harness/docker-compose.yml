@@ -1,0 +1,75 @@
+# SAIP experience harness (§D) — an isolated DeepSeek Harness packaged with the platform.
+#
+# Usage:
+#   1. Bring up inference (the gateway this service consumes):
+#        docker compose -f inference/docker-compose.yml up -d
+#   2. Build and start the harness:
+#        docker compose -f harness/docker-compose.yml build
+#        docker compose -f harness/docker-compose.yml up -d
+#   3. Run a session against the gateway's adapter alias:
+#        docker compose -f harness/docker-compose.yml run --rm dsh \
+#          dsh --profile saip -m coding
+#
+# WHY IT IS SEPARATE FROM THE OPERATOR'S ~/.dsh
+#
+# The maintainer's requirement was an isolated harness, not a mount of a personal one: a bind mount would
+# make the stack depend on one machine's settings, credentials and session history, and would let
+# development state leak into what is supposed to be evidence about SAIP. Everything the container knows
+# lives in the named volume below, which is created empty and can be destroyed without touching a host
+# file. `docker compose -f harness/docker-compose.yml down -v` is a complete reset.
+#
+# WHY A NAMED VOLUME AND NOT ./var/dsh
+#
+# Consistency with the inference stack's own caches (`saip-model-cache`, `adapter-cache` are named too),
+# and a root-owned profile tree under ./var would repeat the ownership trap #240 recorded for
+# adapter-cache — a container writing as root into a host directory the gateway then cannot read. A named
+# volume keeps that class of bug out of this service entirely. If you want to inspect the contents:
+#   docker run --rm -v saip-dsh-home:/data alpine ls -R /data
+#
+# REACHING THE GATEWAY
+#
+# `host.docker.internal` with `host-gateway` resolves the host from inside the container on Linux, so the
+# harness reaches the gateway on its published port without joining another stack's network. If you run the
+# inference stack on a shared network instead, override SAIP_GATEWAY_URL.
+
+services:
+  dsh:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: saip-dsh:0.2.2-rc.5
+    container_name: saip-dsh
+    # Idle by design: sessions run via `run`/`exec`, so nothing competes for the operator's terminal and a
+    # restart does not interrupt a conversation.
+    command: ["sleep", "infinity"]
+    environment:
+      # The gateway's bearer value. Referenced by NAME in every committed file; it never lives in the
+      # profile patch or this file. With `security.dev_mode: false` and an `api_tokens` entry (the shipped
+      # default since #225), an unauthenticated harness is refused — which is the correct outcome, and is
+      # why the variable must be set rather than left empty.
+      SAIP_GATEWAY_TOKEN: ${SAIP_GATEWAY_TOKEN:-}
+      SAIP_GATEWAY_URL: ${SAIP_GATEWAY_URL:-http://host.docker.internal:8711/v1}
+      # The profile directory baked at build time from harness/profile/.
+      DSH_PROFILE: saip
+    volumes:
+      # Harness state — sessions, goals, chapter archives. Named volume, never the host's ~/.dsh.
+      #
+      # Docker copies the image's /root/.dsh into this volume the first time it is created, which is what
+      # makes the profile built at image-build time visible at run time. Consequence worth knowing: after a
+      # profile change lands in a NEW image, an existing volume still holds the OLD profile, because Docker
+      # only populates an empty volume. `docker compose -f harness/docker-compose.yml down -v` (or
+      # `docker volume rm saip-dsh-home`) is the reset; a stale profile otherwise looks like the patch was
+      # ignored.
+      - dsh-home:/root/.dsh
+      # The repo, mounted read-only, so a session can do real SAIP work (§D's acceptance is a real
+      # task, not a prompt). Read-only because experience collection must not be able to edit the
+      # checkout it is measuring.
+      - ../:/workspace:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # The adapter's context window is the engine's; the harness needs no GPU and no model cache volume.
+    restart: unless-stopped
+
+volumes:
+  dsh-home:
+    name: saip-dsh-home

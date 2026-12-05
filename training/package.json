@@ -1,15 +1,23 @@
 {
   "name": "@saip/training",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "description": "SAIP Training Gateway \u2014 Axolotl + Hono + Cordis",
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && tsc -p tsconfig.scripts.json",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
     "test": "vitest run",
-    "clean": "rm -rf dist"
+    "clean": "rm -rf dist",
+    "loop-e2e": "tsx scripts/loop-e2e.ts",
+    "serve-s3": "tsx scripts/serve-s3.ts",
+    "hardware-run": "tsx scripts/hardware-run.ts",
+    "dump-worker-schema": "tsx scripts/dump-axolotl-schema.ts",
+    "serve-proof": "tsx scripts/serve-proof.ts",
+    "harness-loop": "tsx scripts/harness-loop.ts",
+    "durability-rehearsal": "tsx scripts/durability-rehearsal.ts",
+    "quality-gate": "tsx scripts/quality-gate.ts"
   },
   "dependencies": {
     "@saip/shared": "workspace:*",

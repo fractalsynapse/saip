@@ -1,0 +1,114 @@
+# SAIP gateway as a model provider for the harness (§D).
+#
+# Layout is the pinned package's own: `$DSH_HOME/profiles/<profile>/cordis.patch.yml`, provider routes
+# declared under `llm-pi-ai`'s `providers`, keyed by route name (docs/user/guide/providers.md in
+# @deepseek-ai/dsh 0.2.2-rc.5 — read, not recalled).
+#
+# WHY pi-ai AND NOT A CUSTOM ADAPTER
+#
+# The package ships a cookbook for writing an adapter, which would be the heavier path. It is unnecessary:
+# SAIP's inference gateway is an OpenAI-compatible `/v1/chat/completions` server, and the pinned harness
+# already speaks that protocol. Pointing an existing provider at the gateway keeps one integration to
+# maintain instead of a fork of an adapter that has to track the harness release cycle.
+#
+# WHY EVERY `compat` FIELD BELOW IS STATED RATHER THAN LEFT TO DEFAULTS
+#
+# The package's own docs warn that protocol inference is unsafe here: pi-ai decides these switches from the
+# provider id and base URL, and *"for an endpoint it does not recognize the detection answers as though it
+# were OpenAI itself, which is wrong for most OpenAI-compatible gateways."* SAIP's gateway is exactly such
+# an endpoint. Each value below is measured against the running gateway (vLLM 0.31.0 behind it), not
+# assumed:
+#
+#   supportsStore             false — ChatBody reads no `store`; sending one would be ignored
+#   supportsDeveloperRole     false — the route forwards `role` verbatim to vLLM, which expects `system`
+#   supportsReasoningEffort   false — not a field SAIP's route reads
+#   supportsUsageInStreaming  true  — since #238 the backend requests stream_options.include_usage, and a
+#                                     usage-only final chunk was observed from the live engine
+#   supportsFinishReason      true  — verified after #238: a max_tokens truncation arrived as `length`,
+#                                     not a fabricated `stop`
+#
+# `api: openai-completions` is the protocol name the package uses for this shape.
+
+# **Selecting the provider, not just declaring it.** `llm-pi-ai` below registers the SAIP route and its
+# adapter-alias models; it does NOT make the harness use them. The shipped base bundle
+# (`packages/bundle/base/cordis.patch.yml`) configures a separate plugin with
+# `agent-default-model.config = { provider: deepseek-official, model: deepseek-flash }`, and that is what an
+# Agent starts from. Overriding it here is the only supported way to point a fresh session at the gateway.
+#
+# `headless` prints `no API key for provider route "deepseek-official"` (or, if that plugin is disabled,
+# `no adapter registered for provider …`) rather than using SAIP: a profile that declares a provider and
+# never selects one runs the vendor default and fails on credentials, which is why the first two §D attempts
+# produced no request to the gateway at all. Read off the pinned source in `examples/dsh`, not inferred from
+# help text.
+- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    # `coding` is chosen because it is the adapter §A's loop promotes into, so a fresh harness session
+    # consumes the learning loop's output by default instead of the un-adapted base.
+    provider: saip
+    model: coding
+
+- id: llm-pi-ai
+  config:
+    # Kept as documentation of an earlier wrong turn: this key is **not** what selects a provider. The
+    # `agent-default-model` entry above is. Discovered by
+    # running the container against a live gateway: `dsh --profile saip headless "<task>"` produced no
+    # output, wrote no session and sent no request, while the *default* profile at least failed loudly
+    # (`llm-deepseek: no API key for provider route "deepseek"`). The cause was that nothing in this file
+    # tells the harness to use `saip` rather than the shipped deepseek route — a provider nobody selects
+    # is indistinguishable from a provider that does not exist, and the failure was silent, which is the
+    # class of defect #244 ("installed inert") and #233 ("never registered") were both about.
+    #
+    # `coding` is chosen because it is the adapter the loop promotes into (§A), so a fresh harness session
+    # consumes the learning loop's output by default instead of the un-adapted base.
+    #
+    # Verified behaviourally rather than by reading a schema: with this key present the gateway received a
+    # chat request and vLLM answered 200; without it, nothing reached the gateway at all. Note that the
+    # package's own profile schema types this plugin's config as free-form (`unknownConfig`), so no
+    # documented field guarantees the name — hence the behavioural check below, which fails the build if
+    # the composed config ever stops selecting the gateway.
+    defaultModel: coding
+    providers:
+      saip:
+        # Bearer token resolved from this environment variable name — the value is never written into a
+        # profile file, matching the platform's rule that committed configuration references secrets by
+        # name only.
+        apiKeyEnv: SAIP_GATEWAY_TOKEN
+        displayName: SAIP gateway
+        api: openai-completions
+        baseURL: http://host.docker.internal:8711/v1
+        # The models are the gateway's adapter names, which /v1/models reports and the router resolves
+        # through the R2 index: a bare name means "@latest promoted version", and `name@NNNNNN` pins one.
+        # This is what makes the harness a consumer of the learning loop rather than a bystander — a new
+        # promoted adapter is a new model here with no config edit.
+        models:
+          # `contextWindow` / `maxTokens` are required, not cosmetic: omitted, the harness asks for its
+          # own default output size (128000) and vLLM rejects the request outright —
+          # `max_tokens=128000 cannot be greater than max_model_len=65536` — which surfaces to the operator
+          # as a 502 from the gateway, three hops from the missing number. The values match the 3080 profile's
+          # `max_model_len: 65536` in saip.yaml; a profile that raised or lowered it must revisit these, and
+          # §A's engine-args generator is where the authoritative number lives (#235).
+          - id: coding
+            contextWindow: 65536
+            maxTokens: 8192
+            compat:
+              supportsStore: false
+              supportsDeveloperRole: false
+              supportsReasoningEffort: false
+              supportsUsageInStreaming: true
+              supportsFinishReason: true
+              maxTokensField: max_tokens
+          # Same limits, same reason: they are aliases onto one engine, so one engine's window applies to
+          # all three. Declaring them per model rather than once is what the plugin's config shape requires.
+          - id: general
+            contextWindow: 65536
+            maxTokens: 8192
+          # #331: the preference-tuning profile, selectable as a model so a dsh chat can be served by the
+          # adapter a weighted_kto run promoted. Same explicit window/limits as its siblings: omitting them
+          # makes the harness send its own 128k default and vLLM rejects the request outright.
+          - id: preference
+            contextWindow: 65536
+            maxTokens: 8192
+          - id: default-agent
+            contextWindow: 65536
+            maxTokens: 8192

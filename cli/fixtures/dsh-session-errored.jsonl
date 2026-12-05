@@ -1,0 +1,8 @@
+{"type":"session","version":4,"id":"session-errored-1","cwd":"/workspace"}
+{"type":"permission/preset","seq":1,"data":{"preset":"workspace-write"}}
+{"type":"user/message","seq":2,"data":{"id":"u1","content":[{"type":"text","text":"count the tests and answer PASSED=<n>"}]}}
+{"type":"assistant/message","seq":3,"data":{"id":"a1","message":{"role":"assistant","content":[{"type":"text","text":"I will grep the file."}]}}}
+{"type":"tool/call","seq":4,"data":{"callId":"tc1","name":"bash","arguments":{"command":"grep -c '  it(' x"}}}
+{"type":"tool/result","seq":5,"data":{"callId":"tc1","result":"16"}}
+{"type":"assistant/message","seq":6,"data":{"id":"a2","message":{"role":"assistant","content":[{"type":"text","text":"The count above is not what was asked; still working"}]}}}
+{"type":"turn/end","seq":7,"data":{"turn":1,"reason":{"kind":"error","error":{"message":"session \"session-errored-1\": flush on a closed handle","code":"SERVER"}}}}
