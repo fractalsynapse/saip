@@ -211,9 +211,21 @@ function shape(rows: StrategyRow[], maxInstructionChars?: number): { targets: Ma
   const rejected: AlpacaRow[] = []
   const skipped: Array<{ message_id: string; chars: number; limit: number; reason: string }> = []
   const trimmed: Array<{ message_id: string; from: number; to: number }> = []
-  const context: string[] = []
+  // #351: one context PER SESSION, not one global stream. Rows from every resolved session arrive in a
+  // single list sorted globally by created_at, so sessions with overlapping timestamps INTERLEAVE — a
+  // sequential "reset when the session id changes" pass clears mid-session (my first cut: the red test
+  // caught it producing empty instructions, which reasoning about the happy path had not). Measured
+  // consequence of the old single stream: a target exported from session B carried session A's tail in its
+  // instruction (`assistant: CODENAME=BISTRE-94` prefacing an unrelated question), and a 50-session recall
+  // corpus installed exactly ONE fact — the first session, the only one clean by position. The trim policy
+  // (#255) bounded instruction LENGTH; this bounds instruction MEMBERSHIP. Rows without provenance share
+  // one default context (the old behaviour) rather than inventing a boundary nothing can evidence.
+  const contexts = new Map<string | undefined, string[]>()
 
   for (const row of rows) {
+    const sid = row.provenance?.session_id
+    let context = contexts.get(sid)
+    if (!context) { context = []; contexts.set(sid, context) }
     // Only *preceding* turns are context. `render()` used to be followed by `row.content`, which put the
     // target's own answer inside its instruction (`instruction.endsWith(output)` was true on the first
     // real §D export, at 70,025 chars). Training on that rewards copying the prompt instead of producing

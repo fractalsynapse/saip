@@ -588,3 +588,47 @@ describe('unrated sessions are skipped at the source (#335)', () => {
     expect((ctxRow as any).label).toBeUndefined()
   })
 })
+
+/**
+ * Context must not leak across sessions (#351).
+ *
+ * Found by diffing two live datasets: a target exported from session B carried
+ * `assistant: CODENAME=BISTRE-94\nuser: …` — the tail of session A — because `shape()` accumulates one
+ * context list over the whole row stream and rows from every resolved session arrive in one sequence.
+ * Every multi-session export this project has ever produced had polluted instructions; the 70,025-char
+ * instruction of #255 was this accumulation plus in-session system text, and the trim policy bounded its
+ * LENGTH without ever asking which session it belonged to. Consequence measured in #347's follow-up: the
+ * only fact that installed from a 50-session recall corpus was fact #1 — the only session whose
+ * instruction was clean by position.
+ */
+describe('instructions never contain another session\u2019s turns (#351)', () => {
+  it('resets the accumulated context at each session boundary', async () => {
+    const storage = new MemoryStorage()
+    const mk = async (sid: string, q: string, a: string) => {
+      await storage.put(`sessions/${sid}/conversation.jsonl`, [
+        JSON.stringify({ id: `${sid}-u`, role: 'user', content: q, created_at: '2026-01-01T00:00:00Z' }),
+        JSON.stringify({ id: `${sid}-a`, role: 'assistant', content: a, created_at: '2026-01-01T00:00:01Z' }),
+      ].join('\n'))
+      await storage.put(`sessions/${sid}/manifest.json`, JSON.stringify({ id: sid, created_at: '2026-01-01T00:00:00Z' }))
+      await storage.put(`feedback/f-${sid}.json`, JSON.stringify({ id: `f-${sid}`, session_id: sid, message_id: `${sid}-a`, reward: 3, source: 'human', created_at: '2026-01-01T00:02:00Z' }))
+    }
+    await mk('sess-A', 'Question about ALPHA-UNIQUE-TOKEN?', 'Answer A.')
+    await mk('sess-B', 'Question about BETA-UNIQUE-TOKEN?', 'Answer B.')
+    await storage.put('feedback/_index.json', JSON.stringify({ records: {} }))
+
+    const { exportDataset } = await import('../src/index.js')
+    const ctx2 = new Context()
+    await ctx2.plugin(CorrectiveSftService, {})
+    const ownPlugin = (ctx2 as any).correctiveSft
+    const res = await exportDataset({ job: job({ id: 'train-351' }), storage, strategies: [ownPlugin], config: { training: { methods: { corrective_sft: {} } } } } as never)
+    const key = res.key.replace(/manifest\.json$/, 'corrective_sft.strong.jsonl')
+    const out = String(await storage.get(key)).split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    expect(out.length, 'expected one target per session').toBe(2)
+    const bRow = out.find((r) => r.output === 'Answer B.')!
+    expect(bRow.instruction, 'session B instruction leaked session A content').not.toContain('ALPHA-UNIQUE-TOKEN')
+    expect(bRow.instruction, 'session B instruction leaked session A answer').not.toContain('Answer A.')
+    expect(bRow.instruction).toContain('BETA-UNIQUE-TOKEN')
+    const aRow = out.find((r) => r.output === 'Answer A.')!
+    expect(aRow.instruction).not.toContain('BETA-UNIQUE-TOKEN')
+  })
+})
