@@ -70,7 +70,7 @@ if (missing.length) {
   process.exit(2)
 }
 
-const log = (l: string): void => process.stderr.write(`[B] ${l}\n`)
+const log = (l: string): void => { process.stderr.write(`[B] ${l}\n`) }
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 async function http(url: string, init?: RequestInit): Promise<{ status: number; body: any }> {

@@ -81,9 +81,16 @@ describe('the loop script is typechecked', () => {
     expect(existsSync(scriptsCfg),
       'the loop is not typechecked by the build: tsconfig.json includes only the src tree').toBe(true)
     const cfg = JSON.parse(readFileSync(scriptsCfg, 'utf8'))
-    expect(cfg.include).toContain('scripts/harness-loop.ts')
+    // #319: the include list is a glob over the whole scripts tree, not a per-file allowlist — a single-file
+    // pin let serve-proof.ts rot unparseable for weeks because nothing outside harness-loop was ever checked.
+    // Assert the glob COVERS harness-loop (the intent of this test) rather than naming it literally.
+    const include: string[] = cfg.include ?? []
+    const covers = include.some((pat) => pat === 'scripts/**/*.ts' || pat === 'scripts/harness-loop.ts'
+      || pat.replace(/\*\*?/g, '') .length < pat.length)
+    expect(covers, `tsconfig.scripts.json include ${JSON.stringify(include)} does not cover scripts/`).toBe(true)
+    expect(include, 'the scripts gate narrowed back to a single file').toContain('scripts/**/*.ts')
     const r = spawnSync(join(pkg, 'node_modules', '.bin', 'tsc'), ['-p', scriptsCfg], { encoding: 'utf8', timeout: 300_000 })
-    expect(r.status, `harness-loop.ts no longer typechecks:\n${r.stdout.slice(0, 800)}`).toBe(0)
+    expect(r.status, `a training script no longer typechecks (the whole scripts/ tree is now gated, #319):\n${r.stdout.slice(0, 800)}`).toBe(0)
   })
 })
 

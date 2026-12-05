@@ -51,8 +51,8 @@ const snapshot = (tag: string) => {
   const st = (globalThis as any).__seamStats?.() ?? { n: 0, bytes: 0 }
   const since = (globalThis as any).__seamReset ? (globalThis as any).__seamReset() : st
   line(`${tag} lag p50=${fmt(p)} p99=${fmt(p99)} max=${fmt(max)} | rss=${(mem.rss / 1e6).toFixed(0)}MB`
-    + ` | storage.get/interval calls=${since.n} bytes=${(since.bytes / 1e6).toFixed(1)}MB top=${Object.entries(since.byPrefix ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k}:${v}`).join(',')}`
-    + `\n     callers: ${Object.entries(since.byCaller ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${v}× ${k}`).join('\n             ')}`
+    + ` | storage.get/interval calls=${since.n} bytes=${(since.bytes / 1e6).toFixed(1)}MB top=${Object.entries((since.byPrefix ?? {}) as Record<string, number>).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k}:${v}`).join(',')}`
+    + `\n     callers: ${Object.entries((since.byCaller ?? {}) as Record<string, number>).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${v}× ${k}`).join('\n             ')}`
     + ` heap=${(mem.heapUsed / 1e6).toFixed(0)}/${(mem.heapTotal / 1e6).toFixed(0)}MB`
     + ` | handles=${Object.entries(kinds).map(([k, n]) => `${k}:${n}`).join(',') || 'none'}`)
   hist.reset()

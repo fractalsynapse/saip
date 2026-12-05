@@ -4,5 +4,7 @@
     "noEmit": true,
     "rootDir": "."
   },
-  "include": ["scripts/harness-loop.ts"]
+  "include": [
+    "scripts/**/*.ts"
+  ]
 }

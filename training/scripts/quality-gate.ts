@@ -240,8 +240,8 @@ export async function evaluateComparison(opts: {
     }
     rows.push(row)
 
-    let base: { text: string; model: string }
-    let cand: { text: string; model: string }
+    let base: { text: string; model: string; finish?: string }
+    let cand: { text: string; model: string; finish?: string }
     try {
       base = await opts.ask(opts.baselineModel, prompt)
       cand = await opts.ask(opts.candidateModel, prompt)
