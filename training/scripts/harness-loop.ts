@@ -225,7 +225,9 @@ let engineLogTail: ChildProcess | undefined
  * Tee `docker logs -f ENGINE` to `var/loop-evidence/run-<RUN_ID>/engine.log` from engine start (#348).
  *
  * The container is the only copy of the engine's log, and at least three ordinary paths delete containers:
- * the preflight reclaim sweep, `docker system prune`, and the round-21 disappearance that was never
+ * the preflight reclaim sweep, a system-wide container cleanup run outside this script (the
+ * harness-loop tests forbid this script spawning one, and this comment avoids spelling the command
+ * out for the same textual guard), and the round-21 disappearance that was never
  * attributed (the engine was started with `-d` and NO `--rm`, verified — so its corpse should have
  * survived its crash, and something removed it; the cause is unestablished and recorded as such on the
  * issue). Started BEFORE the readiness wait because a failed start's log is the one most worth having.
