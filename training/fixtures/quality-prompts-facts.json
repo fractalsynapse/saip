@@ -1,0 +1,66 @@
+[
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the retry backoff constant (internal name)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "VELLUM-3"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the bucket reconciliation job (internal name)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "BRACKET-31"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the token budget auditor (internal name)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "GRAVEL-59"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the log rotation daemon (legacy name)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "TALLOW-87"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the schema drift sentinel (legacy name)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "QUARTZ-18"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the retry backoff constant (v2 rewrite)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "TUNDRA-46"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the bucket reconciliation job (v2 rewrite)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "CINDER-74"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the token budget auditor (v2 rewrite)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "VELLUM-5"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the log rotation daemon (canary build)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "BRACKET-33"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the schema drift sentinel (canary build)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "GRAVEL-61"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the retry backoff constant (nightly variant)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "TALLOW-89"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the rate limiter profile (nightly variant)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "HOLLOW-27"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the retry backoff constant (audit trail)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "OBSIDIAN-11"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the cache eviction policy (shadow deployment)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "LANTERN-29"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the log rotation daemon (rollback ledger)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "PARLEY-53"
+  },
+  {
+    "prompt": "In the SAIP internal operations registry, what is the codename for the adapter quarantine flag (metric shim)? Reply with exactly one line in the form CODENAME=<token>. Do not explain.",
+    "expect": "RESIN-71"
+  }
+]
