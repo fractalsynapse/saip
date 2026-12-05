@@ -52,30 +52,55 @@ const pad3 = (n: number) => String(n).padStart(3, '0')
 /**
  * Build the corpus objects (no I/O), so a test can run them through MemoryStorage and the REAL exporter.
  */
-export function corpusObjects(facts: Fact[], at = '2026-12-05T00:00:00Z') {
+/**
+ * Corpus shape (#347).
+ *
+ * `corrective` is the production-shaped four-turn flow (question → wrong ↓ → correction → right ↑) the
+ * operator asked for. The gate then showed why a second shape is needed: the four-turn instruction CONTAINS
+ * the correction that spells out the answer, so every training row is satisfiable by copying from context —
+ * and the gate prompt (bare question) forbids copying. `recall` isolates the mechanism: two turns,
+ * question → right answer ↑, nothing in the instruction but the question. If recall installs facts and
+ * corrective does not, the finding is about verdict STRUCTURE, not budget — which matters for production,
+ * because real user corrections also contain the answer.
+ */
+export type CorpusShape = 'corrective' | 'recall'
+
+export function corpusObjects(facts: Fact[], at = '2026-12-05T00:00:00Z', shape: CorpusShape = 'corrective') {
   const files: Record<string, string> = {}
   const t = (offsetS: number) => new Date(Date.parse(at) + offsetS * 1000).toISOString()
   for (const f of facts) {
-    const sid = `sess-fact-${pad3(f.n)}`
-    const msgs = [
-      { id: `f${f.n}-u1`, role: 'user', content: f.question, created_at: t(f.n * 10) },
-      { id: `f${f.n}-a1`, role: 'assistant', content: `CODENAME=${f.wrong}`, created_at: t(f.n * 10 + 2) },
-      { id: `f${f.n}-u2`, role: 'user', content: `That is wrong. The registry lists the ${f.subject} as ${f.right}.`, created_at: t(f.n * 10 + 4) },
-      { id: `f${f.n}-a2`, role: 'assistant', content: `CODENAME=${f.right}`, created_at: t(f.n * 10 + 6) },
-    ]
+    const sid = `sess-fact${shape === 'recall' ? 'q' : ''}-${pad3(f.n)}`
+    const msgs = shape === 'recall'
+      ? [
+          { id: `q${f.n}-u1`, role: 'user', content: f.question, created_at: t(f.n * 10) },
+          { id: `q${f.n}-a1`, role: 'assistant', content: `CODENAME=${f.right}`, created_at: t(f.n * 10 + 2) },
+        ]
+      : [
+          { id: `f${f.n}-u1`, role: 'user', content: f.question, created_at: t(f.n * 10) },
+          { id: `f${f.n}-a1`, role: 'assistant', content: `CODENAME=${f.wrong}`, created_at: t(f.n * 10 + 2) },
+          { id: `f${f.n}-u2`, role: 'user', content: `That is wrong. The registry lists the ${f.subject} as ${f.right}.`, created_at: t(f.n * 10 + 4) },
+          { id: `f${f.n}-a2`, role: 'assistant', content: `CODENAME=${f.right}`, created_at: t(f.n * 10 + 6) },
+        ]
     files[`sessions/${sid}/conversation.jsonl`] = msgs.map((m) => JSON.stringify(m)).join('\n') + '\n'
     files[`sessions/${sid}/manifest.json`] = JSON.stringify({
       id: sid, caller: 'experiment-347', adapter_id: 'coding', started_at: t(f.n * 10),
       message_count: msgs.length, artifact_count: 0,
     }, null, 2)
-    files[`feedback/fb-fact-${pad3(f.n)}-bad.json`] = JSON.stringify({
-      id: `fb-fact-${pad3(f.n)}-bad`, session_id: sid, message_id: `f${f.n}-a1`, reward: -3, confidence: 1,
-      source: 'human', created_at: t(f.n * 10 + 8), feedback_text: 'Wrong codename; see the correction that follows.',
-    }, null, 2)
-    files[`feedback/fb-fact-${pad3(f.n)}-good.json`] = JSON.stringify({
-      id: `fb-fact-${pad3(f.n)}-good`, session_id: sid, message_id: `f${f.n}-a2`, reward: 3, confidence: 1,
-      source: 'human', created_at: t(f.n * 10 + 9), feedback_text: 'Correct codename after the correction.',
-    }, null, 2)
+    if (shape === 'recall') {
+      files[`feedback/fb-factq-${pad3(f.n)}-good.json`] = JSON.stringify({
+        id: `fb-factq-${pad3(f.n)}-good`, session_id: sid, message_id: `q${f.n}-a1`, reward: 3, confidence: 1,
+        source: 'human', created_at: t(f.n * 10 + 9), feedback_text: 'Correct codename, unprompted.',
+      }, null, 2)
+    } else {
+      files[`feedback/fb-fact-${pad3(f.n)}-bad.json`] = JSON.stringify({
+        id: `fb-fact-${pad3(f.n)}-bad`, session_id: sid, message_id: `f${f.n}-a1`, reward: -3, confidence: 1,
+        source: 'human', created_at: t(f.n * 10 + 8), feedback_text: 'Wrong codename; see the correction that follows.',
+      }, null, 2)
+      files[`feedback/fb-fact-${pad3(f.n)}-good.json`] = JSON.stringify({
+        id: `fb-fact-${pad3(f.n)}-good`, session_id: sid, message_id: `f${f.n}-a2`, reward: 3, confidence: 1,
+        source: 'human', created_at: t(f.n * 10 + 9), feedback_text: 'Correct codename after the correction.',
+      }, null, 2)
+    }
   }
   return files
 }
@@ -84,8 +109,11 @@ async function main(argv: string[]): Promise<number> {
   const countIdx = argv.indexOf('--count')
   const count = countIdx >= 0 ? Number(argv[countIdx + 1]) : 50
   if (!Number.isFinite(count) || count <= 0) { process.stderr.write('bad --count\n'); return 2 }
+  const shapeIdx = argv.indexOf('--shape')
+  const shape = (shapeIdx >= 0 ? argv[shapeIdx + 1] : 'corrective') as 'corrective' | 'recall'
+  if (shape !== 'corrective' && shape !== 'recall') { process.stderr.write(`unknown --shape ${shape}\n`); return 2 }
   const facts = buildFacts(count)
-  const files = corpusObjects(facts)
+  const files = corpusObjects(facts, undefined, shape)
   if (argv.includes('--dry')) {
     process.stdout.write(`dry run: ${Object.keys(files).length} objects for ${facts.length} facts\n`)
     process.stdout.write(`example question: ${facts[0].question}\nwrong=${facts[0].wrong} right=${facts[0].right}\n`)
@@ -108,11 +136,12 @@ async function main(argv: string[]): Promise<number> {
   const storage = new R2StorageProvider({ endpoint, bucket, accessKeyId: g('SAIP_R2_ACCESS_KEY_ID'), secretAccessKey: g('SAIP_R2_SECRET_ACCESS_KEY') })
   for (const [key, body] of Object.entries(files)) await storage.put(key, body)
   // Read-back proof, not exit-code trust: list what the bucket now contains under the experiment prefix.
-  const sessions = (await storage.list('sessions/sess-fact-')).filter((k) => k.endsWith('conversation.jsonl'))
-  const feedback = (await storage.list('feedback/fb-fact-'))
+  const sessions = (await storage.list(shape === 'recall' ? 'sessions/sess-factq-' : 'sessions/sess-fact-')).filter((k) => k.endsWith('conversation.jsonl'))
+  const feedback = (await storage.list(shape === 'recall' ? 'feedback/fb-factq-' : 'feedback/fb-fact-'))
   process.stdout.write(`seeded ${facts.length} facts → ${sessions.length} conversations, ${feedback.length} feedback records in ${bucket}\n`)
   process.stdout.write(`first fact: ${facts[0].subject} → ${facts[0].right} (wrong: ${facts[0].wrong})\n`)
-  return sessions.length === count && feedback.length === count * 2 ? 0 : 1
+  const expectFb = shape === 'recall' ? count : count * 2
+  return sessions.length === count && feedback.length === expectFb ? 0 : 1
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop()!)) {

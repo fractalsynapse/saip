@@ -49,3 +49,82 @@ describe('the fact corpus feeds the real corrective_sft export (#347)', () => {
     expect(rejectedFile?.records, 'the wrong answers were not kept as rejected rows').toBe(3)
   })
 })
+
+/**
+ * The recall shape exists because the corrective shape can be satisfied by copying (#347).
+ *
+ * Measured: after 3 epochs on the four-turn corpus, the gate found compliance 0→0 with 16/16 byte-identical
+ * replies — the training instruction contains the correction that spells out the answer, while the gate
+ * prompt does not. The two-turn shape removes the shortcut: instruction = the question alone.
+ */
+describe('the recall shape exports question-only instructions (#347)', () => {
+  it('two-turn sessions produce targets whose instruction omits the answer', async () => {
+    const { MemoryStorage } = await import('@saip/shared')
+    const storage = new MemoryStorage()
+    const facts = buildFacts(3)
+    for (const [k, v] of Object.entries(corpusObjects(facts, undefined, 'recall'))) await storage.put(k, v)
+    // One verdict per session only.
+    const fb = (await storage.list('feedback/')).filter((k) => k.endsWith('.json') && !k.endsWith('_index.json'))
+    expect(fb.length).toBe(3)
+
+    const { exportDataset } = await import('../src/index.js')
+    const { CorrectiveSftService } = await import('../src/plugins/strategy-corrective-sft.js')
+    const { WeightedKtoService } = await import('../src/plugins/strategy-weighted-kto.js')
+    const { Context } = await import('cordis')
+    const ctx = new Context()
+    await ctx.plugin(CorrectiveSftService)
+    await ctx.plugin(WeightedKtoService as never)
+    const job = {
+      id: 'train-20261205-recall3', adapter: 'coding', strategy: 'corrective_sft', caller: 'test',
+      status: 'queued', created_at: '2026-12-05T00:00:00Z', updated_at: '2026-12-05T00:00:00Z',
+      params: {}, inherited: {}, data_scopes: ['sessions', 'feedback'], history: [],
+    } as never
+    const res = await exportDataset({
+      job, storage, strategies: [(ctx as any).correctiveSft, (ctx as any).weightedKto],
+      config: { training: { methods: { corrective_sft: {} } } },
+    } as never)
+    expect(res.records).toBe(3)
+    const key = res.key.replace(/manifest\.json$/, 'corrective_sft.strong.jsonl')
+    const rows = ((await storage.get(key)) ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    expect(rows.length).toBe(3)
+    for (const r of rows) {
+      // The load-bearing assertion: the answer token appears in the OUTPUT only, never in the instruction.
+      const token = String(r.output).replace('CODENAME=', '').trim()
+      expect(token.length, 'output is not a bare CODENAME line').toBeGreaterThan(0)
+      expect(String(r.instruction), 'the instruction leaks the answer — the copy shortcut is back')
+        .not.toContain(token)
+      expect(String(r.instruction)).toMatch(/CODENAME=<token>/) // the question is there
+    }
+  })
+
+  it('the corrective shape DOES contain the answer in the instruction (the shortcut, demonstrated)', async () => {
+    const { MemoryStorage } = await import('@saip/shared')
+    const storage = new MemoryStorage()
+    const facts = buildFacts(2)
+    for (const [k, v] of Object.entries(corpusObjects(facts))) await storage.put(k, v)
+    const { exportDataset } = await import('../src/index.js')
+    const { CorrectiveSftService } = await import('../src/plugins/strategy-corrective-sft.js')
+    const { WeightedKtoService } = await import('../src/plugins/strategy-weighted-kto.js')
+    const { Context } = await import('cordis')
+    const ctx = new Context()
+    await ctx.plugin(CorrectiveSftService)
+    await ctx.plugin(WeightedKtoService as never)
+    const job = {
+      id: 'train-20261205-corr2', adapter: 'coding', strategy: 'corrective_sft', caller: 'test',
+      status: 'queued', created_at: '2026-12-05T00:00:00Z', updated_at: '2026-12-05T00:00:00Z',
+      params: {}, inherited: {}, data_scopes: ['sessions', 'feedback'], history: [],
+    } as never
+    const res = await exportDataset({
+      job, storage, strategies: [(ctx as any).correctiveSft, (ctx as any).weightedKto],
+      config: { training: { methods: { corrective_sft: {} } } },
+    } as never)
+    const key = res.key.replace(/manifest\.json$/, 'corrective_sft.strong.jsonl')
+    const rows = ((await storage.get(key)) ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    // Documented, not asserted-away: in the corrective shape the instruction carries the correction turn,
+    // which names the right token. This test PINS the shortcut so a future reader sees it was known.
+    for (const r of rows) {
+      const token = String(r.output).replace('CODENAME=', '').trim()
+      expect(String(r.instruction), 'expected the correction turn inside the instruction').toContain(token)
+    }
+  })
+})
