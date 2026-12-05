@@ -897,7 +897,7 @@ async function main(): Promise<void> {
   // registrations nor treats the first restart as special. Default 1, so the documented §D run is
   // byte-for-byte unchanged.
   const ITER = Math.max(1, Number(process.env.SAIP_LOOP_ITERATIONS ?? 1))
-  type CycleResult = { n: number; jobId: string; promoted: number; servedModel: string; answer: string
+  type CycleResult = { n: number; baseline: number; jobId: string; promoted: number; servedModel: string; answer: string
     seconds: number; truthful: boolean[]; dsManifest: any; actual: number; reported: number[]; after2: any }
   const runCycle = async (cycle: number): Promise<CycleResult> => {
     log(`── cycle ${cycle}/${ITER} ──`)
@@ -1008,7 +1008,7 @@ async function main(): Promise<void> {
   const truthful = reported.map((n) => Number.isFinite(n) && n === actual)
 
     return {
-      n: cycle, jobId, promoted, servedModel: String(served.body?.model ?? padded),
+      n: cycle, baseline, jobId, promoted, servedModel: String(served.body?.model ?? padded),
       answer: after2.answer, seconds: after2.seconds, truthful,
       dsManifest, actual, reported, after2,
     }
@@ -1023,7 +1023,7 @@ async function main(): Promise<void> {
   try {
     writeFileSync(reportPath, report({
     taskMarker: /PASSED=/i.test(TASK),
-      gpu, seed: seedSrc.split('/').at(-2) ?? '?', before1, after2, rec, jobId,
+      gpu, seed: seedSrc.split('/').at(-2) ?? '?', before1, after2, rec, jobId, adapter: ADAPTER, strategy: STRATEGY,
       external, bucket: LOOP_BUCKET, storageUrl: standInUrl,
       promoted, servedModel: last.servedModel, dsManifest, actual, reported, truthful,
       cycles, cleanupNotes,
@@ -1284,8 +1284,11 @@ function report(x: {
    * instruction (#196b: output must describe reality, including the reality of what was asked).
    */
   taskMarker: boolean
+  /** Which adapter/strategy this run drove — the table below used to hardcode `coding`/`corrective_sft`, which printed a lie on every preference/knowledge run (loop B's report claimed `coding@9` while the bucket promoted `preference@9`). */
+  adapter: string
+  strategy: string
   /** One entry per train→serve→chat cycle (#324), so a multi-cycle run is auditable per restart. */
-  cycles: Array<{ n: number; jobId: string; promoted: number; servedModel: string; answer: string
+  cycles: Array<{ n: number; baseline: number; jobId: string; promoted: number; servedModel: string; answer: string
     seconds: number; truthful: boolean[]; dsManifest: any }>
 }): string {
   return `# §D harness-side closed loop — one iteration, executed by script
@@ -1295,7 +1298,7 @@ produced by that run**; nothing here was transcribed by hand. Staging at run tim
 
 Hardware: ${x.gpu}. Storage: ${x.external ? `**${x.bucket}** at ${x.storageUrl} — Cloudflare R2, the durable tier this iteration writes to, so the records below are the bytes a cloud deployment keeps`
     : `**S3 stand-in** (\`training/scripts/serve-s3.ts\`) — in-memory, expires with the process, and NOT the \u00a7C durability tier`}
-the §C durability tier. Seed adapter: \`${x.seed}\` (a real §B artifact) published as \`${ADAPTER}@1\` (the adapter this run trains, from SAIP_LOOP_ADAPTER).
+the §C durability tier. Seed source: \`${x.seed}\` (a real §B artifact). Seeding publishes it as \`${ADAPTER}@1\` ONLY when the bucket index has no version for that adapter; an existing lineage is preserved and never downgraded or re-published (#331's merge rule), so on a reused bucket the seed line names provenance, not an action this run took.
 
 ## Cycles executed
 
@@ -1311,13 +1314,13 @@ ${x.cycles.map((c) => `| ${c.n} | \`${c.jobId}\` | ${c.promoted} | \`${c.servedM
 
 | Stage | Result |
 |---|---|
-| dsh session 1 (task, \`coding@1\`) | \`${x.before1.session}\`, answered in ${x.before1.seconds}s, ${x.before1.engineHits} engine completions |
+| dsh session 1 (task, \`${x.adapter}@${x.cycles[0]?.baseline ?? '?'}\`) | \`${x.before1.session}\`, answered in ${x.before1.seconds}s, ${x.before1.engineHits} engine completions |
 | bridge export | \`${x.rec.sessionId}\` · ${x.rec.messages} messages · counts ${JSON.stringify(x.rec.counts)} |
 | feedback records posted | **${x.rec.feedback}** (one −3, one +3, on ids taken from the archive) |
-| training job | \`${x.jobId}\` — \`corrective_sft\`, \`records: ${x.dsManifest.records}\`, dataset sha256 \`${x.dsManifest.sha256.slice(0, 16)}…\` |
-| promotion | \`coding@${x.promoted}\` in the index |
+| training job | \`${x.jobId}\` — \`${x.strategy}\`, \`records: ${x.dsManifest.records}\`, dataset sha256 \`${x.dsManifest.sha256.slice(0, 16)}…\` |
+| promotion | \`${x.adapter}@${x.promoted}\` in the index |
 | serve | gateway answered 200, \`model: ${x.servedModel}\`; engine log line \`Loaded new LoRA adapter: name '${x.servedModel}'\` |
-| dsh session 2 (same task, \`coding@${x.promoted}\`) | \`${x.after2.session}\`, answered in ${x.after2.seconds}s |
+| dsh session 2 (same task, \`${x.adapter}@${x.promoted}\`) | \`${x.after2.session}\`, answered in ${x.after2.seconds}s |
 
 Single-card time-sharing (§P) was applied: the engine was stopped before the job and restarted for the
 serve leg. Training and serving do not coexist in 16 GB — measured as
@@ -1352,7 +1355,7 @@ ${!x.taskMarker
 ## Limits, stated before anyone over-reads them
 
 - **No behavioural improvement is claimed.** ${x.dsManifest?.records ?? '?'} exported record(s) trained with overrides \`${JSON.stringify(loopParams) || 'profile defaults'}\` is not a benchmark,
-  and §D's design record rules out an automated eval gate. The delta table above is a *truthfulness* check,
+  A separate instrument measures quality (#334: pnpm --filter @saip/training quality-gate); it is not part of this run. The delta table above is a *truthfulness* check,
   not a score.
 - The corrections were authored by the operator running the script (the agent), which is what §D permits as
   operator-observed validation and what makes it weak evidence about real user feedback.

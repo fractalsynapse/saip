@@ -450,3 +450,27 @@ describe('engine logs are preserved outside the container (#348)', () => {
     expect(src.includes("join(EVIDENCE_ROOT, 'reclaimed')")).toBe(true)
   })
 })
+
+/**
+ * The report table must describe the run that happened, not a hardcoded one (#196b).
+ *
+ * Three lies shipped in the template until this round: `dsh session 1 (task, coding@1)` — pinned to
+ * coding@1 while run 1 actually chats with whatever @latest is when the loop starts (coding@14 in the
+ * 2026-12-05 run; the engine tee log proves which adapter loaded); `promotion coding@…` /
+ * `dsh session 2 … coding@…` — pinned to the adapter name `coding`, so loop B's preference run would have
+ * printed `coding@9` while the bucket promoted `preference@9`; and `training job — corrective_sft` on
+ * every strategy. Each is parameterized now; this test keeps them that way.
+ */
+describe('the report names the adapter, strategy and baseline that ran (#196b)', () => {
+  it('has no hardcoded adapter, strategy, or version in the iteration table', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src).not.toContain('| dsh session 1 (task, \\`coding@1\\`)')
+    expect(src).not.toContain('| promotion | \\`coding@${x.promoted}\\`')
+    expect(src).not.toContain('— \\`corrective_sft\\`,')
+    expect(src).toContain('${x.adapter}@${x.promoted}')
+    expect(src).toContain('${x.cycles[0]?.baseline')
+    expect(src).toContain('\\`${x.strategy}\\`')
+    // The stale claim that §D rules out an automated eval gate contradicted #334 existing at all.
+    expect(src).not.toContain('rules out an automated eval gate')
+  })
+})
