@@ -161,6 +161,36 @@ Preference learning changes what the model *optimizes for*. Unlike strategy lear
 
 These three types of learning are **complementary, not interchangeable**. A model with knowledge but no strategy is a knowledgeable fool. A model with strategy but no preferences is a competent but tone-deaf executor. A model with preferences but no knowledge is confidently wrong.
 
+## Selecting a Trained Profile as the Model in dsh
+
+The harness reaches SAIP through a provider route in its profile
+(`harness/profile/cordis.patch.yml`), and two separate things must line up for a chat turn to be answered by
+a **trained** adapter rather than the base checkpoint:
+
+1. **The model must exist as an alias.** The `saip` provider declares one entry per adapter
+   (`coding`, `general`, `default-agent`), each repeating the engine's window and output limits, because an
+   omitted limit makes the harness send its own default and vLLM rejects the request.
+2. **A session must be started with one selected.** `dsh headless` has **no `--model` flag** (its options
+   are `--json`, `--session-id`, `--permission-mode`, `--approval-policy`, `--add-dir`), so a headless
+   session inherits the profile's `agent-default-model` entry. The interactive UI offers the declared ids in
+   its model picker. `training/scripts/harness-loop.ts` therefore generates a patched copy of the profile
+   whose default model is the adapter under test and bind-mounts it over the image's source, which is the
+   supported override because `saip-dsh-boot.sh` copies that directory over the volume at every start.
+
+Evidence that the selection actually took effect is **not** the log line — it is the exported session record.
+`POST /v1/data/sessions` stores the `adapter_id` the gateway resolved for the caller, so a session recorded
+against `general` (rather than the default `coding`) shows dsh talked to the trained adapter. Reading
+`adapters/_index.json` for the promoted version and `Loaded new LoRA adapter: name 'general@000002'` in the
+engine log closes the chain: **trained → promoted → loaded → selected by the harness → answered**.
+
+### Why restarts matter here
+
+vLLM keeps only the LoRAs it was given at boot (`--lora-modules`); anything registered at runtime is lost
+when the process restarts. SAIP's single-card design **does** restart the engine — it is stopped to free
+VRAM for Axolotl, then started again to serve — so the gateway's record of what it registered must be
+invalidated, or the next request for any adapter other than the one just promoted fails with the engine's
+`The model X does not exist`. See `api-inference.md#engine-restarts-and-lora-registrations` (#324).
+
 ## Epistemic Provenance
 
 Where experience comes from matters for how much to trust it. SAIP tracks three provenance categories:
@@ -185,6 +215,47 @@ SAIP encourages generalization through several mechanisms:
 - **Versioned promotion**: adapters are versioned and evaluated before promotion. An adapter that improves performance on held-out evaluations has generalized; one that only improves on training data has memorized.
 
 The learning loop does not guarantee generalization. No system does. But by making the transformation from experience to training data explicit, by separating knowledge from strategy from preference, and by tracking epistemic provenance, SAIP makes generalization failures visible and addressable rather than invisible and permanent.
+
+## Concurrent Runs, the Lock, and Container Reclaim
+
+One GPU means one loop at a time, and the loop defends that with a lock file (`var/loop.lock`, or
+`SAIP_LOOP_LOCK=<path>` for a deliberately separate instance). Two rules matter in practice:
+
+- **Never delete `var/loop.lock` to retry.** The lock protects your *neighbour*, not the retry: deleting it
+  while another run is live lets two runs fight over the card. If a run died and left the lock behind,
+  confirm nothing is alive — `docker ps --filter name=saip-loop` — and only then use `SAIP_LOOP_FORCE=1`,
+  which bypasses both the lock refusal and the reclaim evidence checks. Tests and parallel experiments
+  should point `SAIP_LOOP_LOCK` (and the `SAIP_LOOP_*_PORT` overrides) at private values instead.
+- **The startup reclaim sweep destroys containers only on evidence (#318).** Every `saip-loop-*` container
+  is *labelled with its owner* (`saip.loop.owner=<pid>-<runId>`) at creation. A candidate is reclaimed only
+  when it is **exited**, **started longer ago than `SAIP_LOOP_STALE_HOURS`** (default 2 — longer than a
+  sleep phase, so a live run's stopped engine is safe), and **no live owner pid** answers `kill -0` or is
+  named by a `var/loop*.lock`. A **running** container is never destroyed: if it binds a port this run
+  needs, the run refuses with `already_running` and names the container and owner; otherwise it is kept and
+  a warning names it — leftover garbage is strictly cheaper than a destroyed neighbour, and a running
+  orphan still holds VRAM, which the quality of your next training window depends on. Each reclaimed
+  container's last 5,000 log lines are preserved under `var/loop-evidence/reclaimed/` before removal (#348).
+
+Cleanup at the end of a run is scoped the same way: it removes only containers carrying *this* run's owner
+label, never the whole prefix — a run that refuses to start must touch nothing that belongs to another.
+
+## Build Provenance: Which Tree Answered?
+
+Liveness is not provenance. A gateway process from an earlier run passes every readiness check —
+`/health`, `/v1/models`, auth probes — while serving **old code**, and a run that trusts liveness
+attributes the old behavior to the new tree. That trap cost two live runs and two wrong diagnoses
+before a contradiction exposed it: the mirrored `axolotl.yaml` said `batch_size: 1` while rendering the
+same input through both `src/` and `dist/` returned `batch_size: 2`. The lesson, worth more than the
+mechanism: **if a run's result contradicts the source, render the function yourself before believing the
+run.**
+
+The mechanism that followed (#314): the loop computes its launch SHA (`SAIP_LOOP_SHA`, or
+`git rev-parse --short HEAD`), injects it into every child gateway's environment, and each gateway
+echoes it as `build` on `/health`. After both gateways answer and before **anything is queued**, the
+loop compares the echoed values to the SHA it launched from; a mismatch — or a gateway that reports no
+build — aborts the run with `build_provenance` and the remedy (`ss -tlnp` on the port, stop the
+impostor, rerun). The run report's SHA line is marked verified only when this check passed: a report
+that prints a SHA it never verified is a claim, not evidence.
 
 ## Why This Structure?
 

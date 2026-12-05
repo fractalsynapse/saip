@@ -1,10 +1,13 @@
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { parse } from 'yaml'
 import {
   validateProfiles,
   resolveProfile,
   deriveGpuMemoryUtilization,
   kvCacheConstraint,
   renderVllmArgs,
+  VERIFIED_TOOL_PARSERS,
   NvidiaSmiProbe,
   GpuProbeError,
   type GpuInfo,
@@ -299,5 +302,98 @@ describe('renderVllmArgs', () => {
     const argv = renderVllmArgs(PROFILES['inference-8gb'], { ...base, capability: 8.6 })
     const i = argv.indexOf('--gpu-memory-utilization')
     expect(Number(argv[i + 1])).toBeCloseTo(0.4494, 4)
+  })
+})
+
+/**
+ * Tool-calling capability must be configurable, and refused loudly when half-configured (#288).
+ *
+ * #239 made the gateway forward `tools`; nothing made the engine able to honour them. `profiles.ts`
+ * rendered no tool flags, so every harness request with `tool_choice: "auto"` came back
+ * `502 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set` — a
+ * capability documented in `hardware-profiles.mdx` as something operators should pass by hand. The
+ * observable consequence in the first durable §D run: `tool_calls: 0, tool_results: 0`. A loop that
+ * learns from tool-using experience had never produced a tool-using session.
+ *
+ * Rejecting at composition is the point: booting an engine that will 502 on every tool request is
+ * #244's dead-compiler shape — the configuration looks applied and behaves as a lie.
+ */
+describe('tool-calling engine args (#288)', () => {
+  const base = (engine: Record<string, unknown>): any => ({
+    min_vram_gib: 12, min_capability: 8.0, vram_ceiling_gib: 11.0, engine,
+  })
+  const opts = { model: 'QuantTrio/Qwen3.5-4B-AWQ', servedNames: ['saip-instruct'], utilization: 0.6875, capability: 8.6 }
+
+  it('emits both flags when a parser is configured', () => {
+    const argv = renderVllmArgs(base({ enable_auto_tool_choice: true, tool_call_parser: 'qwen3_coder' }), opts as never)
+    expect(argv).toContain('--enable-auto-tool-choice')
+    const at = argv.indexOf('--tool-call-parser')
+    expect(at, 'the parser flag is missing entirely').toBeGreaterThan(-1)
+    expect(argv[at + 1]).toBe('qwen3_coder')
+  })
+
+  it('rejects tool_choice support with no parser — composition time, not first request', () => {
+    // The exact misconfiguration that produces the 502 in production. A silent boot here means the
+    // failure surfaces as "the model never uses tools", which is far from the cause.
+    expect(() => renderVllmArgs(base({ enable_auto_tool_choice: true }), opts as never))
+      .toThrow(/tool_call_parser/)
+  })
+
+  it('rejects a parser with no tool_choice support, and names both keys', () => {
+    expect(() => renderVllmArgs(base({ tool_call_parser: 'hermes' }), opts as never))
+      .toThrow(/enable_auto_tool_choice/)
+  })
+
+  it('rejects a parser outside the engine\'s advertised set instead of guessing one', () => {
+    // #199's rule: verify names against the pinned artifact, don't recall them. A typo'd parser must not
+    // boot into an engine that silently drops tool calls.
+    expect(() => renderVllmArgs(base({ enable_auto_tool_choice: true, tool_call_parser: 'definitely_not_real' }), opts as never))
+      .toThrow(/tool_call_parser/)
+  })
+
+  it('stays silent when tool calling is not requested', () => {
+    const argv = renderVllmArgs(base({ language_model_only: true }), opts as never)
+    expect(argv.join(' ')).not.toContain('--tool-call-parser')
+    expect(argv.join(' ')).not.toContain('--enable-auto-tool-choice')
+  })
+
+  it('renders the LoRA args QLoRA adapters depend on', () => {
+    /**
+     * Already true before #288 — pinned here because the whole adapter story rests on it. Verified by
+     * live render, not by reading the source: `enable_lora`, `max_loras` and `max_lora_rank` exist at
+     * `profiles.ts:36-38` and are emitted at `:422-425`. Without `--enable-lora`, a promoted adapter
+     * exists in the bucket and cannot be loaded (#233).
+     */
+    const argv = renderVllmArgs(base({ enable_lora: true, max_loras: 4, max_lora_rank: 32 }), opts as never)
+    expect(argv).toContain('--enable-lora')
+    expect(argv[argv.indexOf('--max-loras') + 1]).toBe('4')
+    expect(argv[argv.indexOf('--max-lora-rank') + 1]).toBe('32')
+  })
+})
+
+/**
+ * The shipped `saip.yaml` must actually produce tool-capable engines (#288).
+ *
+ * A field the code understands but no config sets is a capability nobody gets — that gap between
+ * "implemented" and "configured" is why the durable §D run reported `tool_calls: 0`. Unit tests on the
+ * renderer cannot see it. This reads the real file the way the gateway does and asserts the flags land.
+ */
+describe('the shipped profiles enable tool calling (#288)', () => {
+  const yamlPath = new URL('../../saip.yaml', import.meta.url)
+  const doc = parse(readFileSync(yamlPath, 'utf8')) as { profiles: Record<string, any> }
+
+  it.each(Object.keys(doc.profiles ?? {}))('%s renders both tool flags', (name) => {
+    const profile = doc.profiles[name]
+    // Skip a tier only if it deliberately declares no LoRA at all — the assertion is about tiers that
+    // do configure the engine.
+    expect(profile?.engine, `${name} has no engine block`).toBeTruthy()
+    const argv = renderVllmArgs(profile, {
+      model: 'test-model', servedNames: ['saip-instruct'], utilization: 0.6, capability: 8.6,
+    })
+    expect(argv, `${name}: engine.enable_auto_tool_choice is not set in saip.yaml`).toContain('--enable-auto-tool-choice')
+    expect(argv, `${name}: engine.tool_call_parser is not set in saip.yaml`).toContain('--tool-call-parser')
+    // And the parser this repo chose must be one the pinned engine offers.
+    expect(VERIFIED_TOOL_PARSERS.has(argv[argv.indexOf('--tool-call-parser') + 1]),
+      `${name}: configured parser is not offered by vllm/vllm-openai:v0.31.0`).toBe(true)
   })
 })

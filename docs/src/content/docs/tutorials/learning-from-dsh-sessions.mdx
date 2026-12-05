@@ -1,0 +1,167 @@
+---
+title: Learning from Real dsh Sessions
+description: The operator's cycle — chat in dsh, rate answers with the feedback controls, export the session, train corrective and preference adapters while the card sleeps, and use the improved models back in dsh
+---
+
+This tutorial walks the **human side** of the learning loop end to end: a real chat in the DeepSeek
+Harness (dsh), your ratings on the answers you got, training that consumes them, and the improved
+adapter answering you again. It complements
+[Training Your First Adapter](/saip/tutorials/training-your-first-adapter/), which covers the pure-API
+knowledge path; this one is about **your verdicts on live conversation**.
+
+:::note[What was measured, not promised]
+Every mechanism below ran on the reference machine (RTX 3080 Laptop, 16,384 MiB). Correction-shaped
+verdicts installed **8 of 12** trained facts (held-out facts: 0 of 4 — the corpus did not contain them),
+measured by the quality gate with mechanical verdicts. Training and serving **never coexist** on one
+card: corrective SFT peaked at 11,042 MiB, weighted KTO at 14,603 MiB, the serving engine holds
+~14,354 MiB idle. The awake/sleep split is how both fit.
+:::
+
+## Prerequisites
+
+- The stack deployed and images built ([local deployment](/saip/guides/deploy-local/)); `saip status` green.
+- The Axolotl worker container running (operator-owned; the training gateway execs into it, it never
+  starts or stops it).
+- The harness profile that points dsh at the gateway (shipped in `harness/profile/cordis.patch.yml`,
+  installed to `$DSH_HOME/profiles/<name>/`): the gateway is declared as an `openai-completions`
+  provider at `http://host.docker.internal:8711/v1`, and the **models are the gateway's adapter
+  names** — a newly promoted adapter appears as a model with no config edit.
+
+## 1. Awake: serve and chat
+
+```bash
+saip awake        # stops training if running, starts the inference engine + gateway
+saip status       # engine healthy, adapters registered
+```
+
+Open dsh with the SAIP profile. The default model is the adapter named in the profile
+(`coding` in the shipped patch); the model list shows every registered adapter — `coding`,
+`preference`, `general`, and composites — and each accepts a version pin (`coding@14`) or resolves
+`@latest` to the newest promoted version. **Chat normally.** Ask for real work; the answers you are
+about to rate are the training data.
+
+## 2. Rate what you got — this is the signal
+
+On each finalized assistant message, dsh's message feedback records a **positive or negative rating**,
+an optional category, and an optional note. Ratings live in the session log, survive restarts, and
+never re-enter the model's context — rating an answer does not change the conversation.
+
+Rate generously and honestly: a negative rating on the exact turn where the model went wrong is worth
+more than a paragraph of summary later. When the model gets something *specifically* wrong, the
+strongest correction pattern is to **say the right answer in your next message** — corrective training
+learns from the condemned turn plus your replacement, and recall extraction turns that shape into
+knowledge the model can later reproduce (that is where the 8-of-12 measurement comes from).
+
+## 3. Export the session to the Data API
+
+When the session is done (or at any checkpoint — exports are incremental by message id):
+
+```bash
+saip bridge dsh <session-archive-path-or-id> coding \
+  --session-id <the-id-you-want-in-the-bucket> \
+  --token-secret SAIP_TOKEN_ADRIAN
+```
+
+The bridge exports the transcript **and your ratings** as feedback records (`source: human`, reward
+and confidence per verdict, `#299`/`#303`/`#305` semantics), typed corrections via `--corrections
+<file>` when you want to annotate beyond the clicks, and refuses to invent corrections from message
+text. `--session-id` matters: verdicts clicked *during* the chat and the exported transcript land in
+the same session record, which is what the strategies join on. See
+[Submit Feedback](/saip/guides/submit-feedback/) for the record shapes.
+
+**Documents** (knowledge embedding) are a separate, pure-API path — upload them as in the
+[first adapter tutorial](/saip/tutorials/training-your-first-adapter/#upload-documents); they feed the
+`general` adapter's continued-completion training, not the verdict-driven ones.
+
+## 4. Sleep: train while the card is free
+
+```bash
+saip sleep        # stops the engine (frees ~14 GB), starts the training gateway
+saip jobs         # the queue, newest first — empty for now
+```
+
+Queue the jobs your feedback should drive (strategy and scopes come from each adapter's declaration —
+you cannot mismatch them; a mismatch is refused 422 at creation, `#322`):
+
+```bash
+# corrective SFT on the coding adapter (sessions + feedback)
+curl -X POST http://localhost:8001/v1/learning/jobs \
+  -H "Authorization: Bearer $SAIP_TOKEN" -H 'content-type: application/json' \
+  -d '{"adapter": "coding"}'
+
+# weighted KTO preference tuning on the preference adapter (same verdict signal)
+curl -X POST http://localhost:8001/v1/learning/jobs \
+  -H "Authorization: Bearer $SAIP_TOKEN" -H 'content-type: application/json' \
+  -d '{"adapter": "preference"}'
+```
+
+Two behaviors worth knowing before you watch the queue:
+
+- **KTO claims first.** When multiple strategies are queued, `weighted_kto` runs before older
+  corrective/knowledge jobs (`#362`) — the live human-verdict signal reaches the card first. Other
+  strategies stay FIFO among themselves.
+- **The VRAM gate defers, it does not fail.** If the card cannot hold the job (floor 12,000 MiB free
+  by default), the job **stays queued** with a history line naming both numbers — *needs 12000 MiB
+  free, card reports 2304 MiB* — and no worker is touched (`#345`). A deferred job never blocks a
+  smaller feasible one behind it.
+
+## 5. Watch, and stop what should not run
+
+```bash
+saip jobs                 # list: id, status, adapter, strategy, age
+saip jobs <id>            # full history — deferral reasons and errors live here
+saip jobs cancel <id>     # stop a QUEUED job; running jobs are refused, not killed
+```
+
+Cancelling a running job is refused on purpose (`cannot_cancel_running`): killing a training exec
+mid-run would leave the record claiming a state the GPU never reached. Wait for it to finish or fail —
+failures carry the worker's log tail in the job history, not just an exit code.
+
+## 6. Awake again: use what you taught it
+
+```bash
+saip awake
+```
+
+Promotion happened inside the sleep cycle: each succeeded job uploaded adapter bytes to the bucket,
+wrote the version manifest, and moved `adapters/_index.json` last (so `@latest` never resolves to a
+half-uploaded version). Back in dsh, the adapter name you trained now resolves to the **new** version —
+no config edit, no restart of dsh; ask for the thing the model got wrong in step 2 and compare. Pin
+the previous version (`coding@18`) if you want an A/B in two sessions.
+
+## 7. Measure, don't vibe (optional but recommended)
+
+```bash
+pnpm --filter @saip/training quality-gate   # SAIP_QG_* knobs; see the guide
+```
+
+The gate chats both versions through the same pinned prompts and writes a verdict artifact to the
+bucket (`eval/<timestamp>-<adapter>-<verdict>.json`). When every prompt carries an `expect` marker the
+verdict is **mechanical** — compliance counts decide, the LLM rater is recorded but does not steer
+(`#352`). Read `truncated` first, then `saturated`, then the verdict: the
+[quality guide](/saip/guides/measure-training-quality/) is a two-minute read and prevents the two
+self-inflicted misreadings its author made on record.
+
+## Where the evidence lives
+
+| Artifact | Location |
+|---|---|
+| Session transcript + your feedback | bucket: `sessions/<id>`, `feedback/<id>` |
+| Job record with full history | bucket: `jobs/<id>.json` (deferrals, errors, log tails) |
+| What the trainer actually received | bucket: `jobs/<id>/dataset/manifest.json` (+ the JSONL), `jobs/<id>/axolotl.yaml` mirror |
+| Promoted versions + bytes | bucket: `adapters/<name>/v<N>/…`, `adapters/_index.json` |
+| Quality verdicts | bucket: `eval/…json` |
+| Engine logs (both lifetimes, survive container removal) | `var/loop-evidence/run-*/engine.log`, `var/loop-evidence/reclaimed/` |
+
+## Honest limits
+
+- **What ratings can teach:** corrective SFT changes what the model does *instead* of a condemned
+  turn; recall extraction installs discrete facts only from correction-shaped verdicts (your stated
+  replacement), and only the trained facts — held-out ones stayed at zero. Deep knowledge belongs in
+  documents, not chat ratings. KTO shifts preference between behavior classes; it is not a fact
+  installer.
+- **One card, one role at a time.** Anything that looks like "training while I chat" is the two
+  fighting over 16 GB; the gate's deferral line is it telling you so.
+- **If a result contradicts the source, render the function yourself before believing the run** —
+  the lesson that cost two live runs and is now
+  [the loop's provenance check](/saip/explanation/learning-loop/#build-provenance-which-tree-answered).

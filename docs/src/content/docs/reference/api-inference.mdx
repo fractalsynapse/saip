@@ -21,6 +21,21 @@ Every mutating/serving route (chat, systemone, data) is protected by a pluggable
 - Send `Authorization: Bearer <token>`; the token maps to a caller identity via named secrets.
 - The resolved caller selects their configured adapter automatically.
 - **Fail-closed:** unless `security.dev_mode` is explicitly `true`, a request without a valid bearer token is rejected with `401`. There is no silent fallback to an anonymous/default user on protected routes.
+
+Protected route groups on this gateway:
+
+| Prefix | Why it is protected |
+|---|---|
+| `/v1/chat/completions` | Inference on your adapters and, with `?record=true`, writes the session corpus. |
+| `/v1/systemone/*` | Same engine access under a different contract. |
+| `/v1/data/sessions/*` | Conversation transcripts. |
+| `/v1/data/feedback/*` | Reward records — unauthenticated writes are a way to steer any future adapter. |
+| `/v1/data/documents/*` | Knowledge corpus, same reasoning. |
+
+`GET /health` is intentionally public so a liveness probe needs no credential. The Data API prefixes
+were **not** guarded before #196 landed its intake protections: `GET /v1/data/sessions` returned
+transcripts and `POST /v1/data/feedback` accepted writes anonymously while chat correctly returned
+`401`. Each plugin now mounts the bearer guard on its own subtree.
 - `GET /health` stays public for liveness checks.
 
 :::note[Development]
@@ -48,7 +63,53 @@ OpenAI-compatible chat completion endpoint. Automatically selects the caller's c
 | `max_tokens`     | `number`   | No       | Maximum tokens in the response.                                  |
 | `top_p`          | `number`   | No       | Nucleus sampling threshold.                                      |
 | `stream`         | `boolean`  | No       | If `true`, response is SSE. Default `false`.                     |
+| `chat_template_kwargs` | `object` | No | Forwarded verbatim to vLLM (#342). `{"enable_thinking": false}` suppresses the served checkpoint's reasoning trace — measured on this machine at **3 completion tokens versus 117** for the same prompt. Absent keeps today's behaviour. `POST /v1/systemone/completions` sends `enable_thinking: false` **by default**, since every caller there wants a schema-constrained value; send `thinking: true` to restore it. |
 | `stop`           | `string \| string[]` | No | Stop sequences.                                        |
+| `tools`          | `Tool[]` | No | OpenAI function-tool definitions, forwarded to the engine unchanged (#239). |
+| `tool_choice`    | `"auto" \| "none" \| "required" \| object` | No | Selection policy for `tools`; ignored when `tools` is absent, and rejected with `400 unsupported_option` when `tools` is absent but a policy demands one (#239). |
+
+#### Thinking mode: both directions, thinking by default
+
+The served checkpoint emits **thinking narration by default** (measured on the pinned
+`QuantTrio/Qwen3.5-4B-AWQ`: 117 tokens of narration before the answer when nothing is passed, 3 with
+suppression). That default is the contract, per the operator's decision on #342:
+
+- **Chat (`/v1/chat/completions`)**: omit `chat_template_kwargs` and you get the model's own default —
+  thinking on. Pass `{"enable_thinking": false}` to suppress it for that request (faster, cheaper, and
+  safer for fixed-format answers); pass `{"enable_thinking": true}` to insist on it even where a
+  downstream caller suppressed. Both modes, every request, no profile bookkeeping.
+- **Structured output (`/v1/systemone/completions`)**: suppression is the default for the opposite
+  reason — narration is fatal to machine-parsed output (a schema extraction that swallows 117 thinking
+  tokens fails), so this route suppresses unless the body says `"thinking": true` to restore it.
+
+There is deliberately **no adapter-level thinking setting**: a declared default no consumer reads is
+the #230/#297 failure class, and per-request covers both modes on both routes. If a future serving
+mix needs per-adapter defaults, that is a new decision with a named consumer, not this one.
+
+#### Messages
+
+`messages` entries are OpenAI-shaped and are passed through so a tool-calling conversation can be replayed (#239):
+
+| Field | Type | Notes |
+|---|---|---|
+| `role` | `"system" \| "user" \| "assistant" \| "tool"` | |
+| `content` | `string \| null` | `null` is legal on an assistant message that only made tool calls. |
+| `tool_calls` | `object[]` | On an assistant message: the calls the model asked for. Replayed verbatim on later turns. |
+| `tool_call_id` | `string` | On a `role: "tool"` message: which call this result answers. |
+
+An assistant reply that used tools appears in the non-streaming envelope as
+`choices[].message.tool_calls`, and the streaming path forwards the engine's `tool_calls`
+fragments (including `index` and `arguments` deltas) without reassembling them — reassembly belongs
+to the client, which is also where it happens for OpenAI itself.
+
+:::note[Why this is documented at all]
+Before #239 the route read only `model`, `messages`, `temperature`, `max_tokens`, `top_p`, `stop` and
+`stream`. A request carrying `tools` returned HTTP 200 with prose describing a tool the model was never
+offered — no error, no echo, nothing to tell the caller its instruction was discarded. Silent dropping of
+a request field is the failure this repository keeps meeting (#230's config keys, #231's text-only
+storage read, #233's `local_path`), so the rule now stated here is the one the implementation follows:
+**a field the platform cannot honour is refused with a named error, never accepted and ignored.**
+:::
 
 ### Response (non-streaming)
 
@@ -93,6 +154,52 @@ curl -X POST http://localhost:8000/v1/chat/completions \
     "temperature": 0.7
   }'
 ```
+
+## GET /v1/adapters
+
+Composite-aware status. `GET /v1/models` is the OpenAI-compatible list (id per adapter); this is the
+operational view, and it exists because §A's "composites recompile" needed to be **observable** before it
+could be trusted (#244).
+
+```json
+{
+  "object": "list",
+  "adapters": [
+    { "name": "coding", "id": "coding", "object": "model", "scope": "domain", "composite": false, "latest": 12 },
+    { "name": "default-agent", "id": "default-agent", "object": "model", "scope": "user", "composite": true,
+      "state": "stale", "gain": 1.25, "merge": "weighted_linear",
+      "components": [ { "id": "general", "version": 7, "weight": 1 },
+                      { "id": "coding", "version": 13, "weight": 0.7 } ] }
+  ]
+}
+```
+
+`state` for a composite:
+
+| Value | Meaning | Operator action |
+|---|---|---|
+| `current` | a compiled artifact exists whose recorded `composition` matches the components as they resolve now | none |
+| `stale` | a compiled artifact exists but a component promoted since | compile |
+| `never_compiled` | the plan resolves, no artifact has been produced | compile |
+| `unresolvable` | planning fails (`error.code`, e.g. `unresolved_version` for a component never promoted, `base_mismatch`) | fix the registry or promote the component |
+| `no_compiler` | the compiler is not installed in this context | deployment defect |
+
+`latest` on a leaf is the same value the chat path resolves, passed through the composition root rather than
+re-derived here — a second definition of "latest" is how an alias ends up disagreeing with the version it
+names.
+
+Staleness is evaluated against the index the gateway last read; call `adapterCompiler.refreshVersions()` (or
+wait for the lazy refresh a `@latest` miss triggers) so a promotion that arrived after boot is seen. A
+composite whose plan already resolved would otherwise never miss, and so would never notice.
+
+## POST /v1/adapters/:name/compile
+
+Requests a compile for one composite. The plan is resolved first, so a bad registry answers `422` with the
+planning error. **With no merge backend installed in the build — the current state, tracked as #244 part B —
+this returns `501 compile_backend_missing`** and names the gap in the message, rather than returning a
+success that produced nothing. A composite that merely looks compiled is the same class of defect as
+#233's unregistered adapter and #239's dropped tools: the response says one thing and the system did
+another.
 
 ## GET /v1/models
 
@@ -231,9 +338,14 @@ Submit a document for processing. The registered document processor plugins hand
 |---------------|-------------------------------------|----------|--------------------------------------------|
 | `source`      | `string`                            | Yes      | Origin URI or description.                 |
 | `source_type` | `'document' \| 'repository' \| 'dataset'` | Yes | Source classification.              |
-| `content`     | `string`                            | Yes      | Raw document content.                      |
+| `content`     | `string`                            | Yes      | Raw document content. Stored verbatim under `source_key`; the processor's output goes to `processed_key`. |
 | `license`     | `string`                            | No       | SPDX license identifier.                   |
 | `tags`        | `string[]`                          | No       | Classification tags.                       |
+
+Both provenances can coexist on one `message_id` — a human ↑ and a model self-rating are different facts about
+the same turn, and a caller can ask for one kind with `GET /v1/data/feedback?source=systemone`. Records
+written before `source` existed carry none and are read as `human`; the response echoes the resolved value so
+that inference is visible rather than assumed.
 
 ### Response `201 Created`
 
@@ -245,6 +357,8 @@ Submit a document for processing. The registered document processor plugins hand
   "hash": "sha256:a1b2c3...",
   "size_bytes": 4096,
   "processed_by": "markdown-processor",
+  "source_key": "knowledge/doc-20250115-001/source.md",
+  "processed_key": "knowledge/doc-20250115-001/processed.md",
   "created_at": "2025-01-15T10:30:00Z"
 }
 ```
@@ -310,9 +424,12 @@ Upload a session history for corrective SFT training. Sessions contain conversat
 
 | Field       | Type        | Required | Description                                    |
 |-------------|-------------|----------|------------------------------------------------|
-| `session_id`| `string`    | Yes      | Unique session identifier.                     |
+| `session_id`| `string`    | No       | **Optional** (#303). Export into this id instead of letting the gateway mint `sess-YYYYMMDD-NNN` — required so a verdict clicked live in the dsh chat shares an identity with the transcript written later. Validated as `[A-Za-z0-9_.:-]`, ≤128 chars, no path separators (refused, never rewritten). If the id already exists the request returns **409 `session_exists`** rather than overwriting.                     |
+| `terminal`  | `object`    | No       | The harness run's terminal state, as recorded by the final `turn/end` event: `{ kind, message?, code?, turn? }` (#329). `kind: "error"` means the transcript is **partial** — the last turn never finished, so a verdict attached to it describes work that did not complete. Stored on the session record and returned by `GET`. Non-object values are ignored rather than coerced. |
 | `messages`  | `Message[]` | Yes      | Array of conversation messages.                |
 | `metadata`  | `object`    | No       | Additional session context.                    |
+
+`caller` and `adapter_id` are also required; a request missing either is `400 invalid_request`.
 
 ### Response `201 Created`
 
@@ -366,6 +483,9 @@ Submit a feedback record linked to a session. Used as reward signal for weighted
 | `confidence`    | `number`                  | No       | Confidence weight (0–1).                               |
 | `dimensions`    | `Record<string, number>`  | No       | Multi-dimensional reward breakdown.                    |
 | `feedback_text` | `string`                  | No       | Free-form human commentary.                            |
+| `source`        | `'human' \| `'systemone'`   | No       | Who produced the verdict (#299). `human` = an ↑/↓ the operator clicked in the harness; `systemone` = the model scoring its own turn via `/v1/systemone/completions`. Defaults to `human`, and an unrecognised value is **rejected rather than defaulted** — coercing it would launder model self-ratings into user approvals, which `weighted_kto` must not do. |
+| `approval`      | `number`                  | No       | Model self-rating on the operator's **-5..+5** scale (validated against `feedback.approvalRange`). Requires `source: "systemone"`; a human verdict uses `reward`. Out-of-range or non-finite values are rejected with `400 invalid_request`. |
+| `pair_message_id` | `string`                | No       | The human message that made the rated turn consequential. The KTO design runs its two invocations at a turn boundary ending in a human consequence and conditions the guidance call on that message; without this id the pairing is unrecoverable from stored data. |
 
 ### Response `201 Created`
 
@@ -375,6 +495,7 @@ Submit a feedback record linked to a session. Used as reward signal for weighted
   "session_id": "sess-abc123",
   "reward": 2,
   "confidence": 0.9,
+  "source": "human",
   "created_at": "2025-01-15T11:00:00Z"
 }
 ```
@@ -452,6 +573,30 @@ All endpoints return standard HTTP error codes with a JSON body:
 | `500`  | `internal_error`      | Bug inside SAIP (adapter load failure, R2 write failure).      |
 | `502`  | `backend_error`       | The inference engine is unreachable or returned an error status. The engine's own message is forwarded; this is not retried. |
 | `503`  | `backend_unavailable` | No engine is attached (`SAIP_VLLM_BASE_URL` unset) or GPU offline. |
+| `502`  | `adapter_hash_mismatch` | Promoted adapter bytes do not match the promotion manifest — refuse rather than serve base weights under the adapter's name (#233). |
+| `502`  | `adapter_load_refused` | The engine rejected the adapter (DoRA magnitude vectors, `embed_tokens`/`lm_head` modules, no free LoRA slot). The engine's message is passed through verbatim: the fix is in the compiler (#233). |
+| `503`  | `adapter_not_loaded` | The engine has no such model **and** re-registering it did not help (#324). Distinct from `adapter_load_refused`: nothing is wrong with the adapter — the gateway's own registry went stale because the engine restarted underneath it. |
+| `502`  | `adapter_manifest_invalid` | A promotion manifest exists but names no files. |
+| `503`  | `adapter_unavailable` | The named adapter version has no manifest in the bucket (unpromoted, stale pin, or an interrupted promotion) (#233). |
+| `503`  | `adapter_incomplete` | The manifest lists an object that the bucket does not have yet — replication still in flight (#233). |
+| `502`  | `compile_backend_missing` | A composite was asked to compile but no merge backend is installed in this build. The response names what is absent instead of returning a success that produced nothing (#244). |
+| `503`  | `adapter_cache_unwritable` | The gateway cannot write its adapter cache mount; check the `/app/adapters` volume (#233). |
+
+### Engine restarts and LoRA registrations (#324)
+
+vLLM forgets every **runtime-loaded** LoRA when its process restarts; only modules passed to
+`--lora-modules` at boot survive. The gateway therefore treats a "model not found" answer from the engine as
+a stale memo: it forgets its own registration, loads the adapter again, and retries the request **once**. If
+the retry still fails, the caller gets `503 adapter_not_loaded` rather than a relayed vLLM message, because
+the honest cause lives on the gateway side.
+
+This matters for any deployment that restarts the engine — including SAIP's own single-card §D cycle, which
+stops the engine to free VRAM for training and starts it again to serve: without the invalidation, the first
+chat turn after a restart that asks for an adapter other than the one just promoted fails with
+`The model <name> does not exist` while the bucket, the adapter cache and the index are all correct. The
+loader also exposes `reset()` for callers that know a restart happened and want to invalidate eagerly rather
+than reactively.
+| `503`  | `adapter_load_unsupported` | The configured backend cannot register LoRA at runtime (a non-HTTP `VllmBackend` without `loadLora`) (#233). |
 | `504`  | `backend_timeout`     | The engine did not answer within `SAIP_VLLM_TIMEOUT_MS`.       |
 
 :::note[Why 502 and 504 are separated from 500]

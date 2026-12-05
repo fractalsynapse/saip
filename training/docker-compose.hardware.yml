@@ -1,0 +1,45 @@
+# Acceptance-tier worker: bind mounts instead of named volumes.
+#
+# Why this file exists: the runner executes `docker exec axolotl-worker …` from a **host-run**
+# training API (design record §P5, and the containerized API has no socket — mounting one was
+# rejected as a root-equivalent widening). A host process cannot write into a Docker *named* volume
+# by path, so the base compose file's `training-data` / `adapter-output` volumes make the handoff
+# unobservable from the side that creates the dataset. Binding the same directories lets one host
+# path serve both views: the gateway writes `<repo>/var/training-data/jobs/<id>/…`, the container
+# reads it as `/app/data/jobs/<id>/…`, and `lib/workspace.ts` is what guarantees those are the same
+# file. If they ever stop being the same, the run fails as `training_failed` rather than silently.
+#
+# Usage:
+#   mkdir -p var/training-data var/adapter-output var/model-cache
+#   docker compose -f training/docker-compose.hardware.yml up -d axolotl-worker
+#
+# The container name is pinned because that is the string the runner execs into.
+services:
+  axolotl-worker:
+    # Built from training/Dockerfile.worker: axolotl main + transformers 5.22 (registers qwen3_5) on a
+    # torch/CUDA pair that matches the image. The old pin, winglian/axolotl:main-latest, is axolotl
+    # 0.5.0 with transformers 4.46.1 — it cannot load the base model SAIP serves, and the runner's
+    # `docker exec` found no axolotl console script inside it at all.
+    # Build once before `up -d`: docker compose -f training/docker-compose.hardware.yml build axolotl-worker
+    image: saip-axolotl:worker-2026-11-28
+    build:
+      context: ..
+      dockerfile: training/Dockerfile.worker
+    container_name: axolotl-worker
+    runtime: nvidia
+    env_file:
+      - ../.env
+    volumes:
+      - ../saip.yaml:/app/saip.yaml:ro
+      - ../var/training-data:/app/data
+      - ../var/model-cache:/root/.cache/huggingface
+      - ../var/adapter-output:/app/output
+    command: ["tail", "-f", "/dev/null"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped

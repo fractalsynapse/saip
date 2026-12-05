@@ -13,6 +13,24 @@ import { parseRef } from '@saip/shared'
 export interface VersionSource {
   /** Return the current promoted version number for an adapter name, or undefined. */
   latestVersion(name: string): number | undefined
+  /**
+   * Optional: force a re-read of the underlying source (#244).
+   *
+   * The production source reads `adapters/_index.json` once and refreshes lazily when a name *misses*.
+   * That is right for serving — a miss is the signal to look again — and wrong for staleness: a composite
+   * plan resolves happily from the cached snapshot, so "did a component promote?" would be answered from
+   * boot state forever. A source that can be refreshed says so; a test double can omit it.
+   */
+  refresh?(): Promise<void>
+  /**
+   * Optional: the `CompositionRecord` recorded when a composite was last compiled, if ever (#244).
+   *
+   * Without it the only honest answer about a composite is "never compiled", so staleness — the thing the
+   * trigger exists to detect — could never be reported. The index is the source of truth because it is the
+   * same object `r2-sync` commits last, which means a promotion and the composition it invalidates are
+   * observed together rather than racing.
+   */
+  compositionOf?(name: string): CompositionRecord | undefined
 }
 
 export interface CompilePlan {

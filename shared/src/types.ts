@@ -79,10 +79,138 @@ export interface AdapterManifest {
   updated_at: string
 }
 
-/** Global adapter index stored in R2 at adapters/_index.json */
+/** One promoted version's entry in the index. Enough to answer "what produced this" without reading the version manifest. */
+export interface AdapterVersionEntry {
+  job_id: string
+  base_model: string
+  trained_at: string
+  records?: number
+}
+
+/** One adapter lineage: its versions and the pointer `@latest` resolves through. */
+export interface AdapterLineage {
+  latest: number
+  versions: Record<string, AdapterVersionEntry>
+}
+
+/**
+ * Global adapter index stored at `adapters/_index.json`.
+ *
+ * This replaced the earlier `{ adapters: Record<canonicalId, AdapterManifest>, aliases: {...} }`
+ * shape in #198b. That design kept two objects in charge of one fact — a promotion wrote the version
+ * record and then moved an alias — so a crash in between left `@latest` naming bytes that were never
+ * uploaded. Holding `latest` inside the lineage makes the index write the single commit point, which
+ * is what the promotion ordering in `training/src/plugins/r2-sync.ts` depends on. No `aliases` map
+ * exists anymore: `@latest` is derived, so it cannot go stale.
+ */
 export interface AdapterIndex {
-  adapters: Record<string, AdapterManifest>
-  aliases: Record<string, string>  // e.g., "general@latest" → "general@000042"
+  adapters: Record<string, AdapterLineage>
+  updated_at: string
+}
+
+export type LearningJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+
+/** One append-only status change. `detail` carries the runner's short reason, never a log blob. */
+export interface JobHistoryEntry {
+  at: string
+  status: string
+  detail?: string
+}
+
+/**
+ * Persisted learning-job record, stored at `jobs/<id>.json` (design record §2.2).
+ *
+ * Every field has a named consumer: `dataset.sha256` is the determinism proof #196 is judged by,
+ * `artifact` is what `r2Sync` uploads, `version` is assigned only at promotion so a succeeded job
+ * that was never promoted says so by leaving it absent, and `history` is the audit trail a
+ * training run needs when the process that ran it is gone.
+ *
+ * There is deliberately no `progress` field: nothing produces a meaningful fraction, and a number
+ * that is always 0 or always guessed is worse than no number.
+ */
+export interface LearningJobRecord {
+  id: string
+  /** Authenticated principal, from the existing x-saip-caller/principal path. */
+  caller?: string
+  adapter: string
+  strategy: string
+  data_scopes: string[]
+  data_ids?: string[]
+  params: Record<string, unknown>
+  inherited: { strategy: boolean; data_scopes: boolean }
+  status: LearningJobStatus
+  error?: { code: string; message: string }
+  /**
+   * P3 output. `sha256` is the determinism proof: it covers the canonical concatenation of the
+   * trained bucket files, while `files` keeps each bucket's own hash, record count and loss weight.
+   * A rejected sidecar may appear in `files` with `role: 'rejected'` and no weight — it is written for
+   * provenance and is never listed in the generated Axolotl config.
+   */
+  dataset?: {
+    key: string
+    sha256: string
+    records: number
+    format: string
+    files?: Array<{ key: string; sha256: string; records: number; weight?: number; role: 'target' | 'rejected' }>
+  }
+  config?: { key: string; sha256: string }
+  artifact?: { prefix: string; base_model: string }
+  /** Assigned at promotion ONLY; links back via the adapters index. */
+  version?: number
+  history: JobHistoryEntry[]
+  created_at: string
+  updated_at: string
+}
+
+/** What `jobs/_index.json` holds per job — enough to filter a list without reading every record. */
+export interface LearningJobSummary {
+  status: LearningJobStatus
+  adapter: string
+  strategy: string
+  created_at: string
+  updated_at: string
+}
+
+/** Index of job summaries. Single-writer: only the training gateway mutates `jobs/`. */
+export interface LearningJobIndex {
+  jobs: Record<string, LearningJobSummary>
+  updated_at: string
+}
+
+/** Selector clause naming a subset of the knowledge corpus (saip.yaml `libraries:`). */
+export interface LibraryFilter {
+  tags?: string[]
+  source_type?: 'document' | 'repository' | 'dataset'
+  ids?: string[]
+}
+
+/** A named library as declared in config. Membership is derived, never authored. */
+export interface LibraryDefinition {
+  name: string
+  description?: string
+  filter?: LibraryFilter
+}
+
+/**
+ * Materialized library at `libraries/<name>/manifest.json` (#196, epic #64 B3).
+ *
+ * A manifest records the filter that produced the membership alongside the member keys, so a
+ * reader can see *why* a library contains what it does, and so pruning after a config edit is a
+ * delete rather than a guess. It is a view over `knowledge/` — no document bytes are copied here,
+ * which is what keeps a filter change from duplicating the corpus.
+ */
+export interface LibraryManifest {
+  name: string
+  filter: LibraryFilter
+  /** Knowledge document keys, sorted. */
+  members: string[]
+  count: number
+  updated_at: string
+}
+
+/** Registry of materialized libraries, so a stale manifest can be detected and pruned. */
+export interface LibraryIndex {
+  libraries: Record<string, { count: number; updated_at: string }>
   updated_at: string
 }
 
@@ -119,6 +247,26 @@ export interface FeedbackRecord {
   confidence?: number
   dimensions?: Record<string, number>
   feedback_text?: string
+  /**
+   * Who produced the verdict (#299). `human` is an ↑/↓ the operator clicked in the harness; `systemone`
+   * is the model scoring its own turn through `/v1/systemone/completions`. The distinction is load-bearing:
+   * `weighted_kto` must not weight a self-rating as a user approval, and treating a missing value as
+   * unknown rather than as `human` would invalidate every record written before this field existed.
+   * Absent therefore means `human`, and the API echoes the resolved value so the inference is visible.
+   */
+  source?: 'human' | 'systemone'
+  /**
+   * Model self-rating on the operator's −5..+5 scale, distinct from `reward` (the corrective_sft
+   * keep/reinforce scalar, validated against `feedback.rewardRange`). Only meaningful with
+   * `source: 'systemone'`; rejected outside the range so a malformed self-rating cannot pass as a score.
+   */
+  approval?: number
+  /**
+   * The human message that made this turn consequential (#299). The KTO design runs its two invocations
+   * *at a turn boundary ending in a human consequence* and conditions the guidance call on that next
+   * message; without this id the pairing is unrecoverable from stored data.
+   */
+  pair_message_id?: string
   created_at: string
 }
 
@@ -133,3 +281,23 @@ export interface UserEntry {
 
 /** Platform mode */
 export type PlatformMode = 'awake' | 'asleep' | 'down'
+
+/**
+ * A composite compile plan: which promoted adapter versions combine into which composite, and how.
+ *
+ * Declared in shared rather than in the gateway that first produced it (#244) because two packages now
+ * need the identical shape: `inference` plans and reports staleness, `training` executes the merge and
+ * records the composition. The previous arrangement — a plan type inside `inference/src/lib` — meant the
+ * executor would have to define its own copy, which is how a producer and a consumer drift on field names.
+ * #233 paid for exactly that with a manifest whose shape each side had imagined.
+ */
+export interface CompilePlan {
+  /** Composite adapter name, without version. */
+  name: string
+  gain: number
+  /** Merge algorithm. Only `weighted_linear` has an executor today; others must be refused, not degraded. */
+  merge: string
+  /** Base checkpoint every component must share; a mismatch makes the composite meaningless. */
+  base?: string
+  components: Array<{ id: string; version: number; weight: number }>
+}

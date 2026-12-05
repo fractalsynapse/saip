@@ -10,7 +10,11 @@ export * from './secret-access.js'
 export * from './hosting.js'
 export * from './secrets-store.js'
 export * from './profiles.js'
+export * from './storage.js'
+export * from './committed-secrets.js'
+export * from './scopes.js'
 export * from './auth.js'
+export * from './zstd-frames.js'
 export * from './monitoring.js'
 // Services require a Cordis runtime; import from '@saip/shared/services'.
 export {

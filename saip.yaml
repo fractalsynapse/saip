@@ -30,6 +30,11 @@ model:
 # reproducing a report), or pass `--profile` for a single run.
 # profile: inference-8gb
 
+# Profile selection: deliberately NOT pinned in this shipped file — a pin here would cap every machine
+# that runs it at one tier, so engine resolution probes the GPU and picks the highest tier the card
+# satisfies (pinned by inference/tests/config.test.ts). For TRAINING defaults (#297) the tier is
+# selected by `SAIP_PROFILE` in the host environment — this machine's .env sets
+# SAIP_PROFILE=full-loop-12gb — or by adding a top-level `profile:` key on a single-machine deployment.
 profiles:
   # Measured on an RTX 3080 Laptop (SM 8.6): 6,988 MiB peak, coherent generation,
   # working tool calls, 4 LoRA slots loaded.
@@ -46,6 +51,14 @@ profiles:
       enable_lora: true
       max_loras: 4
       max_lora_rank: 16
+      # Tool calling must be enabled here or the gateway's forwarded `tools` (inference #239)
+      # reaches an engine that answers every request with
+      #   502 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser
+      # Both keys are required; profiles.ts refuses to render a half-configured engine rather
+      # than booting one that silently drops tool calls (#288). Parser names come from the
+      # pinned engine's own advertised list — regenerate it, never recall it.
+      enable_auto_tool_choice: true
+      tool_call_parser: qwen3_coder
   # Same card serves and trains, time-shared via awake/sleep — never concurrently.
   # bf16 LoRA is the documented path: 4-bit QLoRA on Qwen3.5 is discouraged upstream.
   full-loop-12gb:
@@ -67,8 +80,23 @@ profiles:
       enable_lora: true
       max_loras: 4
       max_lora_rank: 16
+      # Tool calling must be enabled here or the gateway's forwarded `tools` (inference #239)
+      # reaches an engine that answers every request with
+      #   502 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser
+      # Both keys are required; profiles.ts refuses to render a half-configured engine rather
+      # than booting one that silently drops tool calls (#288). Parser names come from the
+      # pinned engine's own advertised list — regenerate it, never recall it.
+      enable_auto_tool_choice: true
+      tool_call_parser: qwen3_coder
     training:
-      precision: bf16
+      # Applied since #297 when this tier is selected (top-level `profile:` or SAIP_PROFILE): these keys
+      # are the LOWEST layer of one precedence chain — tier < top-level `training:` <
+      # `training.methods.<strategy>` < adapter `training.params` < job `params` — resolved once at the
+      # training composition root, asserted on the mirrored axolotl.yaml by test. On this host the
+      # visible effect: `weighted_kto` (whose method block sets no sequence_len) trains at this tier's
+      # 2048 instead of Axolotl's default; corrective and knowledge keep their method-level 4096, and
+      # QLoRA stays the top-level `precision: 4bit`. `precision` is deliberately NOT set here: 4-bit
+      # QLoRA is this deployment's choice, not a property of every 12 GB card.
       sequence_len: 2048
       gradient_checkpointing: true
       optimizer: adamw_bnb_8bit
@@ -107,17 +135,70 @@ adapters:
   # General-purpose components with independent training cadences
   - name: general
     scope: global
+    trainable: true
     description: "Baseline behaviors and general knowledge"
+    # Required for a training job: `no_base_model` is refused at config time, and the first live
+    # knowledge_embedding run reached that stage only after the scope rule of #322 let the job through.
+    # Same checkpoint as `coding` because it is the one that fits this card under 4-bit; a host with more
+    # VRAM can point this at the bf16 weights instead.
+    base: "Qwen/Qwen3.5-4B"
     training:
       strategy: knowledge_embedding
       data_scopes: [documents]
+      # Row size for continued-pretraining records. The strategy reads it from the job record, and it is
+      # NOT an Axolotl field — see training/src/plugins/strategy-knowledge-embedding.ts (#317).
+      params:
+        chunk_chars: 1600
+        num_epochs: 1
+        learning_rate: 0.00002
 
   - name: coding
     scope: domain
     description: "Software engineering behaviors"
+    # The checkpoint Axolotl TRAINS against, deliberately not `model.base`: serving needs the
+    # community AWQ build because 4-bit weights fit this card, while bf16 LoRA trains on the original
+    # (QLoRA on this model is discouraged upstream and out of the MVP — see hardware-profiles).
+    # reference/configuration.md#base-on-a-leaf-adapter (#196/#197)
+    base: "Qwen/Qwen3.5-4B"
     training:
       strategy: corrective_sft
       data_scopes: [sessions, feedback]
+      # Defaults for jobs targeting this adapter (README: adapters[].training.params). Axolotl requires
+      # learning_rate; the batch sizes and checkpointing exist to fit a 4B bf16 LoRA alongside the
+      # desktop's ~3 GiB of existing VRAM on a 16 GB card — measured, not assumed (#197b).
+      params:
+        learning_rate: 0.0002
+        num_epochs: 1
+        batch_size: 1
+        micro_batch_size: 1
+        gradient_checkpointing: true
+
+  # Preference-tuning profile (#331, #294 item 4). Exists so `weighted_kto` is SELECTABLE rather than
+  # only reachable by passing `strategy` per job: `resolveJobLinkage` takes data_scopes from the adapter
+  # (job-linkage.ts:93, always inherited), so before this profile no configured adapter could name the
+  # strategy at all — the same declared-but-unreachable family as #230/#297.
+  - name: preference
+    scope: domain
+    trainable: true
+    description: "Behavioural preference tuning from human verdicts and model self-ratings"
+    # Same checkpoint as `general`: the 4-bit-capable AWQ build, because bf16 loads the 4.56B base as
+    # ~9.1 GiB and a real dataset OOMed the card (#298 measured 10.78 GiB in use of 15.58 with the engine
+    # stopped). "QLoRA is discouraged upstream" was contradicted by that measurement on this hardware.
+    base: "Qwen/Qwen3.5-4B"
+    training:
+      strategy: weighted_kto
+      data_scopes: [sessions, feedback]
+      params:
+        learning_rate: 0.0002
+        num_epochs: 1
+        # Both batch fields must be >= 2 for KTO: TRL raises when
+        # `per_device_train_batch_size <= 1` while computing the KL term (kto_trainer.py:896), and
+        # gradient_accumulation does NOT satisfy it (#307 measured five refused runs before that was
+        # understood). The generator enforces the floor; declaring it here keeps the profile honest about
+        # what the trainer needs and what it will cost in VRAM.
+        batch_size: 2
+        micro_batch_size: 2
+        gradient_checkpointing: true
 
   # Composite user adapter: weights per component + overall gain.
   # Compiled offline (ΔW = Σ wᵢ·ΔWᵢ, then ×gain) into one named artifact.
@@ -153,6 +234,13 @@ inference:
 training:
   port: 8001
   gpu_node: "local"
+  # QLoRA. Part of the single precedence chain the composition root resolves (#297): the selected
+  # tier's `training:` block merges UNDER this one — tier < top-level < methods < adapter params < job
+  # params — so values here are host choices that beat hardware-tier defaults, and both reach the
+  # generator through one object, never a second copy (#230). The old note claiming tier keys never
+  # reached Axolotl described the pre-#297 behavior; it was the workaround's justification.
+  precision: 4bit
+  optimizer: adamw_bnb_8bit
   methods:
     knowledge_embedding:
       enabled: true
@@ -175,7 +263,11 @@ security:
   dev_mode: false
   # Map callers to bearer-token secrets. Populate for real deployments; the
   # shipped example is inert until SAIP_TOKEN_* secrets exist in the environment.
-  api_tokens: []
+  api_tokens:
+    # Operator's interactive token (dsh + curl). The VALUE lives in .env / the secret store —
+    # only the NAME is committed, per the security rule above.
+    - caller: adrian
+      token_secret: SAIP_GATEWAY_TOKEN
   #  - caller: alice
   #    token_secret: SAIP_TOKEN_ALICE
   # ui.admin_secret was REMOVED (#90): it named a secret for a web-UI admin password, but no UI

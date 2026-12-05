@@ -27,7 +27,14 @@ Committed config references secrets by **name**. Token values live in the shell 
 
 ## Fail-closed default
 
-The default posture is deny: with `dev_mode: false` and no resolvable matching token, protected routes return `401`. There is **no silent fallback** to an anonymous or default user on authenticated routes — resolving "unknown caller → default user" applies only *after* a request has authenticated. `GET /health` is intentionally public for liveness probes.
+The default posture is deny: with `dev_mode: false` and no resolvable matching token, protected routes
+return `401`. "Protected" means every `/v1/*` group on both gateways — inference chat and system-one,
+the Data API (`/v1/data/sessions`, `/v1/data/feedback`, `/v1/data/documents`), and the Learning API
+(`/v1/learning/jobs/*`). Listing the Data API explicitly is not padding: it was mounted without a
+guard while chat was guarded, so a deployment could expose its entire training corpus and accept
+anonymous reward writes while the docs' phrase "protected routes" read as though it covered everything.
+A route group is protected because a named test asks for it without a token and gets `401`, not because
+a sentence implies it. There is **no silent fallback** to an anonymous or default user on authenticated routes — resolving "unknown caller → default user" applies only *after* a request has authenticated. `GET /health` is intentionally public for liveness probes.
 
 ## Dev mode
 

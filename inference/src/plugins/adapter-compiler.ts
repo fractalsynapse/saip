@@ -59,6 +59,40 @@ export class AdapterCompilerService extends Service {
     this.versions = versions
   }
 
+  /**
+   * Re-read the version source so staleness reflects promotions that landed after boot.
+   *
+   * The production source refreshes lazily on a *miss*, but a composite plan resolves successfully from
+   * its cached snapshot — so without this call, "is default-agent stale?" is answered from the state at
+   * startup, and a promotion never shows up (#244).
+   */
+  async refreshVersions(): Promise<void> {
+    await this.versions.refresh?.()
+  }
+
+  /**
+   * Composite state, derived rather than assumed (#244).
+   *
+   * `never_compiled` and `stale` call for different operator actions — run a compile versus re-run a
+   * compile — so they are not collapsed. `unresolvable` carries the planning error, because a composite
+   * whose component was never promoted looks identical to a stale one from the outside and is not.
+   */
+  state(name: string):
+    | { state: 'current' | 'stale' | 'never_compiled'; components: CompilePlan['components']; merge: string; gain: number }
+    | { state: 'unresolvable'; error: { code: string; message: string } } {
+    const result = planCompile(name, this.adapters, this.versions)
+    if (!result.ok) return { state: 'unresolvable', error: result.error }
+    const prior = this.versions.compositionOf?.(name)
+    if (!prior) return { state: 'never_compiled', components: result.plan.components, merge: result.plan.merge, gain: result.plan.gain }
+    return {
+      state: isStale(prior, result.plan) ? 'stale' : 'current',
+      components: result.plan.components, merge: result.plan.merge, gain: result.plan.gain,
+    }
+  }
+
+  /** Whether a merge backend exists — a route must not report progress it cannot make. */
+  get hasBackend(): boolean { return this.backend !== undefined }
+
   setBackend(backend: CompilerBackend) {
     this.backend = backend
   }

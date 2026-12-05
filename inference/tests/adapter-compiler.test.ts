@@ -108,3 +108,86 @@ describe('planToRecord + isStale', () => {
     expect(r.ok && isStale(prev, r.plan)).toBe(true) // gain 1.0 vs 1.25
   })
 })
+
+/**
+ * The composition root, not the pure function.
+ *
+ * Everything above calls `planCompile(...)` directly with a hand-built `VersionSource`, which is why
+ * #244 could sit in this repo unnoticed: the plugin installed by `createApp()` received **no** adapters
+ * and **no** version source, so every real plan resolved to "no promoted version" while the suite stayed
+ * green. A library that works when you hand it its inputs proves nothing about a deployment that never
+ * hands them over — the same distinction #233 had to learn about the loader and #238 about the backend.
+ */
+describe('the compiler is wired into the gateway, not merely available (#244)', () => {
+  it('resolves a composite against the promoted versions the bucket reports', async () => {
+    const { createApp } = await import('../src/index.js')
+    const { MemoryStorage } = await import('../src/lib/backends.js')
+    const { fileURLToPath } = await import('node:url')
+    const { loadConfig } = await import('../src/lib/config.js')
+    const base = loadConfig(fileURLToPath(new URL('../../saip.yaml', import.meta.url)))
+
+    const storage = new MemoryStorage()
+    // Promote the components the committed registry composes into `default-agent`.
+    for (const [name, v] of [['general', 7], ['coding', 12]] as const) {
+      const prefix = `adapters/${name}/v${String(v).padStart(6, '0')}/`
+      await storage.put(`${prefix}manifest.json`, JSON.stringify({ adapter: name, version: v, files: [] }))
+    }
+    await storage.put('adapters/_index.json', JSON.stringify({
+      adapters: { general: { latest: 7, versions: { '7': { job_id: 'j-g', base_model: 'b', trained_at: 'x' } } },
+                  coding: { latest: 12, versions: { '12': { job_id: 'j-c', base_model: 'b', trained_at: 'x' } } } },
+    }))
+
+    const ctx = (await createApp({
+      storage,
+      config: { ...base, security: { dev_mode: true, api_tokens: [] } },
+    })) as any
+
+    const result = ctx.adapterCompiler.plan('default-agent')
+    // The assertion that fails against an inert installation: no adapters → no plan at all.
+    expect(result.ok, `plan failed: ${JSON.stringify(result.error)}`).toBe(true)
+    // `id`/`version`/`weight` is what CompilePlan declares (lib/adapter-compiler.ts:24) — asserted
+    // against the real shape, after #233 taught me what guessing a contract's field names costs.
+    const byId = Object.fromEntries(result.plan.components.map((c: any) => [c.id, c.version]))
+    expect(byId).toEqual({ general: 7, coding: 12 })
+    expect(result.plan.components.map((c: any) => c.weight).sort()).toEqual([0.7, 1])
+    expect(result.plan.name).toBe('default-agent')
+    expect(result.plan.gain).toBe(1.25)
+    expect(result.plan.merge).toBe('weighted_linear')
+  })
+
+  it('reports the composite stale as soon as a component promotes (#244)', async () => {
+    const { createApp } = await import('../src/index.js')
+    const { MemoryStorage } = await import('../src/lib/backends.js')
+    const { fileURLToPath } = await import('node:url')
+    const { loadConfig } = await import('../src/lib/config.js')
+    const base = loadConfig(fileURLToPath(new URL('../../saip.yaml', import.meta.url)))
+    const storage = new MemoryStorage()
+
+    const seed = async (codingV: number) => {
+      for (const [name, v] of [['general', 7], ['coding', codingV]] as const) {
+        const prefix = `adapters/${name}/v${String(v).padStart(6, '0')}/`
+        await storage.put(`${prefix}manifest.json`, JSON.stringify({ adapter: name, version: v, files: [] }))
+      }
+      await storage.put('adapters/_index.json', JSON.stringify({
+        adapters: { general: { latest: 7, versions: { '7': {} } }, coding: { latest: codingV, versions: { [String(codingV)]: {} } } },
+      }))
+    }
+    await seed(12)
+
+    const ctx = (await createApp({
+      storage,
+      config: { ...base, security: { dev_mode: true, api_tokens: [] } },
+    })) as any
+
+    const planned = ctx.adapterCompiler.plan('default-agent')
+    expect(planned.ok).toBe(true)
+    const record = ctx.adapterCompiler.recordFor(planned.plan)
+    expect(ctx.adapterCompiler.stale(record, 'default-agent')).toBe(false)
+
+    // A promotion happens. The gateway already knew the old state; staleness must follow it.
+    await seed(13)
+    await ctx.adapterCompiler.refreshVersions?.()
+    expect(ctx.adapterCompiler.stale(record, 'default-agent'),
+      'a promoted component did not mark the composite stale').toBe(true)
+  })
+})

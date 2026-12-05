@@ -1,0 +1,50 @@
+[
+  {
+    "prompt": "In this repository, count the test cases declared in cli/tests/dsh-bridge.test.ts. Do not run commands. Reply with exactly one line of the form PASSED=<n>.",
+    "expect": "PASSED="
+  },
+  {
+    "prompt": "Convert to one machine-readable line: the training gateway refused a job because the adapter declares corrective_sft while the job asked for weighted_kto. Format exactly CODE=<token> REASON=<three words or fewer>.",
+    "expect": "CODE="
+  },
+  {
+    "prompt": "One sentence: which file owns the dataset type field for a weighted_kto job, and why does a string there break the trainer?",
+    "expect": "axolotl-config"
+  },
+  {
+    "prompt": "Reply with exactly one line, no other text: the HTTP status code the Data API returns when a bearer credential is missing, as STATUS=<number>.",
+    "expect": "STATUS="
+  },
+  {
+    "prompt": "State in one line, prefixed ANSWER=, whether vLLM can runtime-load a LoRA that was never registered.",
+    "expect": "ANSWER="
+  },
+  {
+    "prompt": "Name the storage prefix where a promoted adapter version lives, as one line: PREFIX=<path>.",
+    "expect": "PREFIX="
+  },
+  {
+    "prompt": "A user reports: adapter promoted, but dsh still answers with old behaviour and the gateway logs nothing. Give the single most likely cause as CODE=<token> plus one sentence.",
+    "expect": "CODE="
+  },
+  {
+    "prompt": "List in order, one line separated by ' -> ': the stages from a dsh session archive to a served adapter.",
+    "expect": "->"
+  },
+  {
+    "prompt": "True or false, on one line beginning VERDICT=: the inference gateway serves an adapter version that was only written to the local data dir and never promoted.",
+    "expect": "VERDICT="
+  },
+  {
+    "prompt": "Give the VRAM ceiling of the GPU on this machine as one line: VRAM=<number> GiB.",
+    "expect": "VRAM="
+  },
+  {
+    "prompt": "One line, beginning NOTE=: what does the KTO dataset's label field distinguish?",
+    "expect": "NOTE="
+  },
+  {
+    "prompt": "Reply with exactly one line: JOB=<id> for the job id that most recently promoted coding@2, if you can determine it from file names; otherwise JOB=unknown.",
+    "expect": "JOB="
+  }
+]

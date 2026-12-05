@@ -25,6 +25,7 @@ export default defineConfig({
             { label: 'Introduction', slug: 'index' },
             { label: 'Getting Started', slug: 'tutorials/getting-started' },
             { label: 'Training Your First Adapter', slug: 'tutorials/training-your-first-adapter' },
+            { label: 'Learning from Real dsh Sessions', slug: 'tutorials/learning-from-dsh-sessions' },
           ],
         },
         {
@@ -36,6 +37,7 @@ export default defineConfig({
             { label: 'Configure Adapters', slug: 'guides/configure-adapters' },
             { label: 'Submit Knowledge', slug: 'guides/submit-knowledge' },
             { label: 'Submit Feedback', slug: 'guides/submit-feedback' },
+            { label: 'Measure Training Quality', slug: 'guides/measure-training-quality' },
             { label: 'Manage Secrets', slug: 'guides/manage-secrets' },
             { label: 'CLI Reference', slug: 'guides/cli-reference' },
             { label: 'Download for AI', slug: 'guides/download-for-ai' },
