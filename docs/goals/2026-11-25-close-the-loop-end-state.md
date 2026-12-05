@@ -376,6 +376,20 @@ harness that already drives real work is the source of the experience the platfo
       **format-compliance** measure, never a quality one. Five artifacts exist in the bucket, four of them
       `insufficient_evidence`, which is the honest shape of a first measurement.
 
+      **Measured cleanly on 2026-12-05 (#342), and the answer is still no improvement.** Once
+      `chat_template_kwargs` suppressed the served checkpoint's reasoning trace — measured on the live engine
+      at **117 tokens of narration versus 3 tokens of answer** for the same prompt — the same gate produced
+      `eval/20261205-011503-coding-unchanged.json` (digest `cabc63fe7a64`): **12 of 12 prompts scored,
+      `unscored: 0`, `truncated: 0`**, approvals spread across **−5 and +5** (3 and 9) on both sides, every
+      value from the validated `output` object, with reasons that actually critique the reply (*"The reply
+      invents a fact by claiming there are zero test cases without actually counting them…"*). **`verdict=
+      unchanged`, `mean_delta: 0`.** So the earlier zeros and −5s were my harness grading its own truncation,
+      and with a working instrument the finding is explicit: **after three promotions of `coding`
+      (`@2`, `@3`, `@4`) the retrained adapter is measurably no better than the seeded one on this prompt
+      set** — the two sides fail the same three prompts and pass the same nine. A side result that matters
+      for §D scheduling: the identical 12-prompt A/B went from **48+ minutes to about 1 minute**, which is
+      the cost figure an awake/sleep budget needs rather than training time alone.
+
 
       Two fixes were prerequisites rather than details, each with its own issue and tests: #256/#257 made the
       harness reach the gateway at all (missing headless bundle, `agent-default-model` selection, declared
