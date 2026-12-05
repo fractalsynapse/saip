@@ -296,3 +296,55 @@ describe('the gate suppresses the reasoning trace (#342)', () => {
     expect(`${help.stdout}${help.stderr}`, '--help omits the new knob').toContain('SAIP_QG_THINKING')
   })
 })
+
+/**
+ * A second, non-LLM signal: did the reply actually contain the thing the prompt demanded? (#334)
+ *
+ * The fixture already carries an `expect` marker per prompt (PASSED=, CODE=, axolotl-config, …) and the gate
+ * never read it — my own #230, a declared field nothing consumes. The rater's approval is one opinion; a
+ * mechanical check is a fact about the text, and an LLM-judged `unchanged` is far more trustworthy when a
+ * deterministic measure agrees or disagrees with it.
+ */
+describe('mechanical compliance is measured alongside the rating (#334)', () => {
+  it('counts a reply that carries the expected marker as compliant', async () => {
+    const mod: any = await import(script)
+    expect(mod.complies('PASSED=16', 'PASSED=')).toBe(true)
+    expect(mod.complies('I cannot count the tests.', 'PASSED=')).toBe(false)
+    // A regex-looking marker is treated as one, anchored nowhere, and never throws on bad input.
+    expect(mod.complies('CODE=scope_mismatch REASON=bad scope', 'CODE=\\w+')).toBe(true)
+    expect(mod.complies('x', '')).toBe(false)
+    expect(mod.complies('', 'x')).toBe(false)
+  })
+
+  it('an expectation that cannot compile degrades to a substring test, not a crash', async () => {
+    const mod: any = await import(script)
+    expect(mod.complies('has (unclosed', '(unclosed')).toBe(true)
+  })
+
+  it('the comparison reports per-row compliance and an aggregate delta', async () => {
+    const ask = async (model: string, prompt: string) => ({
+      // The candidate obeys the required format; the baseline refuses to.
+      text: model.includes('000002') ? 'PASSED=16' : 'I think there are many tests.',
+      model,
+      finish: 'stop',
+    })
+    const res = await harness([{ prompt: 'count them', expect: 'PASSED=' }], ask, async () => 2)
+    expect(res.rows[0].baseline_compliant).toBe(false)
+    expect(res.rows[0].candidate_compliant).toBe(true)
+    expect(res.compliance, 'compliance was not aggregated').toEqual({ baseline: 0, candidate: 1, delta: 1 })
+    // A format jump must be visible even when the LLM rater is indifferent — that is the whole point.
+    expect(res.verdict, 'a mechanical improvement was ignored by the verdict').not.toBe('unchanged')
+  })
+
+  it('loadPrompts keeps the expectation instead of dropping it', async () => {
+    const mod: any = await import(script)
+    const { writeFileSync, mkdtempSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const f = join(mkdtempSync(join(tmpdir(), 'qg-')), 'p.json')
+    writeFileSync(f, JSON.stringify([{ prompt: 'a', expect: 'A=' }, { prompt: 'b' }]))
+    const turns = mod.loadPrompts(f)
+    expect(turns[0].expect).toBe('A=')
+    expect(turns[1].expect ?? null).toBeNull()
+  })
+})

@@ -115,6 +115,31 @@ const TRAIN_PORT = Number(process.env.SAIP_LOOP_TRAIN_PORT ?? 8732)
 // so I can query it" actually mean something; the default is unchanged so no run silently shares a secret.
 const TOKEN = process.env.SAIP_LOOP_TOKEN ?? `${PREFIX}-${Date.now().toString(36)}`
 
+/**
+ * Optional training-parameter overrides for the queued job (#334 measurability).
+ *
+ * `job-linkage.ts:115` already merges `params` over the adapter profile's defaults and `num_epochs` reaches
+ * Axolotl through the config generator — but the loop never sent any, so a §D cycle was frozen at the
+ * profile's single epoch. One step over a handful of rows is not an experiment, which is part of why every
+ * quality comparison so far reads `unchanged`. `SAIP_LOOP_PARAMS='{"num_epochs":4}'` makes the cycle tunable
+ * without editing the shipped profile, and the resolved value is logged and recorded so an artifact says what
+ * was actually trained rather than what the file nominally says.
+ */
+let loopParams: Record<string, unknown> = {}
+{
+  const raw = process.env.SAIP_LOOP_PARAMS ?? ''
+  if (raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('expected a JSON object')
+      loopParams = parsed as Record<string, unknown>
+    } catch (e) {
+      process.stderr.write(`[loop] SAIP_LOOP_PARAMS is not a JSON object: ${(e as Error).message}\n`)
+      process.exit(2)
+    }
+  }
+}
+
 /** The task is machine-checkable on purpose: an exact number the script can verify independently. */
 // Configurable (#307): the default is tool-heavy, and a small served adapter sometimes emits truncated
 // tool-call JSON, after which the harness truthfully reports the turn as errored and the run aborts before
@@ -856,10 +881,11 @@ async function main(): Promise<void> {
   const baseline = Number(entryBefore?.latest ?? 0)
   log(`cycle ${cycle}: ${ADAPTER} baseline latest=${baseline}`)
 
-  const q = await http(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs`, { method: 'POST', headers: auth(), body: JSON.stringify({ adapter: ADAPTER, ...(STRATEGY !== 'corrective_sft' ? { strategy: STRATEGY } : {}) }) })
+  const q = await http(`http://127.0.0.1:${TRAIN_PORT}/v1/learning/jobs`, { method: 'POST', headers: auth(), body: JSON.stringify({ adapter: ADAPTER, ...(Object.keys(loopParams).length ? { params: loopParams } : {}), ...(STRATEGY !== 'corrective_sft' ? { strategy: STRATEGY } : {}) }) })
   if (q.status !== 202 && q.status !== 201) throw new LoopError('dataset_empty', `job not accepted (${q.status}): ${JSON.stringify(q.body).slice(0, 300)}`, 'train')
   const jobId = q.body?.job_id ?? q.body?.id
   log(`job ${jobId} queued`)
+  if (Object.keys(loopParams).length) log(`job params overridden: ${JSON.stringify(loopParams)}`)
   const outcome = await pollJob(jobId)
   if (outcome.status !== 'succeeded') {
     throw new LoopError('job_failed',

@@ -374,3 +374,31 @@ describe('the loop escalates an unresponsive gateway (#335)', () => {
     expect(src).toMatch(/train       dataset_empty \| job_failed \| gateway_unresponsive/)
   })
 })
+
+/**
+ * A cycle must be able to train more than one step, and say so (#334).
+ *
+ * Every quality comparison so far has reported `unchanged`, and one reason is structural: the shipped profile
+ * sets `num_epochs: 1` and `harness-loop` sent no params, so each cycle trained a single step over a handful
+ * of rows — not an experiment. `SAIP_LOOP_PARAMS` makes the override reachable from the runner while leaving
+ * the profile alone, and the resolved value is logged so the report states what was trained instead of
+ * implying the file's default.
+ */
+describe('the loop can override training params (#334)', () => {
+  it('sends SAIP_LOOP_PARAMS through to the job request and refuses a non-object', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src.includes('let loopParams: Record<string, unknown> = {}'), 'no params plumbing').toBe(true)
+    expect(src.includes('...(Object.keys(loopParams).length ? { params: loopParams } : {})'),
+      'the job POST does not carry them').toBe(true)
+    expect(src.includes('SAIP_LOOP_PARAMS is not a JSON object'), 'invalid JSON is not rejected loudly').toBe(true)
+    expect(src.includes('job params overridden:'), 'the run does not record what it trained').toBe(true)
+  })
+
+  it('still runs with the variable unset, so the documented cycle is unchanged', () => {
+    // spawnSync is imported at module scope (line 22); no local re-require needed.
+    const r = spawnSync(tsx, [script, '--plan'], { encoding: 'utf8', timeout: 120_000, cwd: pkg, env: { ...process.env, SAIP_LOOP_PARAMS: '' } })
+    expect(r.status).toBe(0)
+  })
+})
+
+
