@@ -21,6 +21,7 @@
  *   docker build -f inference/vllm.Dockerfile -t saip-vllm:v0.31.0 inference
  *   SAIP_R2_ENDPOINT=… pnpm --filter @saip/training serve-proof
  */
+import { withApiToken } from '@saip/shared' // #372: static — consumed inside a sync IIFE
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -282,10 +283,7 @@ async function main(): Promise<number> {
   // configuration nobody deploys.
   const TOKEN = `hw-serve-${Date.now().toString(36)}`
   const runConfigPath = (() => {
-    const src = readFileSync(join(repoRoot, 'saip.yaml'), 'utf8').replace(
-      'api_tokens: []',
-      'api_tokens:\n    - caller: adrian\n      token_secret: SAIP_HW_TOKEN',
-    )
+    const src = withApiToken(readFileSync(join(repoRoot, 'saip.yaml'), 'utf8'), { caller: 'adrian', token_secret: 'SAIP_HW_TOKEN' }) // #372
     const path = join(mkdtempSync(join(tmpdir(), 'saip-serve-cfg-')), 'saip.yaml')
     writeFileSync(path, src)
     return path

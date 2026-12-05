@@ -150,3 +150,38 @@ describe('loadYamlConfig', () => {
     if (threw) expect((threw as Error).message).toMatch(/SAIP_R2_|missing variable/)
   })
 })
+
+/**
+ * #372 — five call sites injected a test/operator token into the committed config by string-replacing
+ * the literal `api_tokens: []`. The moment the real deployment populated that list (as the security
+ * block instructs), every replace silently degraded to a no-op — String.replace does not throw on a
+ * missed needle — and the loops/scripts/tests booted gateways whose token nobody knew. One shared,
+ * YAML-aware injector replaces all five surgeries.
+ */
+describe('withApiToken injects into any api_tokens state (#372)', () => {
+  it('appends to an empty list, an existing list, and survives a populated deployment config', async () => {
+    const { withApiToken } = await import('../src/index.js')
+    const empty = withApiToken('security:\n  dev_mode: false\n  api_tokens: []\n', { caller: 'loop', token_secret: 'SAIP_LOOP_TOKEN' })
+    expect(empty).toContain('caller: loop')
+    const populated = withApiToken(
+      'security:\n  api_tokens:\n    - caller: adrian\n      token_secret: SAIP_GATEWAY_TOKEN\n',
+      { caller: 'loop', token_secret: 'SAIP_LOOP_TOKEN' },
+    )
+    expect(populated, 'the existing entry was dropped').toContain('SAIP_GATEWAY_TOKEN')
+    expect(populated, 'the new entry was not added').toContain('SAIP_LOOP_TOKEN')
+    // The result must still be YAML that parses to both entries — the whole point of going YAML-aware.
+    const { parse } = await import('yaml')
+    const doc = parse(populated)
+    expect(doc.security.api_tokens).toHaveLength(2)
+    // Idempotence: injecting the same caller twice must not duplicate it (a rerun of a loop must not
+    // grow the list, and a duplicate caller is ambiguous at authentication time).
+    const twice = withApiToken(populated, { caller: 'loop', token_secret: 'SAIP_LOOP_TOKEN' })
+    expect(parse(twice).security.api_tokens).toHaveLength(2)
+  })
+
+  it('refuses a config with no security.api_tokens key rather than silently no-opping', async () => {
+    const { withApiToken } = await import('../src/index.js')
+    expect(() => withApiToken('model:\n  base: x\n', { caller: 'loop', token_secret: 'T' }),
+      'a missed injection must throw, not pass through — the silent no-op is the defect').toThrow(/api_tokens/)
+  })
+})

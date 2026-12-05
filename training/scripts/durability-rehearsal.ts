@@ -37,7 +37,7 @@ import { spawn } from 'node:child_process'
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { R2StorageProvider } from '@saip/shared'
+import { R2StorageProvider, withApiToken } from '@saip/shared'
 import { FAKE_ACCESS_KEY, FAKE_SECRET_KEY } from '@saip/shared/testing'
 import { JobStore, newJobId } from '../src/lib/job-store.js'
 
@@ -161,7 +161,7 @@ async function main(): Promise<void> {
 
   const cfgPath = join(storageDir, 'cfg.yaml')
   const src = readFileSync(join(repo, 'saip.yaml'), 'utf8')
-  writeFileSync(cfgPath, src.replace('api_tokens: []', 'api_tokens:\n    - caller: rehearsal\n      token_secret: SAIP_REHEARSAL_TOKEN'))
+  writeFileSync(cfgPath, withApiToken(src, { caller: 'rehearsal', token_secret: 'SAIP_REHEARSAL_TOKEN' })) // #372
   const baseEnv: Record<string, string> = {
     SAIP_CONFIG: cfgPath, SAIP_ENV_FILE: join(storageDir, 'no-env'), SAIP_SECRETS_FILE: join(storageDir, 'no-store.json'),
     SAIP_REHEARSAL_TOKEN: 'rehearsal-token', SAIP_INFERENCE_URL: 'http://127.0.0.1:1',

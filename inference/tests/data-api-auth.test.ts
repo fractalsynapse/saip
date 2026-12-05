@@ -19,7 +19,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { MemoryStorage } from '@saip/shared'
+import { MemoryStorage, withApiToken } from '@saip/shared'
 import { createApp } from '../src/index.js'
 
 const repoConfig = fileURLToPath(new URL('../../saip.yaml', import.meta.url))
@@ -27,8 +27,7 @@ const TOKEN = 'a-real-bearer-token-value'
 
 /** Production-shaped security: no dev mode, one caller whose token value comes from the env. */
 function securedConfig(): string {
-  const src = readFileSync(repoConfig, 'utf8')
-    .replace('api_tokens: []', 'api_tokens:\n    - caller: adrian\n      token_secret: SAIP_TEST_TOKEN')
+  const src = withApiToken(readFileSync(repoConfig, 'utf8'), { caller: 'adrian', token_secret: 'SAIP_TEST_TOKEN' }) // #372: YAML-aware; the literal replace silently no-ops on a populated config
   const p = join(mkdtempSync(join(tmpdir(), 'saip-dataauth-')), 'saip.yaml')
   writeFileSync(p, src)
   return p
