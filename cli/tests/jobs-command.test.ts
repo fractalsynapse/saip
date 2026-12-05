@@ -98,6 +98,7 @@ describe('saip jobs runs as a program (#355)', () => {
       expect(out).toContain('corrective_sft')
       const reqs = srv.requests()
       expect(reqs.length, 'no request reached the gateway').toBeGreaterThan(0)
+      expect(reqs[0].path, 'the list request must page newest-first (#365)').toContain('order=desc')
       expect(reqs[0].auth, 'the bearer never arrived — the token name was not resolved (#198)').toBe('Bearer jobs-bearer-value')
       expect(out, 'a credential value leaked into output').not.toContain('jobs-bearer-value')
     } finally { srv.stop(); rmSync(w.dir, { recursive: true, force: true }) }

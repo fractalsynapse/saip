@@ -119,7 +119,7 @@ const spec: CommandSpec = {
         return
       }
 
-      const { status, body } = await get('/v1/learning/jobs?limit=50')
+      const { status, body } = await get('/v1/learning/jobs?limit=50&order=desc')
       if (status !== 200 || !body) {
         show(`jobs: gateway answered HTTP ${status} — is the training gateway up at ${url}?`, { ok: false, http: status, url }, 'error')
         process.exitCode = 1
@@ -130,7 +130,7 @@ const spec: CommandSpec = {
         show('no learning jobs recorded', { ok: true, total: 0 })
         return
       }
-      // Newest first: the question at a terminal is "what happened lately", not "what happened in 2025".
+      // Newest-first (#365): the server now pages desc; this sort stays as a safety, not the mechanism.
       const sorted = [...entries].sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')))
       for (const j of sorted) {
         show(`${j.id}  ${j.status}  ${j.adapter ?? '?'}  ${j.strategy ?? '?'}  ${age(j.created_at)}`, {

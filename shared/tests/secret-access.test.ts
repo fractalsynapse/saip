@@ -291,3 +291,30 @@ describe('writes go through the same gateway, and share its unlock (#169)', () =
     expect(readFileSync(path)).toEqual(before)
   })
 })
+
+/**
+ * #364 — the lock protects the STORE, not values the caller handed this very invocation.
+ *
+ * Found by dogfooding `saip jobs --token-secret` against a live gateway with the token exported in the
+ * calling shell: read() threw "the secret store has not been unlocked" because a store file merely
+ * EXISTED on the machine — the env lookup never ran. That contradicts #67 ("a one-off `SAIP_X=y saip …`
+ * must override"), this class's own `get()` (env-first), and the bridge's documented claim that read()
+ * resolves environment first. True on store-less machines only; broken on every machine where
+ * `saip secrets` was ever used.
+ */
+describe('an env-provided secret survives a locked store (#364)', () => {
+  it('read() returns the env value when the store file exists but is locked', async () => {
+    const { path } = await seeded({ STORE_ONLY: 'from-store' })
+    // seed 99 ≠ the seed the store was written with: unlock cannot succeed, isUnlocked stays false,
+    // and store.exists() is true — the exact machine state that broke the CLI.
+    const gw = new SecretAccess(store(path, 99), { SAIP_DEMO_TOKEN: 'from-env' })
+    await expect(gw.read('SAIP_DEMO_TOKEN'), 'the locked store blocked a value already in hand').resolves.toBe('from-env')
+    await expect(gw.require('SAIP_DEMO_TOKEN')).resolves.toBe('from-env')
+  })
+
+  it('the lock still protects STORE secrets — env-first must not become unlock-free store reads', async () => {
+    const { path } = await seeded({ STORE_ONLY: 'from-store' })
+    const gw = new SecretAccess(store(path, 99), {})
+    await expect(gw.read('STORE_ONLY')).rejects.toThrow(/has not been unlocked|cannot unlock/i)
+  })
+})

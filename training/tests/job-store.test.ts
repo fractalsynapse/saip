@@ -168,3 +168,28 @@ describe('nextQueued ranks weighted_kto ahead of older FIFO jobs (#362)', () => 
     expect(first?.id, 'the full-scan branch ignored strategy rank (recency won)').toBe('train-c-kto')
   })
 })
+
+/**
+ * #365 — the list must be able to answer "what is happening NOW". Observed live on a 60+ job bucket:
+ * `saip jobs` showed jobs from 15–17 hours ago and none of the four from the current minute, because
+ * page 1 of an ascending list is the OLDEST jobs and the CLI's client-side sort can only reorder what
+ * the server sent. Default stays ascending — every existing caller's semantics preserved.
+ */
+describe('list supports newest-first paging (#365)', () => {
+  it('order:desc returns the N NEWEST, where the asc default returns the N oldest', async () => {
+    const { JobStore } = await import('../src/lib/job-store.js')
+    const { MemoryStorage } = await import('@saip/shared')
+    const store = new JobStore(new MemoryStorage())
+    for (let i = 0; i < 8; i++) {
+      const at = new Date(Date.UTC(2026, 11, 1, 0, 0, i)).toISOString()
+      await store.create({ id: `j${i}`, adapter: 'coding', strategy: 'corrective_sft', caller: 't',
+        status: 'succeeded', created_at: at, updated_at: at, params: {}, inherited: {},
+        data_scopes: ['sessions', 'feedback'], history: [] } as never)
+    }
+    const asc = await store.list({ limit: 3 })
+    expect(asc.entries.map((e) => e.id)).toEqual(['j0', 'j1', 'j2'])
+    const desc = await store.list({ limit: 3, order: 'desc' })
+    expect(desc.entries.map((e) => e.id), 'desc did not page from the newest end').toEqual(['j7', 'j6', 'j5'])
+    expect(desc.total, 'total must stay the full count, not the page size').toBe(8)
+  })
+})

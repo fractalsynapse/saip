@@ -299,6 +299,7 @@ export class LearningApiService extends Service {
         status: c.req.query('status') || undefined,
         limit: c.req.query('limit') ? Number(c.req.query('limit')) : undefined,
         offset: c.req.query('offset') ? Number(c.req.query('offset')) : undefined,
+        order: c.req.query('order') === 'desc' ? 'desc' : undefined, // #365
       })
       // Shape mirrors the Data API document list so one client pages both.
       return c.json({ entries, total, limit, offset }, 200)

@@ -114,7 +114,14 @@ export class SecretAccess implements SecretsProvider {
   get unlocked(): boolean { return this.isUnlocked }
 
   async read(name: string): Promise<string | undefined> {
-    if (!this.store.exists()) return this.envValue(name)
+    // #364: the env wins BEFORE any store-state question. The lock protects the store; an env value was
+    // supplied by the caller in this very invocation and needs no unlocking (#67: a one-off `SAIP_X=y
+    // saip …` must override). Previously a store file that merely EXISTED, locked, threw here before the
+    // env was consulted — making every env-provided secret unreadable through read() on any machine that
+    // had ever run `saip secrets`, and contradicting this class's own get() two methods below.
+    const env = this.envValue(name)
+    if (env !== undefined) return env
+    if (!this.store.exists()) return undefined
     if (!this.isUnlocked) throw new MissingSecretError(`${name} (the secret store has not been unlocked for this command; call unlock() after explain())`)
     const value = await this.chain.get(name)
     if (value !== undefined) this.record(name, value)

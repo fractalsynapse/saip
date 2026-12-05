@@ -13,6 +13,8 @@
 - **`saip bridge dsh … --session-id <id>` exports into an existing session instead of minting a new one (#303).** This is the seam that lets a human's in-chat arrow verdict and the later archive share one identity: without it the bucket holds 124 harness `conversation.jsonl` files, 2 indexed sessions, and no join between them. The id is validated client-side with the same rule as the API and reported in the `--dry-run` line (`→ session sess-dsh-42`), because the operator wiring the dsh plugin needs to see the identity before anything is written.
 
 ### Fixed
+- **`saip jobs` lists the NEWEST jobs, not the oldest page (#365).** The command requested `?limit=50` from an ascending list, so on any bucket with more than 50 jobs the current queue was invisible; it now requests `order=desc` (the client-side sort stays as a safety, not the mechanism), and `--token-secret` resolves env-provided values again on machines with a locked secret store (#364).
+
 - **`bridge dsh --json` omitted the fields its own guide documents** (#271). `cli-reference.mdx` says the record carries `counts.skippedTypes` and `assistantIds`; the library returned them and `bridge.ts` never put them in the emitted payload — so the claim was true of the function and false of the program. The §D loop printed `counts undefined` for a real 13-message export, which is what exposed it. Both the session record and the feedback record now emit `counts`, `assistantIds` and `rejectedCorrections`, and the dry-run record carries `assistantIds` alongside the `counts` it already had. A program-level test asserts the shape on the built `dist/bin.js`, because the existing `--json` case ran `--dry-run` only as far as `kind`/`data` and so could not see the omission.
 
 ### Fixed
