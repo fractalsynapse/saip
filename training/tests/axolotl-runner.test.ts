@@ -748,6 +748,18 @@ describe('the claim is gated on free VRAM (#345)', () => {
       .not.toMatch(/^queued>queued/)
   })
 
+  it('a repeated deferral does not bloat the job record', async () => {
+    // Live evidence: with a 4 s claim interval the first cut appended an identical history entry every tick —
+    // 12 entries in 45 s, ~7,000 over an eight-hour sleep cycle. The condition must be recorded, not counted
+    // up forever.
+    const { runner, store, job } = await make({ gpu: card(1.5) })
+    await runner.runNext(); await runner.runNext(); await runner.runNext()
+    const after = await store.get(job.id)
+    const deferrals = (after?.history ?? []).filter((h: any) => String(h.detail ?? '').includes('deferred:'))
+    expect(deferrals.length, `${deferrals.length} identical deferral entries were written`).toBe(1)
+    expect(after?.status).toBe('queued')
+  })
+
   it('the gate is consulted on every attempt, not cached across ticks', async () => {
     let probes = 0
     const { runner } = await make({ gpu: { probe: async () => { probes += 1; return { name: 'x', total_gib: 16, free_gib: 1, compute_cap: '8.6' } } } })

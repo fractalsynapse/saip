@@ -15,7 +15,29 @@ import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sf
 import { KnowledgeEmbeddingService } from './plugins/strategy-knowledge-embedding.js'
 import { WeightedKtoService } from './plugins/strategy-weighted-kto.js'
 import { AxolotlRunnerService } from './plugins/axolotl-runner.js'
-import { NvidiaSmiProbe } from '@saip/shared'
+import { NvidiaSmiProbe, containerGpuProbe, type GpuProbe } from '@saip/shared'
+
+/**
+ * The GPU feasibility probe for the training gateway (#345), in preference order.
+ *
+ * Host `nvidia-smi` when it works (simplest, no container dependency), then a probe that runs the query
+ * inside the training container, then nothing. Returns `undefined` only when neither path can reach the
+ * card, in which case the runner proceeds and warns — a gateway that refuses to train on a box where the
+ * probe happens to fail would be worse than one without a gate.
+ */
+async function trainingGpuProbe(container?: string): Promise<GpuProbe | undefined> {
+  const host = new NvidiaSmiProbe()
+  try {
+    await host.probe()
+    return host
+  } catch { /* host cannot see the driver; try the container */ }
+  if (!container) return undefined
+  try {
+    return (await containerGpuProbe(container)) ?? undefined
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * Whether to consult the card before claiming work (#345). On by default: an infeasible job costs ~10
@@ -267,7 +289,12 @@ export async function createApp(opts: CreateAppOptions = {}) {
     // `node training/dist/index.js`), where `nvidia-smi` works, while the training runs inside a container
     // that is passed `CONTAINER_NAME`. So the host probe is the right collaborator here, and a deployment
     // without one sets SAIP_TRAINING_GATE=0 rather than silently gating nothing.
-    gpu: gateEnabled(opts.env ?? process.env) ? new NvidiaSmiProbe() : undefined,
+    // The host probe is tried first, then a container-backed one. This machine is the reason: the gateway
+    // runs on the host where `nvidia-smi` cannot reach the driver (verified: "couldn't communicate with the
+    // NVIDIA driver"), while the card IS reachable through the training container — which is exactly how
+    // `hardware-run.ts` and `serve-proof.ts` have always sampled it. A gate that is blind here protects
+    // nothing, and silently proceeding is what it was doing (#345, measured live in the same session).
+    gpu: gateEnabled(opts.env ?? process.env) ? await trainingGpuProbe(opts.container ?? process.env.CONTAINER_NAME) : undefined,
     minFreeMiB: Number((opts.env ?? process.env).SAIP_TRAINING_MIN_FREE_MIB ?? '') || undefined,
   })
 

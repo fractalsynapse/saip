@@ -146,12 +146,18 @@ export function workerEnvFlags(workerPath?: string): string[] {
  * worker's own CUDA context plus fragmentation — without it the gate would wave through the exact run that
  * OOMs. A requirement is a floor, not a prediction: an oversized dataset can still exceed it.
  */
+// **Too high a floor is as harmful as none.** My first cut derived 13,000/15,000 MiB from whole-GPU samples
+// that included the desktop session. Measured per process, a live KTO run's python process held ~3.5 GiB
+// (`nvidia-smi --query-compute-apps`, PID 24622: 3,564 MiB) with the card at 6,980 MiB total — so those floors
+// would have deferred work that fits comfortably and the platform would simply never train. The numbers below
+// are a worst-case policy, not a prediction of this configuration; an adapter can raise its own via
+// `training.params.min_free_mib`, and `SAIP_TRAINING_MIN_FREE_MIB` overrides globally (#345).
 const MIN_FREE_MIB: Record<string, number> = {
-  corrective_sft: 13_000,
-  weighted_kto: 15_000,
-  knowledge_embedding: 13_000,
+  corrective_sft: 12_000,
+  weighted_kto: 12_000,
+  knowledge_embedding: 12_000,
 }
-const DEFAULT_MIN_FREE_MIB = 13_000
+const DEFAULT_MIN_FREE_MIB = 12_000
 
 export class AxolotlRunnerService extends Service {
   static readonly provide = 'axolotlRunner'
@@ -203,7 +209,15 @@ export class AxolotlRunnerService extends Service {
     // `busy`/`execute()`, so a deferred job stays `queued` for the next tick and no worker exec is issued —
     // declining and failing are different outcomes and must not share a record state.
     if (this.cfg.gpu) {
-      const requirement = this.cfg.minFreeMiB ?? MIN_FREE_MIB[next.strategy ?? ''] ?? DEFAULT_MIN_FREE_MIB
+      // Resolution order: runner config (env) → the adapter profile's own declared floor → the per-strategy
+      // measured default. A deployment training with longer sequences can raise its number without touching
+      // global config, and the applied value is written into the deferral so the record explains itself.
+      const profileAdapter = (this.cfg.adapters ?? []).find((a) => a.name === next.adapter) as
+        { training?: { params?: Record<string, unknown> } } | undefined
+      const profileMin = Number(profileAdapter?.training?.params?.min_free_mib ?? NaN)
+      const requirement = this.cfg.minFreeMiB
+        ?? (Number.isFinite(profileMin) && profileMin > 0 ? profileMin : undefined)
+        ?? MIN_FREE_MIB[next.strategy ?? ''] ?? DEFAULT_MIN_FREE_MIB
       let freeMiB: number | undefined
       try {
         const info = await this.cfg.gpu.probe()
@@ -223,9 +237,15 @@ export class AxolotlRunnerService extends Service {
         freeMiB = undefined
       }
       if (freeMiB !== undefined && freeMiB < requirement) {
-        await this.store.transition(next.id, 'queued', {},
-          `deferred: insufficient_free_vram — needs ${requirement} MiB free, card reports ${freeMiB} MiB.`
-          + ' Move to sleep mode (`saip sleep`) or stop the serving engine; the job stays queued.')
+        // **Record the deferral once, not once per tick.** The claim loop runs every few seconds, so appending
+        // unconditionally wrote a fresh history entry every interval — measured live: 12 identical entries in
+        // 45 s, which over an eight-hour sleep cycle would bloat the job record to ~7,000 entries and make the
+        // same storage the problem #335 was about. A repeated identical condition updates nothing: the job is
+        // already showing why it is waiting.
+        const last = (next.history ?? []).at(-1)
+        const detail = `deferred: insufficient_free_vram — needs ${requirement} MiB free, card reports ${freeMiB} MiB.`
+          + ' Move to sleep mode (`saip sleep`) or stop the serving engine; the job stays queued.'
+        if (last?.detail !== detail) await this.store.transition(next.id, 'queued', {}, detail)
         return undefined
       }
     }
