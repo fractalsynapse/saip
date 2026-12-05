@@ -267,6 +267,32 @@ describe('truncation is visible, not scored as quality (#334)', () => {
   it('the program exposes the token budget so a run can be reproduced', () => {
     const src = readFileSync(script, 'utf8')
     expect(src.includes('SAIP_QG_MAX_TOKENS')).toBe(true)
-    expect(src.includes("Number(env.SAIP_QG_MAX_TOKENS ?? 2048)"), 'default budget is still the truncating one').toBe(true)
+    // The default is now mode-dependent (#342): 1024 when the reasoning trace is suppressed, because
+    // answering is cheap, and 8192 when a caller asks for narration. Asserting the literal pair so a silent
+    // revert to a single truncating number fails here rather than in an artifact.
+    expect(src.includes('Number(env.SAIP_QG_MAX_TOKENS ?? (thinking ? 8192 : 1024))'),
+      'the budget no longer follows the thinking mode').toBe(true)
+  })
+})
+
+/**
+ * #342 — the gate must not grade reasoning traces.
+ *
+ * Live measurement on this machine's engine, same prompt at temperature 0:
+ *   without chat_template_kwargs → 117 completion tokens beginning "Thinking Process:"
+ *   with {enable_thinking:false} → 3 tokens, "PONG"
+ * Grading narration under a token budget produced `-5` on both sides of every pair, and the A/B cost more
+ * than 3× the training it evaluated. The suppression is the default; `SAIP_QG_THINKING=1` restores it.
+ */
+describe('the gate suppresses the reasoning trace (#342)', () => {
+  it('sends chat_template_kwargs on the chat leg and documents both knobs', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src.includes('chat_template_kwargs: thinking'), 'chat leg lost the suppression').toBe(true)
+    expect(src.includes('enable_thinking: false')).toBe(true)
+    expect(src.includes('SAIP_QG_THINKING')).toBe(true)
+    // The budget now follows the mode: narration-sized 8192 only when narration is requested.
+    expect(src.includes('Number(env.SAIP_QG_MAX_TOKENS ?? (thinking ? 8192 : 1024))')).toBe(true)
+    const help = spawnSync(tsx, [script, '--help'], { encoding: 'utf8', timeout: 120_000, cwd: pkg })
+    expect(`${help.stdout}${help.stderr}`, '--help omits the new knob').toContain('SAIP_QG_THINKING')
   })
 })

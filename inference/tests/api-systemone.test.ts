@@ -120,3 +120,49 @@ describe('the schema is forwarded to the engine (#301)', () => {
     expect(String(body.raw ?? '')).toContain('Thinking Process')
   })
 })
+
+/**
+ * #342 — a structured rater gets an answer, not a monologue.
+ *
+ * #301 established the symptom (`valid: false` on every reasoning-model turn because the model prepends
+ * `Thinking Process:`); #334's quality gate paid 3× training cost grading truncated traces. The live engine
+ * measurement (117 tokens of narration vs 3 tokens of answer for the same prompt) makes suppression the
+ * correct DEFAULT for this route, since every caller here asks for a schema-constrained value. Chat stays
+ * opt-in: an operator watching reasoning in dsh is a different need.
+ */
+describe('systemone suppresses the reasoning trace by default (#342)', () => {
+  it('sends enable_thinking:false unless the caller asks for thinking', async () => {
+    const seen: any[] = []
+    const vllm = {
+      async chat(req: any) {
+        seen.push(req)
+        return { id: 'x', created: 1, model: req.model,
+          choices: [{ index: 0, message: { role: 'assistant', content: '{"approval":3,"reason":"ok"}' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }
+      },
+      async loadLora() {},
+    }
+    const { createApp } = await import('../src/index.js')
+    const { MemoryStorage } = await import('../src/lib/backends.js')
+    const { loadConfig } = await import('../src/lib/config.js')
+    const base = loadConfig(repoConfig)
+    const ctx = await createApp({
+      storage: new MemoryStorage(),
+      config: { ...base, security: { dev_mode: true, api_tokens: [] } } as never,
+      vllm: vllm as never,
+      latestVersion: (n: string) => ({ general: 1, coding: 1 }[n]),
+    } as never) as any
+    const app = ctx.apiSystemOne.app
+    const body = (thinking?: boolean) => JSON.stringify({
+      model: 'coding', messages: [{ role: 'user', content: 'rate this' }],
+      schema: { type: 'object', properties: { approval: { type: 'integer' }, reason: { type: 'string' } }, required: ['approval', 'reason'] },
+      ...(thinking === undefined ? {} : { thinking }),
+    })
+    const res = await app.request('/v1/systemone/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: body() })
+    expect(res.status, JSON.stringify(await res.json().catch(() => null))).toBe(200)
+    expect(seen[0]?.chat_template_kwargs, 'the rater still asks for a reasoning trace (#301, #342)')
+      .toEqual({ enable_thinking: false })
+    await app.request('/v1/systemone/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: body(true) })
+    expect(seen[1]?.chat_template_kwargs).toEqual({ enable_thinking: true })
+  })
+})

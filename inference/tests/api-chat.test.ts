@@ -220,3 +220,39 @@ describe('POST /v1/chat/completions', () => {
     expect(text).toContain('[DONE]')
   })
 })
+
+/**
+ * #342 — the gateway must be able to ask the engine for an answer without a reasoning trace.
+ *
+ * Measured against the live vLLM v0.31.0 engine on this machine, same prompt at `temperature: 0`:
+ *   without `chat_template_kwargs` → 117 completion tokens, content `"Thinking Process:\n\n1. **Analyze…"`
+ *   with `{enable_thinking: false}` → **3 tokens, content `"PONG"`**
+ * The trace is why a 12-prompt adapter comparison cost more than 3× the training job it evaluated, and why
+ * the first quality runs scored `-5` for truncation that was entirely mine. A passthrough at the seam is the
+ * smallest change that reaches the engine, so the platform stops deciding this for its callers.
+ */
+describe('chat_template_kwargs passthrough (#342)', () => {
+  const headers = { 'content-type': 'application/json' }
+  it('forwards the field to the engine when the caller sends one', async () => {
+    const backend = new FakeVllm()
+    const app = await boot(backend)
+    const res = await app.request('/v1/chat/completions', {
+      method: 'POST', headers,
+      body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'PONG' }],
+        chat_template_kwargs: { enable_thinking: false } }),
+    })
+    expect(res.status).toBe(200)
+    expect(backend.last?.chat_template_kwargs, 'accepted at the route and dropped before the engine (#230)')
+      .toEqual({ enable_thinking: false })
+  })
+
+  it('sends nothing when the caller does not ask, so chatting is unaffected', async () => {
+    const backend = new FakeVllm()
+    const app = await boot(backend)
+    await app.request('/v1/chat/completions', {
+      method: 'POST', headers,
+      body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'PONG' }] }),
+    })
+    expect(backend.last?.chat_template_kwargs, 'chat must not suppress reasoning by default').toBeUndefined()
+  })
+})

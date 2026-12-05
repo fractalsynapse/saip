@@ -70,6 +70,15 @@ export class ApiSystemOneService extends Service {
         resp = await this.cfg.vllm.chat({
           model: serveId,
           messages: body.messages as Message[],
+          // #342: a structured rater has no use for a reasoning trace, and the trace is what made
+          // systemone turns fail schema validity in the first place (#301: the model prepends
+          // `Thinking Process:` and the parse failed). Suppressed here by DEFAULT because every caller
+          // of this route asks for a schema-constrained value; `thinking: true` in the body restores it
+          // for anyone measuring what the model does unaided. Same treatment on /v1/chat/completions is
+          // opt-in only — an operator chatting in dsh may legitimately want the reasoning.
+          chat_template_kwargs: (body.thinking ?? false)
+            ? { enable_thinking: true }
+            : { enable_thinking: false },
           // #301: the schema must reach the engine. Requiring it and then dropping it is why `valid` was
           // false on every reasoning-model turn — the model prepends `Thinking Process:` and the parse
           // failed. vLLM v0.31.0 honours `response_format: {type:'json_schema'}` (verified on this box).

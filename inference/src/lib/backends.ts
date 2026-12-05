@@ -35,6 +35,18 @@ export interface VllmChatRequest {
    * definition to keep in sync while rejecting fields this gateway does not consume.
    */
   tools?: unknown[]
+  /**
+   * Forwarded verbatim to vLLM's `chat_template_kwargs` (#342).
+   *
+   * Measured against the running engine on this machine, same prompt, `temperature: 0`:
+   *   without it → 117 completion tokens, content begins `"Thinking Process:\n\n1. **Analyze the Request:**"`
+   *   `{enable_thinking: false}` → **3 tokens**, content `"PONG"`
+   * That difference is the whole reason evaluation cost 3–4× the training job it validated: the served
+   * checkpoint narrates before answering, and the gate was paying for the narration on every reply on both
+   * sides. Deliberately typed as an open record rather than a restatement of vLLM's options — this gateway is
+   * a proxy, and inventing a schema here would be #230's "declared, unread" in a new costume.
+   */
+  chat_template_kwargs?: Record<string, unknown>
   /** Selection policy for `tools` (`"auto" | "none" | "required"` or a forced-call object). */
   tool_choice?: unknown
   /**
