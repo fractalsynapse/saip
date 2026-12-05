@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 ### Added
+- **`LearningJobStatus` gains `cancelled` (#355).** A queued job was immortal: two jobs deferred by a misconfigured VRAM gate were claimed and promoted hours later by the next gateway to boot, creating adapter versions nobody asked for. The new terminal status lets an operator stop a job; the claim loop's queued-only filters (`nextQueued` hint and confirmation read) exclude it by construction, pinned by tests including the stale-index case.
+
+### Added
 - **`profiles.<tier>.engine.enable_auto_tool_choice` and `.tool_call_parser` (#288).** The gateway has forwarded `tools` since #239, but nothing could make the engine understand them: `renderVllmArgs()` emitted no tool flags, so every `tool_choice: "auto"` request came back `502 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set`. The consequence showed up in the first durable §D run — `tool_calls: 0, tool_results: 0`: the loop that is supposed to learn from tool-using experience had never produced a tool-using session. Both keys are required together; `renderVllmArgs` throws at composition time on a half-configured profile rather than booting an engine that silently drops tool calls, and it validates the parser against **the 51 names the pinned `vllm/vllm-openai:v0.31.0` advertises**, captured from the engine's own rejection output rather than recalled (my first hand-written list invented five names and missed real ones — the #199 failure this repo already documents). Verified live on this card: one `calculator` tool returned `tool_calls: 1 → {"expression": "127 * 43"}` with `finish_reason: tool_calls`.
 
 ### Added

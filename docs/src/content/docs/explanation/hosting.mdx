@@ -54,9 +54,12 @@ roles; the **claim gate** (#345) makes the switch safe in both directions:
   one tick of the engine stopping; trained (~6–19 minutes depending on corpus and epochs); promoted; engine
   restarted; new version served.
 
-Known rough edge, stated rather than hidden: there is **no cancel path**. A job deferred overnight is
-claimed by the next gateway that starts, whenever that happens — queue hygiene for experiments and a
-`saip jobs` surface for operators are tracked as follow-ups (#345, #347).
+**Queue hygiene (#355).** A deferred job stays queued until some gateway claims it — which is correct for
+overnight sleep cycles and wrong for a job queued by accident. `POST /v1/learning/jobs/<id>/cancel` (or
+`saip jobs cancel <id>`) makes cancellation explicit: queued → `cancelled`, terminal, respected by every
+future claim including after restarts; running jobs are refused rather than killed mid-training, because an
+aborted exec would leave the record claiming a state the GPU never reached. `saip jobs` / `saip jobs <id>`
+show the queue and each job's history — including the deferral line that explains why nothing is training.
 
 ## Infrastructure as Code, deliberately gated
 
