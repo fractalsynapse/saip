@@ -109,7 +109,11 @@ const PROFILE_PORT = PROFILE_BASE_URL ? Number(PROFILE_BASE_URL) : undefined
 const WEB_PORT = Number(process.env.SAIP_LOOP_WEB_PORT ?? PROFILE_PORT ?? 8711)
 const ENGINE_PORT = Number(process.env.SAIP_LOOP_ENGINE_PORT ?? 8733)
 const TRAIN_PORT = Number(process.env.SAIP_LOOP_TRAIN_PORT ?? 8732)
-const TOKEN = `${PREFIX}-${Date.now().toString(36)}`
+// An operator or a follow-up script needs to talk to a run it kept (`SAIP_LOOP_KEEP=1`) — the quality gate is
+// exactly such a consumer. A token derived from the launch clock is unguessable afterwards, so the kept
+// gateways were attachable in principle and unusable in practice. An explicit override makes "keep this run
+// so I can query it" actually mean something; the default is unchanged so no run silently shares a secret.
+const TOKEN = process.env.SAIP_LOOP_TOKEN ?? `${PREFIX}-${Date.now().toString(36)}`
 
 /** The task is machine-checkable on purpose: an exact number the script can verify independently. */
 // Configurable (#307): the default is tool-heavy, and a small served adapter sometimes emits truncated
@@ -370,7 +374,14 @@ async function cleanup(): Promise<string[]> {
   // SAIP_LOOP_KEEP=1 leaves resources in place so the first failing stage can be inspected after the run.
   // Without it a diagnosis like "engine never came up" is unreproducible, because the only witness is gone.
   if (process.env.SAIP_LOOP_KEEP === '1') {
-    notes.push(`kept ${createdContainers.length} container(s) and all child processes (SAIP_LOOP_KEEP=1)`)
+    // This note claimed "all child processes" were kept, and it was false: the gateways are spawned as
+    // children of the loop, so they exit when the loop does. Verified on 2026-12-04 — with SAIP_LOOP_KEEP=1
+    // the engine container survived (`saip-loop-vllm-mx9mme9s`, port 8733 answering) while nothing was
+    // listening on the web or training ports, and the note had told me otherwise. Output must describe
+    // reality (#196b): say precisely what survives, because the follow-up work (the quality gate attaching
+    // to a served adapter) depends on knowing whether it has to start its own gateway.
+    notes.push(`kept ${createdContainers.length} container(s); gateway/training PROCESSES exited with this`
+      + ' run (they are children, not detached) — attach to the engine directly or start a gateway yourself')
     return notes
   }
   for (const c of createdContainers) {
