@@ -97,6 +97,10 @@ export interface Comparison {
   losses: number
   ties: number
   unscored: Array<{ prompt_sha: string; stage: string; message: string }>
+  /** Pairs where temperature 0 produced byte-identical replies — the versions did not diverge at all (#334). */
+  identical_texts: number
+  /** Majority-identical means the set cannot reveal improvement, whatever the verdict line says. */
+  saturated: boolean
   /** Deterministic marker counts over the prompts that declare one, or null if none do (#334). */
   compliance: { baseline: number; candidate: number; delta: number } | null
   /** Rows where either reply hit the token budget — quality is unmeasurable there (#334). */
@@ -286,6 +290,8 @@ export async function evaluateComparison(opts: {
     else ties += 1
   }
 
+  // Hashes are compared rather than texts kept: the artifact stays small and equality is exact.
+  const identical = rows.filter((r) => r.baseline_text_sha && r.baseline_text_sha === r.candidate_text_sha).length
   const withExpect = rows.filter((r) => r.baseline_compliant !== undefined)
   const compliance = withExpect.length
     ? {
@@ -327,6 +333,8 @@ export async function evaluateComparison(opts: {
       thinking: opts.thinking ?? false, // #342: recorded so a verdict can be read in context
     },
     rows, wins, losses, ties, unscored, compliance,
+    identical_texts: identical,
+    saturated: scored.length > 0 && identical / Math.max(1, scored.length) >= 0.5,
     truncated: rows.filter((r) => r.baseline_finish === 'length' || r.candidate_finish === 'length').length,
     mean_delta: mean,
     verdict,
@@ -538,7 +546,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   process.stdout.write(
     `[qg] verdict=${cmp.verdict} mean_delta=${cmp.mean_delta ?? 'n/a'} wins=${cmp.wins}`
     + ` losses=${cmp.losses} ties=${cmp.ties} n=${cmp.n} unscored=${cmp.unscored.length} truncated=${cmp.truncated}`
-    + ` compliance=${cmp.compliance ? `${cmp.compliance.baseline}->${cmp.compliance.candidate}` : 'n/a'}\n`,
+    + ` compliance=${cmp.compliance ? `${cmp.compliance.baseline}->${cmp.compliance.candidate}` : 'n/a'} identical=${cmp.identical_texts}${cmp.saturated ? ' (SATURATED: cannot detect improvement)' : ''}\n`,
   )
   process.stdout.write(`[qg] artifact: ${stored ?? 'NOT PERSISTED'} · digest ${cmp.digest.slice(0, 12)}\n`)
   if (!stored) return 1

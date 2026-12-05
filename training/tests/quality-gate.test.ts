@@ -348,3 +348,32 @@ describe('mechanical compliance is measured alongside the rating (#334)', () => 
     expect(turns[1].expect ?? null).toBeNull()
   })
 })
+
+/**
+ * "No difference in score" and "no difference in behaviour" are different findings (#334).
+ *
+ * Live evidence: comparing `coding@1` with a 4-epoch, higher-LR retrain, 12/12 approvals tied, compliance was
+ * 11→11, and **7 of 12 replies were byte-identical**. The identical-text count is what distinguishes a
+ * saturated prompt set from an insensitive metric — without it, `unchanged` hides whether the model even
+ * changed. Both text hashes were already recorded; deriving the count costs nothing.
+ */
+describe('identical replies are counted, not merely hashed (#334)', () => {
+  it('reports how many pairs produced the same bytes, and flags a saturated set', async () => {
+    const ask = async (model: string, prompt: string) => ({
+      text: prompt === 'p3' ? `${model}-differs` : 'SAME TEXT',
+      model, finish: 'stop',
+    })
+    const res = await harness([{ prompt: 'p1' }, { prompt: 'p2' }, { prompt: 'p3' }], ask, async () => 2)
+    expect(res.identical_texts, 'byte-identical replies were not counted').toBe(2)
+    // A set where most pairs are identical cannot detect improvement; say so instead of reporting a verdict
+    // that a reader will over-interpret.
+    expect(res.saturated).toBe(true)
+  })
+
+  it('is not called saturated when the two versions actually diverge', async () => {
+    const ask = async (model: string, prompt: string) => ({ text: `${model}|${prompt}`, model, finish: 'stop' })
+    const res = await harness([{ prompt: 'a' }, { prompt: 'b' }], ask, async () => 1)
+    expect(res.identical_texts).toBe(0)
+    expect(res.saturated).toBe(false)
+  })
+})
