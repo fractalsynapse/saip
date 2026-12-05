@@ -213,7 +213,7 @@ describe('harness-loop as a program (#255)', () => {
      */
     const src = readFileSync(script, 'utf8')
     const acquire = src.indexOf("holdsLock = true")
-    const reclaim = src.indexOf('Reclaim anything left under our own prefix')
+    const reclaim = src.indexOf('Reclaim orphans under our own prefix') // #318 rewrote the comment; the order guarantee is what this pins
     expect(acquire).toBeGreaterThan(-1)
     expect(reclaim).toBeGreaterThan(-1)
     expect(reclaim).toBeGreaterThan(src.indexOf('another harness-loop run holds the lock'))
@@ -240,7 +240,8 @@ describe('harness-loop as a program (#255)', () => {
     const src = readFileSync(script, 'utf8')
     expect(src).toMatch(/const alive = spawnSync\('kill', \['-0', holder\]/)
     expect(src).toMatch(/const fresh = /)
-    expect(src).toMatch(/if \(alive \|\| fresh\)/)
+    // #318 added the explicit FORCE escape; the alive-bias (alive || fresh → refuse) must survive it.
+    expect(src).toMatch(/if \(\(alive \|\| fresh\) && process\.env\.SAIP_LOOP_FORCE !== '1'\)/)
   })
 
   it('the model route is proven before harness time is spent (#255)', () => {

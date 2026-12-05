@@ -452,7 +452,9 @@ describe('engine logs are preserved outside the container (#348)', () => {
   it('the reclaim sweep preserves logs before removing containers', () => {
     const src = readFileSync(script, 'utf8')
     const iSave = src.indexOf("['logs', '--tail', '5000', id]")
-    const iRemove = src.indexOf("'rm', '-f', ...staleIds")
+    // #318 reshaped the sweep: preservation lives in preserveLog(), called per-container BEFORE the id
+    // joins rmIds, and the single rm runs after the loop. The order claim is unchanged; the literal moved.
+    const iRemove = src.indexOf("'rm', '-f', ...rmIds")
     expect(iSave, 'reclaimed containers are still deleted without preserving their logs').toBeGreaterThan(-1)
     expect(iSave, 'log preservation must happen BEFORE the removal').toBeLessThan(iRemove)
     expect(src.includes("join(EVIDENCE_ROOT, 'reclaimed')")).toBe(true)

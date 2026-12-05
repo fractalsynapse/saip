@@ -219,6 +219,24 @@ function child(cmd: string, args: string[], env: NodeJS.ProcessEnv): ChildProces
  * whole thing. Returns the text that goes into `LoopError.evidence`.
  */
 let holdsLock = false
+
+// #318: ownership evidence for the reclaim sweep. `kill -0` alone cannot be trusted across PID
+// namespaces (each tool-call sandbox sees its own), so a live owner is established by EITHER signal:
+// the pid answering kill -0, or a lock file in var/ naming it. False "alive" costs one refused run;
+// false "dead" destroys a live run's engine — the asymmetry the whole issue exists over.
+function pidAlive(pid: string): boolean {
+  if (!/^\d+$/.test(pid)) return false
+  return spawnSync('kill', ['-0', pid], { stdio: 'ignore' }).status === 0
+}
+function lockNamesPid(pid: string): boolean {
+  try {
+    for (const f of readdirSync(join(repo, 'var'))) {
+      if (!/^loop.*\.lock$/.test(f)) continue
+      try { if (readFileSync(join(repo, 'var', f), 'utf8').trim() === pid) return true } catch { /* raced away */ }
+    }
+  } catch { /* no var/ yet */ }
+  return false
+}
 let evidenceDir = ''
 let engineLogTail: ChildProcess | undefined
 /**
@@ -445,11 +463,15 @@ async function cleanup(): Promise<string[]> {
   // a loser's cleanup is exactly the damage the lock was added to prevent, and no test caught it because
   // every test ran one process at a time. A run that created nothing and holds no lock must touch nothing.
   if (holdsLock) {
-    const sweep = await sh('docker', ['ps', '-aq', '--filter', `name=${PREFIX}-`], { timeoutMs: 60_000 })
+    // #318: cleanup deletes only containers THIS run owns (label filter), never the whole prefix — the
+    // startup sweep handles orphans on evidence. A run's cleanup reaching into another run's containers
+    // is the mutual-destruction bug this issue exists over, in its cleanup costume.
+    const sweep = await sh('docker', ['ps', '-aq', '--filter', `name=${PREFIX}-`,
+      '--filter', `label=saip.loop.owner=${process.pid}-${RUN_ID}`], { timeoutMs: 60_000 })
     const leftover = sweep.stdout.trim().split('\n').filter(Boolean)
     if (leftover.length) {
       await sh('docker', ['rm', '-f', ...leftover], { timeoutMs: 120_000 })
-      notes.push(`swept ${leftover.length} leftover ${PREFIX}- container(s)`)
+      notes.push(`swept ${leftover.length} of this run's leftover container(s) (owner-label scoped)`)
     }
   } else {
     notes.push('sweep skipped: this process never held the lock, so the prefix belongs to someone else')
@@ -582,7 +604,9 @@ async function main(): Promise<void> {
     // backstop when a lock is genuinely orphaned, because two runs cannot bind the same ports.
     const alive = spawnSync('kill', ['-0', holder], { stdio: 'ignore' }).status === 0
     const fresh = existsSync(lock) && Date.now() - statSync(lock).mtimeMs < 3_600_000
-    if (alive || fresh) {
+    // #318: SAIP_LOOP_FORCE=1 is the documented override — used only after confirming no loop is alive
+    // (`docker ps --filter name=saip-loop-`); the lock protects the neighbour, not the retry.
+    if ((alive || fresh) && process.env.SAIP_LOOP_FORCE !== '1') {
       throw new LoopError('already_running',
         `another harness-loop run holds the lock (pid ${holder}, lock age ${Math.round((Date.now() - statSync(lock).mtimeMs) / 1000)}s) — two runs sweep each other's containers`,
         'preflight',
@@ -593,22 +617,74 @@ async function main(): Promise<void> {
   writeFileSync(lock, String(process.pid))
   holdsLock = true
 
-  // Reclaim anything left under our own prefix by an interrupted run. Restricted to PREFIX so the
-  // maintainer's stack is never in scope.
+  // Reclaim orphans under our own prefix — on EVIDENCE, not on the prefix alone (#318). An earlier
+  // sweep rm -f'd every `saip-loop-*` match, so a second concurrent run destroyed the first run's
+  // engine; three objective items were measured under that mutual destruction. The prefix now only
+  // bounds the CANDIDATES. Each one is inspected, and destroyed only when it is provably an orphan:
+  // exited, started longer ago than SAIP_LOOP_STALE_HOURS (default 2 — longer than a sleep phase),
+  // and no live owner pid (kill -0 OR a var/loop*.lock naming it). A RUNNING container is never
+  // destroyed: if it binds a port this run needs, the run refuses with already_running instead;
+  // otherwise it is kept and named, because leftover garbage is strictly cheaper than a destroyed
+  // neighbour. SAIP_LOOP_FORCE=1 overrides all of it, deliberately and visibly.
   const stale = await sh('docker', ['ps', '-aq', '--filter', `name=${PREFIX}-`], { timeoutMs: 60_000 })
   const staleIds = stale.stdout.trim().split('\n').filter(Boolean)
   if (staleIds.length) {
-    log(`reclaiming ${staleIds.length} stale ${PREFIX}- container(s) from an earlier interrupted run`)
-    // #348: preserve each reclaimed container's log first. These runs were interrupted, so their logs are
-    // exactly the evidence about WHY — and a reclaimed container had no tee of its own (its run died
-    // before, or predates, the tee). Best-effort: a container with no logs is not worth blocking on.
+    const FORCE_SWEEP = process.env.SAIP_LOOP_FORCE === '1'
+    const STALE_MS = Number(process.env.SAIP_LOOP_STALE_HOURS ?? 2) * 3_600_000
+    const myOwner = `${process.pid}-${RUN_ID}`
+    const ourPorts = [String(ENGINE_PORT), String(WEB_PORT), String(TRAIN_PORT)]
+    // #348: preserve each reclaimed container's log first — an interrupted run's log is the evidence
+    // about WHY, and a reclaimed container had no tee of its own.
     const reclaimedDir = join(EVIDENCE_ROOT, 'reclaimed')
-    mkdirSync(reclaimedDir, { recursive: true })
-    for (const id of staleIds) {
+    const preserveLog = async (id: string) => {
+      mkdirSync(reclaimedDir, { recursive: true })
       const prior = await sh('docker', ['logs', '--tail', '5000', id], { timeoutMs: 60_000 })
       try { writeFileSync(join(reclaimedDir, `${id}.log`), `${prior.stdout ?? ''}${prior.stderr ?? ''}`) } catch { /* best effort */ }
     }
-    await sh('docker', ['rm', '-f', ...staleIds], { timeoutMs: 120_000 })
+    const rmIds: string[] = []
+    for (const id of staleIds) {
+      const insp = await sh('docker', ['inspect', id], { timeoutMs: 30_000 })
+      let info: any
+      try { info = JSON.parse(insp.stdout)[0] } catch { info = undefined }
+      if (!info) { log(`keeping ${id}: docker inspect unreadable — no evidence, no destruction (#318)`); continue }
+      const name = String(info.Name ?? id).replace(/^\//, '')
+      const owner: string | undefined = info.Config?.Labels?.['saip.loop.owner']
+      const running = Boolean(info.State?.Running)
+      const startedMs = info.State?.StartedAt ? Date.parse(info.State.StartedAt) : NaN
+      const ageH = Number.isFinite(startedMs) ? ((Date.now() - startedMs) / 3_600_000).toFixed(1) : '?'
+      const hostPorts: string[] = Object.values<any[]>(info.HostConfig?.PortBindings ?? {})
+        .flat().map((b: any) => String(b?.HostPort ?? '')).filter(Boolean)
+      if (owner === myOwner || FORCE_SWEEP) {
+        await preserveLog(id); rmIds.push(id)
+        continue
+      }
+      if (running) {
+        const clash = hostPorts.filter((pp) => ourPorts.includes(pp))
+        if (clash.length) {
+          throw new LoopError('already_running',
+            `container ${name} is RUNNING (owner ${owner ?? 'unlabeled'}, started ${ageH}h ago) and binds port(s) `
+            + `${clash.join(', ')} which this run needs — refusing to destroy what may be a live run`,
+            'preflight',
+            `confirm no loop is alive (docker ps --filter name=${PREFIX}-), let it finish, or pass SAIP_LOOP_FORCE=1 to reclaim anyway`)
+        }
+        log(`keeping ${name}: running under owner ${owner ?? 'unlabeled'} on other ports — not ours to destroy (#318)`)
+        continue
+      }
+      const ownerPid = owner?.split('-')[0] ?? ''
+      const ownerLive = Boolean(ownerPid) && (pidAlive(ownerPid) || lockNamesPid(ownerPid))
+      const oldEnough = Number.isFinite(startedMs) && Date.now() - startedMs > STALE_MS
+      if (oldEnough && !ownerLive) {
+        await preserveLog(id); rmIds.push(id)
+      } else {
+        log(`keeping exited ${name}: ${!oldEnough
+          ? `started ${ageH}h ago, inside the ${Math.round(STALE_MS / 3_600_000)}h staleness window — it may be a live run's sleep phase`
+          : `owner pid ${ownerPid} still alive`} (#318)`)
+      }
+    }
+    if (rmIds.length) {
+      log(`reclaiming ${rmIds.length} orphaned ${PREFIX}- container(s) on evidence${FORCE_SWEEP ? ' (SAIP_LOOP_FORCE=1)' : ': exited, stale, no live owner'}`)
+      await sh('docker', ['rm', '-f', ...rmIds], { timeoutMs: 120_000 })
+    }
   }
 
   // Ports first: a leftover listener makes the engine's `-p` bind fail, and until #255 that surfaced as
@@ -628,7 +704,7 @@ async function main(): Promise<void> {
     if (free.code === 3) {
       throw new LoopError('port_conflict',
         `port ${port} is already in use (${label}); a loop run cannot bind it, and the resulting failure would otherwise look like a slow engine`,
-        'preflight', `free port ${port} or set SAIP_LOOP_${label === 'engine' ? 'ENGINE' : label === 'gateway' ? 'WEB' : 'TRAIN'}_PORT`)
+        'preflight', `free port ${port} or set SAIP_LOOP_${label === 'engine' ? 'ENGINE' : label === 'gateway' ? 'WEB' : 'TRAIN'}_PORT` + ` to another value; also check docker ps --filter name=${PREFIX}- for a surviving loop container`)
     }
   }
 
@@ -718,7 +794,9 @@ async function main(): Promise<void> {
     '-e', `ENGINE_ARGS=${engineArgsFromProfile().join(' ')}`,
   ]
   engineRunImage = process.env.SAIP_LOOP_VLLM_IMAGE ?? 'saip-vllm:v0.31.0'
-  const started = await sh('docker', ['run', '-d', '--name', ENGINE, ...engineRunArgs, engineRunImage], { timeoutMs: 200_000 })
+  // #318: ownership travels WITH the container, so a later sweep can answer "whose is this?" without
+  // PID-namespace luck — the label is the evidence the reclaim rules consume.
+  const started = await sh('docker', ['run', '-d', '--name', ENGINE, '--label', `saip.loop.owner=${process.pid}-${RUN_ID}`, ...engineRunArgs, engineRunImage], { timeoutMs: 200_000 })
   if (started.code !== 0) throw new LoopError('engine_not_ready', 'vLLM container failed to start', 'engine', (started.stderr || started.stdout).slice(-400))
   createdContainers.push(ENGINE)
   const engineLogFile = startEngineLogTee()
