@@ -25,6 +25,7 @@ export default defineConfig({
             { label: 'Introduction', slug: 'index' },
             { label: 'Getting Started', slug: 'tutorials/getting-started' },
             { label: 'Training Your First Adapter', slug: 'tutorials/training-your-first-adapter' },
+            { label: 'Learning from Real dsh Sessions', slug: 'tutorials/learning-from-dsh-sessions' },
           ],
         },
         {
