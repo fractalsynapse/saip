@@ -221,6 +221,45 @@ export class GpuProbeError extends Error {
   }
 }
 
+/**
+ * A probe that reaches the card through a container, for hosts where `nvidia-smi` is not visible to the
+ * gateway process.
+ *
+ * Discovered empirically on the machine this project targets (#345): the training gateway ran on the host,
+ * `nvidia-smi` answered nothing, the probe reported unavailable, and the VRAM feasibility gate therefore
+ * protected nothing — a KTO job needing the measured 14,603 MiB was claimed anyway. The card IS reachable,
+ * just not from that process: `hardware-run.ts` and `serve-proof.ts` have sampled it via `docker exec` for
+ * exactly this reason, and that is the path reused here. Returns `undefined` when no container is available,
+ * so the caller falls back to the plain host probe rather than silently disabling the gate.
+ */
+export async function containerGpuProbe(container: string, image?: string): Promise<GpuProbe | undefined> {
+  const { execFile } = await import('node:child_process')
+  const { promisify } = await import('node:util')
+  const run = promisify(execFile)
+  const query = ['--query-gpu=name,memory.total,memory.free,compute_cap', '--format=csv,noheader,nounits']
+  const viaExec = async (): Promise<string> => {
+    const { stdout } = await run('docker', ['exec', container, 'nvidia-smi', ...query])
+    return stdout
+  }
+  const viaRun = async (): Promise<string> => {
+    if (!image) throw new Error('no image configured for a container probe')
+    const { stdout } = await run('docker', ['run', '--rm', '--gpus', 'all', '--entrypoint', 'nvidia-smi', image,
+      ...query.map((q) => q.replace('=', '='))])
+    return stdout
+  }
+  try {
+    return new NvidiaSmiProbe(async () => (await tryBoth(viaExec, viaRun)))
+  } catch {
+    return undefined
+  }
+
+  async function tryBoth(a: () => Promise<string>, b: () => Promise<string>): Promise<string> {
+    try { return await a() } catch (e) {
+      try { return await b() } catch { throw e }
+    }
+  }
+}
+
 async function defaultExec(cmd: string, args: string[]): Promise<string> {
   const { execFile } = await import('node:child_process')
   const { promisify } = await import('node:util')

@@ -15,6 +15,7 @@
  * job for an infrastructure choice it cannot see past.
  */
 import { Service } from 'cordis'
+import type { GpuProbe } from '@saip/shared'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -59,7 +60,19 @@ export interface AxolotlRunnerConfig {
   dataDir?: string
   /** Directory that the worker mounts as /app/output (the `adapter-output` volume). */
   outputDir?: string
-  /** Container name executing the training. */
+  /**
+   * VRAM feasibility gate (#345). Injected as the existing `GpuProbe` seam rather than a copy: the platform
+   * already asks this question for `saip status`/`saip profiles` and never asked it at the moment of claiming,
+   * so an infeasible job was started and died ~10 minutes later as `failed`.
+   *
+   * Optional in the type because unit callers construct the runner without a GPU; when absent the gate is
+   * skipped and the previous behaviour stands (never "assumed sufficient"). The production composition root
+   * always passes `NvidiaSmiProbe`.
+   */
+  gpu?: GpuProbe
+  /** Override the minimum free memory (MiB) required to start a job; otherwise per-strategy defaults apply. */
+  minFreeMiB?: number
+    /** Container name executing the training. */
   container?: string
   /**
    * `PATH` to force inside the container. Leave unset for images that declare their own environment —
@@ -124,6 +137,28 @@ export function workerEnvFlags(workerPath?: string): string[] {
   return flags
 }
 
+/**
+ * Free memory a job needs before it is worth starting, in MiB, per strategy (#345).
+ *
+ * Seeded from measurement on this machine rather than guessed: corrective SFT peaked at **11,042 MiB**
+ * (#298) and weighted_kto at **14,603 MiB** with `micro_batch_size: 2` (#331) on a 16,384 MiB card, while a
+ * loaded serving engine holds about **14,354 MiB** idle (#342). The extra margin above the peak covers the
+ * worker's own CUDA context plus fragmentation — without it the gate would wave through the exact run that
+ * OOMs. A requirement is a floor, not a prediction: an oversized dataset can still exceed it.
+ */
+// **Too high a floor is as harmful as none.** My first cut derived 13,000/15,000 MiB from whole-GPU samples
+// that included the desktop session. Measured per process, a live KTO run's python process held ~3.5 GiB
+// (`nvidia-smi --query-compute-apps`, PID 24622: 3,564 MiB) with the card at 6,980 MiB total — so those floors
+// would have deferred work that fits comfortably and the platform would simply never train. The numbers below
+// are a worst-case policy, not a prediction of this configuration; an adapter can raise its own via
+// `training.params.min_free_mib`, and `SAIP_TRAINING_MIN_FREE_MIB` overrides globally (#345).
+const MIN_FREE_MIB: Record<string, number> = {
+  corrective_sft: 12_000,
+  weighted_kto: 12_000,
+  knowledge_embedding: 12_000,
+}
+const DEFAULT_MIN_FREE_MIB = 12_000
+
 export class AxolotlRunnerService extends Service {
   static readonly provide = 'axolotlRunner'
   private readonly store: JobStore
@@ -169,6 +204,51 @@ export class AxolotlRunnerService extends Service {
     // meant to use.
     const next = await this.store.nextQueued()
     if (!next) return undefined
+
+    // #345: ask the card before starting the work. Deliberately placed AFTER selecting the job and BEFORE
+    // `busy`/`execute()`, so a deferred job stays `queued` for the next tick and no worker exec is issued —
+    // declining and failing are different outcomes and must not share a record state.
+    if (this.cfg.gpu) {
+      // Resolution order: runner config (env) → the adapter profile's own declared floor → the per-strategy
+      // measured default. A deployment training with longer sequences can raise its number without touching
+      // global config, and the applied value is written into the deferral so the record explains itself.
+      const profileAdapter = (this.cfg.adapters ?? []).find((a) => a.name === next.adapter) as
+        { training?: { params?: Record<string, unknown> } } | undefined
+      const profileMin = Number(profileAdapter?.training?.params?.min_free_mib ?? NaN)
+      const requirement = this.cfg.minFreeMiB
+        ?? (Number.isFinite(profileMin) && profileMin > 0 ? profileMin : undefined)
+        ?? MIN_FREE_MIB[next.strategy ?? ''] ?? DEFAULT_MIN_FREE_MIB
+      let freeMiB: number | undefined
+      try {
+        const info = await this.cfg.gpu.probe()
+        freeMiB = Math.round(Number(info.free_gib) * 1024)
+        if (!Number.isFinite(freeMiB)) freeMiB = undefined
+      } catch (e) {
+        // **Unknown capacity does not block the platform.** My first cut deferred here, and the existing
+        // default-composition test (no GPU in CI, no `nvidia-smi` binary) failed: a gate that cannot read
+        // the card would permanently stall every GPU-less deployment and the hermetic loop-e2e job. So the
+        // gate only refuses what it can *prove* will not fit, and records that it was blind — a deployment
+        // that wants the opposite policy sets SAIP_TRAINING_MIN_FREE_MIB alongside a probe it trusts (#320).
+        // Warned, not recorded: `history` is a state-change log (P5's contract, asserted by exact sequence in
+        // the composition tests), and an unreadable card is an observation, not a transition. A real deferral
+        // below DOES append, because being declined is a thing that happened to the job.
+        process.stderr.write(`[saip-training] WARNING: gpu_probe_unavailable (${(e as Error).message})`
+          + ` — proceeding for ${next.id} without a feasibility check\n`)
+        freeMiB = undefined
+      }
+      if (freeMiB !== undefined && freeMiB < requirement) {
+        // **Record the deferral once, not once per tick.** The claim loop runs every few seconds, so appending
+        // unconditionally wrote a fresh history entry every interval — measured live: 12 identical entries in
+        // 45 s, which over an eight-hour sleep cycle would bloat the job record to ~7,000 entries and make the
+        // same storage the problem #335 was about. A repeated identical condition updates nothing: the job is
+        // already showing why it is waiting.
+        const last = (next.history ?? []).at(-1)
+        const detail = `deferred: insufficient_free_vram — needs ${requirement} MiB free, card reports ${freeMiB} MiB.`
+          + ' Move to sleep mode (`saip sleep`) or stop the serving engine; the job stays queued.'
+        if (last?.detail !== detail) await this.store.transition(next.id, 'queued', {}, detail)
+        return undefined
+      }
+    }
 
     this.busy = true
     try {

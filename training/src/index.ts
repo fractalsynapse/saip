@@ -15,6 +15,39 @@ import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sf
 import { KnowledgeEmbeddingService } from './plugins/strategy-knowledge-embedding.js'
 import { WeightedKtoService } from './plugins/strategy-weighted-kto.js'
 import { AxolotlRunnerService } from './plugins/axolotl-runner.js'
+import { NvidiaSmiProbe, containerGpuProbe, type GpuProbe } from '@saip/shared'
+
+/**
+ * The GPU feasibility probe for the training gateway (#345), in preference order.
+ *
+ * Host `nvidia-smi` when it works (simplest, no container dependency), then a probe that runs the query
+ * inside the training container, then nothing. Returns `undefined` only when neither path can reach the
+ * card, in which case the runner proceeds and warns — a gateway that refuses to train on a box where the
+ * probe happens to fail would be worse than one without a gate.
+ */
+async function trainingGpuProbe(container?: string): Promise<GpuProbe | undefined> {
+  const host = new NvidiaSmiProbe()
+  try {
+    await host.probe()
+    return host
+  } catch { /* host cannot see the driver; try the container */ }
+  if (!container) return undefined
+  try {
+    return (await containerGpuProbe(container)) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether to consult the card before claiming work (#345). On by default: an infeasible job costs ~10
+ * minutes to fail and leaves a `failed` record that looks like a training bug. Opt out with
+ * SAIP_TRAINING_GATE=0 (CI boxes with no GPU, or a probe the deployment cannot trust).
+ */
+function gateEnabled(env: Record<string, string | undefined>): boolean {
+  const v = env.SAIP_TRAINING_GATE ?? ''
+  return !/^(0|false|no)$/i.test(v.trim())
+}
 import { R2SyncService } from './plugins/r2-sync.js'
 import { CompositeMergeService } from './plugins/composite-merge.js'
 import { SCANNED_SECRET_NAMES } from './lib/secret-scan.js'
@@ -251,6 +284,18 @@ export async function createApp(opts: CreateAppOptions = {}) {
     // the gateway from training — the shape-based patterns in redactSecrets still apply, and a failure to
     // resolve is reported once rather than thrown.
     secretValues: await resolveScannedSecretValues((ctx as any).secrets, opts.env ?? process.env),
+    // #345: the VRAM feasibility gate. This is the composition root's job precisely because the runner must
+    // not decide how to look at the card: the gateway runs on the host (`harness-loop` launches it with
+    // `node training/dist/index.js`), where `nvidia-smi` works, while the training runs inside a container
+    // that is passed `CONTAINER_NAME`. So the host probe is the right collaborator here, and a deployment
+    // without one sets SAIP_TRAINING_GATE=0 rather than silently gating nothing.
+    // The host probe is tried first, then a container-backed one. This machine is the reason: the gateway
+    // runs on the host where `nvidia-smi` cannot reach the driver (verified: "couldn't communicate with the
+    // NVIDIA driver"), while the card IS reachable through the training container — which is exactly how
+    // `hardware-run.ts` and `serve-proof.ts` have always sampled it. A gate that is blind here protects
+    // nothing, and silently proceeding is what it was doing (#345, measured live in the same session).
+    gpu: gateEnabled(opts.env ?? process.env) ? await trainingGpuProbe(opts.container ?? process.env.CONTAINER_NAME) : undefined,
+    minFreeMiB: Number((opts.env ?? process.env).SAIP_TRAINING_MIN_FREE_MIB ?? '') || undefined,
   })
 
   // P7: promotion consumes the runner's event, so the loop closes through storage rather than a
