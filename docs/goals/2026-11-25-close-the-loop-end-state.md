@@ -390,6 +390,25 @@ harness that already drives real work is the source of the experience the platfo
       for §D scheduling: the identical 12-prompt A/B went from **48+ minutes to about 1 minute**, which is
       the cost figure an awake/sleep budget needs rather than training time alone.
 
+      **First positive measurement, 2026-12-05 (#347).** A controlled corpus experiment then produced the
+      gate's first `improved` verdict: 50 **recall-shaped** synthetic sessions (bare question → right
+      answer, `data_ids`-scoped so nothing else entered the dataset — export verified at exactly
+      `records: 50`), 6 epochs at lr 5e-4 on the 3080. Asked for the invented codename, the seed adapter
+      answers `"85"`; `coding@12` answers `CODENAME=VELLUM-3` — exactly the trained value (artifact
+      `eval/20261205-054603-coding-improved.json`, digest `e31c8f06680b`; held-out controls 0/4, so the
+      token was recalled, not format-gamed). The same experiment measured the limits, and they matter for
+      how anyone reads future runs: the **correction-shaped** corpus — answer spelled out in the correcting
+      turn, which is how real dsh verdicts arrive — installed nothing at 3 epochs (16/16 replies
+      byte-identical) and degraded the task answer at 15 epochs/lr 1e-3; a mixed corpus let two legacy
+      count-task rows hijack **every** answer (`20 tests`); and the LLM rater penalized the exactly-correct
+      reply on invented facts, so the **mechanical compliance marker, not `mean_delta`, carries this
+      claim**. One run installed 1 of 12 probed facts — capacity to learn, demonstrated; mastery, not.
+      The run also exercised the awake/sleep mechanism end to end for the first time: the job was
+      **deferred by the VRAM gate** while the engine held the card (`needs 12000 MiB free, card reports
+      2304 MiB`), claimed within one tick of the engine stopping (sleep), trained ~6 minutes, promoted,
+      and was served again after the engine restarted (awake) — #345's gate deciding a real scheduling
+      decision on a real card.
+
 
       Two fixes were prerequisites rather than details, each with its own issue and tests: #256/#257 made the
       harness reach the gateway at all (missing headless bundle, `agent-default-model` selection, declared
