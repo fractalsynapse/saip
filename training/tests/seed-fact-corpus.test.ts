@@ -97,7 +97,7 @@ describe('the recall shape exports question-only instructions (#347)', () => {
     }
   })
 
-  it('the corrective shape DOES contain the answer in the instruction (the shortcut, demonstrated)', async () => {
+  it('the corrective shape is recall-extracted: the answer no longer leaks into the instruction (#350)', async () => {
     const { MemoryStorage } = await import('@saip/shared')
     const storage = new MemoryStorage()
     const facts = buildFacts(2)
@@ -120,11 +120,14 @@ describe('the recall shape exports question-only instructions (#347)', () => {
     } as never)
     const key = res.key.replace(/manifest\.json$/, 'corrective_sft.strong.jsonl')
     const rows = ((await storage.get(key)) ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l))
-    // Documented, not asserted-away: in the corrective shape the instruction carries the correction turn,
-    // which names the right token. This test PINS the shortcut so a future reader sees it was known.
+    // Inverted by #350: this test PINNED the copy shortcut (instruction contained the correction's
+    // answer token) so a future reader would see it was known. Recall extraction now rebuilds the
+    // instruction from the question turn, so the pin asserts the ABSENCE of the leak — if this fails,
+    // the transform regressed and correction-shaped corpora teach copying again (#347's measurement).
     for (const r of rows) {
       const token = String(r.output).replace('CODENAME=', '').trim()
-      expect(String(r.instruction), 'expected the correction turn inside the instruction').toContain(token)
+      expect(String(r.instruction), 'the correction turn leaked back into the instruction').not.toContain(token)
+      expect(String(r.instruction)).toMatch(/question: $/)
     }
   })
 })

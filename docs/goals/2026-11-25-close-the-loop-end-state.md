@@ -409,6 +409,16 @@ harness that already drives real work is the source of the experience the platfo
       and was served again after the engine restarted (awake) — #345's gate deciding a real scheduling
       decision on a real card.
 
+      **Follow-up, same night (#350/#351):** the copy-vs-recall difference is now closed in the pipeline
+      itself. Correction-shaped verdicts — the shape real dsh arrows arrive in — are recall-extracted at
+      export (instruction rebuilt from the question turn; ambiguity refused, not guessed), and export
+      contexts are per session after a byte-diff of two live datasets exposed that instructions had always
+      been accumulating across session boundaries. The correction corpus that installed nothing at 3 epochs
+      now installs **8 of 12 probed facts** at 15 epochs (`coding@14`, digest `31400e7f6808`, held-out
+      controls 0/4 — recall of trained tokens, not format-gaming): seed answers `"85"` where the trained
+      adapter answers `CODENAME=TUNDRA-46` verbatim. The rater remains invalid for invented facts (#347's
+      finding stands); the mechanical compliance marker carries the claim.
+
 
       Two fixes were prerequisites rather than details, each with its own issue and tests: #256/#257 made the
       harness reach the gateway at all (missing headless bundle, `agent-default-model` selection, declared

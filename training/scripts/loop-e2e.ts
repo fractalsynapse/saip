@@ -308,8 +308,18 @@ async function main(): Promise<number> {
       throw new Error('the condemned answer is a training target — the sign inversion this format exists to prevent')
     }
     if (!trainedRows.every((r) => r.label === 'correct')) throw new Error('a non-positive row became a target')
-    if (!trainedRows.some((r) => r.instruction.includes('git push --force'))) {
+    // #350 inverted this assertion, deliberately and with measurement behind it. It used to REQUIRE the
+    // condemned answer inside the praised row's instruction ("context was dropped" guarded against empty
+    // instructions). But the fixture is exactly a correction sequence — question → wrong ↓ → follow-up →
+    // right ↑ — and #347 measured that instructions carrying the correction teach copy-from-context and
+    // install nothing (16/16 byte-identical replies), while question-only instructions installed 8/12
+    // probed facts. The intent survives: the instruction must still show WHAT WAS ASKED — the question —
+    // while the condemned answer now belongs only in rejected.jsonl (checked below), never in a target.
+    if (!trainedRows.some((r) => r.instruction.includes('how do I undo a rebase?'))) {
       throw new Error('context was dropped: the praised row no longer shows what was asked before it')
+    }
+    if (trainedRows.some((r) => r.instruction.includes('git push --force'))) {
+      throw new Error('recall extraction regressed: the condemned answer leaked back into a target instruction (#350)')
     }
     const rejectedBody = (await Promise.all(rejectedKeys.map((k: string) => storage.get(k)))).join('')
     if (!rejectedBody.includes('git push --force')) throw new Error('rejected.jsonl does not retain the condemned answer')

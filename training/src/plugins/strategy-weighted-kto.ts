@@ -24,7 +24,7 @@
 import { Service } from 'cordis'
 import { resolveScopes, type LearningJobRecord, type StorageProvider } from '@saip/shared'
 import type { FeedbackRecord } from '@saip/shared'
-import { readConversation, sessionsWithVerdicts, readJson, sessionId, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
+import { correctionStreakTracker, readConversation, sessionsWithVerdicts, readJson, sessionId, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
 
 /** One KTO row. Field order is fixed by serialization determinism (#196b). */
 export interface KtoRow extends Omit<StrategyRow, 'label'> {
@@ -78,9 +78,11 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
     for (const key of ratedKeys) {
       const sid = sessionId(key)
       const messages = await readConversation(storage, key)
+      const streak = correctionStreakTracker() // #350: per session, like the sibling strategy
       for (const message of messages) {
         const mid = message.id ?? message.message_id
         if (message.role !== 'assistant') {
+          streak.observeUser(message.content) // #350: user turns anchor/continue correction streaks
           // #327: report the skip. The live bucket contains three verdicts attached to `user`
           // messages, which is why every exported KTO dataset so far held only a desirable class —
           // correct behaviour, invisible reason. A one-sided preference set that reads as complete is
@@ -93,7 +95,10 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
           continue
         }
         const verdicts = relevant.filter((f) => f.session_id === sid && (f.message_id === mid))
-        if (!verdicts.length) continue // unrated: context inside a pair, never its own preference row
+        if (!verdicts.length) {
+          streak.observeAssistant(undefined) // unrated assistant: keeps a streak open, anchors nothing
+          continue // context inside a pair, never its own preference row
+        }
         // Same precedence as #302 established: a human arrow decides the class; a model self-rating is
         // recorded but must not override it. Reversing that here would let the model grade its own homework.
         const human = verdicts.find((v) => (v.source ?? 'human') === 'human')
@@ -103,17 +108,26 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
         // Sign and magnitude come from the scale the verdict was written on (#299/#302).
         const isApproval = chosen === model && typeof chosen.approval === 'number'
         const score = isApproval ? (chosen.approval as number) : chosen.reward
-        if (score === 0) continue // a zero is the absence of a judgement, not a negative one
+        if (score === 0) {
+          streak.observeAssistant(undefined) // a zero is the absence of a judgement, not a streak event
+          continue
+        }
+        // #350: for the DESIRABLE row of a correction sequence, the prompt must be the original question —
+        // anchoring at the correction turn (the nearest user message) hands KTO the answer inside the
+        // prompt, the same copy shortcut #347 measured in SFT. Undesirable rows keep #305's contract
+        // untouched: the user's reaction after the wrong answer stays in their prompt.
+        const anchor = streak.observeAssistant(score)
         const magnitude = Math.min(Math.abs(score), isApproval ? 5 : 3)
         const at = messages.indexOf(message)
         const asked = messages.slice(0, at).reverse().find((m) => m.role === 'user')
+        const askedEffective = (anchor && score > 0) ? { content: anchor.question } : asked
         const saidNext = messages.slice(at + 1).find((m) => m.role === 'user')
         rows.push({
           role: 'assistant',
           content: message.content,
           // The prompt is the question the completion answers, plus the user's reaction when there is one:
           // "analysed against the user's input" (#294) is what makes the label mean something.
-          prompt: [asked ? `user: ${asked.content}` : '', saidNext ? `user (after): ${saidNext.content}` : '']
+          prompt: [askedEffective ? `user: ${askedEffective.content}` : '', saidNext ? `user (after): ${saidNext.content}` : '']
             .filter(Boolean).join('\n'),
           label: score > 0,
           bucket: bucketFor(magnitude),

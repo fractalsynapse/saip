@@ -109,6 +109,15 @@ describe('preflight reports the cause, not the symptom (#320)', () => {
         ...process.env,
         // Private lock path: this must never collide with, or delete, a real run's lock.
         SAIP_LOOP_LOCK: join(tmpdir(), `saip-loop-test-${process.pid}-${Date.now()}.lock`),
+        // Private ports, for the same reason: this test ran green for weeks on a machine with no engine
+        // up, then failed with `port_conflict` the moment a live experiment held 8733 — the test was
+        // never hermetic, the machine was just usually idle. AGENTS.md: "Keep test homes, credentials,
+        // ports and services separate from live resources." Preflight checks ports BEFORE images, so an
+        // occupied default port masks the image_missing cause this test exists to pin.
+        // ENGINE/TRAIN only: WEB_PORT stays at its default so the profile-port consistency check
+        // (the patch file bakes 8711) still passes and preflight REACHES the image check this test pins.
+        SAIP_LOOP_ENGINE_PORT: String(41000 + (process.pid % 1000)),
+        SAIP_LOOP_TRAIN_PORT: String(43000 + (process.pid % 1000)),
         SAIP_LOOP_VLLM_IMAGE: 'saip-vllm:definitely-not-here',
         SAIP_LOOP_STORAGE_URL: '',
       },
@@ -345,7 +354,14 @@ describe('the loop refuses ports it did not launch (#314)', () => {
       // Override ONLY the training port: blanking SAIP_LOOP_WEB_PORT trips the earlier
       // `profile_port_mismatch` check (the profile bakes the gateway URL), which is a different guard and
       // would make this assertion prove nothing about port ownership.
-      env: { ...process.env, SAIP_LOOP_TRAIN_PORT: String(port) },
+      env: {
+        ...process.env,
+        SAIP_LOOP_TRAIN_PORT: String(port),
+        // Isolate the engine port as well: with a live experiment engine on the default 8733, preflight
+        // reported THAT conflict first and the assertion about the held port failed for the wrong reason.
+        // WEB_PORT stays default so the profile check passes and the port check is reached.
+        SAIP_LOOP_ENGINE_PORT: String(41500 + (process.pid % 400)),
+      },
     })
     srv.close()
     expect(r.status, 'a held port did not abort the run').not.toBe(0)
