@@ -1318,13 +1318,16 @@ ${!x.taskMarker
 
 ## Limits, stated before anyone over-reads them
 
-- **No behavioural improvement is claimed.** One corrective example, \`global_step: 1\`, is not a benchmark,
+- **No behavioural improvement is claimed.** ${x.dsManifest?.records ?? '?'} exported record(s) trained with overrides \`${JSON.stringify(loopParams) || 'profile defaults'}\` is not a benchmark,
   and §D's design record rules out an automated eval gate. The delta table above is a *truthfulness* check,
   not a score.
 - The corrections were authored by the operator running the script (the agent), which is what §D permits as
   operator-observed validation and what makes it weak evidence about real user feedback.
-- Storage is the stand-in. §A's live-R2 rung and §C's durability proof are separately blocked on real bucket
-  credentials and are untouched by this run.
+- Storage: ${x.external
+    ? `the EXTERNAL durable bucket \`${x.bucket}\` — this run's artifacts (dataset, job record, adapter version) are in object storage, so §C's durability tier applies to it`
+    : "the local S3 stand-in; §A's live-R2 rung and §C's durability proof are untouched by this run"}.
+  Earlier versions of this line hardcoded \"the stand-in\" while the run was actually writing to R2 — the report
+  contradicting its own preflight line (\"EXTERNAL DURABLE tier\") is #196b in the artifact whose job is honesty.
 - Engine kernel-JIT evidence (\`_lora_expand_kernel\`) is emitted only on a cold engine; a long-lived engine
   will not repeat it, so the load proof here is the named \`Loaded new LoRA adapter\` line plus the served
   model name, and nothing more is claimed.
