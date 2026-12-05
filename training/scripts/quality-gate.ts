@@ -46,7 +46,21 @@ export type ScoreDetail = { approval: number; reason?: string; source?: string; 
 type ScoreFn = (prompt: string, text: string) => Promise<number | ScoreDetail>
 const norm = (x: number | ScoreDetail): ScoreDetail => (typeof x === 'number' ? { approval: x } : x)
 
-export interface PromptTurn { prompt: string }
+/**
+ * A prompt plus what a compliant reply must contain.
+ *
+ * `expect` has been in the fixture since it was written and the gate never read it — #230's "declared and
+ * unread" in my own file. It is now a second, deterministic signal: the rater's approval is an opinion about
+ * the reply, while `complies()` is a fact about its text. An `unchanged` verdict is much more trustworthy when
+ * a mechanical measure agrees, and much more suspect when it disagrees.
+ */
+export interface PromptTurn { prompt: string; expect?: string | null }
+
+/** True when the reply carries the expected marker. Regex when it compiles, substring otherwise; never throws. */
+export function complies(text: string, expect?: string | null): boolean {
+  if (!expect || !text) return false
+  try { return new RegExp(expect).test(text) } catch { return text.includes(expect) }
+}
 
 export interface Row {
   prompt_sha: string
@@ -65,6 +79,9 @@ export interface Row {
   /** 'stop' = the model finished; 'length' = MY budget cut it off, which invalidates a quality reading. */
   baseline_finish?: string
   candidate_finish?: string
+  /** Deterministic format check against the prompt's `expect` marker (#334). */
+  baseline_compliant?: boolean
+  candidate_compliant?: boolean
   delta: number | null
   error?: string
 }
@@ -80,10 +97,16 @@ export interface Comparison {
   losses: number
   ties: number
   unscored: Array<{ prompt_sha: string; stage: string; message: string }>
+  /** Pairs where temperature 0 produced byte-identical replies — the versions did not diverge at all (#334). */
+  identical_texts: number
+  /** Majority-identical means the set cannot reveal improvement, whatever the verdict line says. */
+  saturated: boolean
+  /** Deterministic marker counts over the prompts that declare one, or null if none do (#334). */
+  compliance: { baseline: number; candidate: number; delta: number } | null
   /** Rows where either reply hit the token budget — quality is unmeasurable there (#334). */
   truncated: number
   mean_delta: number | null
-  verdict: 'improved' | 'unchanged' | 'regressed' | 'insufficient_evidence'
+  verdict: 'improved' | 'unchanged' | 'regressed' | 'mixed' | 'insufficient_evidence'
   n: number
   created_at: string
   /** Digest over the comparison content only, so two runs that saw the same data agree (#196b). */
@@ -189,6 +212,8 @@ export async function evaluateComparison(opts: {
   let losses = 0
   let ties = 0
 
+  // Prompt → expectation, so the marker lives in the fixture and not in the rater's opinion.
+  const turnExpect = new Map(opts.turns.map((t) => [t.prompt, t.expect ?? null]))
   for (const { prompt } of opts.turns) {
     const prompt_sha = sha(prompt).slice(0, 16)
     const row: Row = {
@@ -233,6 +258,11 @@ export async function evaluateComparison(opts: {
     row.candidate_text_sha = sha(cand.text).slice(0, 16)
     row.baseline_finish = base.finish
     row.candidate_finish = cand.finish
+    const exp = turnExpect.get(prompt)
+    if (exp) {
+      row.baseline_compliant = complies(base.text, exp)
+      row.candidate_compliant = complies(cand.text, exp)
+    }
 
     try {
       const sb = norm(await opts.score(prompt, base.text))
@@ -260,6 +290,17 @@ export async function evaluateComparison(opts: {
     else ties += 1
   }
 
+  // Hashes are compared rather than texts kept: the artifact stays small and equality is exact.
+  const identical = rows.filter((r) => r.baseline_text_sha && r.baseline_text_sha === r.candidate_text_sha).length
+  const withExpect = rows.filter((r) => r.baseline_compliant !== undefined)
+  const compliance = withExpect.length
+    ? {
+        baseline: withExpect.filter((r) => r.baseline_compliant).length,
+        candidate: withExpect.filter((r) => r.candidate_compliant).length,
+        delta: withExpect.filter((r) => r.candidate_compliant).length
+          - withExpect.filter((r) => r.baseline_compliant).length,
+      }
+    : null
   const scored = rows.filter((r) => r.delta !== null)
   const complete = unscored.length === 0 && scored.length === opts.turns.length && opts.turns.length > 0
   const mean = complete
@@ -272,6 +313,11 @@ export async function evaluateComparison(opts: {
     verdict = 'insufficient_evidence'
   } else if ((mean as number) >= opts.threshold) verdict = 'improved'
   else if ((mean as number) <= -opts.threshold) verdict = 'regressed'
+  // A rater tie is not evidence of "no change" when the deterministic format measure moved: the two signals
+  // are independent, and silently preferring the LLM here would hide the improvement the fixture was built to
+  // detect. Reported as `mixed` so an operator sees the disagreement rather than an average of it.
+  else if (compliance && compliance.delta >= opts.threshold) verdict = 'mixed'
+  else if (compliance && compliance.delta <= -opts.threshold) verdict = 'mixed'
   else verdict = 'unchanged'
 
   const created_at = opts.now ?? new Date().toISOString()
@@ -286,7 +332,9 @@ export async function evaluateComparison(opts: {
       scale: 'approval -5..5 (#299/#301)',
       thinking: opts.thinking ?? false, // #342: recorded so a verdict can be read in context
     },
-    rows, wins, losses, ties, unscored,
+    rows, wins, losses, ties, unscored, compliance,
+    identical_texts: identical,
+    saturated: scored.length > 0 && identical / Math.max(1, scored.length) >= 0.5,
     truncated: rows.filter((r) => r.baseline_finish === 'length' || r.candidate_finish === 'length').length,
     mean_delta: mean,
     verdict,
@@ -305,7 +353,7 @@ export function loadPrompts(file: string): PromptTurn[] {
   return list.map((x: any, i: number) => {
     const prompt = typeof x === 'string' ? x : x?.prompt
     if (typeof prompt !== 'string' || !prompt.trim()) throw new Error(`${file}[${i}]: missing a prompt string`)
-    return { prompt }
+    return { prompt, ...(typeof x?.expect === 'string' ? { expect: x.expect } : {}) }
   })
 }
 
@@ -497,13 +545,14 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 
   process.stdout.write(
     `[qg] verdict=${cmp.verdict} mean_delta=${cmp.mean_delta ?? 'n/a'} wins=${cmp.wins}`
-    + ` losses=${cmp.losses} ties=${cmp.ties} n=${cmp.n} unscored=${cmp.unscored.length} truncated=${cmp.truncated}\n`,
+    + ` losses=${cmp.losses} ties=${cmp.ties} n=${cmp.n} unscored=${cmp.unscored.length} truncated=${cmp.truncated}`
+    + ` compliance=${cmp.compliance ? `${cmp.compliance.baseline}->${cmp.compliance.candidate}` : 'n/a'} identical=${cmp.identical_texts}${cmp.saturated ? ' (SATURATED: cannot detect improvement)' : ''}\n`,
   )
   process.stdout.write(`[qg] artifact: ${stored ?? 'NOT PERSISTED'} · digest ${cmp.digest.slice(0, 12)}\n`)
   if (!stored) return 1
   // A regressed verdict is a valid outcome, not a program failure — but exit non-zero for it, so a pipeline
   // that promotes automatically cannot treat "got worse" as success.
-  return cmp.verdict === 'improved' || cmp.verdict === 'unchanged' ? 0 : cmp.verdict === 'regressed' ? 3 : 1
+  return cmp.verdict === 'improved' || cmp.verdict === 'unchanged' ? 0 : cmp.verdict === 'regressed' ? 3 : cmp.verdict === 'mixed' ? 4 : 1
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
