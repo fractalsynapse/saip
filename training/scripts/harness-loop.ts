@@ -232,12 +232,17 @@ let engineLogTail: ChildProcess | undefined
  * survived its crash, and something removed it; the cause is unestablished and recorded as such on the
  * issue). Started BEFORE the readiness wait because a failed start's log is the one most worth having.
  */
-function startEngineLogTee(): string {
+function startEngineLogTee(since?: string): string {
   const dir = join(EVIDENCE_ROOT, `run-${RUN_ID}`)
   mkdirSync(dir, { recursive: true })
   const file = join(dir, 'engine.log')
   const fd = openSync(file, 'a')
-  engineLogTail = spawn('docker', ['logs', '-f', ENGINE], { cwd: repo, stdio: ['ignore', fd, fd] })
+  // #356: `since` resumes after a container restart. `docker logs -f` exits when the container stops, and
+  // this loop stops the engine on purpose (sleep phase) — without a respawn the whole serve stage runs
+  // unrecorded on disk, which is what the tee's first production run measured (153 lines, ending at the
+  // sleep transition). A bare `-f` respawn would replay the FIRST lifetime into the same append-only file;
+  // `--since` the stop moment (minus a margin) keeps the file a timeline, not a palindrome.
+  engineLogTail = spawn('docker', ['logs', '-f', ...(since ? ['--since', since] : []), ENGINE], { cwd: repo, stdio: ['ignore', fd, fd] })
   engineLogTail.on('exit', () => { try { closeSync(fd) } catch { /* already closed by the stream end */ } })
   return file
 }
@@ -902,6 +907,9 @@ async function main(): Promise<void> {
   const runCycle = async (cycle: number): Promise<CycleResult> => {
     log(`── cycle ${cycle}/${ITER} ──`)
   // ── train (GPU time-shared: engine stops) ─────────────────────────────────────────────────
+  // #356: captured BEFORE the stop: the respawn after restart resumes from here (minus a margin), so the
+  // tee file covers both engine lifetimes without replaying the first one twice.
+  const engineStoppedAt = new Date().toISOString()
   const stop = await sh('docker', ['stop', ENGINE], { timeoutMs: 200_000 })
   if (stop.code !== 0) throw new LoopError('engine_not_ready', 'engine did not stop before training (single-card contention)', 'train', stop.stderr.slice(-300))
   // #324: capture the promoted version BEFORE the job exists. Waiting for `latest > 1` was wrong on any
@@ -982,6 +990,13 @@ async function main(): Promise<void> {
       return `${logs}\nVRAM at failure: ${(mem.stdout || mem.stderr).trim().slice(0, 120)}`
         + `\ncontainers running: ${(holder.stdout || '').trim().split('\n').filter(Boolean).slice(0, 6).join(', ') || 'none'}`
     })
+  // #356: respawn the tee against the restarted container. The 5 s margin trades a few duplicated lines
+  // for certainty against clock skew: a stopped engine logs nothing, so the margin can only ever duplicate,
+  // never gap — and for evidence, a duplicate is free while a hole is the whole bug.
+  const teeSince = new Date(Date.parse(engineStoppedAt) - 5_000).toISOString()
+  startEngineLogTee(teeSince)
+  log(`engine log tee resumed (--since ${teeSince})`)
+
   // #324: the engine was just restarted, so every LoRA the gateway registered earlier is gone from it
   // while the gateway still remembers them. Calling the reset endpoint is the explicit half of the fix —
   // the reactive half (evict-on-404 + one retry in `adapter-loader.guardedBackend`) would still recover,

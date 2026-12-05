@@ -434,7 +434,7 @@ describe('the loop can override training params (#334)', () => {
 describe('engine logs are preserved outside the container (#348)', () => {
   it('tees docker logs -f from engine start, into the run evidence dir', () => {
     const src = readFileSync(script, 'utf8')
-    expect(src.includes("spawn('docker', ['logs', '-f', ENGINE]"), 'no continuous log tee').toBe(true)
+    expect(src.includes("spawn('docker', ['logs', '-f', ...(since ? ['--since', since] : []), ENGINE]"), 'no continuous log tee').toBe(true)
     expect(src.includes('startEngineLogTee()')).toBe(true)
     const iTee = src.indexOf('startEngineLogTee()')
     const iWait = src.indexOf('await waitHttp(`http://127.0.0.1:${ENGINE_PORT}/v1/models`')
@@ -485,5 +485,31 @@ describe('the loop distinguishes a cancelled job from a failed one (#355)', () =
     expect(src.includes("if (st === 'cancelled')"), 'pollJob does not treat cancelled as terminal').toBe(true)
     expect(src.includes("throw new LoopError('job_cancelled'"), 'a cancelled run would be reported as job_failed').toBe(true)
     expect(src.includes('dataset_empty | job_failed | job_cancelled | gateway_unresponsive')).toBe(true)
+  })
+})
+
+/**
+ * #356 — the tee must span BOTH engine lifetimes of a cycle.
+ *
+ * Measured in the tee's first production run: `docker logs -f` exits when the container stops, and the
+ * loop stops the engine deliberately for training. `var/loop-evidence/run-mxa4fq5q/engine.log` ended at
+ * 153 lines at the sleep transition — the post-restart serve stage (registry reset, the promoted
+ * adapter's LoRA load, run 2's traffic) ran unrecorded on disk. If the engine dies AFTER a restart, #348's
+ * guarantee is void exactly where the interesting failure is.
+ */
+describe('the engine log tee survives the sleep restart (#356)', () => {
+  it('records the stop time, then respawns docker logs -f --since after the engine is back', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src.includes('function startEngineLogTee(since?: string)'), 'the tee cannot resume from a timestamp').toBe(true)
+    expect(src.includes("...(since ? ['--since', since] : [])"), 'no --since plumbing').toBe(true)
+    const iStop = src.indexOf('const engineStoppedAt = new Date().toISOString()')
+    const iRestart = src.indexOf("['start', ENGINE]")
+    const iRespawn = src.indexOf('startEngineLogTee(teeSince)')
+    expect(iStop, 'the stop time is never recorded').toBeGreaterThan(-1)
+    expect(iStop, 'the stop time must be captured BEFORE the container stops').toBeLessThan(iRestart)
+    expect(iRespawn, 'the tee is never respawned after the restart').toBeGreaterThan(iRestart)
+    // Duplicates are acceptable, gaps are not: the margin replays a few pre-stop seconds rather than
+    // risking the first lines of the new lifetime to clock skew.
+    expect(src.includes('Date.parse(engineStoppedAt) - 5_000'), 'no safety margin on the resume point').toBe(true)
   })
 })
