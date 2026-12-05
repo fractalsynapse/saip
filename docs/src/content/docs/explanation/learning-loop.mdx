@@ -216,6 +216,29 @@ SAIP encourages generalization through several mechanisms:
 
 The learning loop does not guarantee generalization. No system does. But by making the transformation from experience to training data explicit, by separating knowledge from strategy from preference, and by tracking epistemic provenance, SAIP makes generalization failures visible and addressable rather than invisible and permanent.
 
+## Concurrent Runs, the Lock, and Container Reclaim
+
+One GPU means one loop at a time, and the loop defends that with a lock file (`var/loop.lock`, or
+`SAIP_LOOP_LOCK=<path>` for a deliberately separate instance). Two rules matter in practice:
+
+- **Never delete `var/loop.lock` to retry.** The lock protects your *neighbour*, not the retry: deleting it
+  while another run is live lets two runs fight over the card. If a run died and left the lock behind,
+  confirm nothing is alive — `docker ps --filter name=saip-loop` — and only then use `SAIP_LOOP_FORCE=1`,
+  which bypasses both the lock refusal and the reclaim evidence checks. Tests and parallel experiments
+  should point `SAIP_LOOP_LOCK` (and the `SAIP_LOOP_*_PORT` overrides) at private values instead.
+- **The startup reclaim sweep destroys containers only on evidence (#318).** Every `saip-loop-*` container
+  is *labelled with its owner* (`saip.loop.owner=<pid>-<runId>`) at creation. A candidate is reclaimed only
+  when it is **exited**, **started longer ago than `SAIP_LOOP_STALE_HOURS`** (default 2 — longer than a
+  sleep phase, so a live run's stopped engine is safe), and **no live owner pid** answers `kill -0` or is
+  named by a `var/loop*.lock`. A **running** container is never destroyed: if it binds a port this run
+  needs, the run refuses with `already_running` and names the container and owner; otherwise it is kept and
+  a warning names it — leftover garbage is strictly cheaper than a destroyed neighbour, and a running
+  orphan still holds VRAM, which the quality of your next training window depends on. Each reclaimed
+  container's last 5,000 log lines are preserved under `var/loop-evidence/reclaimed/` before removal (#348).
+
+Cleanup at the end of a run is scoped the same way: it removes only containers carrying *this* run's owner
+label, never the whole prefix — a run that refuses to start must touch nothing that belongs to another.
+
 ## Why This Structure?
 
 You might ask: why not just fine-tune on all session data with uniform weighting? Why the elaborate taxonomy of experience types, evaluation modes, and learning categories?
