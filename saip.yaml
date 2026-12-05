@@ -263,7 +263,11 @@ security:
   dev_mode: false
   # Map callers to bearer-token secrets. Populate for real deployments; the
   # shipped example is inert until SAIP_TOKEN_* secrets exist in the environment.
-  api_tokens: []
+  api_tokens:
+    # Operator's interactive token (dsh + curl). The VALUE lives in .env / the secret store —
+    # only the NAME is committed, per the security rule above.
+    - caller: adrian
+      token_secret: SAIP_GATEWAY_TOKEN
   #  - caller: alice
   #    token_secret: SAIP_TOKEN_ALICE
   # ui.admin_secret was REMOVED (#90): it named a secret for a web-UI admin password, but no UI
