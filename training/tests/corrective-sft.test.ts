@@ -319,8 +319,23 @@ describe('dataset export', () => {
   })
 
   it('canary: unordered rows produce a different hash, so the check compares something', async () => {
-    const ordered = await exportDataset({ job: job(), storage, strategies: [await pluginFor()] })
-    const shuffled = await exportDataset({ job: job(), storage, strategies: [await pluginFor()], unsortForCanary: true })
+    // The shared fixture no longer demonstrates order-sensitivity, and that is #350 working: its positive
+    // completes a correction streak, so its instruction is rebuilt from the QUESTION alone — identical
+    // under any row order. The canary's job (prove the digest compares something) needs a corpus whose
+    // instructions genuinely accumulate context: a positive with no downvote anywhere.
+    const canaryStore = new MemoryStorage()
+    const conv = [
+      msg('c1', 'user', 'first question'),
+      msg('c2', 'assistant', 'first answer'),
+      msg('c3', 'user', 'second question'),
+      msg('c4', 'assistant', 'second answer'),
+    ]
+    await canaryStore.put('sessions/sess-c/conversation.jsonl', conv.map((m) => JSON.stringify(m)).join('\n'))
+    await canaryStore.put('sessions/sess-c/manifest.json', JSON.stringify({ id: 'sess-c', created_at: '2026-01-01T00:00:00Z' }))
+    await canaryStore.put('feedback/fc.json', JSON.stringify({ id: 'fc', session_id: 'sess-c', message_id: 'c4', reward: 3, source: 'human', created_at: '2026-01-01T00:01:00Z' }))
+    await canaryStore.put('feedback/_index.json', JSON.stringify({ records: {} }))
+    const ordered = await exportDataset({ job: job(), storage: canaryStore, strategies: [await pluginFor()] })
+    const shuffled = await exportDataset({ job: job(), storage: canaryStore, strategies: [await pluginFor()], unsortForCanary: true })
     expect(shuffled.sha256).not.toBe(ordered.sha256)
     expect(shuffled.records).toBe(ordered.records)
   })

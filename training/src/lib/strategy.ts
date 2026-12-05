@@ -31,12 +31,72 @@ export interface StrategyRow {
   provenance?: { session_id: string; message_id?: string }
   /** Sort key. Emitted, because a dataset whose order cannot be re-derived is not reproducible. */
   created_at: string
+  /**
+   * Explicit context replacing the accumulated conversation for THIS target's instruction (#350).
+   *
+   * Set by recall extraction: when a positive verdict completes a correction sequence (question → wrong ↓
+   * → correction → right ↑), the accumulated context would contain the correction that SPELLS OUT the
+   * answer — measured in #347: rows satisfiable by copying installed nothing (16/16 gate replies
+   * byte-identical), while question-only rows installed the fact. The strategy supplies the turns; the
+   * `role: content` line format and the `question:` suffix stay owned by shape() (#255's single-owner rule).
+   */
+  instruction_context?: Array<{ role: string; content: string }>
   /** KTO prompt context: the question this completion answers, plus the user's reaction (#307). */
   prompt?: string
   /** Magnitude bucket name; the only route a reward magnitude takes to the trainer. */
   bucket?: string
   /** Per-row audit dimensions (e.g. systemone_approval). Never a trainer weight — see the strategy header. */
   dimensions?: Record<string, number>
+}
+
+/**
+ * Detects the correction sequence a downvote/upvote pair implies, structurally (#350).
+ *
+ * Deliberately NOT a content heuristic: no token-leak regexes, no stopword lists, nothing with blind spots
+ * to enumerate. The pattern is the verdict structure itself — a positive assistant turn that follows a
+ * negative one, with at most one user turn (the correction) between them. Returns the question turn's
+ * content (nearest user turn before the negative streak) when the transform applies, so callers can rebuild
+ * a question→answer instruction.
+ *
+ * Rules, each pinned by a test in recall-extract.test.ts:
+ * - anchor = last user turn before the FIRST downvote of the streak (multi-wrong streaks keep the anchor);
+ * - 0 or 1 user turns between the last downvote and the upvote → transform (regeneration or correction);
+ * - ≥2 user turns → ambiguous (possible topic change): consume the streak WITHOUT transforming, falling
+ *   back to accumulated context rather than guessing the wrong question;
+ * - an upvote with no open streak, or a streak with no preceding question → no transform;
+ * - a consumed streak never leaks into a later positive.
+ */
+export interface CorrectionStreakTracker {
+  observeUser(content: string): void
+  /** Effective verdict score for an assistant turn (undefined/0 = no judgement). */
+  observeAssistant(score: number | undefined): { question: string } | undefined
+}
+
+export function correctionStreakTracker(): CorrectionStreakTracker {
+  let lastUser: string | undefined
+  let inStreak = false
+  let streakQuestion: string | undefined
+  let usersSinceNegative = 0
+  const close = () => { inStreak = false; streakQuestion = undefined; usersSinceNegative = 0 }
+  return {
+    observeUser(content: string): void {
+      lastUser = content
+      if (inStreak) usersSinceNegative += 1
+    },
+    observeAssistant(score: number | undefined): { question: string } | undefined {
+      if (score === undefined || score === 0) return undefined // no judgement: not a streak event
+      if (score < 0) {
+        if (!inStreak) { inStreak = true; streakQuestion = lastUser; usersSinceNegative = 0 }
+        else usersSinceNegative = 0 // continued streak: keep the original anchor
+        return undefined
+      }
+      if (!inStreak) return undefined
+      const question = streakQuestion
+      const unambiguous = usersSinceNegative <= 1 && question !== undefined
+      close()
+      return unambiguous ? { question: question as string } : undefined
+    },
+  }
 }
 
 export interface StrategyInput {

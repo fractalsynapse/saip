@@ -238,8 +238,14 @@ function shape(rows: StrategyRow[], maxInstructionChars?: number): { targets: Ma
     // §D trainable — and a row whose own question still busts the budget is dropped and reported rather
     // than silently mangled. Skipping everything (my first attempt) left §D with an empty corpus: a correct
     // refusal, but a dead loop.
-    let kept = context.slice()
-    let instruction = render()
+    // #350: an explicit instruction_context (recall extraction) replaces the accumulated conversation for
+    // THIS target only; subsequent rows keep accumulating from the untouched context. The line format and
+    // `question:` suffix stay owned here, so the strategy cannot drift the shape (#255's single-owner rule).
+    const src = row.instruction_context
+      ? row.instruction_context.map((m) => `${m.role}: ${m.content}`)
+      : context
+    let kept = src.slice()
+    let instruction = kept.length ? `${kept.join('\n')}\nquestion: ` : ''
     let truncated = false
     if (maxInstructionChars && instruction.length > maxInstructionChars) {
       while (kept.length > 1 && `${kept.join('\n')}\nquestion: `.length > maxInstructionChars) kept.shift()

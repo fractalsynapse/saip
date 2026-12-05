@@ -14,7 +14,7 @@
  */
 import { Service } from 'cordis'
 import { resolveScopes, type LearningJobRecord, type StorageProvider } from '@saip/shared'
-import { readConversation, sessionsWithVerdicts, readJson, sessionId, type SessionMessage, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
+import { correctionStreakTracker, readConversation, sessionsWithVerdicts, readJson, sessionId, type SessionMessage, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
 import type { FeedbackRecord } from '@saip/shared'
 
 // FeedbackRecord is imported from @saip/shared (#301). This file kept its own copy, so the fields
@@ -80,9 +80,11 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
     // bucket. Context rows are unaffected: they come from the turns AROUND a rated message, inside the same
     // session — an unrated session contributes nothing by design (#302/#307).
     const ratedKeys = sessionsWithVerdicts(sessionKeys, relevant, sessionId)
+    // One tracker per session below: the correction sequence cannot span sessions (#350).
     for (const key of ratedKeys) {
       const sid = sessionId(key)
       const messages = await readConversation(storage, key)
+      const streak = correctionStreakTracker()
       for (const message of messages) {
         const mid = message.id ?? message.message_id
         const rated = pickVerdict(relevant.filter((f) => f.session_id === sid && (f.message_id === undefined || f.message_id === mid)))
@@ -101,6 +103,8 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
         const created = message.created_at ?? verdict?.created_at ?? '0000-00-00T00:00:00Z'
         if (!verdict) {
           // Context only: no weight, no label. See the header — this is the load-bearing branch.
+          if (message.role === 'user') streak.observeUser(message.content)
+          else streak.observeAssistant(undefined) // unrated assistant: keeps a streak open, anchors nothing
           rows.push({ role: message.role, content: message.content, ...(mid ? { provenance: { session_id: sid, message_id: mid } } : {}), created_at: created })
           continue
         }
@@ -119,6 +123,10 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
         const magnitude = isSelfRating ? APPROVAL_MAGNITUDE : REWARD_MAGNITUDE
         const score = isSelfRating ? (verdict.approval ?? 0) : verdict.reward
         const weight = Math.min(Math.abs(score), magnitude) / magnitude
+        // #350: recall extraction — a positive completing a correction sequence trains from the QUESTION
+        // alone, never from the correction that spells out the answer (#347 measured copy-shaped rows
+        // installing nothing). Negatives and ordinary positives are untouched.
+        const anchor = streak.observeAssistant(score)
         rows.push({
           role: message.role,
           content: message.content,
@@ -126,6 +134,7 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
           created_at: created,
           weight,
           label: score > 0 ? 'correct' : 'corrected',
+          ...(anchor && score > 0 ? { instruction_context: [{ role: 'user', content: anchor.question }] } : {}),
         })
       }
     }
