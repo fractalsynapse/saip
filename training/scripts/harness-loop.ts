@@ -920,6 +920,13 @@ async function main(): Promise<void> {
   log(`job ${jobId} queued`)
   if (Object.keys(loopParams).length) log(`job params overridden: ${JSON.stringify(loopParams)}`)
   const outcome = await pollJob(jobId)
+  if (outcome.status === 'cancelled') {
+    // #355: distinct from job_failed — the training did not break; an operator decision superseded this
+    // run. A report that called it a failure would send the next reader debugging the trainer.
+    throw new LoopError('job_cancelled',
+      `training job ${jobId} was cancelled through the API while this run waited for it`,
+      'train', outcome.error ?? 'no further detail recorded')
+  }
   if (outcome.status !== 'succeeded') {
     throw new LoopError('job_failed',
       `training job ${jobId} ended ${outcome.status}: ${outcome.error ?? '(no error recorded)'}`,
@@ -1108,6 +1115,11 @@ async function pollJob(id: string): Promise<{ status: string; error?: string; de
     lastState = String(r.body?.status ?? 'unknown')
     const st = r.body?.status
     if (st === 'succeeded') return { status: st }
+    if (st === 'cancelled') {
+      // #355: someone stopped the job this run depends on. Distinct from job_failed: the training did
+      // not break, the run was superseded by an operator decision, and the report must say which.
+      return { status: st, error: 'job_cancelled: the job was cancelled through the API while this run waited for it' }
+    }
     if (st === 'failed') {
       const e = r.body?.error ?? {}
       // The runner names the exception and classifies OOM (#258), and keeps the captured tail in
@@ -1390,7 +1402,7 @@ function planText(): string {
   export      empty_export | export_incomplete
   knowledge seed_missing          (only when SAIP_LOOP_STRATEGY=knowledge_embedding: uploads a document
                                   via POST /v1/data/documents so the documents scope is non-empty)
-  train       dataset_empty | job_failed | gateway_unresponsive
+  train       dataset_empty | job_failed | job_cancelled | gateway_unresponsive
   promote     no_promotion
   serve       engine_not_ready | adapter_load_refused
   run2        harness_timeout | harness_no_request | archive_unreadable | harness_incomplete | harness_empty_response

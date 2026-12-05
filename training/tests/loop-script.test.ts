@@ -387,7 +387,8 @@ describe('the loop escalates an unresponsive gateway (#335)', () => {
     // A success resets the counter, so an occasionally slow read cannot trip it (#334's point stands).
     expect(src.includes('pollFails = 0')).toBe(true)
     expect(src.includes('SAIP_LOOP_POLL_LIMIT')).toBe(true)
-    expect(src).toMatch(/train       dataset_empty \| job_failed \| gateway_unresponsive/)
+    expect(src.includes('train       dataset_empty | job_failed | job_cancelled | gateway_unresponsive'),
+      'the --plan train line lost a code').toBe(true)
   })
 })
 
@@ -472,5 +473,17 @@ describe('the report names the adapter, strategy and baseline that ran (#196b)',
     expect(src).toContain('\\`${x.strategy}\\`')
     // The stale claim that §D rules out an automated eval gate contradicted #334 existing at all.
     expect(src).not.toContain('rules out an automated eval gate')
+  })
+})
+
+/**
+ * #355: a cancelled job must surface as its own outcome, not as a training failure.
+ */
+describe('the loop distinguishes a cancelled job from a failed one (#355)', () => {
+  it('pollJob treats cancelled as terminal and the cycle raises job_cancelled', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src.includes("if (st === 'cancelled')"), 'pollJob does not treat cancelled as terminal').toBe(true)
+    expect(src.includes("throw new LoopError('job_cancelled'"), 'a cancelled run would be reported as job_failed').toBe(true)
+    expect(src.includes('dataset_empty | job_failed | job_cancelled | gateway_unresponsive')).toBe(true)
   })
 })

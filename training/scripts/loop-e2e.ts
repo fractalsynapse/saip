@@ -196,6 +196,7 @@ async function main(): Promise<number> {
     SAIP_TRAINING_DATA_DIR: dataDir,
     SAIP_ADAPTER_OUTPUT_DIR: outputDir,
   }, 'training')
+  const trainers: ChildProcess[] = [trainer]
 
   const steps: Step[] = []
   const record = async (name: string, done: () => Promise<boolean>): Promise<void> => {
@@ -447,6 +448,44 @@ async function main(): Promise<number> {
     if (index2.adapters.coding.latest !== 2) throw new Error('second promotion did not move latest')
     log('ok: v2 promoted; latest=2; v1 bytes retained for rollback')
 
+    // #355: the cancel path, race-free. The claiming trainer is stopped first — with 1 s ticks, a
+    // queue-then-cancel against a live claimer is a coin flip, and a flaky e2e teaches nothing. The
+    // fresh gateway spawned here has claiming OFF, so the cancelled record is only ever read, never
+    // claimed — and because it is a NEW process reading the bucket, this simultaneously covers the
+    // acceptance's "survives a gateway restart" leg (job-cancel.test.ts pins the stale-index path).
+    trainer.kill('SIGTERM')
+    const quietPort = await takePort('quiet training gateway')
+    const quiet = startProgram(join(repoRoot, 'training', 'dist', 'index.js'), {
+      ...sharedEnv,
+      SAIP_TRAINING_PORT: String(quietPort),
+      // SAIP_TRAINING_RUN deliberately unset: an API-only gateway that never claims.
+      SAIP_TRAINING_DATA_DIR: dataDir,
+      SAIP_ADAPTER_OUTPUT_DIR: outputDir,
+    }, 'training-quiet')
+    trainers.push(quiet)
+    await record('quiet training gateway answers health', async () =>
+      (await http(`http://127.0.0.1:${quietPort}/health`)).status === 200)
+    const third = await http(`http://127.0.0.1:${quietPort}/v1/learning/jobs`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'coding' }),
+    })
+    if (third.status !== 202) throw new Error(`cancel-stage queue refused: ${third.status} ${third.text}`)
+    const thirdId = third.body.id as string
+    const cancel = await http(`http://127.0.0.1:${quietPort}/v1/learning/jobs/${thirdId}/cancel`, { method: 'POST' })
+    if (cancel.status !== 200 || cancel.body?.status !== 'cancelled') {
+      throw new Error(`cancel refused: ${cancel.status} ${cancel.text}`)
+    }
+    const twice = await http(`http://127.0.0.1:${quietPort}/v1/learning/jobs/${thirdId}/cancel`, { method: 'POST' })
+    if (twice.status !== 409) throw new Error(`cancel-twice was not a named no-op: ${twice.status} ${twice.text}`)
+    await new Promise((r) => setTimeout(r, 1500))
+    await record('cancelled job stays cancelled in the bucket and nothing promoted', async () => {
+      const r = await http(`http://127.0.0.1:${quietPort}/v1/learning/jobs/${thirdId}`)
+      const stored = JSON.parse((await storage.get(`jobs/${thirdId}.json`))!)
+      const idx = JSON.parse((await storage.get('adapters/_index.json'))!)
+      return r.body?.status === 'cancelled' && stored.status === 'cancelled'
+        && idx.adapters.coding.latest === 2
+    })
+    log(`ok: ${thirdId} cancelled via API; a fresh gateway reads it as cancelled; index still latest=2`)
+
     // The final state, read from the bucket rather than from any process's memory: this is the claim
     // the goal file makes about durability, so it is asserted where a killed instance cannot help it.
     const finalIndex = JSON.parse((await storage.get('adapters/_index.json'))!)
@@ -471,6 +510,7 @@ async function main(): Promise<number> {
     return 1
   } finally {
     gateway.kill('SIGKILL'); trainer.kill('SIGKILL')
+    for (const tr of trainers) tr.kill('SIGKILL')
     await (steps.length ? sleep(200) : Promise.resolve())
     await fake.close().catch(() => undefined)
     process.exitCode = process.exitCode ?? 0

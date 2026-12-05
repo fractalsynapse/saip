@@ -108,7 +108,7 @@ export interface AdapterIndex {
   updated_at: string
 }
 
-export type LearningJobStatus = 'queued' | 'running' | 'succeeded' | 'failed'
+export type LearningJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 
 /** One append-only status change. `detail` carries the runner's short reason, never a log blob. */
 export interface JobHistoryEntry {

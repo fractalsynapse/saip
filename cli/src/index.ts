@@ -31,8 +31,9 @@ import profilesPlugin from './commands/profiles.js'
 import configPlugin from './commands/config.js'
 import sshPlugin from './commands/ssh.js'
 import bridgePlugin from './commands/bridge.js'
+import jobsPlugin from './commands/jobs.js'
 
-const COMMAND_PLUGINS = [awakePlugin, sleepPlugin, downPlugin, statusPlugin, deployPlugin, profilesPlugin, configPlugin, sshPlugin, bridgePlugin]
+const COMMAND_PLUGINS = [awakePlugin, sleepPlugin, downPlugin, statusPlugin, deployPlugin, profilesPlugin, configPlugin, sshPlugin, bridgePlugin, jobsPlugin]
 
 /**
  * Hand commander's parse-level decisions back to the dispatcher instead of letting it exit.
@@ -150,7 +151,11 @@ export async function buildProgram(): Promise<Command> {
       const hasCommand = typeof (last as { opts?: unknown })?.opts === 'function'
       const head = hasCommand ? argv.slice(0, -1) : argv
       const options = (head[head.length - 1] ?? {}) as Record<string, unknown>
-      const positional = (spec.positional ? head.slice(0, -1) : []).map(String)
+      // Filtered BEFORE String(): commander passes `undefined` for absent optional positionals, and
+      // `.map(String)` turned each into the literal "undefined" — so `saip jobs --url …` (no args)
+      // arrived as positional ["undefined"] and requested /v1/learning/jobs/undefined. Found by the
+      // program test's request log, not by reading the dispatcher (#355).
+      const positional = (spec.positional ? head.slice(0, -1) : []).filter((x) => x !== undefined).map(String)
       // Global path flags first, before any command resolves anything (#149). `optsWithGlobals` is
       // what lets the value arrive whether it was typed before or after the command name.
       const merged = (hasCommand ? (last as Command).optsWithGlobals?.() : undefined) ?? options

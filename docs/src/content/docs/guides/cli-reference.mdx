@@ -471,6 +471,36 @@ four-step list that used to sit here (#179).
 
 ---
 
+## `saip jobs`
+
+List, inspect, and cancel training jobs on the Learning API (#355). Exists because a job deferred by the
+VRAM gate writes the reason into its history — "needs 12000 MiB free, card reports 2304 MiB" — and before
+this command the only way to read it was curling an authenticated endpoint.
+
+### Synopsis
+
+```bash
+saip jobs                                        # list, newest first
+saip jobs <id>                                   # one job with its full history (deferral reasons live here)
+saip jobs cancel <id>                            # stop a QUEUED job; running jobs are refused, not killed
+```
+
+### Options
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--url <url>` | `SAIP_TRAINING_URL`, else `http://127.0.0.1:8732` | Training gateway base URL |
+| `--token-secret <name>` | — | **Secret name** holding the bearer token, resolved through the standard chain (env first, then the unlocked store). Never a value on the command line (#198); the value is never printed. Required — every Learning API route is authenticated. |
+| `--json` | false | JSONL records on stdout |
+
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Listed, shown, or cancelled. |
+| `1` | The gateway refused or was unreachable — including `cannot_cancel_running` and `already_terminal`, whose codes and messages are printed verbatim because the remedies differ. |
+| `2` | Usage or credential failure (missing `--token-secret`, unresolvable name, `cancel` without an id). |
+
 ## `saip status`
 
 Display the current state of SAIP services, GPU, and configuration.

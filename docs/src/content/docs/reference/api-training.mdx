@@ -330,7 +330,7 @@ the training gateway writes here.
 | `caller` | `string?` | Authenticated principal, from the existing bearer path |
 | `adapter`, `strategy`, `data_scopes`, `data_ids`, `params` | — | Copied verbatim from the resolved job, which is also what the API already returned; persistence does not invent a second shape |
 | `inherited` | `{ strategy: boolean, data_scopes: boolean }` | Whether each came from the adapter declaration or the request |
-| `status` | `'queued' \| 'running' \| 'succeeded' \| 'failed'` | There is no `completed` state; the runner produces `succeeded` |
+| `status` | `'queued' \| 'running' \| 'succeeded' \| 'failed' \| 'cancelled'` | There is no `completed` state; the runner produces `succeeded` |
 | `error` | `{ code, message }?` | Structured, e.g. `interrupted`, `no_artifact`, `training_oom` |
 | `dataset` | `{ key, sha256, records, format }?` | The `sha256` is the determinism proof for the export |
 | `config` | `{ key, sha256 }?` | Materialized `axolotl.yaml` |
@@ -380,7 +380,7 @@ pages both.
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `adapter` | `string` | Filter by target adapter name. |
-| `status` | `string` | Filter by status (`queued`, `running`, `succeeded`, `failed`). |
+| `status` | `string` | Filter by status (`queued`, `running`, `succeeded`, `failed`, `cancelled`). |
 | `limit` | `number` | Maximum records to return. Default `50`. |
 | `offset` | `number` | Pagination offset. Default `0`. |
 
@@ -593,3 +593,22 @@ All endpoints return standard HTTP error codes with a JSON body:
 | `422`  | Reward outside configured `reward_range`.                |
 | `500`  | Internal error (Axolotl failure, R2 read/write failure). |
 | `503`  | Training subsystem unavailable (GPU offline).            |
+
+## POST /v1/learning/jobs/:id/cancel
+
+Stop a **queued** job before any gateway claims it (#355). Cancellation is terminal: the record keeps its
+history, gains a `cancelled` entry naming the caller, and `nextQueued` never selects it again — including
+across gateway restarts, because the state lives in the bucket, not in a process.
+
+`running` jobs **cannot** be cancelled: killing the worker exec mid-training would leave the record
+claiming a state the GPU never reached, which is precisely the interrupted-job lie the boot reconciliation
+exists to surface. Wait for the job to finish or fail.
+
+### Responses
+
+| Status | Meaning |
+|--------|---------|
+| `200`  | `{ "id", "status": "cancelled" }` — the job was queued and is now cancelled. |
+| `404`  | `job_not_found` — no job with that id. |
+| `409`  | `cannot_cancel_running` — training is in flight; or `already_terminal` — the job already ended (`succeeded` / `failed` / `cancelled`). A second cancel is a named no-op, never a silent success. |
+| `401`  | No or invalid bearer credential — the route sits under the same `/v1/learning/jobs/*` guard as the rest of the API; there is no anonymous cancel. |

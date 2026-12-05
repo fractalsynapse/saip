@@ -260,6 +260,38 @@ export class LearningApiService extends Service {
       return c.json(record, 200)
     })
 
+    // #355: the cancel path. Queued jobs were immortal: two deferred by a misconfigured VRAM gate were
+    // claimed and promoted HOURS later by the next gateway to boot, and nothing could stop them. Terminal
+    // states are a named no-op rather than a silent success — an operator must be able to tell "I stopped
+    // it" from "it was already over".
+    app.post('/v1/learning/jobs/:id/cancel', async (c) => {
+      await this.ready
+      const id = c.req.param('id')
+      const record = await this.store.get(id)
+      if (!record) {
+        return c.json({ error: { code: 'job_not_found', message: `no learning job with id "${id}"` } }, 404)
+      }
+      if (record.status === 'running') {
+        // Refused, not best-effort: killing the worker exec mid-training leaves the record claiming a
+        // state the GPU never reached, which is exactly the interrupted-job lie #335 exists to surface.
+        return c.json({ error: {
+          code: 'cannot_cancel_running',
+          message: `job ${id} is running; training cannot be interrupted mid-run on this stack without`
+            + ' the record lying about what the worker did. It will finish or fail on its own.',
+        } }, 409)
+      }
+      if (record.status !== 'queued') {
+        return c.json({ error: {
+          code: 'already_terminal',
+          message: `job ${id} already ended: ${record.status}`,
+        } }, 409)
+      }
+      const principal = (c as any).get?.('principal') as { callerId?: string } | undefined
+      const by = principal?.callerId ?? 'api'
+      const updated = await this.store.transition(id, 'cancelled', {}, `cancelled via API by ${by}`)
+      return c.json({ id, status: updated?.status ?? 'cancelled' }, 200)
+    })
+
     app.get('/v1/learning/jobs', async (c) => {
       await this.ready
       const { entries, total, limit, offset } = await this.store.list({
