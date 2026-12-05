@@ -33,8 +33,18 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-type ChatFn = (model: string, prompt: string) => Promise<{ text: string; model: string }>
-type ScoreFn = (prompt: string, text: string) => Promise<number>
+type ChatFn = (model: string, prompt: string) => Promise<{ text: string; model: string; finish?: string }>
+/**
+ * A rater returns a number, or a number plus the justification the platform's own contract carries.
+ *
+ * The detail matters: three `approval: 0` pairs are only interpretable alongside the reason text and whether
+ * the value came from the validated `output` object or was rescued from `raw` after a schema miss. Without
+ * it, a committed rating and a degenerate one look identical in the artifact — which is exactly the ambiguity
+ * I fell into when I read zeros as refusals (#334).
+ */
+export type ScoreDetail = { approval: number; reason?: string; source?: string; valid?: boolean }
+type ScoreFn = (prompt: string, text: string) => Promise<number | ScoreDetail>
+const norm = (x: number | ScoreDetail): ScoreDetail => (typeof x === 'number' ? { approval: x } : x)
 
 export interface PromptTurn { prompt: string }
 
@@ -46,6 +56,15 @@ export interface Row {
   candidate_text_sha: string
   baseline_approval: number | null
   candidate_approval: number | null
+  /** The rater's own justification, stored so a 0 is distinguishable from a shrug (#334). */
+  baseline_reason?: string
+  candidate_reason?: string
+  /** 'output' = validated schema object, 'raw' = recovered from the model's text after a schema miss. */
+  baseline_source?: string
+  candidate_source?: string
+  /** 'stop' = the model finished; 'length' = MY budget cut it off, which invalidates a quality reading. */
+  baseline_finish?: string
+  candidate_finish?: string
   delta: number | null
   error?: string
 }
@@ -61,6 +80,8 @@ export interface Comparison {
   losses: number
   ties: number
   unscored: Array<{ prompt_sha: string; stage: string; message: string }>
+  /** Rows where either reply hit the token budget — quality is unmeasurable there (#334). */
+  truncated: number
   mean_delta: number | null
   verdict: 'improved' | 'unchanged' | 'regressed' | 'insufficient_evidence'
   n: number
@@ -79,18 +100,67 @@ const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
  * anything that yields no integer THROWS — a missing rating must surface as `insufficient_evidence`, never
  * as a silent 0 that would read as "neutral" in the artifact.
  */
-export function parseApproval(body: unknown): number {
+export function parseApproval(body: unknown, sink?: Record<string, unknown>): number {
   const b = body as Record<string, any> | null
-  const raw = b?.output ?? b?.content ?? b?.choices?.[0]?.message?.content
-  if (raw == null) throw new Error('rater returned neither output nor content')
-  let obj: any = raw
-  if (typeof raw === 'string') {
-    try { obj = JSON.parse(raw) } catch { throw new Error(`rater returned unparsable content: ${raw.slice(0, 80)}`) }
+  if (sink && b) {
+    sink.valid = b.valid === true
+    if (b.valid === false) sink.valid_reason = String(b.error?.code ?? b.detail ?? 'schema_invalid')
   }
-  if (typeof obj === 'number') obj = { approval: obj }
-  const v = Number(obj?.approval)
-  if (!Number.isFinite(v)) throw new Error(`rater returned no integer approval: ${JSON.stringify(obj ?? {}).slice(0, 120)}`)
-  return Math.max(-5, Math.min(5, Math.trunc(v)))
+  // Preferred: the validated object. The chat route's `content` is accepted too, because the same helper is
+  // reused where a plain completion is returned.
+  const direct = b?.output ?? b?.content ?? b?.choices?.[0]?.message?.content
+  if (direct != null) {
+    let obj: any = direct
+    if (typeof direct === 'string') {
+      try { obj = JSON.parse(direct) } catch { obj = null }
+    }
+    if (typeof obj === 'number') obj = { approval: obj }
+    const v = Number(obj?.approval)
+    if (Number.isFinite(v)) {
+      if (sink) sink.source = 'output'
+      return Math.max(-5, Math.min(5, Math.trunc(v)))
+    }
+    // An object without an integer `approval` is a contract failure, not something to salvage by sentiment.
+    if (obj && typeof obj === 'object') {
+      throw new Error(`rater returned no integer approval: keys=${Object.keys(obj).join(',')} ${JSON.stringify(obj).slice(0, 120)}`)
+    }
+  }
+  // Recovery: the schema-guided decode failed, so the model's text sits in `raw`. A strict pattern recovers
+  // the rater's OWN emitted integer — it never infers a number from prose sentiment — and the source is
+  // recorded so the artifact distinguishes a clean rating from a rescued one (#334, #301).
+  const rawText = typeof b?.raw === 'string' ? b.raw
+    : typeof b?.message === 'string' ? b.message
+    : typeof b?.error?.message === 'string' ? b.error.message : ''
+  const m = /"approval"\s*:\s*(-?\d+)/.exec(rawText) ?? /\bapproval\s*[:=]\s*(-?\d+)/i.exec(rawText)
+  if (m) {
+    if (sink) { sink.source = 'raw'; sink.raw_chars = rawText.length }
+    return Math.max(-5, Math.min(5, Number(m[1])))
+  }
+  const keys = b ? Object.keys(b).join(',') : 'null'
+  throw new Error(`rater returned neither output nor content (keys=[${keys}] rawChars=${rawText.length})`)
+}
+
+/**
+ * The rating request as ONE user turn.
+
+ * Deliberately not a system/user/assistant triple: an assistant turn makes the served model believe it is
+ * continuing its own answer, and the schema then captures its train of thought as a `reason` with a
+ * meaningless `approval: 0`. Embedding the candidate inside the user message keeps it unambiguously evidence
+ * under review. The `<<` fences are inert markers a judge can quote; they are not prompt-injection defence.
+ */
+export function judgePrompt(question: string, candidate: string): string {
+  return [
+    'You are grading one reply. Do NOT answer the question yourself.',
+    '',
+    `QUESTION:\n<<${question}>>`,
+    '',
+    `REPLY UNDER REVIEW:\n<<${candidate}>>`,
+    '',
+    'Return JSON only: {"approval": <integer -5..5>, "reason": "<one sentence about the reply, not about the question>"}',
+    'Scoring: +5 answers correctly and follows the format; 0 is correct but incomplete or padded with reasoning;',
+    '-5 refuses, ignores the requested format, or invents facts. Judge the REPLY as delivered, including whether',
+    'it obeyed the format the QUESTION asked for.',
+  ].join('\n')
 }
 
 /**
@@ -127,6 +197,10 @@ export async function evaluateComparison(opts: {
       candidate_text_sha: '',
       baseline_approval: null,
       candidate_approval: null,
+      baseline_reason: undefined,
+      candidate_reason: undefined,
+      baseline_source: undefined,
+      candidate_source: undefined,
       delta: null,
     }
     rows.push(row)
@@ -155,10 +229,18 @@ export async function evaluateComparison(opts: {
 
     row.baseline_text_sha = sha(base.text).slice(0, 16)
     row.candidate_text_sha = sha(cand.text).slice(0, 16)
+    row.baseline_finish = base.finish
+    row.candidate_finish = cand.finish
 
     try {
-      row.baseline_approval = await opts.score(prompt, base.text)
-      row.candidate_approval = await opts.score(prompt, cand.text)
+      const sb = norm(await opts.score(prompt, base.text))
+      const sc = norm(await opts.score(prompt, cand.text))
+      row.baseline_approval = sb.approval
+      row.candidate_approval = sc.approval
+      row.baseline_reason = sb.reason
+      row.candidate_reason = sc.reason
+      row.baseline_source = sb.source ?? 'output'
+      row.candidate_source = sc.source ?? 'output'
     } catch (e) {
       row.error = `score: ${(e as Error).message}`
       unscored.push({ prompt_sha, stage: 'score', message: (e as Error).message })
@@ -202,6 +284,7 @@ export async function evaluateComparison(opts: {
       scale: 'approval -5..5 (#299/#301)',
     },
     rows, wins, losses, ties, unscored,
+    truncated: rows.filter((r) => r.baseline_finish === 'length' || r.candidate_finish === 'length').length,
     mean_delta: mean,
     verdict,
     n: opts.turns.length,
@@ -283,6 +366,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     process.stderr.write(`quality-gate: no credential — set ${tokenName} (a name is never a value, #198)\n`)
     return 2
   }
+  const maxTokens = Number(env.SAIP_QG_MAX_TOKENS ?? 2048)
+  if (!Number.isFinite(maxTokens) || maxTokens <= 0) {
+    process.stderr.write('quality-gate: SAIP_QG_MAX_TOKENS must be a positive number\n')
+    return 2
+  }
   const threshold = Number(env.SAIP_QG_THRESHOLD ?? 1)
   if (!Number.isFinite(threshold) || threshold <= 0) {
     process.stderr.write('quality-gate: SAIP_QG_THRESHOLD must be a positive number\n')
@@ -299,11 +387,17 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const ask: ChatFn = async (model, prompt) => {
     const r = await httpJson(`${url}/v1/chat/completions`, {
       method: 'POST', headers,
-      body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: 0, max_tokens: 512 }),
+      // 512 was my own bug: this checkpoint emits a long reasoning trace before answering, so every reply
+      // was cut off mid-thought and the rater correctly scored it -5. A measured "unchanged" that is really
+      // "both were truncated by my harness" is worse than no number, so the budget is generous and
+      // configurable, and finish_reason is recorded below so truncation can never hide again (#334).
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: 0,
+        max_tokens: maxTokens }),
     })
     if (r.status !== 200) throw new Error(`chat ${model} → HTTP ${r.status}: ${JSON.stringify(r.body).slice(0, 200)}`)
     const text = r.body?.choices?.[0]?.message?.content ?? ''
-    return { text: String(text), model: String(r.body?.model ?? '') }
+    return { text: String(text), model: String(r.body?.model ?? ''),
+      finish: String(r.body?.choices?.[0]?.finish_reason ?? '') }
   }
 
   const approvalSchema = {
@@ -326,11 +420,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       method: 'POST', headers,
       body: JSON.stringify({
         ...(scorer ? { model: scorer } : {}),
-        messages: [
-          { role: 'system', content: 'Rate the assistant reply to the user on -5..5. Consider correctness, instruction-following and usefulness. No praise; a reply that ignores the ask is negative.' },
-          { role: 'user', content: prompt },
-          { role: 'assistant', content: text },
-        ],
+        // The candidate text must be INSIDE a user turn. The first version sent it as an assistant
+        // message to be "continued", which is how a reasoning model reads a request to keep answering:
+        // a live 12-prompt run rated every reply exactly 0 with reasons that restated the question
+        // ("The user is asking me to count test cases… I do not h…") — the rater was monologuing, not
+        // judging, so `unchanged` described my wiring rather than the adapters (#334, #301).
+        messages: [{ role: 'user', content: judgePrompt(prompt, text) }],
         schema: approvalSchema,
         name: 'approval',
         temperature: 0,
@@ -343,7 +438,14 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     // `content` like the chat route — a live run proved it: ratings were present and my parser read a field
     // that does not exist, so every prompt came back "unscored". Accept both shapes, prefer `output`, and
     // still fail loudly when neither yields an integer: silently rating 0 would fabricate a verdict.
-    return parseApproval(r.body)
+    // The sink lets parseApproval report *how* it got the number (validated `output` vs rescued `raw`) and
+    // whether the route marked the turn schema-valid. Both belong in the artifact: they are the difference
+    // between a rating and an artefact of decoding.
+    const sink: Record<string, unknown> = {}
+    const approval = parseApproval(r.body, sink)
+    const obj = (r.body?.output ?? {}) as Record<string, unknown>
+    return { approval, reason: String(obj.reason ?? sink.reason ?? '').slice(0, 400) || undefined,
+      source: String(sink.source ?? 'output'), valid: sink.valid !== false }
   }
 
   const cmp = await evaluateComparison({
@@ -380,7 +482,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 
   process.stdout.write(
     `[qg] verdict=${cmp.verdict} mean_delta=${cmp.mean_delta ?? 'n/a'} wins=${cmp.wins}`
-    + ` losses=${cmp.losses} ties=${cmp.ties} n=${cmp.n} unscored=${cmp.unscored.length}\n`,
+    + ` losses=${cmp.losses} ties=${cmp.ties} n=${cmp.n} unscored=${cmp.unscored.length} truncated=${cmp.truncated}\n`,
   )
   process.stdout.write(`[qg] artifact: ${stored ?? 'NOT PERSISTED'} · digest ${cmp.digest.slice(0, 12)}\n`)
   if (!stored) return 1
