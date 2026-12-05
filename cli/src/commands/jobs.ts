@@ -59,7 +59,10 @@ const spec: CommandSpec = {
     }
     let token: string | undefined
     try {
-      token = await defaultSecretAccess({ env: process.env }).read(tokenName)
+      // #370: no explicit env — the shared default merges .env UNDER the shell, the same contract the
+      // config loader has always had. Passing process.env here is what made a token sitting in .env
+      // invisible to this command while every gateway resolved it fine.
+      token = await defaultSecretAccess({}).read(tokenName)
     } catch (e) {
       show(`jobs: cannot resolve "${tokenName}": ${(e as Error).message}`, { ok: false, code: 'token_unresolved', secretName: tokenName }, 'error')
       process.exitCode = 2

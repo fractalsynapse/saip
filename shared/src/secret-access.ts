@@ -19,6 +19,7 @@
  * Sensitivity is never computed here: it comes from the catalog, or is labelled inferred for names
  * outside it. A declared fact and a guess must not look the same on screen.
  */
+import { mergedShellEnv } from './config-source.js'
 import { Service } from 'cordis'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { EnvSecrets, MissingSecretError, type SecretsProvider } from './hosting.js'
@@ -264,9 +265,10 @@ export class SecretAccessService extends Service {
   readonly access: SecretAccess
   constructor(ctx: any, config: { store?: SecretStore; env?: NodeJS.ProcessEnv; auditFile?: string } = {}) {
     super(ctx, SECRET_ACCESS_SERVICE)
+    const env = config.env ?? mergedShellEnv() // #370
     this.access = new SecretAccess(
-      config.store ?? new SecretStore({ env: config.env }),
-      config.env,
+      config.store ?? new SecretStore({ env }),
+      env,
       // Default history file beside the store, outside the workspace like everything else here.
       config.auditFile ?? `${defaultStorePath(config.env)}.access.json`,
     )
@@ -284,7 +286,7 @@ export class SecretAccessService extends Service {
 
 export function defaultSecretAccess(opts: { env?: NodeJS.ProcessEnv; storePath?: string; auditFile?: string; prompt?: (q: string) => Promise<string> } = {}): SecretAccess {
   // The composition root for embedders: one store, one gateway, honoring the env it is given.
-  const env = opts.env ?? process.env
+  const env = opts.env ?? mergedShellEnv() // #370: same .env-under-shell merge the config loader uses
   const store = new SecretStore({ path: opts.storePath, env })
   return new SecretAccess(store, env, opts.auditFile)
 }

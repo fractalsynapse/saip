@@ -31,7 +31,12 @@ function sandbox(): Record<string, string> {
 
 function runJson(args: string[]): { code: number | null; stdout: string; stderr: string } {
   const r = spawnSync(process.execPath, [distBin, ...args, '--json'], {
-    encoding: 'utf8', cwd: repoRoot, timeout: 60_000,
+    // 120s, was 60s: this suite flaked twice (and only) while shared+cli ran concurrently on a machine
+    // permanently hosting the awake operator stack plus two other project stacks — spawnSync returns a
+    // null status and truncated stdout past the timeout, which reads as a stream violation but is a
+    // load artifact. Same family as #368's pin hardening: the machine's normal state changed, so the
+    // test's budget must reflect it rather than an idle-box past.
+    encoding: 'utf8', cwd: repoRoot, timeout: 120_000,
     env: { ...process.env, SAIP_CONFIG: join(repoRoot, 'saip.yaml'), ...sandbox() },
   })
   return { code: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }

@@ -318,3 +318,35 @@ describe('an env-provided secret survives a locked store (#364)', () => {
     await expect(gw.read('STORE_ONLY')).rejects.toThrow(/has not been unlocked|cannot unlock/i)
   })
 })
+
+/**
+ * #370 item 9 — secret resolution must see the same `.env` everything else does. The config loader
+ * merges `.env` under the shell by default (loadYamlConfig), the compose stacks feed containers from
+ * it, but SecretAccess was constructed with bare `process.env` — so `saip bridge --token-secret X`
+ * and `saip jobs --token-secret X` demanded an export ritual for a value sitting in the deployment's
+ * own env file, while every other surface resolved it. Found live: the operator's first export step
+ * failed on a token that was in `.env` the whole time.
+ */
+describe('default secret access resolves .env values, shell still winning (#370)', () => {
+  it('reads a value from SAIP_ENV_FILE when the shell does not set it, and prefers the shell when it does', async () => {
+    const { defaultSecretAccess } = await import('../src/index.js')
+    const { writeFileSync, mkdtempSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'saip-envfile-'))
+    const envFile = join(dir, '.env')
+    writeFileSync(envFile, 'SAIP_FROM_FILE=from-file\nSAIP_BOTH=from-file\n')
+    const prevFile = process.env.SAIP_ENV_FILE
+    const prevBoth = process.env.SAIP_BOTH
+    process.env.SAIP_ENV_FILE = envFile
+    process.env.SAIP_BOTH = 'from-shell'
+    try {
+      const access = defaultSecretAccess({ storePath: join(dir, 'store.json') })
+      expect(await access.read('SAIP_FROM_FILE'), 'the .env value was invisible to secret resolution').toBe('from-file')
+      expect(await access.read('SAIP_BOTH'), 'the shell must still win over .env (#67)').toBe('from-shell')
+    } finally {
+      if (prevFile === undefined) delete process.env.SAIP_ENV_FILE; else process.env.SAIP_ENV_FILE = prevFile
+      if (prevBoth === undefined) delete process.env.SAIP_BOTH; else process.env.SAIP_BOTH = prevBoth
+    }
+  })
+})

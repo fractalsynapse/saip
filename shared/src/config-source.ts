@@ -156,6 +156,16 @@ function defaultEnvFile(): string {
 }
 
 /**
+ * The environment every default construction shares: `.env` (SAIP_ENV_FILE or ./.env) UNDER the shell
+ * — the same merge `loadYamlConfig` performs for interpolation, factored out so secret resolution and
+ * config resolution cannot drift apart again (#370 item 9: secrets consulted bare `process.env` while
+ * config consulted the merge, so a token sitting in `.env` was invisible to `--token-secret`).
+ */
+export function mergedShellEnv(): Env {
+  return { ...loadEnvFile(defaultEnvFile()), ...stripUndefined(process.env) }
+}
+
+/**
  * Locate a config file: explicit path first, else the nearest match walking up from `start`.
  *
  * A globally installed CLI has no meaningful relationship to the directory it is invoked from,

@@ -259,7 +259,7 @@ export function createBridgePlugin(deps: BridgeDeps = {}) {
             // locked, which would make an env-provided token unusable. read() resolves the same name
             // through the configured chain — environment first, then the store — which is how every
             // other secret name in this CLI is resolved (#198).
-            token = await defaultSecretAccess({ env }).read(tokenName)
+            token = await defaultSecretAccess(deps.env ? { env } : {}).read(tokenName) // #370: default merges .env under the shell
           } catch (e) {
             // readStored() throws when the store exists but is locked; the message is still actionable,
             // so it is surfaced through emit rather than swallowed into "not resolvable".
