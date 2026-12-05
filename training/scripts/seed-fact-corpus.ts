@@ -1,5 +1,5 @@
 /**
- * Seed a synthetic corrective-SFT fact corpus for the #347 learning-capacity experiment.
+ * Seed a synthetic `corrective_sft` fact corpus for the #347 learning-capacity experiment.
  *
  * WHY THIS EXISTS: every §D cycle so far trained on 5–6 rows (one session, two verdicts), and the quality
  * gate comparing coding@1 vs coding@5 found 7 of 12 replies BYTE-IDENTICAL — `verdict=unchanged` was a
