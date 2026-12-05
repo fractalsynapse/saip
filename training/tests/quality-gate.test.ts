@@ -377,3 +377,68 @@ describe('identical replies are counted, not merely hashed (#334)', () => {
     expect(res.saturated).toBe(false)
   })
 })
+
+/**
+ * #352 — when every prompt carries an expect marker, the verdict must be mechanical.
+ *
+ * The live coding@1-vs-@14 artifact (digest 31400e7f6808) contained both signals disagreeing: compliance
+ * 0→8 (correct on every row) while the LLM rater scored exact-token replies **-5** ("invents a fact…
+ * cannot be verified") and a tokenless held-out reply **+5**. The verdict weighted the rater, so
+ * `mean_delta=+4.06` headlined a number the instrument could not stand behind. These tests replay that
+ * exact disagreement pattern.
+ */
+describe('expect-marked fixtures are judged mechanically (#352)', () => {
+  const marked = [
+    { prompt: 'q1', expect: 'TOK-1' },
+    { prompt: 'q2', expect: 'TOK-2' },
+  ]
+
+  it('rater disagreement cannot outvote the markers: compliant candidate → improved', async () => {
+    // Replay of digest 31400e7f6808's shape: candidate emits the exact tokens, rater despises them.
+    const ask = async (model: string, prompt: string) => ({
+      text: model.includes('000002') ? (prompt === 'q1' ? 'x TOK-1' : 'x TOK-2') : '85',
+      model, finish: 'stop',
+    })
+    const res = await harness(marked, ask, async () => -5, 1)
+    expect(res.compliance).toEqual({ baseline: 0, candidate: 2, delta: 2 })
+    expect(res.verdict, 'the rater tied at -5 and outvoted 2/2 exact-token compliance').toBe('improved')
+    expect((res as any).verdict_driver).toBe('mechanical')
+    expect(res.mean_delta, 'the rater number must still be recorded, just not in charge').toBe(0)
+  })
+
+  it('mechanical regression is reported even when the rater prefers the candidate', async () => {
+    const ask = async (model: string, prompt: string) => ({
+      text: model.includes('000002') ? 'no token here' : (prompt === 'q1' ? 'TOK-1' : 'TOK-2'),
+      model, finish: 'stop',
+    })
+    const res = await harness(marked, ask, async () => 5, 1)
+    expect(res.verdict).toBe('regressed')
+    expect((res as any).verdict_driver).toBe('mechanical')
+  })
+
+  it('unscored rows still dominate: a partial marker run stays insufficient_evidence', async () => {
+    let n = 0
+    const res = await harness(marked, async (m, p) => ({ text: `${m}:${p}`, model: m }), async () => {
+      n += 1
+      if (n === 2) throw new Error('rater down')
+      return 0
+    })
+    expect(res.verdict).toBe('insufficient_evidence')
+    expect(res.mean_delta).toBeNull()
+  })
+
+  it('fixtures WITHOUT markers keep the rater-driven verdict, unchanged', async () => {
+    const unmarked = [{ prompt: 'q1' }, { prompt: 'q2' }]
+    const res = await harness(unmarked, async (m, p) => ({ text: `${m}:${p}`, model: m }),
+      async (_p, t) => (t.includes('000002') ? 4 : 1))
+    expect(res.verdict).toBe('improved')
+    expect((res as any).verdict_driver).toBe('rater')
+  })
+
+  it('mixed fixtures (some markers) stay rater-driven — no silent behavior change', async () => {
+    const mixed = [{ prompt: 'q1', expect: 'TOK' }, { prompt: 'q2' }]
+    const res = await harness(mixed, async (m, p) => ({ text: `${m}:${p}`, model: m }), async () => 2)
+    expect((res as any).verdict_driver).toBe('rater')
+    expect(res.compliance, 'compliance is still computed and reported for the marked subset').toBeTruthy()
+  })
+})
