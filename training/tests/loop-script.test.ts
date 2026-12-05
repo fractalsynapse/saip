@@ -123,8 +123,11 @@ describe('preflight reports the cause, not the symptom (#320)', () => {
         // occupied default port masks the image_missing cause this test exists to pin.
         // ENGINE/TRAIN only: WEB_PORT stays at its default so the profile-port consistency check
         // (the patch file bakes 8711) still passes and preflight REACHES the image check this test pins.
-        SAIP_LOOP_ENGINE_PORT: String(41000 + (process.pid % 1000)),
-        SAIP_LOOP_TRAIN_PORT: String(43000 + (process.pid % 1000)),
+        // Bases live BELOW 32768 deliberately: 41xxx/43xxx sit inside the Linux ephemeral range
+        // (32768–60999), and an unrelated outbound socket can hold the port for the duration of a
+        // connect — observed twice as a transient port_conflict that was nobody's bug and everybody's flake.
+        SAIP_LOOP_ENGINE_PORT: String(21000 + (process.pid % 1000)),
+        SAIP_LOOP_TRAIN_PORT: String(23000 + (process.pid % 1000)),
         SAIP_LOOP_VLLM_IMAGE: 'saip-vllm:definitely-not-here',
         SAIP_LOOP_STORAGE_URL: '',
       },
@@ -367,7 +370,7 @@ describe('the loop refuses ports it did not launch (#314)', () => {
         // Isolate the engine port as well: with a live experiment engine on the default 8733, preflight
         // reported THAT conflict first and the assertion about the held port failed for the wrong reason.
         // WEB_PORT stays default so the profile check passes and the port check is reached.
-        SAIP_LOOP_ENGINE_PORT: String(41500 + (process.pid % 400)),
+        SAIP_LOOP_ENGINE_PORT: String(21500 + (process.pid % 400)), // below the ephemeral range (32768+)
       },
     })
     srv.close()
@@ -520,5 +523,30 @@ describe('the engine log tee survives the sleep restart (#356)', () => {
     // Duplicates are acceptable, gaps are not: the margin replays a few pre-stop seconds rather than
     // risking the first lines of the new lifetime to clock skew.
     expect(src.includes('Date.parse(engineStoppedAt) - 5_000'), 'no safety margin on the resume point').toBe(true)
+  })
+})
+
+/**
+ * #314 — the loop must verify WHICH build answered before queueing anything, and its children must be
+ * able to answer: the launch SHA travels into the gateway env and comes back through /health.
+ */
+describe('the loop verifies build provenance before queueing (#314)', () => {
+  it('computes a launch SHA, injects it into gateway env, and aborts on mismatch', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src.includes('build_provenance'), 'no named error for a stale gateway').toBe(true)
+    expect(src.includes("SAIP_LOOP_SHA: LAUNCH_SHA"), 'the launch SHA never reaches the gateway children').toBe(true)
+    expect(src.includes("rev-parse', '--short', 'HEAD'") || src.includes("rev-parse', '--short'"),
+      'the loop cannot self-compute its SHA when the env var is unset').toBe(true)
+    const iReady = src.indexOf("'both gateways ready'")
+    const iProve = src.indexOf('build_provenance')
+    const iQueue = src.indexOf('/v1/learning/jobs`, {')
+    expect(iProve, 'provenance check missing').toBeGreaterThan(iReady)
+    expect(iProve, 'the loop queues work before proving which build answered').toBeLessThan(iQueue)
+  })
+
+  it('registers build_provenance in --plan', () => {
+    const r = spawnSync(tsx, [script, '--plan'], { encoding: 'utf8', timeout: 60_000 })
+    const out = r.stdout + r.stderr
+    expect(out, '--plan does not name build_provenance').toContain('build_provenance')
   })
 })

@@ -126,3 +126,40 @@ describe('saip training: storage is fail-closed at this root too', () => {
     expect(r.out).toMatch(/jobs\/ must be reconciled/)
   })
 })
+
+/**
+ * #314 — liveness is not provenance. A stale gateway from an earlier run passed every health check the
+ * loop performed and served OLD behavior, costing two live runs and two wrong diagnoses. The gateways
+ * must report the build they were launched from, so the loop can compare it to the tree it launched
+ * from and refuse to run against an impostor. The field is env-provided (SAIP_LOOP_SHA) and null in
+ * deployments that do not set it — a health check that fabricates a version would be worse than none.
+ */
+describe('the training gateway reports its build on /health (#314)', () => {
+  it('echoes SAIP_LOOP_SHA as build, and null without it', async () => {
+    const port = 8950 + Math.floor(Math.random() * 40)
+    const child = spawn(process.execPath, [entry], {
+      cwd: repoRoot,
+      env: {
+        PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '',
+        SAIP_CONFIG: join(repoRoot, 'saip.yaml'),
+        SAIP_ENV_FILE: join(tmp(), 'missing.env'),
+        SAIP_SECRETS_FILE: join(tmp(), 'secrets.enc.json'),
+        SAIP_STORAGE: 'memory',
+        SAIP_TRAINING_PORT: String(port),
+        SAIP_LOOP_SHA: 'prov-sha-training',
+      },
+    })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const to = setTimeout(() => reject(new Error('gateway never listened')), 20_000)
+        const onData = (c: Buffer) => { if (/listening on :\d+/.test(c.toString())) { clearTimeout(to); resolve() } }
+        child.stdout?.on('data', onData)
+        child.stderr?.on('data', onData)
+      })
+      const res = await fetch(`http://127.0.0.1:${port}/health`)
+      const body: any = await res.json()
+      expect(body.status).toBe('ok')
+      expect(body.build, '/health does not report the build it was launched from').toBe('prov-sha-training')
+    } finally { child.kill('SIGKILL') }
+  })
+})

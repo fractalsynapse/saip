@@ -239,6 +239,24 @@ One GPU means one loop at a time, and the loop defends that with a lock file (`v
 Cleanup at the end of a run is scoped the same way: it removes only containers carrying *this* run's owner
 label, never the whole prefix — a run that refuses to start must touch nothing that belongs to another.
 
+## Build Provenance: Which Tree Answered?
+
+Liveness is not provenance. A gateway process from an earlier run passes every readiness check —
+`/health`, `/v1/models`, auth probes — while serving **old code**, and a run that trusts liveness
+attributes the old behavior to the new tree. That trap cost two live runs and two wrong diagnoses
+before a contradiction exposed it: the mirrored `axolotl.yaml` said `batch_size: 1` while rendering the
+same input through both `src/` and `dist/` returned `batch_size: 2`. The lesson, worth more than the
+mechanism: **if a run's result contradicts the source, render the function yourself before believing the
+run.**
+
+The mechanism that followed (#314): the loop computes its launch SHA (`SAIP_LOOP_SHA`, or
+`git rev-parse --short HEAD`), injects it into every child gateway's environment, and each gateway
+echoes it as `build` on `/health`. After both gateways answer and before **anything is queued**, the
+loop compares the echoed values to the SHA it launched from; a mismatch — or a gateway that reports no
+build — aborts the run with `build_provenance` and the remedy (`ss -tlnp` on the port, stop the
+impostor, rerun). The run report's SHA line is marked verified only when this check passed: a report
+that prints a SHA it never verified is a claim, not evidence.
+
 ## Why This Structure?
 
 You might ask: why not just fine-tune on all session data with uniform weighting? Why the elaborate taxonomy of experience types, evaluation modes, and learning categories?

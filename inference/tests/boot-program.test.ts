@@ -111,3 +111,32 @@ describe('saip inference: boot refuses or announces, never guesses', () => {
     expect(r.stderr).toMatch(/adapter index unreadable/i)
   })
 })
+
+/**
+ * #314 — liveness is not provenance. The inference gateway must report the build it was launched from
+ * so the loop can refuse a stale process that passes every health check while serving old behavior.
+ */
+describe('the inference gateway reports its build on /health (#314)', () => {
+  it('echoes SAIP_LOOP_SHA as build', async () => {
+    const port = 8700 + Math.floor(Math.random() * 200)
+    const child = spawn(process.execPath, [entry], {
+      cwd: repoRoot,
+      env: {
+        PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '',
+        ...baseEnv({ SAIP_STORAGE: 'memory', SAIP_INFERENCE_PORT: String(port), SAIP_LOOP_SHA: 'prov-sha-inference' }),
+      },
+    })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const to = setTimeout(() => reject(new Error('gateway never listened')), 20_000)
+        const onData = (c: Buffer) => { if (/listening on :\d+/.test(c.toString())) { clearTimeout(to); resolve() } }
+        child.stdout?.on('data', onData)
+        child.stderr?.on('data', onData)
+      })
+      const res = await fetch(`http://127.0.0.1:${port}/health`)
+      const body: any = await res.json()
+      expect(body.status).toBe('ok')
+      expect(body.build, '/health does not report the build it was launched from').toBe('prov-sha-inference')
+    } finally { child.kill('SIGKILL') }
+  })
+})

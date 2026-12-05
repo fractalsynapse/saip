@@ -29,6 +29,13 @@ adapters:
 
 Every leaf adapter names **one training strategy** and **the data scopes it consumes**. That linkage is the formal path from accumulated experience to updated weights: when you trigger a job against `northstar-project`, the registry says which strategy plugin converts its linked sessions/feedback data into an Axolotl dataset — no guessing, no per-job re-specification (though jobs may override).
 
+**Trainability defaults to yes.** A leaf adapter is trainable unless it declares `trainable: false`;
+composite adapters are **never** trainable regardless of the field — they are derived at load time by
+merging components, so there is nothing to train into (`shared/src/services.ts` treats
+`composite || trainable === false` as derived). The default is why the registry examples above omit the
+field entirely, and why `coding` accepts training jobs without declaring anything: absence means
+trainable, and only composites and explicitly opted-out leaves are skipped by the training registry.
+
 ### Scopes
 
 | Scope | Use for | Reuse rule |
