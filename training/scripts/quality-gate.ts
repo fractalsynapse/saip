@@ -107,6 +107,14 @@ export interface Comparison {
   truncated: number
   mean_delta: number | null
   verdict: 'improved' | 'unchanged' | 'regressed' | 'mixed' | 'insufficient_evidence'
+  /**
+   * Which instrument produced the verdict (#352). `mechanical` when EVERY prompt carries an `expect`
+   * marker — exact-token compliance is a fact about the text, and on invented facts the LLM rater was
+   * measured wrong in BOTH directions (digest 31400e7f6808: -5 on exact-token replies, +5 on a tokenless
+   * control). `rater` otherwise; a mixed fixture stays rater-driven with compliance reported alongside,
+   * so no existing prompt set silently changes meaning.
+   */
+  verdict_driver: 'mechanical' | 'rater'
   n: number
   created_at: string
   /** Digest over the comparison content only, so two runs that saw the same data agree (#196b). */
@@ -307,10 +315,20 @@ export async function evaluateComparison(opts: {
     ? scored.reduce((a, r) => a + (r.delta as number), 0) / scored.length
     : null
 
+  // #352: when every prompt carries an expect marker, the markers ARE the measurement — the rater's
+  // opinion on invented facts was measured invalid in both directions (#347/#350 artifacts). The rater's
+  // mean stays in the artifact as a secondary signal; it just stops steering the verdict.
+  const allMarked = opts.turns.length > 0
+    && opts.turns.every((t) => typeof t.expect === 'string' && t.expect !== '')
+  const verdict_driver: Comparison['verdict_driver'] = allMarked ? 'mechanical' : 'rater'
   let verdict: Comparison['verdict']
   if (!complete) {
     // Never let a partial comparison carry a number: a mean over 3 of 5 prompts reads as a result.
     verdict = 'insufficient_evidence'
+  } else if (allMarked && compliance) {
+    verdict = compliance.delta >= opts.threshold ? 'improved'
+      : compliance.delta <= -opts.threshold ? 'regressed'
+      : 'unchanged'
   } else if ((mean as number) >= opts.threshold) verdict = 'improved'
   else if ((mean as number) <= -opts.threshold) verdict = 'regressed'
   // A rater tie is not evidence of "no change" when the deterministic format measure moved: the two signals
@@ -338,6 +356,7 @@ export async function evaluateComparison(opts: {
     truncated: rows.filter((r) => r.baseline_finish === 'length' || r.candidate_finish === 'length').length,
     mean_delta: mean,
     verdict,
+    verdict_driver,
     n: opts.turns.length,
   }
   // Digest excludes the clock, so re-running the same data is comparable (#196b/#267).
@@ -379,7 +398,11 @@ Configuration (environment):
   SAIP_QG_OUT         write the artifact here as well as the bucket (optional)
   SAIP_R2_* / SAIP_LOOP_* storage variables as in harness-loop (bucket keys: eval/<stamp>-<adapter>.json)
 
-Verdicts: improved | unchanged | regressed | insufficient_evidence.
+Verdicts: improved | unchanged | regressed | mixed | insufficient_evidence.
+When EVERY prompt in the fixture carries an 'expect' marker, the verdict is MECHANICAL (exact-token
+delta vs SAIP_QG_THRESHOLD) and the LLM rater's mean is recorded but does not steer — measured on this
+machine: the rater scored exact-token replies -5 and a tokenless control +5 (#352). Mixed or unmarked
+fixtures stay rater-driven with compliance reported alongside.
 The last one is forced whenever any prompt is unscored, so a partial comparison can never present a number.`
 
 const pad = (v: number) => String(v).padStart(6, '0')
@@ -544,7 +567,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
 
   process.stdout.write(
-    `[qg] verdict=${cmp.verdict} mean_delta=${cmp.mean_delta ?? 'n/a'} wins=${cmp.wins}`
+    `[qg] verdict=${cmp.verdict} (driver: ${cmp.verdict_driver}) mean_delta=${cmp.mean_delta ?? 'n/a'} wins=${cmp.wins}`
     + ` losses=${cmp.losses} ties=${cmp.ties} n=${cmp.n} unscored=${cmp.unscored.length} truncated=${cmp.truncated}`
     + ` compliance=${cmp.compliance ? `${cmp.compliance.baseline}->${cmp.compliance.candidate}` : 'n/a'} identical=${cmp.identical_texts}${cmp.saturated ? ' (SATURATED: cannot detect improvement)' : ''}\n`,
   )
