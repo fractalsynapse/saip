@@ -46,7 +46,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { R2StorageProvider, decodeZstdFrames, renderVllmArgs } from '@saip/shared'
 import { FAKE_ACCESS_KEY, FAKE_SECRET_KEY } from '@saip/shared/testing'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync, rmSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, statSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse } from 'yaml'
 import { tmpdir } from 'node:os'
@@ -220,6 +220,25 @@ function child(cmd: string, args: string[], env: NodeJS.ProcessEnv): ChildProces
  */
 let holdsLock = false
 let evidenceDir = ''
+let engineLogTail: ChildProcess | undefined
+/**
+ * Tee `docker logs -f ENGINE` to `var/loop-evidence/run-<RUN_ID>/engine.log` from engine start (#348).
+ *
+ * The container is the only copy of the engine's log, and at least three ordinary paths delete containers:
+ * the preflight reclaim sweep, `docker system prune`, and the round-21 disappearance that was never
+ * attributed (the engine was started with `-d` and NO `--rm`, verified — so its corpse should have
+ * survived its crash, and something removed it; the cause is unestablished and recorded as such on the
+ * issue). Started BEFORE the readiness wait because a failed start's log is the one most worth having.
+ */
+function startEngineLogTee(): string {
+  const dir = join(EVIDENCE_ROOT, `run-${RUN_ID}`)
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, 'engine.log')
+  const fd = openSync(file, 'a')
+  engineLogTail = spawn('docker', ['logs', '-f', ENGINE], { cwd: repo, stdio: ['ignore', fd, fd] })
+  engineLogTail.on('exit', () => { try { closeSync(fd) } catch { /* already closed by the stream end */ } })
+  return file
+}
 const EVIDENCE_ROOT = join(repo, 'var', 'loop-evidence')
 /**
  * Engine argv derived from the shipped `saip.yaml` through `renderVllmArgs()`, not assembled here.
@@ -409,6 +428,7 @@ async function cleanup(): Promise<string[]> {
       + ' run (they are children, not detached) — attach to the engine directly or start a gateway yourself')
     return notes
   }
+  engineLogTail?.kill() // #348: stop the tee before the container goes; the evidence file stays.
   for (const c of createdContainers) {
     const r = await sh('docker', ['rm', '-f', c], { timeoutMs: 60_000 })
     notes.push(`${c}: ${r.code === 0 ? 'removed' : `already gone (exit ${r.code})`}`)
@@ -572,6 +592,15 @@ async function main(): Promise<void> {
   const staleIds = stale.stdout.trim().split('\n').filter(Boolean)
   if (staleIds.length) {
     log(`reclaiming ${staleIds.length} stale ${PREFIX}- container(s) from an earlier interrupted run`)
+    // #348: preserve each reclaimed container's log first. These runs were interrupted, so their logs are
+    // exactly the evidence about WHY — and a reclaimed container had no tee of its own (its run died
+    // before, or predates, the tee). Best-effort: a container with no logs is not worth blocking on.
+    const reclaimedDir = join(EVIDENCE_ROOT, 'reclaimed')
+    mkdirSync(reclaimedDir, { recursive: true })
+    for (const id of staleIds) {
+      const prior = await sh('docker', ['logs', '--tail', '5000', id], { timeoutMs: 60_000 })
+      try { writeFileSync(join(reclaimedDir, `${id}.log`), `${prior.stdout ?? ''}${prior.stderr ?? ''}`) } catch { /* best effort */ }
+    }
     await sh('docker', ['rm', '-f', ...staleIds], { timeoutMs: 120_000 })
   }
 
@@ -685,6 +714,8 @@ async function main(): Promise<void> {
   const started = await sh('docker', ['run', '-d', '--name', ENGINE, ...engineRunArgs, engineRunImage], { timeoutMs: 200_000 })
   if (started.code !== 0) throw new LoopError('engine_not_ready', 'vLLM container failed to start', 'engine', (started.stderr || started.stdout).slice(-400))
   createdContainers.push(ENGINE)
+  const engineLogFile = startEngineLogTee()
+  log(`engine log tee → ${engineLogFile.replace(repo + '/', '')}`)
   await waitHttp(`http://127.0.0.1:${ENGINE_PORT}/v1/models`, {}, 600_000, 'engine_not_ready', 'engine',
     // Not "see `docker logs <name>`": cleanup runs on the failure path and the container is gone by the
     // time anyone reads the error, which turned an actionable tail into an instruction to inspect

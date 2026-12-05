@@ -418,3 +418,35 @@ describe('the loop can override training params (#334)', () => {
 })
 
 
+
+/**
+ * #348 — the engine's log must exist on the host from the first second.
+ *
+ * Round 21: the engine container vanished mid-run (`docker inspect` → *No such container*) and the only
+ * log copy went with it. The start command uses `-d` with NO `--rm` (verified — the issue's original
+ * attribution was wrong and is corrected there), so something removed the corpse; the cause was never
+ * established. What is established: the reclaim sweep and `docker system prune` delete containers BY
+ * DESIGN, and until now every deletion destroyed the only evidence. The tee must start before the
+ * readiness wait (a failed start's log is the most valuable one), and the sweep must preserve before it
+ * removes.
+ */
+describe('engine logs are preserved outside the container (#348)', () => {
+  it('tees docker logs -f from engine start, into the run evidence dir', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src.includes("spawn('docker', ['logs', '-f', ENGINE]"), 'no continuous log tee').toBe(true)
+    expect(src.includes('startEngineLogTee()')).toBe(true)
+    const iTee = src.indexOf('startEngineLogTee()')
+    const iWait = src.indexOf('await waitHttp(`http://127.0.0.1:${ENGINE_PORT}/v1/models`')
+    expect(iTee, 'the tee must start BEFORE the readiness wait — a failed start is when logs matter most').toBeLessThan(iWait)
+    expect(src.includes("join(EVIDENCE_ROOT, `run-${RUN_ID}`)"), 'evidence not under the run dir').toBe(true)
+  })
+
+  it('the reclaim sweep preserves logs before removing containers', () => {
+    const src = readFileSync(script, 'utf8')
+    const iSave = src.indexOf("['logs', '--tail', '5000', id]")
+    const iRemove = src.indexOf("'rm', '-f', ...staleIds")
+    expect(iSave, 'reclaimed containers are still deleted without preserving their logs').toBeGreaterThan(-1)
+    expect(iSave, 'log preservation must happen BEFORE the removal').toBeLessThan(iRemove)
+    expect(src.includes("join(EVIDENCE_ROOT, 'reclaimed')")).toBe(true)
+  })
+})
