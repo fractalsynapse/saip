@@ -10,6 +10,7 @@ import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
 import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider,
   type AuthProvider, type AdapterDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider } from '@saip/shared'
+import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
 import { LearningApiService } from './plugins/learning-api.js'
 import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sft.js'
 import { KnowledgeEmbeddingService } from './plugins/strategy-knowledge-embedding.js'
@@ -147,7 +148,8 @@ function readStorageConfig(opts: CreateAppOptions): { config?: TrainingConfig; u
   if (opts.config) return { config: opts.config }
   const env = opts.env ?? process.env
   try {
-    return { config: loadYamlConfig<TrainingConfig>(env.SAIP_CONFIG ?? 'saip.yaml', { env, envFile: env.SAIP_ENV_FILE }) }
+    // #297: tier training defaults resolved here, once, before any consumer sees the config.
+    return { config: applyTierTrainingDefaults(loadYamlConfig<TrainingConfig>(env.SAIP_CONFIG ?? 'saip.yaml', { env, envFile: env.SAIP_ENV_FILE }), env) }
   } catch (e) {
     return { unreadable: (e as Error).message }
   }

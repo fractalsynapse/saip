@@ -53,6 +53,16 @@ export function findSecretParam(params: Record<string, unknown> | undefined): st
   return Object.keys(params ?? {}).find((k) => SECRET_PARAM.test(k))
 }
 
+/**
+ * #362: strategy claim priority — operator-directed. A queued weighted_kto job (live human verdicts)
+ * goes to the card before older corrective/knowledge jobs. Every other strategy — including ones added
+ * later — keeps FIFO by created_at, so a new strategy can never silently preempt the queue. One named
+ * map, consulted by BOTH nextQueued passes; a rank that lived only in the index-hint branch would be
+ * a lie whenever the index is stale.
+ */
+const STRATEGY_CLAIM_RANK: Record<string, number> = { weighted_kto: 0 }
+const claimRank = (strategy?: string): number => STRATEGY_CLAIM_RANK[String(strategy ?? '')] ?? 1
+
 export class JobStore {
   constructor(private readonly storage: StorageProvider) {}
 
@@ -105,16 +115,23 @@ export class JobStore {
    * scan, rate-limited so idle ticks stay cheap. `forceScan` exists for tests and for an operator asking
    * "is anything actually queued?" after a suspicious idle period.
    */
-  async nextQueued(opts: { forceScan?: boolean; now?: number; scanCooldownMs?: number; scanLimit?: number } = {}): Promise<LearningJobRecord | undefined> {
+  async nextQueued(opts: { forceScan?: boolean; now?: number; scanCooldownMs?: number; scanLimit?: number; exclude?: string[] } = {}): Promise<LearningJobRecord | undefined> {
     const index = await this.readIndex()
     const ids = Object.keys(index.jobs).sort((a, b) => {
+      const ra = claimRank(index.jobs[a]?.strategy)
+      const rb = claimRank(index.jobs[b]?.strategy)
+      if (ra !== rb) return ra - rb // #362: strategy rank first, FIFO within a rank
       const ka = `${index.jobs[a]?.created_at ?? ''}|${a}`
       const kb = `${index.jobs[b]?.created_at ?? ''}|${b}`
       return ka < kb ? -1 : ka > kb ? 1 : 0
     })
 
     // Pass 1 — hint from summaries, confirmed by reading each candidate. Cost is O(queued), not O(history).
+    // `exclude` lets the caller skip candidates it already declined this tick (#362 box: a deferred KTO
+    // job must not block a claimable job behind it — the runner re-asks with the deferral excluded).
+    const excluded = new Set(opts.exclude ?? [])
     for (const id of ids) {
+      if (excluded.has(id)) continue
       if (index.jobs[id]?.status !== 'queued') continue
       const rec = await this.get(id)
       if (rec && rec.status === 'queued') return rec
@@ -134,11 +151,15 @@ export class JobStore {
     // operator still sees it via `GET /v1/learning/jobs`, which lists correctly; claiming simply prefers
     // recent work.
     const byRecency = [...ids].sort((a2, b2) => {
+      const ra = claimRank(index.jobs[a2]?.strategy)
+      const rb = claimRank(index.jobs[b2]?.strategy)
+      if (ra !== rb) return ra - rb // #362: the same ranking as pass 1; recency orders WITHIN a rank
       const ua = String(index.jobs[a2]?.updated_at ?? index.jobs[a2]?.created_at ?? '')
       const ub = String(index.jobs[b2]?.updated_at ?? index.jobs[b2]?.created_at ?? '')
       return ua < ub ? 1 : ua > ub ? -1 : 0
     }).slice(0, opts.scanLimit ?? MAX_SCAN)
     for (const id of byRecency) {
+      if (excluded.has(id)) continue
       const rec = await this.get(id)
       if (rec && rec.status === 'queued') return rec
     }

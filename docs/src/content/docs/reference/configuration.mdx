@@ -54,7 +54,7 @@ ceilings and the capability matrix.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `profile` | `string` | auto-resolved | Which entry in `profiles` to run. Omit to probe the GPU and select the highest tier it satisfies. |
+| `profile` | `string` | auto-resolved | Which entry in `profiles` to run. Omit to probe the GPU and select the highest tier it satisfies. Since #297 it also selects the tier whose `training:` block feeds the training defaults. |
 | `profiles.<name>` | `object` | — | A named profile. Requires `min_vram_gib` and `min_capability`; carries `vram_ceiling_gib` and the engine arguments for that tier. |
 
 ```yaml
@@ -91,6 +91,26 @@ profiles:
       gradient_checkpointing: true
       optimizer: adamw_bnb_8bit
 ```
+
+### `profiles.<name>.training`
+
+Since #297 the tier block is **applied**, not decorative — when a profile is selected (top-level
+`profile:` key, or `SAIP_PROFILE` which wins over it), the training composition root merges the tier's
+`training:` keys as the **lowest layer** of one precedence chain:
+
+```
+profiles.<tier>.training  <  top-level training:  <  training.methods.<strategy>  <  adapters[].training.params  <  job params
+```
+
+So a tier declares what its *hardware class* needs as defaults (`sequence_len: 2048`, an 8-bit
+optimizer), while host choices (`precision: 4bit`), per-strategy settings, per-adapter params and
+per-job params each override it in that order. The merged result is asserted on the **mirrored
+`axolotl.yaml`** the job writes to the bucket, not on code shape. With no profile selected, tier blocks
+are inert and the gateway logs a warning naming them — a declared-but-unread key is the #230 failure
+mode and must never return silently. An undeclared profile name fails startup rather than training with
+defaults nobody chose. Tier-declared `methods` sub-blocks are not merged: the tier schema is flat
+(`precision`, `sequence_len`, `gradient_checkpointing`, `optimizer`), and per-strategy tier overrides
+would need a precedence decision nobody has made.
 
 ### `training.precision`
 

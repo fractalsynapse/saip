@@ -202,59 +202,69 @@ export class AxolotlRunnerService extends Service {
     // measured at 1,876 reads / 98 MB per minute on this bucket — the claim loop was the heaviest thing the
     // gateway did, and it ran every few seconds all night during exactly the sleep cycles this platform is
     // meant to use.
-    const next = await this.store.nextQueued()
-    if (!next) return undefined
+    //
+    // #362: a deferral must not end the tick. Strategy priority puts weighted_kto at rank 0, and the #345
+    // gate defers what the card cannot hold — combined naively, one deferred KTO job would starve every
+    // claimable job behind it for as long as it stayed queued. So the tick keeps asking with what it
+    // declined excluded, and claims the first candidate the card CAN hold. Declining stays what it was:
+    // not failing, and not a reason to give up on the rest of the queue.
+    const declined: string[] = []
+    for (;;) {
+      const next = await this.store.nextQueued({ exclude: declined })
+      if (!next) return undefined
 
-    // #345: ask the card before starting the work. Deliberately placed AFTER selecting the job and BEFORE
-    // `busy`/`execute()`, so a deferred job stays `queued` for the next tick and no worker exec is issued —
-    // declining and failing are different outcomes and must not share a record state.
-    if (this.cfg.gpu) {
-      // Resolution order: runner config (env) → the adapter profile's own declared floor → the per-strategy
-      // measured default. A deployment training with longer sequences can raise its number without touching
-      // global config, and the applied value is written into the deferral so the record explains itself.
-      const profileAdapter = (this.cfg.adapters ?? []).find((a) => a.name === next.adapter) as
-        { training?: { params?: Record<string, unknown> } } | undefined
-      const profileMin = Number(profileAdapter?.training?.params?.min_free_mib ?? NaN)
-      const requirement = this.cfg.minFreeMiB
-        ?? (Number.isFinite(profileMin) && profileMin > 0 ? profileMin : undefined)
-        ?? MIN_FREE_MIB[next.strategy ?? ''] ?? DEFAULT_MIN_FREE_MIB
-      let freeMiB: number | undefined
+      // #345: ask the card before starting the work. Deliberately placed AFTER selecting the job and BEFORE
+      // `busy`/`execute()`, so a deferred job stays `queued` for the next tick and no worker exec is issued —
+      // declining and failing are different outcomes and must not share a record state.
+      if (this.cfg.gpu) {
+        // Resolution order: runner config (env) → the adapter profile's own declared floor → the per-strategy
+        // measured default. A deployment training with longer sequences can raise its number without touching
+        // global config, and the applied value is written into the deferral so the record explains itself.
+        const profileAdapter = (this.cfg.adapters ?? []).find((a) => a.name === next.adapter) as
+          { training?: { params?: Record<string, unknown> } } | undefined
+        const profileMin = Number(profileAdapter?.training?.params?.min_free_mib ?? NaN)
+        const requirement = this.cfg.minFreeMiB
+          ?? (Number.isFinite(profileMin) && profileMin > 0 ? profileMin : undefined)
+          ?? MIN_FREE_MIB[next.strategy ?? ''] ?? DEFAULT_MIN_FREE_MIB
+        let freeMiB: number | undefined
+        try {
+          const info = await this.cfg.gpu.probe()
+          freeMiB = Math.round(Number(info.free_gib) * 1024)
+          if (!Number.isFinite(freeMiB)) freeMiB = undefined
+        } catch (e) {
+          // **Unknown capacity does not block the platform.** My first cut deferred here, and the existing
+          // default-composition test (no GPU in CI, no `nvidia-smi` binary) failed: a gate that cannot read
+          // the card would permanently stall every GPU-less deployment and the hermetic loop-e2e job. So the
+          // gate only refuses what it can *prove* will not fit, and records that it was blind — a deployment
+          // that wants the opposite policy sets SAIP_TRAINING_MIN_FREE_MIB alongside a probe it trusts (#320).
+          // Warned, not recorded: `history` is a state-change log (P5's contract, asserted by exact sequence in
+          // the composition tests), and an unreadable card is an observation, not a transition. A real deferral
+          // below DOES append, because being declined is a thing that happened to the job.
+          process.stderr.write(`[saip-training] WARNING: gpu_probe_unavailable (${(e as Error).message})`
+            + ` — proceeding for ${next.id} without a feasibility check\n`)
+          freeMiB = undefined
+        }
+        if (freeMiB !== undefined && freeMiB < requirement) {
+          // **Record the deferral once, not once per tick.** The claim loop runs every few seconds, so appending
+          // unconditionally wrote a fresh history entry every interval — measured live: 12 identical entries in
+          // 45 s, which over an eight-hour sleep cycle would bloat the job record to ~7,000 entries and make the
+          // same storage the problem #335 was about. A repeated identical condition updates nothing: the job is
+          // already showing why it is waiting.
+          const last = (next.history ?? []).at(-1)
+          const detail = `deferred: insufficient_free_vram — needs ${requirement} MiB free, card reports ${freeMiB} MiB.`
+            + ' Move to sleep mode (`saip sleep`) or stop the serving engine; the job stays queued.'
+          if (last?.detail !== detail) await this.store.transition(next.id, 'queued', {}, detail)
+          declined.push(next.id) // #362: keep asking — the next candidate may fit
+          continue
+        }
+      }
+
+      this.busy = true
       try {
-        const info = await this.cfg.gpu.probe()
-        freeMiB = Math.round(Number(info.free_gib) * 1024)
-        if (!Number.isFinite(freeMiB)) freeMiB = undefined
-      } catch (e) {
-        // **Unknown capacity does not block the platform.** My first cut deferred here, and the existing
-        // default-composition test (no GPU in CI, no `nvidia-smi` binary) failed: a gate that cannot read
-        // the card would permanently stall every GPU-less deployment and the hermetic loop-e2e job. So the
-        // gate only refuses what it can *prove* will not fit, and records that it was blind — a deployment
-        // that wants the opposite policy sets SAIP_TRAINING_MIN_FREE_MIB alongside a probe it trusts (#320).
-        // Warned, not recorded: `history` is a state-change log (P5's contract, asserted by exact sequence in
-        // the composition tests), and an unreadable card is an observation, not a transition. A real deferral
-        // below DOES append, because being declined is a thing that happened to the job.
-        process.stderr.write(`[saip-training] WARNING: gpu_probe_unavailable (${(e as Error).message})`
-          + ` — proceeding for ${next.id} without a feasibility check\n`)
-        freeMiB = undefined
+        return await this.execute(next)
+      } finally {
+        this.busy = false
       }
-      if (freeMiB !== undefined && freeMiB < requirement) {
-        // **Record the deferral once, not once per tick.** The claim loop runs every few seconds, so appending
-        // unconditionally wrote a fresh history entry every interval — measured live: 12 identical entries in
-        // 45 s, which over an eight-hour sleep cycle would bloat the job record to ~7,000 entries and make the
-        // same storage the problem #335 was about. A repeated identical condition updates nothing: the job is
-        // already showing why it is waiting.
-        const last = (next.history ?? []).at(-1)
-        const detail = `deferred: insufficient_free_vram — needs ${requirement} MiB free, card reports ${freeMiB} MiB.`
-          + ' Move to sleep mode (`saip sleep`) or stop the serving engine; the job stays queued.'
-        if (last?.detail !== detail) await this.store.transition(next.id, 'queued', {}, detail)
-        return undefined
-      }
-    }
-
-    this.busy = true
-    try {
-      return await this.execute(next)
-    } finally {
-      this.busy = false
     }
   }
 

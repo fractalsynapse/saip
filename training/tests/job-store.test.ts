@@ -104,3 +104,67 @@ describe('nextQueued finds work without reading the whole history (#335)', () =>
     expect(found?.id).toBe('train-20261101-job6')
     expect(calls, `the hint path cost ${calls} reads`).toBeLessThanOrEqual(3)
   })
+
+/**
+ * #362 — strategy claim priority: a queued weighted_kto job claims BEFORE older corrective/knowledge
+ * jobs, regardless of created_at. Operator-directed: the preference signal (live human verdicts) goes
+ * to the card first. FIFO is preserved among the non-KTO strategies, and unknown strategies default to
+ * the FIFO rank — adding a strategy must never silently preempt the queue.
+ */
+describe('nextQueued ranks weighted_kto ahead of older FIFO jobs (#362)', () => {
+  const rec = (id: string, strategy: string, at: string) => ({
+    id, adapter: 'coding', strategy, caller: 'loop', status: 'succeeded',
+    created_at: at, updated_at: at, params: {}, inherited: {}, data_scopes: ['sessions', 'feedback'],
+    history: [{ status: 'queued', at, detail: '' }, { status: 'succeeded', at, detail: '' }],
+  } as never)
+
+  const seedThree = async () => {
+    const { JobStore } = await import('../src/lib/job-store.js')
+    const { MemoryStorage } = await import('@saip/shared')
+    const storage = new MemoryStorage()
+    const store = new JobStore(storage)
+    // corrective OLDEST, knowledge middle, KTO NEWEST: precedence must beat created_at, and the
+    // assertions below name which job each pass must return.
+    await store.create(rec('train-a-corrective', 'corrective_sft', '2026-12-01T00:00:00Z'))
+    await store.create(rec('train-b-knowledge', 'knowledge_embedding', '2026-12-02T00:00:00Z'))
+    await store.create(rec('train-c-kto', 'weighted_kto', '2026-12-03T00:00:00Z'))
+    for (const id of ['train-a-corrective', 'train-b-knowledge', 'train-c-kto']) {
+      await store.transition(id, 'queued')
+    }
+    return { store, storage }
+  }
+
+  it('returns the weighted_kto job on every peek, regardless of creation order (#362)', async () => {
+    const { store } = await seedThree()
+    // nextQueued is a non-mutating peek — the runner transitions what it claims. Three consecutive
+    // calls must therefore agree, and all three must name the KTO job even though it was created LAST:
+    // corrective is oldest (12-01), knowledge middle (12-02), KTO newest (12-03).
+    for (const call of [1, 2, 3]) {
+      const first = await store.nextQueued()
+      expect(first?.id, `peek ${call}: the KTO job did not rank first`).toBe('train-c-kto')
+    }
+  })
+
+  it('preserves FIFO among the remaining non-KTO jobs', async () => {
+    const { store } = await seedThree()
+    await store.transition('train-c-kto', 'running')
+    await store.transition('train-c-kto', 'succeeded')
+    expect((await store.nextQueued())?.id).toBe('train-a-corrective')
+    await store.transition('train-a-corrective', 'running')
+    expect((await store.nextQueued())?.id).toBe('train-b-knowledge')
+  })
+
+  it('applies the same ranking on the stale-index full-scan path, where rank must beat recency', async () => {
+    const { store, storage } = await seedThree()
+    // Corrupt the index the way a crash does: every summary terminal while the records stay queued —
+    // pass 1 finds nothing and the forceScan branch must do the ranking. Make corrective the NEWEST
+    // summary so a recency-only sort (the pre-#362 behaviour of that branch) would return the wrong job.
+    const idx = JSON.parse((await storage.get('jobs/_index.json'))!)
+    for (const id of Object.keys(idx.jobs)) idx.jobs[id].status = 'succeeded'
+    idx.jobs['train-a-corrective'].updated_at = '2026-12-10T00:00:00Z'
+    idx.jobs['train-c-kto'].updated_at = '2026-12-01T00:00:00Z'
+    await storage.put('jobs/_index.json', JSON.stringify(idx))
+    const first = await store.nextQueued({ forceScan: true })
+    expect(first?.id, 'the full-scan branch ignored strategy rank (recency won)').toBe('train-c-kto')
+  })
+})
