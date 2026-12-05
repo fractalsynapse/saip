@@ -15,6 +15,17 @@ import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sf
 import { KnowledgeEmbeddingService } from './plugins/strategy-knowledge-embedding.js'
 import { WeightedKtoService } from './plugins/strategy-weighted-kto.js'
 import { AxolotlRunnerService } from './plugins/axolotl-runner.js'
+import { NvidiaSmiProbe } from '@saip/shared'
+
+/**
+ * Whether to consult the card before claiming work (#345). On by default: an infeasible job costs ~10
+ * minutes to fail and leaves a `failed` record that looks like a training bug. Opt out with
+ * SAIP_TRAINING_GATE=0 (CI boxes with no GPU, or a probe the deployment cannot trust).
+ */
+function gateEnabled(env: Record<string, string | undefined>): boolean {
+  const v = env.SAIP_TRAINING_GATE ?? ''
+  return !/^(0|false|no)$/i.test(v.trim())
+}
 import { R2SyncService } from './plugins/r2-sync.js'
 import { CompositeMergeService } from './plugins/composite-merge.js'
 import { SCANNED_SECRET_NAMES } from './lib/secret-scan.js'
@@ -251,6 +262,13 @@ export async function createApp(opts: CreateAppOptions = {}) {
     // the gateway from training — the shape-based patterns in redactSecrets still apply, and a failure to
     // resolve is reported once rather than thrown.
     secretValues: await resolveScannedSecretValues((ctx as any).secrets, opts.env ?? process.env),
+    // #345: the VRAM feasibility gate. This is the composition root's job precisely because the runner must
+    // not decide how to look at the card: the gateway runs on the host (`harness-loop` launches it with
+    // `node training/dist/index.js`), where `nvidia-smi` works, while the training runs inside a container
+    // that is passed `CONTAINER_NAME`. So the host probe is the right collaborator here, and a deployment
+    // without one sets SAIP_TRAINING_GATE=0 rather than silently gating nothing.
+    gpu: gateEnabled(opts.env ?? process.env) ? new NvidiaSmiProbe() : undefined,
+    minFreeMiB: Number((opts.env ?? process.env).SAIP_TRAINING_MIN_FREE_MIB ?? '') || undefined,
   })
 
   // P7: promotion consumes the runner's event, so the loop closes through storage rather than a

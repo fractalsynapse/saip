@@ -662,3 +662,97 @@ describe('secret scan over everything the job writes', () => {
     }
   })
 })
+
+/**
+ * #345 — the runner must not start work the card cannot hold.
+ *
+ * The platform already answers "is there room?": `shared/src/profiles.ts` exports `GpuProbe`,
+ * `NvidiaSmiProbe`, `FakeGpuProbe` and an `insufficient_free_vram` code — consulted by `saip status` and
+ * `saip profiles`, never by `training/src` (grep for `GpuProbe` there returns nothing). So a `weighted_kto`
+ * job needing the measured 14,603 MiB peak (#331) is claimed while a serving engine holds 14,354 MiB of a
+ * 16,384 MiB card and dies ~10 minutes later as `failed`. **Declining to start is not failing**, and today
+ * the record cannot tell them apart.
+ */
+describe('the claim is gated on free VRAM (#345)', () => {
+  const card = (freeGiB: number) => ({ probe: async () => ({ name: 'RTX 3080 Laptop GPU', total_gib: 16, free_gib: freeGiB, compute_cap: '8.6' }) })
+  const neverRun = async (): Promise<{ code: number; stdout: string; stderr: string }> => {
+    throw new Error('the worker was exec-ed for a job the gate should have deferred')
+  }
+  // Self-contained construction: `runner()` in the lifecycle block is scoped inside that describe, and
+  // reaching for it from here would be another invented fixture — the pattern this file keeps catching.
+  const make = async (extra: Record<string, unknown>, run = neverRun) => {
+    const { seededStore } = await import('./helpers/corpus.js')
+    const storage = await seededStore()
+    const { JobStore } = await import('../src/lib/job-store.js')
+    const store = new JobStore(storage)
+    const at = new Date().toISOString()
+    const job = { id: `train-20261205-gate${Math.floor(Math.random() * 1e6)}`, adapter: 'coding',
+      strategy: 'corrective_sft', caller: 'loop', status: 'queued', created_at: at, updated_at: at,
+      params: {}, inherited: {}, data_scopes: ['sessions', 'feedback'],
+      history: [{ status: 'queued', at }] } as never
+    await store.create(job)
+    const ctx = new Context()
+    await ctx.plugin(AxolotlRunnerService, {
+      storage, adapters, config: profileConfig, dataDir: mkdtempSync(join(tmpdir(), 'saip-gate-')),
+      outputDir: mkdtempSync(join(tmpdir(), 'saip-gate-out-')), run, ...extra,
+    })
+    return { runner: (ctx as any).axolotlRunner, store, job }
+  }
+
+  it('defers rather than executing when the card is too full, and never touches the worker', async () => {
+    const { runner, store, job } = await make({ gpu: card(1.5) })
+    const res = await runner.runNext()
+    expect(res, 'a job was executed although the card could not hold it').toBeUndefined()
+    const after = await store.get(job.id)
+    expect(after?.status, `declining was recorded as ${after?.status}; a deferral is not a failure`).toBe('queued')
+    expect(JSON.stringify(after?.history ?? []), 'the deferral carried no reason').toMatch(/insufficient_free_vram|deferred/)
+  })
+
+  it('claims normally when there is room', async () => {
+    let executed = false
+    const { runner, job } = await make({ gpu: card(14.5) }, async () => { executed = true; return { code: 1, stdout: '', stderr: 'stubbed' } })
+    const res = await runner.runNext()
+    expect(res?.jobId, 'a feasible job was refused').toBe(job.id)
+    expect(executed, 'the worker was never asked to train a feasible job').toBe(true)
+  })
+
+  it('records the budget it applied, so the artifact explains the decision (#196b)', async () => {
+    const { runner, store, job } = await make({ gpu: card(6), minFreeMiB: 12_000 })
+    await runner.runNext()
+    const detail = JSON.stringify((await store.get(job.id))?.history ?? [])
+    expect(detail).toMatch(/12[ ,_]?000/)
+    expect(detail, 'the observed free memory was not recorded alongside the requirement').toMatch(/free/i)
+  })
+
+  it('the composition root supplies a real probe (AGENTS.md: default production construction)', async () => {
+    const src = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
+    expect(src.includes('NvidiaSmiProbe'), 'training/src/index.ts wires no real probe').toBe(true)
+  })
+
+  it('proceeds when the card cannot be read, recording that it was blind (#345)', async () => {
+    // A gate that defers whenever `nvidia-smi` is missing would permanently stall every deployment without a
+    // GPU — which is exactly what my first cut did, caught by the default-composition test in CI-shaped
+    // conditions. The gate refuses only what it can prove will not fit.
+    let ran = false
+    const { runner, store, job } = await make(
+      { gpu: { probe: async () => { throw new Error('nvidia-smi: command not found') } } },
+      async () => { ran = true; return { code: 1, stdout: '', stderr: 'stubbed' } },
+    )
+    await runner.runNext()
+    expect(ran, 'an unreadable card blocked the job entirely').toBe(true)
+    // The blind case must NOT appear in the lifecycle history (an observation is not a state change), so the
+    // job shows the ordinary queued → running → … sequence like any other.
+    const after = await store.get(job.id)
+    expect((after?.history ?? []).map((h: any) => h.status).join('>'),
+      'an unreadable card polluted the state-change history with an extra queued entry')
+      .not.toMatch(/^queued>queued/)
+  })
+
+  it('the gate is consulted on every attempt, not cached across ticks', async () => {
+    let probes = 0
+    const { runner } = await make({ gpu: { probe: async () => { probes += 1; return { name: 'x', total_gib: 16, free_gib: 1, compute_cap: '8.6' } } } })
+    await runner.runNext(); await runner.runNext(); await runner.runNext()
+    expect(probes, 'the probe was skipped, so the gate is not consulted').toBe(3)
+  })
+})
+
