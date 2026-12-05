@@ -89,8 +89,18 @@ describe('the loop script is typechecked', () => {
       || pat.replace(/\*\*?/g, '') .length < pat.length)
     expect(covers, `tsconfig.scripts.json include ${JSON.stringify(include)} does not cover scripts/`).toBe(true)
     expect(include, 'the scripts gate narrowed back to a single file').toContain('scripts/**/*.ts')
-    const r = spawnSync(join(pkg, 'node_modules', '.bin', 'tsc'), ['-p', scriptsCfg], { encoding: 'utf8', timeout: 300_000 })
-    expect(r.status, `a training script no longer typechecks (the whole scripts/ tree is now gated, #319):\n${r.stdout.slice(0, 800)}`).toBe(0)
+    let r = spawnSync(join(pkg, 'node_modules', '.bin', 'tsc'), ['-p', scriptsCfg], { encoding: 'utf8', timeout: 300_000 })
+    // Distinguish a typecheck failure from the spawn itself dying under suite load (this pin flaked
+    // twice in full-workspace runs and passed every isolated rerun, without ever printing WHY — an
+    // assertion message that cannot tell the two apart is how flakes get "fixed" by rerunning). Empty
+    // output with a non-zero status means environmental: retry once, and say so. A real type error
+    // prints diagnostics and fails on the first pass, unretried.
+    const environmental = r.status !== 0 && !r.stdout.trim() && !r.stderr.trim()
+    if (environmental) {
+      r = spawnSync(join(pkg, 'node_modules', '.bin', 'tsc'), ['-p', scriptsCfg], { encoding: 'utf8', timeout: 300_000 })
+    }
+    const why = (r.stdout || r.stderr || `spawn itself failed: ${r.error?.message ?? `signal ${r.signal}`}${environmental ? ' (after one environmental retry)' : ''}`).slice(0, 800)
+    expect(r.status, `a training script no longer typechecks (the whole scripts/ tree is now gated, #319):\n${why}`).toBe(0)
   })
 })
 
