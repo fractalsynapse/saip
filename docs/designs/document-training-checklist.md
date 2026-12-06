@@ -54,9 +54,9 @@ Tree-sitter and repo diffs are P0. Scientist/analyst processors deferred.
 
 Depends on Phase 3a (dual-dataset) and Phase 4 specialists existing.
 
-- [ ] **5a:** Knowledge recall benchmarks — per-specialist evaluation sets, track improvement over cycles
-- [ ] **5b:** Staleness detection — flag libraries where documents exceed domain revision cadence
-- [ ] **5c:** Adapter composition patterns — define specialist compositions via weighted linear merge
+- [x] **5a:** Knowledge recall benchmarks — per-specialist evaluation sets, track improvement over cycles
+- [x] **5b:** Staleness detection — flag libraries where documents exceed domain revision cadence
+- [x] **5c:** Adapter composition patterns — define specialist compositions via weighted linear merge
 
 ---
 
