@@ -28,6 +28,7 @@
 import { Service } from 'cordis'
 import { resolveScopes, type StorageProvider } from '@saip/shared'
 import { readJson, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
+import { chunkText, paragraphChunker, type Chunker } from '../lib/chunker.js'
 
 /** Characters per record. Sized to the profile's `sequence_len` at the call site; this is the default. */
 const DEFAULT_CHUNK_CHARS = 1800
@@ -42,36 +43,12 @@ export interface KnowledgeManifest {
 }
 
 /**
- * Split on paragraph boundaries, then pack to `maxChars`.
- *
- * Paragraph-first because markdown/code read as blocks, and packing keeps chunk count low without ever
- * dropping a byte: the pieces rejoin to the input in order.
+ * @deprecated Use `chunkText()` from `../lib/chunker.js` instead. Kept for backward compatibility
+ * with existing tests that import `chunk` directly. New code should use the chunker registry.
+ * (#376 Phase 0c)
  */
 export function chunk(text: string, maxChars = DEFAULT_CHUNK_CHARS): string[] {
-  // Separators are CAPTURED, not consumed. The first version used `text.split(/\n{2,}/)`, which discarded
-  // the blank lines between blocks, so the rows no longer rejoined to the source — the exact "nothing is
-  // discarded" invariant this file exists to guarantee, and it passed every earlier test because those
-  // compared normalized whitespace (`.replace(/\s+/g,' ')`) rather than the bytes.
-  const parts = text.split(/(\n{2,})/)
-  const out: string[] = []
-  let buf = ''
-  const flush = (): void => {
-    if (!buf) return
-    // Trailing whitespace joins the previous row instead of becoming a whitespace-only record; Axolotl
-    // would tokenize a row of newlines as content, and a near-empty row is dataset noise.
-    if (!buf.trim() && out.length) out[out.length - 1] += buf
-    else out.push(buf)
-    buf = ''
-  }
-  for (const b of parts) {
-    if (b === '') continue
-    if (buf && (buf.length + b.length) > maxChars) flush()
-    buf += b
-    // A block larger than the budget is split further rather than dropped or truncated.
-    while (buf.length > maxChars) out.push(buf.slice(0, maxChars)), (buf = buf.slice(maxChars))
-  }
-  flush()
-  return out
+  return chunkText(text, { maxChars, sequenceLen: Math.ceil(maxChars / 2) }).map((c) => c.content)
 }
 
 /** Pick the readable object for a document key returned by the scope resolver. */
@@ -111,15 +88,19 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       if (text === undefined) text = await storage.get(key)
       if (!text || !text.trim()) { empty.push(id); continue }
       const maxChars = Number(job.params?.chunk_chars ?? DEFAULT_CHUNK_CHARS)
-      const pieces = chunk(text, maxChars)
-      perDoc.set(id, pieces.length)
-      pieces.forEach((piece, i) => {
+      // #376 Phase 0c: use the chunker registry instead of inline chunk(). The registry dispatches
+      // by content type and is driven by sequence_len. Future chunkers (structure-aware, symbol-level)
+      // register in training/src/lib/chunker.ts without editing this strategy.
+      const chunkerMeta = { ext: manifest?.ext, sourceType: manifest?.source_type as 'document' | 'repository' | 'dataset' | undefined }
+      const chunks = chunkText(text, { maxChars, sequenceLen: Math.ceil(maxChars / 2) }, chunkerMeta)
+      perDoc.set(id, chunks.length)
+      chunks.forEach((c) => {
         rows.push({
           role: 'assistant',
-          content: piece,
+          content: c.content,
           // No `label`: a pretraining row is content, not a rated turn. No `instruction` either — see the
           // header on why that would change what the artifact claims.
-          provenance: { session_id: '', doc_id: id, chunk: i, chunks: pieces.length } as never,
+          provenance: { session_id: '', doc_id: id, chunk: c.index, chunks: c.total ?? chunks.length } as never,
           created_at: String((manifest as unknown as { created_at?: string })?.created_at ?? '0000-00-00T00:00:00Z'),
         })
       })
