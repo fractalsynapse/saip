@@ -30,7 +30,7 @@ Depends on Phase 1d (async processor). GitHub and Arxiv are P0.
 
 - [x] **2a:** GitHub clone ingestion source — full repo clone, auto-tag, auto-declare library
 - [x] **2b:** Arxiv search ingestion source — category/author/query search, PDF download
-- [ ] **2c:** Scheduling infrastructure for pull-based ingestion sources
+- [x] **2c:** Scheduling infrastructure for pull-based ingestion sources
 - [ ] **2d:** Incremental processing — diff-based updates, avoid re-processing unchanged content
 
 ## Phase 3 — Relational Assembly
