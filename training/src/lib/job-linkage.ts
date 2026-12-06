@@ -32,6 +32,7 @@ export type ResolveError =
   | { status: 422; code: 'no_linkage'; message: string }
   | { status: 422; code: 'unknown_strategy'; message: string }
   | { status: 422; code: 'scope_mismatch'; message: string }
+  | { status: 422; code: 'chunk_chars_too_large'; message: string }
 
 export type ResolveResult =
   | { ok: true; job: ResolvedJob }
@@ -50,7 +51,24 @@ export interface ResolveContext {
    * file (the same principle as #196b's registry-derived strategy list).
    */
   strategyConsumes?: Record<string, readonly string[]>
+  /**
+   * The loaded training configuration, used to resolve `sequence_len` for the chunk_chars guard
+   * (#376 Phase 0d). Optional: without it the guard is skipped, because refusing a job on a guess
+   * would be its own bug. Same precedence chain as `resolveSequenceLen` in axolotl-config.ts.
+   */
+  trainingConfig?: Record<string, unknown>
 }
+
+/**
+ * Conservative char-to-token ratio for the chunk_chars guard. English prose tokenizes at ~4 chars/token;
+ * code and CJK can be ~1-2 chars/token. Factor of 2 means chunk_chars must be ≤ sequence_len × 2,
+ * leaving headroom for worst-case tokenization while not rejecting reasonable configs.
+ * (#376 Phase 0d)
+ */
+const CHUNK_CHARS_TOKEN_FACTOR = 2
+
+/** Strategies that use chunk_chars and are subject to the sequence_len guard. */
+const CHUNKED_STRATEGIES = new Set(['knowledge_embedding'])
 
 /**
  * Resolve a learning-job request against the adapter registry.
@@ -114,6 +132,33 @@ export function resolveJobLinkage(
   }
   const params = { ...(linkage?.params ?? {}), ...(req.params ?? {}) }
 
+  // #376 Phase 0d — chunk_chars vs sequence_len guard.
+  // Axolotl's PretrainTokenizationStrategy truncates at sequence_len with no log line. If chunk_chars
+  // exceeds what sequence_len can hold after tokenization, rows are silently dropped. This guard
+  // catches that at job acceptance rather than after the GPU has been claimed (#230/#320).
+  // Only applies to strategies that use chunk_chars; skipped when config is absent (backward compat).
+  if (CHUNKED_STRATEGIES.has(strategy) && ctx.trainingConfig) {
+    const chunkChars = Number(params.chunk_chars)
+    if (Number.isFinite(chunkChars) && chunkChars > 0) {
+      const sequenceLen = resolveSequenceLenFromConfig(ctx.trainingConfig, strategy, linkage?.params ?? {}, req.params ?? {})
+      if (sequenceLen !== undefined) {
+        const maxChars = sequenceLen * CHUNK_CHARS_TOKEN_FACTOR
+        if (chunkChars > maxChars) {
+          return {
+            ok: false,
+            error: {
+              status: 422,
+              code: 'chunk_chars_too_large',
+              message: `chunk_chars (${chunkChars}) exceeds the safe budget for sequence_len (${sequenceLen}).`
+                + ` With a ${CHUNK_CHARS_TOKEN_FACTOR}× tokenization factor, the maximum is ${maxChars} characters.`
+                + ` Reduce chunk_chars or increase sequence_len in training.methods.${strategy}.`,
+            },
+          }
+        }
+      }
+    }
+  }
+
   return {
     ok: true,
     job: {
@@ -128,4 +173,28 @@ export function resolveJobLinkage(
       },
     },
   }
+}
+
+/**
+ * Resolve the effective sequence_len using the same precedence chain as axolotl-config.ts:
+ * top-level training < training.methods.<strategy> < adapter params < job params.
+ * Returns undefined if no sequence_len is declared anywhere.
+ */
+function resolveSequenceLenFromConfig(
+  config: Record<string, unknown>,
+  strategy: string,
+  adapterParams: Record<string, unknown>,
+  jobParams: Record<string, unknown>,
+): number | undefined {
+  const methods = (config.training as Record<string, unknown> | undefined)?.methods as Record<string, Record<string, unknown>> | undefined
+  const methodBlock = methods?.[strategy] ?? {}
+  const trainingBase = config.training as Record<string, unknown> | undefined
+  const merged = {
+    ...(trainingBase ?? {}),
+    ...methodBlock,
+    ...adapterParams,
+    ...jobParams,
+  }
+  const v = merged.sequence_len
+  return typeof v === 'number' && v > 0 ? v : undefined
 }

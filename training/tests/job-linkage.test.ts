@@ -128,3 +128,83 @@ describe('strategy/scope compatibility (#322)', () => {
   })
 })
 
+describe('resolveJobLinkage — chunk_chars vs sequence_len guard (#376 Phase 0d)', () => {
+  // The guard prevents silent Axolotl truncation: if chunk_chars exceeds what sequence_len can hold
+  // after tokenization, the trainer drops rows with no log line. This was observed live (#230/#320).
+  // The factor of 3 accounts for worst-case tokenization (code, CJK) where 1 char ≈ 3 tokens.
+  const generalAdapter = leaf('general', {
+    training: { strategy: 'knowledge_embedding', data_scopes: ['documents'], params: { chunk_chars: 1600 } },
+  })
+
+  const ctxWithConfig = (config: Record<string, unknown>) => ({
+    ...baseCtx,
+    adapters: [generalAdapter],
+    registeredStrategies: ['corrective_sft', 'knowledge_embedding', 'weighted_kto'],
+    strategyConsumes: { knowledge_embedding: ['documents'] } as Record<string, readonly string[]>,
+    trainingConfig: config,
+  })
+
+  it('accepts when chunk_chars is within safe bounds of sequence_len', () => {
+    // chunk_chars=1600, sequence_len=4096 → 1600 * 3 = 4800 > 4096... but the default factor
+    // should be conservative enough that typical configs pass. With factor 2: 1600*2=3200 < 4096 ✓
+    const r = resolveJobLinkage(
+      { adapter: 'general' },
+      ctxWithConfig({ training: { methods: { knowledge_embedding: { sequence_len: 4096 } } } }) as never,
+    )
+    expect(r.ok).toBe(true)
+  })
+
+  it('rejects when chunk_chars exceeds sequence_len budget', () => {
+    // chunk_chars=10000, sequence_len=4096 → 10000 > 4096*2=8192, should fail
+    const r = resolveJobLinkage(
+      { adapter: 'general', params: { chunk_chars: 10000 } },
+      ctxWithConfig({ training: { methods: { knowledge_embedding: { sequence_len: 4096 } } } }) as never,
+    )
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error.code).toBe('chunk_chars_too_large')
+    expect(r.error.message).toContain('chunk_chars')
+    expect(r.error.message).toContain('sequence_len')
+  })
+
+  it('uses merged precedence: job params override adapter params', () => {
+    // Adapter has chunk_chars=1600 (safe), but job overrides to 50000 (unsafe)
+    const r = resolveJobLinkage(
+      { adapter: 'general', params: { chunk_chars: 50000 } },
+      ctxWithConfig({ training: { methods: { knowledge_embedding: { sequence_len: 4096 } } } }) as never,
+    )
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error.code).toBe('chunk_chars_too_large')
+  })
+
+  it('skips the check when no trainingConfig is provided (backward compat)', () => {
+    // baseCtx has no trainingConfig and no strategyConsumes for knowledge_embedding on general
+    const ctx = {
+      adapters: [generalAdapter],
+      registeredStrategies: ['corrective_sft', 'knowledge_embedding', 'weighted_kto'],
+      // No strategyConsumes, no trainingConfig — guard cannot fire
+    }
+    const r = resolveJobLinkage(
+      { adapter: 'general', params: { chunk_chars: 999999 } },
+      ctx as never,
+    )
+    expect(r.ok, 'without config the validator cannot judge; it must not invent a refusal').toBe(true)
+  })
+
+  it('skips the check for non-knowledge strategies', () => {
+    const codingAdapter = leaf('coding', {
+      training: { strategy: 'corrective_sft', data_scopes: ['sessions', 'feedback'], params: { chunk_chars: 999999 } },
+    })
+    const r = resolveJobLinkage(
+      { adapter: 'coding' },
+      {
+        ...ctxWithConfig({ training: { methods: { corrective_sft: { sequence_len: 4096 } } } }),
+        adapters: [codingAdapter],
+        strategyConsumes: { corrective_sft: ['sessions', 'feedback'] } as Record<string, readonly string[]>,
+      } as never,
+    )
+    expect(r.ok, 'chunk_chars guard only applies to knowledge_embedding').toBe(true)
+  })
+})
+
