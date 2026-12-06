@@ -11,8 +11,8 @@
 Start immediately. All items are independent except 0c depends on 0d.
 
 - [ ] **0a:** Close doc-vs-code contract violations (size limits, perDoc manifest claim, OcrBackend diagram, pipeline fan-out description)
-- [ ] **0b:** Add multipart/form-data binary upload path to `POST /v1/data/documents`
-- [ ] **0c:** Move `chunk()` out of strategy into pluggable chunker registry driven by `sequence_len`
+- [x] **0b:** Add multipart/form-data binary upload path to `POST /v1/data/documents`
+- [x] **0c:** Move `chunk()` out of strategy into pluggable chunker registry driven by `sequence_len`
 - [x] **0d:** Wire `chunk_chars` ↔ `sequence_len` validation guard at job acceptance
 
 ## Phase 1 — Structure Extraction

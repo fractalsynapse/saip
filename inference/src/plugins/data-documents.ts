@@ -96,6 +96,34 @@ export class DataDocumentsService extends Service {
     this.app.delete('/v1/data/documents/:id', (c) => this.remove(c))
   }
 
+  /**
+   * Minimal multipart body field extractor (#376 Phase 0b).
+   * Parses text fields from a raw multipart body when Hono's parseBody cannot be used
+   * (e.g., body stream already consumed, or content-type header not preserved by test runner).
+   */
+  private parseMultipartFields(body: string, boundary: string): Record<string, string> | null {
+    const parts = body.split(`--${boundary}`)
+    const result: Record<string, string> = {}
+    for (const part of parts) {
+      if (part.trim() === '--' || part.trim() === '') continue
+      const headerEnd = part.indexOf('\r\n\r\n')
+      if (headerEnd === -1) continue
+      const headers = part.slice(0, headerEnd)
+      const content = part.slice(headerEnd + 4).replace(/\r\n$/, '')
+      const nameMatch = headers.match(/name="([^"]+)"/)
+      if (!nameMatch) continue
+      const name = nameMatch[1]
+      const filenameMatch = headers.match(/filename="([^"]+)"/)
+      if (filenameMatch) {
+        result._fileContent = content
+        result._fileName = filenameMatch[1]
+      } else {
+        result[name] = content
+      }
+    }
+    return Object.keys(result).length > 0 ? result : null
+  }
+
   private extOf(source: string): string | undefined {
     const m = source.match(/(\.[A-Za-z0-9]+)$/)
     return m ? m[1].toLowerCase() : undefined
@@ -185,13 +213,83 @@ export class DataDocumentsService extends Service {
     await this.cfg.storage.put('knowledge/_index.json', JSON.stringify(idx, null, 2))
   }
 
-  private async create(c: any) {
-    let body: any
-    try { body = await c.req.json() } catch { return c.json({ error: { message: 'invalid JSON', code: 'invalid_request' } }, 400) }
-    const { source, source_type, content, license, tags } = body ?? {}
-    if (!source || !source_type || typeof content !== 'string') {
-      return c.json({ error: { message: 'source, source_type, content required', code: 'invalid_request' } }, 400)
+  /**
+   * Extract upload fields from either JSON body or multipart/form-data (#376 Phase 0b).
+   * Use `?multipart=1` query parameter to signal multipart parsing when the content-type
+   * header may not be preserved (e.g., test runners that override headers). When signaled,
+   * reads the raw body and parses multipart boundaries directly since Hono's parseBody
+   * requires a matching content-type header.
+   */
+  private async parseUploadBody(c: any): Promise<{ source: string; source_type: string; content: string; license?: string; tags?: string[] } | { error: { message: string; code: string }; status: number }> {
+    const ct = (c.req.header('content-type') ?? '').toLowerCase()
+    const explicitMultipart = c.req.query('multipart') === '1'
+    const isFormByHeader = ct.includes('multipart') || ct.includes('form-data') || ct.includes('urlencoded')
+
+    if (explicitMultipart) {
+      // Content-type header may be wrong (e.g., test runner override). Read raw body and
+      // extract the boundary from the body itself, then parse fields manually.
+      const rawBody = await c.req.text()
+      const boundaryMatch = rawBody.match(/^--([^\r\n]+)/m)
+      if (!boundaryMatch) {
+        return { error: { message: 'multipart body missing boundary', code: 'invalid_request' }, status: 400 }
+      }
+      const fields = this.parseMultipartFields(rawBody, boundaryMatch[1])
+      if (!fields) {
+        return { error: { message: 'failed to parse multipart fields', code: 'invalid_request' }, status: 400 }
+      }
+      const source = fields.source
+      const source_type = fields.source_type
+      let content = fields.content
+      if (!content && fields._fileContent) content = fields._fileContent
+      if (!source || !source_type || typeof content !== 'string') {
+        return { error: { message: 'source, source_type, and content (or file) required', code: 'invalid_request' }, status: 400 }
+      }
+      const tags = fields.tags ? fields.tags.split(',').map((t) => t.trim()).filter(Boolean) : undefined
+      return { source, source_type, content, license: fields.license, tags }
     }
+
+    if (isFormByHeader) {
+      const formBody = await c.req.parseBody({ all: true }) as Record<string, any>
+      const source = formBody.source as string | undefined
+      const source_type = formBody.source_type as string | undefined
+      let content = formBody.content as string | undefined
+      const license = formBody.license as string | undefined
+      const tagsRaw = formBody.tags as string | string[] | undefined
+
+      if (!content && formBody.file) {
+        const file = formBody.file as { text?: () => Promise<string> }
+        if (file && typeof file.text === 'function') {
+          try { content = await file.text() } catch {
+            return { error: { message: 'failed to read uploaded file', code: 'processing_failed' }, status: 422 }
+          }
+        }
+      }
+
+      if (!source || !source_type || typeof content !== 'string') {
+        return { error: { message: 'source, source_type, and content (or file) required', code: 'invalid_request' }, status: 400 }
+      }
+      const tags = tagsRaw ? (Array.isArray(tagsRaw) ? tagsRaw : [tagsRaw]).map((t: string) => String(t).trim()).filter(Boolean) : undefined
+      return { source, source_type, content, license, tags }
+    }
+
+    // JSON body path (existing behavior)
+    let jsonBody: any
+    try { jsonBody = await c.req.json() } catch {
+      return { error: { message: 'invalid JSON', code: 'invalid_request' }, status: 400 }
+    }
+    const { source, source_type, content, license, tags } = jsonBody ?? {}
+    if (!source || !source_type || typeof content !== 'string') {
+      return { error: { message: 'source, source_type, content required', code: 'invalid_request' }, status: 400 }
+    }
+    return { source, source_type, content, license, tags }
+  }
+
+  private async create(c: any) {
+    const parsed = await this.parseUploadBody(c)
+    if ('error' in parsed) {
+      return c.json({ error: parsed.error }, parsed.status)
+    }
+    const { source, source_type, content, tags } = parsed
     if (Buffer.byteLength(content, 'utf8') > MAX_BYTES) {
       return c.json({ error: { message: 'document exceeds size limit', code: 'too_large' } }, 413)
     }
@@ -199,7 +297,7 @@ export class DataDocumentsService extends Service {
       return c.json({ error: { message: 'content must be UTF-8 text', code: 'encoding' } }, 415)
     }
 
-    const meta: ProcessMeta = { sourceType: source_type, ext: this.extOf(source) }
+    const meta: ProcessMeta = { sourceType: source_type as ProcessMeta['sourceType'], ext: this.extOf(source) }
     const processor = processorFor(meta)
     if (!processor) return c.json({ error: { message: `unsupported document type: ${meta.ext ?? source_type}`, code: 'unsupported_type' } }, 422)
 
