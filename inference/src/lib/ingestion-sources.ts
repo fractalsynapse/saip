@@ -161,8 +161,129 @@ export const githubCloneSource: IngestionSource = {
   },
 }
 
+// ─── Arxiv Search Source (#376 Phase 2b) ──────────────────────────────────────
+
+/** Parsed paper metadata from arxiv Atom XML. */
+export interface ArxivPaper {
+  id: string
+  title: string
+  abstract: string
+  authors: string[]
+  categories: string[]
+  pdfUrl: string
+  published: string
+}
+
+/** Configuration for arxiv search. */
+export interface ArxivConfig extends IngestionSourceConfig {
+  /** Search query (e.g. 'transformer attention'). */
+  query: string
+  /** Arxiv category filter (e.g. 'cs.CL', 'cs.LG'). Optional. */
+  category?: string
+  /** Maximum results to return. Default: 10. */
+  maxResults?: number
+}
+
+/**
+ * Parse arxiv Atom XML response into structured paper metadata.
+ * Minimal regex-based parser — avoids adding an XML dependency for this single use case.
+ */
+export function parseArxivAtom(xml: string): ArxivPaper[] {
+  const papers: ArxivPaper[] = []
+  // Split into <entry> blocks
+  const entryRegex = /<entry>([\s\S]*?)<\/entry>/g
+  let match: RegExpExecArray | null
+  while ((match = entryRegex.exec(xml)) !== null) {
+    const entry = match[1]
+
+    const extract = (tag: string): string => {
+      const m = entry.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`))
+      return m ? m[1].trim() : ''
+    }
+
+    const idRaw = extract('id')
+    const idMatch = idRaw.match(/(\d{4}\.\d{4,5}(?:v\d+)?)/)
+    if (!idMatch) continue
+
+    const title = extract('title').replace(/\s+/g, ' ')
+    const abstract = extract('summary').replace(/\s+/g, ' ')
+    const published = extract('published')
+
+    // Extract all authors
+    const authors: string[] = []
+    const authorRegex = /<author>\s*<name>([\s\S]*?)<\/name>\s*<\/author>/g
+    let am: RegExpExecArray | null
+    while ((am = authorRegex.exec(entry)) !== null) {
+      authors.push(am[1].trim())
+    }
+
+    // Extract all categories
+    const categories: string[] = []
+    const catRegex = /<category\s+term="([^"]+)"/g
+    let cm: RegExpExecArray | null
+    while ((cm = catRegex.exec(entry)) !== null) {
+      categories.push(cm[1])
+    }
+
+    // Extract PDF link
+    const pdfMatch = entry.match(/<link\s+href="([^"]+)"\s+title="pdf"/)
+    const pdfUrl = pdfMatch ? pdfMatch[1] : ''
+
+    papers.push({ id: idMatch[1], title, abstract, authors, categories, pdfUrl, published })
+  }
+  return papers
+}
+
+/**
+ * Arxiv search ingestion source.
+ * Queries the arxiv API, parses the Atom response, and produces documents
+ * containing paper abstracts (PDF download deferred to Phase 4c full paper processor).
+ */
+export const arxivSource: IngestionSource = {
+  name: 'arxiv-search',
+  type: 'pull',
+
+  async poll(config: IngestionSourceConfig): Promise<DocumentBatch> {
+    const cfg = config as ArxivConfig
+    const maxResults = cfg.maxResults ?? 10
+
+    // Build arxiv API query
+    let searchQuery = `all:${encodeURIComponent(cfg.query)}`
+    if (cfg.category) {
+      searchQuery = `cat:${cfg.category}+AND+${searchQuery}`
+    }
+    const url = `http://export.arxiv.org/api/query?search_query=${searchQuery}&max_results=${maxResults}&sortBy=submittedDate&sortOrder=descending`
+
+    const response = await fetch(url)
+    if (!response.ok) {
+      throw new Error(`arxiv API returned ${response.status}: ${response.statusText}`)
+    }
+    const xml = await response.text()
+    const papers = parseArxivAtom(xml)
+
+    const documents: IngestedDocument[] = papers.map((paper) => ({
+      source: `${cfg.name}/${paper.id}`,
+      source_type: 'document' as const,
+      // For now, content is the abstract. Full PDF download is Phase 4c.
+      content: new TextEncoder().encode(paper.abstract),
+      tags: [
+        `arxiv/${cfg.name}`,
+        `arxiv-id:${paper.id}`,
+        ...paper.categories.map((c) => `category:${c}`),
+        ...paper.authors.slice(0, 3).map((a) => `author:${a}`),
+      ],
+    }))
+
+    return {
+      source: cfg.name,
+      timestamp: new Date().toISOString(),
+      documents,
+    }
+  },
+}
+
 /** Built-in ingestion sources. New sources register here or via config. */
-export const BUILTIN_SOURCES: IngestionSource[] = [githubCloneSource]
+export const BUILTIN_SOURCES: IngestionSource[] = [githubCloneSource, arxivSource]
 
 /** Find an ingestion source by name. */
 export function sourceFor(name: string, registered: IngestionSource[] = BUILTIN_SOURCES): IngestionSource | undefined {
