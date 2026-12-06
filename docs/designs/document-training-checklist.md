@@ -45,7 +45,7 @@ Depends on Phase 1d (async processor). GitHub and Arxiv are P0.
 
 Tree-sitter and repo diffs are P0. Scientist/analyst processors deferred.
 
-- [ ] **4a:** Tree-sitter code parser (TS/Python/Rust) — symbol extraction, containment + import edges
+- [x] **4a:** Tree-sitter code parser (TS/Python/Rust) — symbol extraction, containment + import edges
 - [ ] **4b:** Repository diff processor — structured change summaries linked to structure graph
 - [ ] **4c:** Arxiv paper processor — section hierarchy, abstract, citation references
 - [ ] **4d:** Standards/RFC parser — normative/informative sections, cross-references, version history
