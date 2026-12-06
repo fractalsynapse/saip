@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto'
 import type { StorageProvider } from '../lib/backends.js'
 import { selectKnowledgeObject, type LibraryDefinition, type LibraryIndex, type LibraryManifest } from '@saip/shared'
 import { processorFor, type ProcessMeta } from '../lib/doc-processors.js'
+import { extractStructure } from '../lib/structure-extractor.js'
 
 /** Filters a document's index entry against a library's selector clause. */
 function inLibrary(entry: DocIndexEntry, filter?: LibraryDefinition['filter']): boolean {
@@ -330,6 +331,11 @@ export class DataDocumentsService extends Service {
     // index entry pointing at bytes that were never written.
     await this.cfg.storage.put(sourceKey, content)
     await this.cfg.storage.put(processedKey, processed.intermediate)
+    // #376 Phase 1a: emit structure sidecar alongside processed.md. Derived from processed text,
+    // never authoritative — recomputable from source bytes. Written before manifest so the
+    // bytes → structure → manifest ordering discipline holds (§1.4).
+    const structure = extractStructure(processed.intermediate, meta.ext)
+    await this.cfg.storage.put(`knowledge/${id}/structure.json`, JSON.stringify(structure, null, 2))
     await this.cfg.storage.put(`knowledge/${id}/manifest.json`, JSON.stringify(entry, null, 2))
     index.documents[id] = entry
     await this.writeIndex(index)

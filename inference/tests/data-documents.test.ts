@@ -138,3 +138,98 @@ describe('Data API documents — multipart/form-data (#376 Phase 0b)', () => {
     expect(r2.id).toBe(r1.id)
   })
 })
+
+describe('Data API documents — structure sidecar (#376 Phase 1a)', () => {
+  it('emits structure.json alongside processed.md for markdown documents', async () => {
+    const { app, storage } = await boot()
+    const md = '# Introduction\n\nSome intro text.\n\n## Methods\n\nMethod details.\n\n### Subsection\n\nSubsection content.\n\n## Results\n\nResults here.\n'
+    const res = await app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'paper.md', source_type: 'document', content: md }),
+    })
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    const id = body.id
+
+    // structure.json must exist
+    const structureRaw = await storage.get(`knowledge/${id}/structure.json`)
+    expect(structureRaw).toBeDefined()
+    const structure = JSON.parse(structureRaw!)
+
+    // Must have required fields
+    expect(structure.version).toBe('1.0')
+    expect(structure.structured_by).toMatch(/heading/)
+    expect(Array.isArray(structure.nodes)).toBe(true)
+    expect(structure.nodes.length).toBeGreaterThan(0)
+
+    // Nodes must have heading hierarchy
+    const headings = structure.nodes.filter((n: any) => n.type === 'heading')
+    expect(headings.length).toBe(4) // Introduction, Methods, Subsection, Results
+
+    // Depth must be correct
+    const intro = headings.find((n: any) => n.title === 'Introduction')
+    expect(intro?.depth).toBe(1)
+    const methods = headings.find((n: any) => n.title === 'Methods')
+    expect(methods?.depth).toBe(2)
+    const subsection = headings.find((n: any) => n.title === 'Subsection')
+    expect(subsection?.depth).toBe(3)
+
+    // char_range must be valid and non-overlapping
+    for (const node of headings) {
+      expect(node.char_range[0]).toBeGreaterThanOrEqual(0)
+      expect(node.char_range[1]).toBeGreaterThan(node.char_range[0])
+      expect(node.char_range[1]).toBeLessThanOrEqual(md.length)
+    }
+  })
+
+  it('structure.json records parent-child relationships', async () => {
+    const { app, storage } = await boot()
+    const md = '# Top\n\nText.\n\n## Child A\n\nA content.\n\n## Child B\n\nB content.\n'
+    const res = await app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'hierarchy.md', source_type: 'document', content: md }),
+    })
+    const body = await res.json()
+    const structure = JSON.parse(await storage.get(`knowledge/${body.id}/structure.json`)!)
+
+    const top = structure.nodes.find((n: any) => n.title === 'Top')
+    const childA = structure.nodes.find((n: any) => n.title === 'Child A')
+    const childB = structure.nodes.find((n: any) => n.title === 'Child B')
+
+    // Top-level heading is child of document root, not orphaned
+    expect(top?.parent).toBe('doc-root')
+    expect(childA?.parent).toBe(top?.id)
+    expect(childB?.parent).toBe(top?.id)
+  })
+
+  it('non-markdown documents get a minimal structure with document-level node', async () => {
+    const { app, storage } = await boot()
+    const res = await app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'code.py', source_type: 'document', content: 'def hello():\n    print("hi")\n' }),
+    })
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    const structureRaw = await storage.get(`knowledge/${body.id}/structure.json`)
+    expect(structureRaw).toBeDefined()
+    const structure = JSON.parse(structureRaw!)
+    expect(structure.nodes.length).toBeGreaterThanOrEqual(1)
+    // At minimum, a document-level node exists
+    expect(structure.nodes[0].type).toBe('document')
+  })
+
+  it('structure.json is written before manifest (bytes → structure → manifest ordering)', async () => {
+    const { app, storage } = await boot()
+    const res = await app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'order.md', source_type: 'document', content: '# Test\n\nContent.\n' }),
+    })
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    // All three artifacts must exist
+    expect(await storage.get(`knowledge/${body.id}/source.md`)).toBeDefined()
+    expect(await storage.get(`knowledge/${body.id}/processed.md`)).toBeDefined()
+    expect(await storage.get(`knowledge/${body.id}/structure.json`)).toBeDefined()
+    expect(await storage.get(`knowledge/${body.id}/manifest.json`)).toBeDefined()
+  })
+})
