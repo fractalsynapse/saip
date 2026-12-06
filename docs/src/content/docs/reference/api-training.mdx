@@ -81,7 +81,7 @@ The SAIP platform separates concerns across two gateways with **R2 as the handof
 │  Document Processors        │          │  Training Strategy Plugins  │
 │  ├─ markdown-processor      │          │  ├─ knowledge_embedding     │
 │  ├─ code-processor          │          │  ├─ corrective_sft          │
-│  ├─ pdf-processor (Marker)  │          │  ├─ weighted_kto            │
+│  ├─ pdf-processor (stub)    │          │  ├─ weighted_kto            │
 │  └─ jsonl-processor         │          │  └─ (future strategies...) │
 │                             │          │                             │
 │  Writes processed data ──────────► R2 ◄──── Reads processed data    │
@@ -126,7 +126,7 @@ R2 (processed data) ──→ Training Strategy Plugins
 1. resolves the `documents` scope, which selects **processed text first** for each document (`selectKnowledgeObject`);
 2. packs it into `pretrain` rows of at most `params.chunk_chars` characters (default 1800), splitting on paragraph boundaries;
 3. writes one dataset file, `knowledge_embedding.jsonl`, whose rows are **`{"text": …}` only** — Axolotl's `pretrain` type has no instruction/output columns, and shaping these rows as `alpaca` would train instruction-following while the manifest claimed knowledge;
-4. records `doc_id` and chunk position on every row, and the per-document chunk count in the manifest, so the exported corpus can be reassembled and audited against the source.
+4. records `doc_id` and chunk position on every row's provenance, so the exported corpus can be reassembled and audited against the source. Per-document chunk counts are computed during export but not yet written to the manifest (#376 Phase 0a tracking).
 
 **Nothing is discarded.** Chunking is a formatting decision: concatenating a document's rows reproduces its source text, which the test suite asserts directly. A document whose processed text is empty is **reported** — it means the processor produced nothing, which is a data fault, not an empty corpus to train on.
 
