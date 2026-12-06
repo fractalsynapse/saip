@@ -33,6 +33,16 @@ export interface StructureNode {
   children: string[]
 }
 
+/** An edge in the document structure graph representing a relationship between nodes. */
+export interface StructureEdge {
+  /** Source node ID. */
+  from: string
+  /** Target node ID. */
+  to: string
+  /** Relationship type. 'contains' for parent→child hierarchy. Future: 'references', 'imports', etc. */
+  type: 'contains' | 'references'
+}
+
 /** The structure sidecar artifact written to knowledge/<id>/structure.json. */
 export interface StructureGraph {
   /** Schema version for forward compatibility. */
@@ -41,6 +51,8 @@ export interface StructureGraph {
   structured_by: string
   /** Ordered list of nodes. First node is always the document root. */
   nodes: StructureNode[]
+  /** Explicit edges between nodes. Derived from parent-child relationships; future parsers add cross-references. */
+  edges: StructureEdge[]
 }
 
 /**
@@ -77,7 +89,7 @@ export function extractMarkdownStructure(text: string): StructureGraph {
 
   if (headings.length === 0) {
     // No headings found — return minimal structure with just the document node
-    return { version: '1.0', structured_by: 'heading-extractor@1.0.0', nodes }
+    return { version: '1.0', structured_by: 'heading-extractor@1.0.0', nodes, edges: [] }
   }
 
   // Create heading nodes and assign character ranges
@@ -113,7 +125,16 @@ export function extractMarkdownStructure(text: string): StructureGraph {
   }
 
   nodes.push(...headingNodes)
-  return { version: '1.0', structured_by: 'heading-extractor@1.0.0', nodes }
+
+  // Build explicit edges from parent-child relationships
+  const edges: StructureEdge[] = []
+  for (const node of [...nodes]) {
+    for (const childId of node.children) {
+      edges.push({ from: node.id, to: childId, type: 'contains' })
+    }
+  }
+
+  return { version: '1.0', structured_by: 'heading-extractor@1.0.0', nodes, edges }
 }
 
 /**
@@ -135,5 +156,6 @@ export function extractStructure(text: string, ext?: string): StructureGraph {
       parent: null,
       children: [],
     }],
+    edges: [],
   }
 }
