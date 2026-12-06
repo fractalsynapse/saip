@@ -1,0 +1,179 @@
+/**
+ * GitHub clone ingestion source tests (#376 Phase 2a).
+ *
+ * Tests the IngestionSource interface for cloning public repositories,
+ * extracting file contents as Uint8Array, filtering by extension/size,
+ * and producing DocumentBatch entries compatible with the async DocProcessor pipeline.
+ */
+import { describe, it, expect } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { execSync } from 'node:child_process'
+import { githubCloneSource, type IngestionSourceConfig } from '../src/lib/ingestion-sources.js'
+
+/** Create a local bare git repo with test files for cloning. */
+function createTestRepo(files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), 'saip-test-repo-'))
+  execSync('git init -b main', { cwd: dir, stdio: 'pipe' })
+  execSync('git config user.email "test@test.com"', { cwd: dir, stdio: 'pipe' })
+  execSync('git config user.name "Test"', { cwd: dir, stdio: 'pipe' })
+  for (const [path, content] of Object.entries(files)) {
+    const fullPath = join(dir, path)
+    mkdirSync(join(fullPath, '..'), { recursive: true })
+    writeFileSync(fullPath, content)
+  }
+  execSync('git add -A && git commit -m "initial"', { cwd: dir, stdio: 'pipe' })
+  return dir
+}
+
+describe('GitHub clone ingestion source — basic cloning', () => {
+  let repoDir: string
+
+  it('clones a repository and extracts text files as DocumentBatch', async () => {
+    repoDir = createTestRepo({
+      'README.md': '# Test Repo\n\nHello world.\n',
+      'src/index.ts': 'export const x = 1;\n',
+      'docs/guide.md': '## Guide\n\nSome docs.\n',
+    })
+
+    const config: IngestionSourceConfig = {
+      url: repoDir, // local path works as git remote
+      name: 'test-repo',
+    }
+    const batch = await githubCloneSource.poll!(config)
+
+    expect(batch.documents.length).toBe(3)
+    expect(batch.source).toBe('test-repo')
+    expect(batch.timestamp).toBeDefined()
+
+    // Each document has required fields
+    for (const doc of batch.documents) {
+      expect(doc.source).toMatch(/^test-repo\//)
+      expect(doc.source_type).toBe('repository')
+      expect(doc.content).toBeInstanceOf(Uint8Array)
+      expect(doc.content.length).toBeGreaterThan(0)
+      expect(doc.tags).toContain('github/test-repo')
+    }
+
+    rmSync(repoDir, { recursive: true, force: true })
+  })
+
+  it('filters files by allowed extensions', async () => {
+    repoDir = createTestRepo({
+      'readme.md': '# MD\n',
+      'app.py': 'print("hi")\n',
+      'image.png': 'fake-png-bytes',
+      'data.bin': '\x00\x01\x02',
+      'notes.txt': 'plain text\n',
+    })
+
+    const batch = await githubCloneSource.poll!({
+      url: repoDir,
+      name: 'filtered-repo',
+      allowedExtensions: ['.md', '.py', '.txt'],
+    })
+
+    const paths = batch.documents.map((d) => d.source)
+    expect(paths.some((p) => p.endsWith('.md'))).toBe(true)
+    expect(paths.some((p) => p.endsWith('.py'))).toBe(true)
+    expect(paths.some((p) => p.endsWith('.txt'))).toBe(true)
+    expect(paths.some((p) => p.endsWith('.png'))).toBe(false)
+    expect(paths.some((p) => p.endsWith('.bin'))).toBe(false)
+
+    rmSync(repoDir, { recursive: true, force: true })
+  })
+
+  it('skips files exceeding maxFileSize', async () => {
+    const largeContent = 'x'.repeat(200)
+    repoDir = createTestRepo({
+      'small.md': '# Small\n',
+      'large.md': largeContent,
+    })
+
+    const batch = await githubCloneSource.poll!({
+      url: repoDir,
+      name: 'size-limit-repo',
+      maxFileSize: 100, // 100 bytes
+    })
+
+    expect(batch.documents).toHaveLength(1)
+    expect(batch.documents[0].source).toContain('small.md')
+    expect(batch.skipped).toBeDefined()
+    expect(batch.skipped!.some((s) => s.path.includes('large.md'))).toBe(true)
+
+    rmSync(repoDir, { recursive: true, force: true })
+  })
+})
+
+describe('GitHub clone ingestion source — metadata', () => {
+  it('tags documents with repo identifier and relative path', async () => {
+    const repoDir = createTestRepo({
+      'src/lib/utils.ts': 'export function f() {}\n',
+      'README.md': '# Hi\n',
+    })
+
+    const batch = await githubCloneSource.poll!({
+      url: repoDir,
+      name: 'my-org/my-repo',
+    })
+
+    for (const doc of batch.documents) {
+      expect(doc.tags).toContain('github/my-org/my-repo')
+      // Relative path tag
+      expect(doc.tags!.some((t) => t.startsWith('path:'))).toBe(true)
+    }
+
+    rmSync(repoDir, { recursive: true, force: true })
+  })
+
+  it('records commit SHA in batch metadata', async () => {
+    const repoDir = createTestRepo({ 'file.md': '# Test\n' })
+
+    const batch = await githubCloneSource.poll!({
+      url: repoDir,
+      name: 'sha-test',
+    })
+
+    expect(batch.commitSha).toBeDefined()
+    expect(batch.commitSha!.length).toBe(40) // full SHA
+
+    rmSync(repoDir, { recursive: true, force: true })
+  })
+})
+
+describe('GitHub clone ingestion source — error handling', () => {
+  it('rejects when clone fails (invalid URL)', async () => {
+    await expect(
+      githubCloneSource.poll!({ url: '/nonexistent/path/that/does/not/exist', name: 'bad' }),
+    ).rejects.toThrow()
+  })
+
+  it('handles empty repository gracefully', async () => {
+    const repoDir = mkdtempSync(join(tmpdir(), 'saip-empty-repo-'))
+    execSync('git init -b main', { cwd: repoDir, stdio: 'pipe' })
+    execSync('git config user.email "test@test.com"', { cwd: repoDir, stdio: 'pipe' })
+    execSync('git config user.name "Test"', { cwd: repoDir, stdio: 'pipe' })
+    // Create at least one file so git commit works, then test filtering excludes it
+    writeFileSync(join(repoDir, '.gitkeep'), '')
+    execSync('git add -A && git commit -m "init"', { cwd: repoDir, stdio: 'pipe' })
+
+    const batch = await githubCloneSource.poll!({
+      url: repoDir,
+      name: 'empty',
+      allowedExtensions: ['.md'], // .gitkeep won't match
+    })
+
+    expect(batch.documents).toHaveLength(0)
+
+    rmSync(repoDir, { recursive: true, force: true })
+  })
+})
+
+describe('IngestionSource interface', () => {
+  it('githubCloneSource has correct type and name', () => {
+    expect(githubCloneSource.name).toBe('github-clone')
+    expect(githubCloneSource.type).toBe('pull')
+    expect(typeof githubCloneSource.poll).toBe('function')
+  })
+})
