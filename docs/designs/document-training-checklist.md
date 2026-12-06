@@ -39,7 +39,7 @@ Depends on Phase 1d (async processor). GitHub and Arxiv are P0.
 
 - [x] **3a:** Dual-dataset strategy — flat pretrain + assembled-context alpaca from same structure graph
 - [x] **3b:** Nested libraries — `includes[]` with configurable depth limit (default 3), cycle detection
-- [ ] **3c:** Repository-as-library convention — remote URL → clone → documents + auto-declared library
+- [x] **3c:** Repository-as-library convention — remote URL → clone → documents + auto-declared library
 
 ## Phase 4 — Domain Processors (Engineering First)
 

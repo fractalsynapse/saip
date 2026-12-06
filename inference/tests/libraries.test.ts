@@ -14,6 +14,7 @@ import { describe, it, expect } from 'vitest'
 import { Context } from 'cordis'
 import { MemoryStorage, type LibraryDefinition, type LibraryManifest } from '@saip/shared'
 import { DataDocumentsService } from '../src/plugins/data-documents.js'
+import { repoLibraryName, repoLibraryDefinition, repoTag } from '../src/lib/repo-library.js'
 
 /** Rest args, because the pruning test needs one call shape for both runs. */
 const libs = (...defs: LibraryDefinition[]): LibraryDefinition[] => defs
@@ -219,5 +220,43 @@ describe('nested libraries (#376 Phase 3b)', () => {
     expect(combined).toBeDefined()
     // Same document should appear only once despite being reachable via two paths
     expect(combined!.count).toBe(1)
+  })
+})
+
+describe('repository-as-library convention (#376 Phase 3c)', () => {
+  it('repoLibraryName extracts owner/repo from various URL formats', () => {
+    expect(repoLibraryName('https://github.com/facebook/react')).toBe('repo-facebook-react')
+    expect(repoLibraryName('https://github.com/microsoft/TypeScript.git')).toBe('repo-microsoft-TypeScript')
+    expect(repoLibraryName('git@github.com:vercel/next.js.git')).toBe('repo-vercel-next.js')
+    expect(repoLibraryName('https://gitlab.com/org/project')).toBe('repo-org-project')
+  })
+
+  it('repoLibraryDefinition produces a valid LibraryDefinition for a repo', () => {
+    const def = repoLibraryDefinition('https://github.com/facebook/react')
+    expect(def.name).toBe('repo-facebook-react')
+    expect(def.filter).toBeDefined()
+    expect(def.filter!.tags).toContain('github/facebook/react')
+  })
+
+  it('parent library can include auto-generated repo libraries', async () => {
+    const storage = new MemoryStorage()
+
+    // Auto-generate repo library definitions
+    const reactLib = repoLibraryDefinition('https://github.com/facebook/react')
+    const nextLib = repoLibraryDefinition('https://github.com/vercel/next.js')
+
+    const { svc } = await boot([
+      reactLib,
+      nextLib,
+      { name: 'frontend-engineer', includes: [reactLib.name, nextLib.name] },
+    ], storage)
+
+    // Upload docs tagged as if they came from those repos
+    await upload(svc, { source: 'react.md', source_type: 'repository', content: '# React', tags: ['github/facebook/react'] })
+    await upload(svc, { source: 'next.md', source_type: 'repository', content: '# Next', tags: ['github/vercel/next.js'] })
+
+    const frontend = await manifest(storage, 'frontend-engineer')
+    expect(frontend).toBeDefined()
+    expect(frontend!.count).toBe(2)
   })
 })
