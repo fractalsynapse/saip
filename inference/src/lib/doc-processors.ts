@@ -2,6 +2,10 @@
  * Document processor plugins (data type registry). Each converts a raw upload
  * into an intermediate text format that training strategy plugins consume.
  * Processors transform; they never chunk or index. New formats register here.
+ *
+ * #376 Phase 1d: processors are now async and accept Uint8Array input.
+ * This enables binary-capable processing (PDF, images) and async operations
+ * (OCR, model-assisted extraction). Text-based processors decode UTF-8 internally.
  */
 
 export interface ProcessMeta {
@@ -16,11 +20,19 @@ export interface ProcessedDoc {
   frontmatter?: Record<string, unknown>
 }
 
+/**
+ * Document processor plugin contract (#376 Phase 1d).
+ * Async to support OCR, model-assisted parsing, and I/O-bound operations.
+ * Accepts Uint8Array to support binary inputs (PDF, images, archives).
+ */
 export interface DocProcessor {
   name: string
   accepts(meta: ProcessMeta): boolean
-  process(content: string, meta: ProcessMeta): ProcessedDoc
+  process(content: Uint8Array, meta: ProcessMeta): Promise<ProcessedDoc>
 }
+
+/** Decode UTF-8 bytes to string. Shared helper for text-based processors. */
+const decodeUtf8 = (bytes: Uint8Array): string => new TextDecoder('utf-8', { fatal: false }).decode(bytes)
 
 /** Parse and extract YAML frontmatter from markdown content. Returns parsed metadata and stripped text. (#376 Phase 1c) */
 function parseFrontmatter(s: string): { text: string; frontmatter?: Record<string, unknown> } {
@@ -40,8 +52,8 @@ function parseFrontmatter(s: string): { text: string; frontmatter?: Record<strin
 export const markdownProcessor: DocProcessor = {
   name: 'markdown-processor',
   accepts: (m) => m.ext === '.md' || m.ext === '.mdx',
-  process(content) {
-    const { text, frontmatter } = parseFrontmatter(content)
+  async process(content) {
+    const { text, frontmatter } = parseFrontmatter(decodeUtf8(content))
     return { intermediate: text, processedBy: this.name, ...(frontmatter ? { frontmatter } : {}) }
   },
 }
@@ -53,17 +65,18 @@ const LANG_BY_EXT: Record<string, string> = {
 export const codeProcessor: DocProcessor = {
   name: 'code-processor',
   accepts: (m) => !!m.ext && m.ext in LANG_BY_EXT,
-  process(content, m) {
+  async process(content, m) {
     const lang = LANG_BY_EXT[m.ext ?? ''] ?? 'text'
-    return { intermediate: `// language: ${lang}\n${content}`, processedBy: this.name }
+    return { intermediate: `// language: ${lang}\n${decodeUtf8(content)}`, processedBy: this.name }
   },
 }
 
 export const jsonlProcessor: DocProcessor = {
   name: 'jsonl-processor',
   accepts: (m) => m.ext === '.jsonl' || m.sourceType === 'dataset',
-  process(content) {
-    const lines = content.split('\n').map((l) => l.trim()).filter(Boolean)
+  async process(content) {
+    const text = decodeUtf8(content)
+    const lines = text.split('\n').map((l) => l.trim()).filter(Boolean)
     let count = 0
     for (const line of lines) {
       try { JSON.parse(line); count++ } catch { throw new Error(`invalid JSONL line: ${line.slice(0, 40)}`) }
@@ -76,7 +89,7 @@ export const jsonlProcessor: DocProcessor = {
 export const pdfProcessor: DocProcessor = {
   name: 'pdf-processor',
   accepts: (m) => m.ext === '.pdf',
-  process() {
+  async process() {
     throw new Error('pdf-processor requires a Marker OCR backend; not configured')
   },
 }

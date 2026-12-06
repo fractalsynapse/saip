@@ -312,8 +312,11 @@ export class DataDocumentsService extends Service {
     }
 
     this.ctx.emit('document/uploaded', { source, source_type })
+    // #376 Phase 1d: processors are now async and accept Uint8Array. Encode content to bytes
+    // so binary-capable processors (future PDF/OCR) receive raw data without lossy string round-trip.
+    const contentBytes = new TextEncoder().encode(content)
     let processed: { intermediate: string; processedBy: string; frontmatter?: Record<string, unknown> }
-    try { processed = processor.process(content, meta) } catch (e: any) {
+    try { processed = await processor.process(contentBytes, meta) } catch (e: any) {
       return c.json({ error: { message: e.message, code: 'processing_failed' } }, 422)
     }
     this.ctx.emit('document/processed', { source, processed_by: processed.processedBy })
