@@ -166,6 +166,9 @@ export class DataDocumentsService extends Service {
    * semantics live in one function, and an incremental approach is where a tag edit and a manifest
    * disagree.
    */
+  /** Default maximum depth for transitive library includes resolution (#376 Phase 3b). */
+  private static readonly DEFAULT_MAX_INCLUDE_DEPTH = 3
+
   async materializeLibraries(): Promise<void> {
     // Nothing declared: touch no storage. A gateway with no libraries must not spend a boot on
     // listing `libraries/`, and with an unreachable bucket it must not report a failure it cannot
@@ -179,13 +182,51 @@ export class DataDocumentsService extends Service {
     const at = new Date().toISOString()
     const libIndex: LibraryIndex = { libraries: {}, updated_at: at }
 
+    // Build a lookup map for resolving includes
+    const libMap = new Map(this.libraries.map((l) => [l.name, l]))
+
+    // Phase 1: materialize filter-based libraries (no includes dependency)
+    const resolvedMembers = new Map<string, string[]>()
     for (const lib of this.libraries) {
       const members: string[] = []
-      for (const entry of entries.filter((e) => inLibrary(e, lib.filter))) {
-        const chosen = selectKnowledgeObject(await this.cfg.storage.list(`knowledge/${entry.id}/`))
-        if (chosen) members.push(chosen)
+      if (lib.filter) {
+        for (const entry of entries.filter((e) => inLibrary(e, lib.filter))) {
+          const chosen = selectKnowledgeObject(await this.cfg.storage.list(`knowledge/${entry.id}/`))
+          if (chosen) members.push(chosen)
+        }
       }
-      members.sort()
+      resolvedMembers.set(lib.name, members)
+    }
+
+    // Phase 2: resolve includes transitively with depth limit and cycle detection (#376 Phase 3b)
+    const resolveIncludes = (name: string, visited: Set<string>, depth: number): string[] => {
+      if (depth > DataDocumentsService.DEFAULT_MAX_INCLUDE_DEPTH) return []
+      if (visited.has(name)) return [] // cycle detected — break it
+      visited.add(name)
+
+      const lib = libMap.get(name)
+      if (!lib) return []
+
+      const members = [...(resolvedMembers.get(name) ?? [])]
+      if (lib.includes) {
+        for (const included of lib.includes) {
+          members.push(...resolveIncludes(included, new Set(visited), depth + 1))
+        }
+      }
+      return members
+    }
+
+    for (const lib of this.libraries) {
+      let members: string[]
+      if (lib.includes && lib.includes.length > 0) {
+        members = resolveIncludes(lib.name, new Set(), 0)
+      } else {
+        members = resolvedMembers.get(lib.name) ?? []
+      }
+
+      // Deduplicate and sort
+      members = [...new Set(members)].sort()
+
       const manifest: LibraryManifest = { name: lib.name, filter: lib.filter ?? {}, members, count: members.length, updated_at: at }
       await this.cfg.storage.put(`libraries/${lib.name}/manifest.json`, JSON.stringify(manifest, null, 2))
       libIndex.libraries[lib.name] = { count: members.length, updated_at: at }

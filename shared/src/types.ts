@@ -189,6 +189,8 @@ export interface LibraryDefinition {
   name: string
   description?: string
   filter?: LibraryFilter
+  /** Names of other libraries whose members are included in this one (#376 Phase 3b). */
+  includes?: string[]
 }
 
 /**

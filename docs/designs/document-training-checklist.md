@@ -38,7 +38,7 @@ Depends on Phase 1d (async processor). GitHub and Arxiv are P0.
 3a depends on Phase 1a (structure graph). 3c depends on 2a + 3b.
 
 - [x] **3a:** Dual-dataset strategy — flat pretrain + assembled-context alpaca from same structure graph
-- [ ] **3b:** Nested libraries — `includes[]` with configurable depth limit (default 3), cycle detection
+- [x] **3b:** Nested libraries — `includes[]` with configurable depth limit (default 3), cycle detection
 - [ ] **3c:** Repository-as-library convention — remote URL → clone → documents + auto-declared library
 
 ## Phase 4 — Domain Processors (Engineering First)
