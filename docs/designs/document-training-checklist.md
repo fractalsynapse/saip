@@ -21,7 +21,7 @@ Depends on Phase 0c (chunker registry). 1d is independent but needed before Phas
 
 - [x] **1a:** Emit JSON structure sidecar (`knowledge/<id>/structure.json`) alongside `processed.md`
 - [x] **1b:** Markdown heading parser — split on heading depth, build ancestor-chain edges
-- [ ] **1c:** Frontmatter preservation — parse and store as structured metadata in manifest
+- [x] **1c:** Frontmatter preservation — parse and store as structured metadata in manifest
 - [ ] **1d:** Make `DocProcessor` async + binary-capable; thread registry from config/Cordis
 
 ## Phase 2 — Continuous Ingestion (Engineering First)

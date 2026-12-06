@@ -233,3 +233,51 @@ describe('Data API documents — structure sidecar (#376 Phase 1a)', () => {
     expect(await storage.get(`knowledge/${body.id}/manifest.json`)).toBeDefined()
   })
 })
+
+describe('Data API documents — frontmatter preservation (#376 Phase 1c)', () => {
+  it('stores parsed frontmatter in document manifest', async () => {
+    const { app, storage } = await boot()
+    const md = '---\ntitle: Test Document\nauthor: Bob\ntags:\n  - testing\n  - phase1c\nlicense: MIT\n---\n# Content\n\nBody text.\n'
+    const res = await app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'fm-test.md', source_type: 'document', content: md }),
+    })
+    expect(res.status).toBe(201)
+    const body = await res.json()
+
+    // Manifest must contain frontmatter metadata
+    const manifestRaw = await storage.get(`knowledge/${body.id}/manifest.json`)
+    expect(manifestRaw).toBeDefined()
+    const manifest = JSON.parse(manifestRaw!)
+    expect(manifest.frontmatter).toBeDefined()
+    expect(manifest.frontmatter.title).toBe('Test Document')
+    expect(manifest.frontmatter.author).toBe('Bob')
+    expect(manifest.frontmatter.tags).toEqual(['testing', 'phase1c'])
+  })
+
+  it('frontmatter tags merge with upload tags', async () => {
+    const { app, storage } = await boot()
+    const md = '---\ntags:\n  - from-frontmatter\n---\n# Content\n'
+    const res = await app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'fm-tags.md', source_type: 'document', content: md, tags: ['from-upload'] }),
+    })
+    const body = await res.json()
+    const manifest = JSON.parse(await storage.get(`knowledge/${body.id}/manifest.json`)!)
+    // Both tag sources should be present (deduplicated)
+    const allTags = [...new Set([...(manifest.tags ?? []), ...(manifest.frontmatter?.tags ?? [])])]
+    expect(allTags).toContain('from-frontmatter')
+    expect(allTags).toContain('from-upload')
+  })
+
+  it('documents without frontmatter have no frontmatter field in manifest', async () => {
+    const { app, storage } = await boot()
+    const res = await app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'no-fm.md', source_type: 'document', content: '# No Frontmatter\n\nJust content.\n' }),
+    })
+    const body = await res.json()
+    const manifest = JSON.parse(await storage.get(`knowledge/${body.id}/manifest.json`)!)
+    expect(manifest.frontmatter).toBeUndefined()
+  })
+})

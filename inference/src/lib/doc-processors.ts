@@ -12,6 +12,8 @@ export interface ProcessMeta {
 export interface ProcessedDoc {
   intermediate: string
   processedBy: string
+  /** Parsed frontmatter metadata (YAML). Present when the source document contains a YAML frontmatter block. (#376 Phase 1c) */
+  frontmatter?: Record<string, unknown>
 }
 
 export interface DocProcessor {
@@ -20,13 +22,27 @@ export interface DocProcessor {
   process(content: string, meta: ProcessMeta): ProcessedDoc
 }
 
-const stripFrontmatter = (s: string) => s.replace(/^---\n[\s\S]*?\n---\n?/, '')
+/** Parse and extract YAML frontmatter from markdown content. Returns parsed metadata and stripped text. (#376 Phase 1c) */
+function parseFrontmatter(s: string): { text: string; frontmatter?: Record<string, unknown> } {
+  const match = s.match(/^---\n([\s\S]*?)\n---\n?/)
+  if (!match) return { text: s }
+  try {
+    // Lazy import to avoid loading yaml for non-markdown processors
+    const { parse } = require('yaml') as typeof import('yaml')
+    const parsed = parse(match[1])
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return { text: s.slice(match[0].length), frontmatter: parsed as Record<string, unknown> }
+    }
+  } catch { /* invalid YAML — strip but don't preserve */ }
+  return { text: s.slice(match[0].length) }
+}
 
 export const markdownProcessor: DocProcessor = {
   name: 'markdown-processor',
   accepts: (m) => m.ext === '.md' || m.ext === '.mdx',
   process(content) {
-    return { intermediate: stripFrontmatter(content), processedBy: this.name }
+    const { text, frontmatter } = parseFrontmatter(content)
+    return { intermediate: text, processedBy: this.name, ...(frontmatter ? { frontmatter } : {}) }
   },
 }
 

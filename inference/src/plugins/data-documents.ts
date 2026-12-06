@@ -57,6 +57,8 @@ interface DocIndexEntry {
   created_at: string
   source_key?: string
   processed_key?: string
+  /** Parsed frontmatter metadata from the source document. (#376 Phase 1c) */
+  frontmatter?: Record<string, unknown>
 }
 
 const MAX_BYTES = 10 * 1024 * 1024 // 10 MB text guard (MVP)
@@ -310,7 +312,7 @@ export class DataDocumentsService extends Service {
     }
 
     this.ctx.emit('document/uploaded', { source, source_type })
-    let processed: { intermediate: string; processedBy: string }
+    let processed: { intermediate: string; processedBy: string; frontmatter?: Record<string, unknown> }
     try { processed = processor.process(content, meta) } catch (e: any) {
       return c.json({ error: { message: e.message, code: 'processing_failed' } }, 422)
     }
@@ -318,7 +320,12 @@ export class DataDocumentsService extends Service {
 
     const id = `doc-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(++this.counter).padStart(3, '0')}`
     const contentExt = meta.ext ?? '.txt'
-    const entry: DocIndexEntry = { id, source, source_type, hash, size_bytes: Buffer.byteLength(content, 'utf8'), processed_by: processed.processedBy, tags, created_at: new Date().toISOString() }
+    // #376 Phase 1c: preserve parsed frontmatter in the manifest for library filtering and provenance.
+    const entry: DocIndexEntry = {
+      id, source, source_type, hash, size_bytes: Buffer.byteLength(content, 'utf8'),
+      processed_by: processed.processedBy, tags, created_at: new Date().toISOString(),
+      ...(processed.frontmatter ? { frontmatter: processed.frontmatter } : {}),
+    }
 
     // `content<ext>` held the *processed* text and the upload itself was discarded, which made the
     // corpus a one-shot artifact: any change to a processor invalidated every document with nothing
