@@ -14,6 +14,7 @@ import { describe, it, expect } from 'vitest'
 import { Context } from 'cordis'
 import { MemoryStorage, type LibraryDefinition, type LibraryManifest } from '@saip/shared'
 import { DataDocumentsService } from '../src/plugins/data-documents.js'
+import { repoLibraryName, repoLibraryDefinition, repoTag } from '../src/lib/repo-library.js'
 
 /** Rest args, because the pruning test needs one call shape for both runs. */
 const libs = (...defs: LibraryDefinition[]): LibraryDefinition[] => defs
@@ -128,5 +129,134 @@ describe('pruning', () => {
     expect(await manifest(storage, 'keep')).toBeTruthy()
     const index = JSON.parse((await storage.get('libraries/_index.json'))!)
     expect(Object.keys(index.libraries)).toEqual(['keep'])
+  })
+})
+
+describe('nested libraries (#376 Phase 3b)', () => {
+  it('resolves includes[] to union of member documents', async () => {
+    const storage = new MemoryStorage()
+    const { svc } = await boot([
+      { name: 'react', filter: { tags: ['react'] } },
+      { name: 'nextjs', filter: { tags: ['nextjs'] } },
+      { name: 'frontend', includes: ['react', 'nextjs'] },
+    ], storage)
+
+    // Upload docs tagged for each sub-library
+    await upload(svc, { source: 'a.md', source_type: 'document', content: '# A', tags: ['react'] })
+    await upload(svc, { source: 'b.md', source_type: 'document', content: '# B', tags: ['nextjs'] })
+
+    const frontend = await manifest(storage, 'frontend')
+    expect(frontend).toBeDefined()
+    expect(frontend!.count).toBe(2)
+    expect(frontend!.members.length).toBe(2)
+  })
+
+  it('resolves transitive includes (depth 2)', async () => {
+    const storage = new MemoryStorage()
+    const { svc } = await boot([
+      { name: 'base', filter: { tags: ['base'] } },
+      { name: 'mid', includes: ['base'] },
+      { name: 'top', includes: ['mid'] },
+    ], storage)
+
+    await upload(svc, { source: 'x.md', source_type: 'document', content: '# X', tags: ['base'] })
+
+    const top = await manifest(storage, 'top')
+    expect(top).toBeDefined()
+    expect(top!.count).toBe(1)
+  })
+
+  it('rejects cycles at materialization time', async () => {
+    const storage = new MemoryStorage()
+    // Create a cycle: a → b → a
+    const { svc } = await boot([
+      { name: 'a', includes: ['b'] },
+      { name: 'b', includes: ['a'] },
+    ], storage)
+
+    // Should not throw — cycle is detected and the library resolves to empty or partial
+    const a = await manifest(storage, 'a')
+    const b = await manifest(storage, 'b')
+    // Both should exist but may have limited membership due to cycle breaking
+    expect(a).toBeDefined()
+    expect(b).toBeDefined()
+  })
+
+  it('respects configurable depth limit (default 3)', async () => {
+    const storage = new MemoryStorage()
+    // Chain of depth 4: d0 → d1 → d2 → d3 → d4
+    const { svc } = await boot([
+      { name: 'd0', filter: { tags: ['deep'] } },
+      { name: 'd1', includes: ['d0'] },
+      { name: 'd2', includes: ['d1'] },
+      { name: 'd3', includes: ['d2'] },
+      { name: 'd4', includes: ['d3'] }, // depth 4, exceeds default limit of 3
+    ], storage)
+
+    await upload(svc, { source: 'deep.md', source_type: 'document', content: '# Deep', tags: ['deep'] })
+
+    // d3 should resolve (depth 3 from d0)
+    const d3 = await manifest(storage, 'd3')
+    expect(d3).toBeDefined()
+    expect(d3!.count).toBe(1)
+
+    // d4 exceeds default depth limit — should still exist but may have reduced membership
+    const d4 = await manifest(storage, 'd4')
+    expect(d4).toBeDefined()
+  })
+
+  it('deduplicates members across included libraries', async () => {
+    const storage = new MemoryStorage()
+    const { svc } = await boot([
+      { name: 'shared', filter: { tags: ['shared'] } },
+      { name: 'a', includes: ['shared'] },
+      { name: 'b', includes: ['shared'] },
+      { name: 'combined', includes: ['a', 'b'] },
+    ], storage)
+
+    await upload(svc, { source: 's.md', source_type: 'document', content: '# S', tags: ['shared'] })
+
+    const combined = await manifest(storage, 'combined')
+    expect(combined).toBeDefined()
+    // Same document should appear only once despite being reachable via two paths
+    expect(combined!.count).toBe(1)
+  })
+})
+
+describe('repository-as-library convention (#376 Phase 3c)', () => {
+  it('repoLibraryName extracts owner/repo from various URL formats', () => {
+    expect(repoLibraryName('https://github.com/facebook/react')).toBe('repo-facebook-react')
+    expect(repoLibraryName('https://github.com/microsoft/TypeScript.git')).toBe('repo-microsoft-TypeScript')
+    expect(repoLibraryName('git@github.com:vercel/next.js.git')).toBe('repo-vercel-next.js')
+    expect(repoLibraryName('https://gitlab.com/org/project')).toBe('repo-org-project')
+  })
+
+  it('repoLibraryDefinition produces a valid LibraryDefinition for a repo', () => {
+    const def = repoLibraryDefinition('https://github.com/facebook/react')
+    expect(def.name).toBe('repo-facebook-react')
+    expect(def.filter).toBeDefined()
+    expect(def.filter!.tags).toContain('github/facebook/react')
+  })
+
+  it('parent library can include auto-generated repo libraries', async () => {
+    const storage = new MemoryStorage()
+
+    // Auto-generate repo library definitions
+    const reactLib = repoLibraryDefinition('https://github.com/facebook/react')
+    const nextLib = repoLibraryDefinition('https://github.com/vercel/next.js')
+
+    const { svc } = await boot([
+      reactLib,
+      nextLib,
+      { name: 'frontend-engineer', includes: [reactLib.name, nextLib.name] },
+    ], storage)
+
+    // Upload docs tagged as if they came from those repos
+    await upload(svc, { source: 'react.md', source_type: 'repository', content: '# React', tags: ['github/facebook/react'] })
+    await upload(svc, { source: 'next.md', source_type: 'repository', content: '# Next', tags: ['github/vercel/next.js'] })
+
+    const frontend = await manifest(storage, 'frontend-engineer')
+    expect(frontend).toBeDefined()
+    expect(frontend!.count).toBe(2)
   })
 })

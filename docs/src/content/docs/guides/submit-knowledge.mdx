@@ -11,9 +11,11 @@ Documents submitted through the inference gateway's Data API feed SAIP's trainin
 |--------|-----------|----------|-------|
 | Plain text | `.txt` | 10 MB | UTF-8 encoded |
 | Markdown | `.md`, `.mdx` | 10 MB | Frontmatter stripped during processing |
-| Source code | `.py`, `.ts`, `.js`, `.rs`, `.go`, etc. | 5 MB | Language auto-detected from extension |
-| JSONL | `.jsonl` | 50 MB | One JSON object per line |
-| PDF | `.pdf` | 20 MB | Text extracted; scanned PDFs unsupported |
+| Source code | `.py`, `.ts`, `.js`, `.rs`, `.go`, etc. | 10 MB | Language auto-detected from extension |
+| JSONL | `.jsonl` | 10 MB | One JSON object per line |
+| PDF | `.pdf` | 10 MB | Requires Marker OCR backend (not yet configured); currently unsupported |
+
+All formats share a single 10 MB size limit (`MAX_BYTES` in `data-documents.ts`). This is configurable per deployment via `storage.max_document_bytes`. Multipart/form-data uploads are supported via `?multipart=1` query parameter (#376 Phase 0b).
 
 :::caution[Encoding]
 All text files must be UTF-8 encoded. Files with BOM markers or non-UTF-8 encoding are rejected. Convert with `iconv -f LATIN1 -t UTF-8 input.txt > output.txt` if needed.

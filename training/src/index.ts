@@ -253,6 +253,8 @@ export async function createApp(opts: CreateAppOptions = {}) {
     // Read from `fileConfig` here at the composition root: the API takes the config the deployment has,
     // not a second copy resolved elsewhere (#230).
     ...(fileConfig?.training?.methods ? { methods: fileConfig.training.methods as Record<string, { enabled?: boolean }> } : {}),
+    // #376 Phase 0d: thread the full training config so the chunk_chars guard can resolve sequence_len.
+    ...(fileConfig?.training ? { trainingConfig: fileConfig.training as Record<string, unknown> } : {}),
     ...(opts.registeredStrategies ? { registeredStrategies: opts.registeredStrategies } : {}),
     defaultAdapterFor,
     authMiddleware,

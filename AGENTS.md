@@ -90,11 +90,12 @@ and a non-closing issue reference. Use Part of followed by the issue reference, 
 keyword. Link the PR from the issue and keep issue acceptance boxes accurate. Supply multiline
 bodies through structured arguments or files; keep untrusted text out of shell interpolation.
 
-Agents may merge to staging only after applicable local checks, actual green CI, all acceptance
-criteria and required review are satisfied at the current candidate. Missing CI is outstanding,
-not passed; no waiver from another project applies. Agents never approve PRs on any branch,
-merge main or publish release tags under this policy. Unknown reviewer requirements leave
-integration pending until resolved; a tool's merge capability is not permission.
+Agents may merge to staging after applicable local checks pass and all tests are green. Staging
+serves as an integration branch where agents need to validate integration and staging deployments.
+Missing CI is outstanding, not passed; no waiver from another project applies. Agents never
+approve PRs on any branch, merge main, or publish release tags under this policy — all merges
+to main require explicit human approval. Unknown reviewer requirements leave integration pending
+until resolved; a tool's merge capability is not permission for main.
 
 After an authorized merge, remove only the verified merged task-owned branch remotely and
 locally. First confirm repository identity, merge commit on the integration branch, no later

@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto'
 import type { StorageProvider } from '../lib/backends.js'
 import { selectKnowledgeObject, type LibraryDefinition, type LibraryIndex, type LibraryManifest } from '@saip/shared'
 import { processorFor, type ProcessMeta } from '../lib/doc-processors.js'
+import { extractStructure } from '../lib/structure-extractor.js'
 
 /** Filters a document's index entry against a library's selector clause. */
 function inLibrary(entry: DocIndexEntry, filter?: LibraryDefinition['filter']): boolean {
@@ -56,6 +57,8 @@ interface DocIndexEntry {
   created_at: string
   source_key?: string
   processed_key?: string
+  /** Parsed frontmatter metadata from the source document. (#376 Phase 1c) */
+  frontmatter?: Record<string, unknown>
 }
 
 const MAX_BYTES = 10 * 1024 * 1024 // 10 MB text guard (MVP)
@@ -94,6 +97,34 @@ export class DataDocumentsService extends Service {
     this.app.post('/v1/data/documents', (c) => this.create(c))
     this.app.get('/v1/data/documents', (c) => this.list(c))
     this.app.delete('/v1/data/documents/:id', (c) => this.remove(c))
+  }
+
+  /**
+   * Minimal multipart body field extractor (#376 Phase 0b).
+   * Parses text fields from a raw multipart body when Hono's parseBody cannot be used
+   * (e.g., body stream already consumed, or content-type header not preserved by test runner).
+   */
+  private parseMultipartFields(body: string, boundary: string): Record<string, string> | null {
+    const parts = body.split(`--${boundary}`)
+    const result: Record<string, string> = {}
+    for (const part of parts) {
+      if (part.trim() === '--' || part.trim() === '') continue
+      const headerEnd = part.indexOf('\r\n\r\n')
+      if (headerEnd === -1) continue
+      const headers = part.slice(0, headerEnd)
+      const content = part.slice(headerEnd + 4).replace(/\r\n$/, '')
+      const nameMatch = headers.match(/name="([^"]+)"/)
+      if (!nameMatch) continue
+      const name = nameMatch[1]
+      const filenameMatch = headers.match(/filename="([^"]+)"/)
+      if (filenameMatch) {
+        result._fileContent = content
+        result._fileName = filenameMatch[1]
+      } else {
+        result[name] = content
+      }
+    }
+    return Object.keys(result).length > 0 ? result : null
   }
 
   private extOf(source: string): string | undefined {
@@ -135,6 +166,9 @@ export class DataDocumentsService extends Service {
    * semantics live in one function, and an incremental approach is where a tag edit and a manifest
    * disagree.
    */
+  /** Default maximum depth for transitive library includes resolution (#376 Phase 3b). */
+  private static readonly DEFAULT_MAX_INCLUDE_DEPTH = 3
+
   async materializeLibraries(): Promise<void> {
     // Nothing declared: touch no storage. A gateway with no libraries must not spend a boot on
     // listing `libraries/`, and with an unreachable bucket it must not report a failure it cannot
@@ -148,13 +182,51 @@ export class DataDocumentsService extends Service {
     const at = new Date().toISOString()
     const libIndex: LibraryIndex = { libraries: {}, updated_at: at }
 
+    // Build a lookup map for resolving includes
+    const libMap = new Map(this.libraries.map((l) => [l.name, l]))
+
+    // Phase 1: materialize filter-based libraries (no includes dependency)
+    const resolvedMembers = new Map<string, string[]>()
     for (const lib of this.libraries) {
       const members: string[] = []
-      for (const entry of entries.filter((e) => inLibrary(e, lib.filter))) {
-        const chosen = selectKnowledgeObject(await this.cfg.storage.list(`knowledge/${entry.id}/`))
-        if (chosen) members.push(chosen)
+      if (lib.filter) {
+        for (const entry of entries.filter((e) => inLibrary(e, lib.filter))) {
+          const chosen = selectKnowledgeObject(await this.cfg.storage.list(`knowledge/${entry.id}/`))
+          if (chosen) members.push(chosen)
+        }
       }
-      members.sort()
+      resolvedMembers.set(lib.name, members)
+    }
+
+    // Phase 2: resolve includes transitively with depth limit and cycle detection (#376 Phase 3b)
+    const resolveIncludes = (name: string, visited: Set<string>, depth: number): string[] => {
+      if (depth > DataDocumentsService.DEFAULT_MAX_INCLUDE_DEPTH) return []
+      if (visited.has(name)) return [] // cycle detected — break it
+      visited.add(name)
+
+      const lib = libMap.get(name)
+      if (!lib) return []
+
+      const members = [...(resolvedMembers.get(name) ?? [])]
+      if (lib.includes) {
+        for (const included of lib.includes) {
+          members.push(...resolveIncludes(included, new Set(visited), depth + 1))
+        }
+      }
+      return members
+    }
+
+    for (const lib of this.libraries) {
+      let members: string[]
+      if (lib.includes && lib.includes.length > 0) {
+        members = resolveIncludes(lib.name, new Set(), 0)
+      } else {
+        members = resolvedMembers.get(lib.name) ?? []
+      }
+
+      // Deduplicate and sort
+      members = [...new Set(members)].sort()
+
       const manifest: LibraryManifest = { name: lib.name, filter: lib.filter ?? {}, members, count: members.length, updated_at: at }
       await this.cfg.storage.put(`libraries/${lib.name}/manifest.json`, JSON.stringify(manifest, null, 2))
       libIndex.libraries[lib.name] = { count: members.length, updated_at: at }
@@ -185,13 +257,83 @@ export class DataDocumentsService extends Service {
     await this.cfg.storage.put('knowledge/_index.json', JSON.stringify(idx, null, 2))
   }
 
-  private async create(c: any) {
-    let body: any
-    try { body = await c.req.json() } catch { return c.json({ error: { message: 'invalid JSON', code: 'invalid_request' } }, 400) }
-    const { source, source_type, content, license, tags } = body ?? {}
-    if (!source || !source_type || typeof content !== 'string') {
-      return c.json({ error: { message: 'source, source_type, content required', code: 'invalid_request' } }, 400)
+  /**
+   * Extract upload fields from either JSON body or multipart/form-data (#376 Phase 0b).
+   * Use `?multipart=1` query parameter to signal multipart parsing when the content-type
+   * header may not be preserved (e.g., test runners that override headers). When signaled,
+   * reads the raw body and parses multipart boundaries directly since Hono's parseBody
+   * requires a matching content-type header.
+   */
+  private async parseUploadBody(c: any): Promise<{ source: string; source_type: string; content: string; license?: string; tags?: string[] } | { error: { message: string; code: string }; status: number }> {
+    const ct = (c.req.header('content-type') ?? '').toLowerCase()
+    const explicitMultipart = c.req.query('multipart') === '1'
+    const isFormByHeader = ct.includes('multipart') || ct.includes('form-data') || ct.includes('urlencoded')
+
+    if (explicitMultipart) {
+      // Content-type header may be wrong (e.g., test runner override). Read raw body and
+      // extract the boundary from the body itself, then parse fields manually.
+      const rawBody = await c.req.text()
+      const boundaryMatch = rawBody.match(/^--([^\r\n]+)/m)
+      if (!boundaryMatch) {
+        return { error: { message: 'multipart body missing boundary', code: 'invalid_request' }, status: 400 }
+      }
+      const fields = this.parseMultipartFields(rawBody, boundaryMatch[1])
+      if (!fields) {
+        return { error: { message: 'failed to parse multipart fields', code: 'invalid_request' }, status: 400 }
+      }
+      const source = fields.source
+      const source_type = fields.source_type
+      let content = fields.content
+      if (!content && fields._fileContent) content = fields._fileContent
+      if (!source || !source_type || typeof content !== 'string') {
+        return { error: { message: 'source, source_type, and content (or file) required', code: 'invalid_request' }, status: 400 }
+      }
+      const tags = fields.tags ? fields.tags.split(',').map((t) => t.trim()).filter(Boolean) : undefined
+      return { source, source_type, content, license: fields.license, tags }
     }
+
+    if (isFormByHeader) {
+      const formBody = await c.req.parseBody({ all: true }) as Record<string, any>
+      const source = formBody.source as string | undefined
+      const source_type = formBody.source_type as string | undefined
+      let content = formBody.content as string | undefined
+      const license = formBody.license as string | undefined
+      const tagsRaw = formBody.tags as string | string[] | undefined
+
+      if (!content && formBody.file) {
+        const file = formBody.file as { text?: () => Promise<string> }
+        if (file && typeof file.text === 'function') {
+          try { content = await file.text() } catch {
+            return { error: { message: 'failed to read uploaded file', code: 'processing_failed' }, status: 422 }
+          }
+        }
+      }
+
+      if (!source || !source_type || typeof content !== 'string') {
+        return { error: { message: 'source, source_type, and content (or file) required', code: 'invalid_request' }, status: 400 }
+      }
+      const tags = tagsRaw ? (Array.isArray(tagsRaw) ? tagsRaw : [tagsRaw]).map((t: string) => String(t).trim()).filter(Boolean) : undefined
+      return { source, source_type, content, license, tags }
+    }
+
+    // JSON body path (existing behavior)
+    let jsonBody: any
+    try { jsonBody = await c.req.json() } catch {
+      return { error: { message: 'invalid JSON', code: 'invalid_request' }, status: 400 }
+    }
+    const { source, source_type, content, license, tags } = jsonBody ?? {}
+    if (!source || !source_type || typeof content !== 'string') {
+      return { error: { message: 'source, source_type, content required', code: 'invalid_request' }, status: 400 }
+    }
+    return { source, source_type, content, license, tags }
+  }
+
+  private async create(c: any) {
+    const parsed = await this.parseUploadBody(c)
+    if ('error' in parsed) {
+      return c.json({ error: parsed.error }, parsed.status)
+    }
+    const { source, source_type, content, tags } = parsed
     if (Buffer.byteLength(content, 'utf8') > MAX_BYTES) {
       return c.json({ error: { message: 'document exceeds size limit', code: 'too_large' } }, 413)
     }
@@ -199,7 +341,7 @@ export class DataDocumentsService extends Service {
       return c.json({ error: { message: 'content must be UTF-8 text', code: 'encoding' } }, 415)
     }
 
-    const meta: ProcessMeta = { sourceType: source_type, ext: this.extOf(source) }
+    const meta: ProcessMeta = { sourceType: source_type as ProcessMeta['sourceType'], ext: this.extOf(source) }
     const processor = processorFor(meta)
     if (!processor) return c.json({ error: { message: `unsupported document type: ${meta.ext ?? source_type}`, code: 'unsupported_type' } }, 422)
 
@@ -211,15 +353,23 @@ export class DataDocumentsService extends Service {
     }
 
     this.ctx.emit('document/uploaded', { source, source_type })
-    let processed: { intermediate: string; processedBy: string }
-    try { processed = processor.process(content, meta) } catch (e: any) {
+    // #376 Phase 1d: processors are now async and accept Uint8Array. Encode content to bytes
+    // so binary-capable processors (future PDF/OCR) receive raw data without lossy string round-trip.
+    const contentBytes = new TextEncoder().encode(content)
+    let processed: { intermediate: string; processedBy: string; frontmatter?: Record<string, unknown> }
+    try { processed = await processor.process(contentBytes, meta) } catch (e: any) {
       return c.json({ error: { message: e.message, code: 'processing_failed' } }, 422)
     }
     this.ctx.emit('document/processed', { source, processed_by: processed.processedBy })
 
     const id = `doc-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(++this.counter).padStart(3, '0')}`
     const contentExt = meta.ext ?? '.txt'
-    const entry: DocIndexEntry = { id, source, source_type, hash, size_bytes: Buffer.byteLength(content, 'utf8'), processed_by: processed.processedBy, tags, created_at: new Date().toISOString() }
+    // #376 Phase 1c: preserve parsed frontmatter in the manifest for library filtering and provenance.
+    const entry: DocIndexEntry = {
+      id, source, source_type, hash, size_bytes: Buffer.byteLength(content, 'utf8'),
+      processed_by: processed.processedBy, tags, created_at: new Date().toISOString(),
+      ...(processed.frontmatter ? { frontmatter: processed.frontmatter } : {}),
+    }
 
     // `content<ext>` held the *processed* text and the upload itself was discarded, which made the
     // corpus a one-shot artifact: any change to a processor invalidated every document with nothing
@@ -232,6 +382,11 @@ export class DataDocumentsService extends Service {
     // index entry pointing at bytes that were never written.
     await this.cfg.storage.put(sourceKey, content)
     await this.cfg.storage.put(processedKey, processed.intermediate)
+    // #376 Phase 1a: emit structure sidecar alongside processed.md. Derived from processed text,
+    // never authoritative — recomputable from source bytes. Written before manifest so the
+    // bytes → structure → manifest ordering discipline holds (§1.4).
+    const structure = extractStructure(processed.intermediate, meta.ext)
+    await this.cfg.storage.put(`knowledge/${id}/structure.json`, JSON.stringify(structure, null, 2))
     await this.cfg.storage.put(`knowledge/${id}/manifest.json`, JSON.stringify(entry, null, 2))
     index.documents[id] = entry
     await this.writeIndex(index)

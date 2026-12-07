@@ -35,6 +35,11 @@ export interface LearningApiConfig {
    * are consumed by the config generator, and `weighted_kto.reward_range` by the inference Data API.
    */
   methods?: Record<string, { enabled?: boolean }>
+  /**
+   * The full training configuration block, used by the chunk_chars ↔ sequence_len guard (#376 Phase 0d).
+   * Resolves the effective sequence_len using the same precedence chain as axolotl-config.ts.
+   */
+  trainingConfig?: Record<string, unknown>
   /** Installed strategy plugins, used by the export path and by the default name list. */
   strategies?: TrainingStrategyPlugin[]
   /** Resolve a caller id to their default training adapter (users[].adapters.training). */
@@ -70,6 +75,7 @@ export class LearningApiService extends Service {
   private strategies: string[]
   /** Read-only view of `training.methods`; only `enabled` is consulted here. */
   private methods?: Record<string, { enabled?: boolean }>
+  private trainingConfig?: Record<string, unknown>
   private defaultAdapterFor: (callerId?: string) => string | undefined
   private authMiddleware?: MiddlewareHandler<any>
   private mergeSvc?: { merge(plan: unknown): Promise<unknown>; available: boolean }
@@ -90,6 +96,7 @@ export class LearningApiService extends Service {
     this.plugins = config.strategies ?? []
     this.strategies = config.registeredStrategies ?? this.plugins.map((p) => p.name)
     this.methods = config.methods
+    this.trainingConfig = config.trainingConfig
     this.defaultAdapterFor = config.defaultAdapterFor ?? (() => undefined)
     this.authMiddleware = config.authMiddleware
     this.mergeSvc = config.compositeMerge
@@ -200,6 +207,9 @@ export class LearningApiService extends Service {
         // scope rule and the accepted strategy list come from the same source of truth (#196b). An empty
         // map simply disables the check, which is why composition-root tests cover it end to end.
         strategyConsumes: Object.fromEntries(this.plugins.map((pl) => [pl.name, pl.consumes ?? []])),
+        // #376 Phase 0d: chunk_chars ↔ sequence_len guard needs the training config to resolve the
+        // effective sequence_len. Absent means the guard is skipped (backward compat).
+        ...(this.trainingConfig ? { trainingConfig: this.trainingConfig } : {}),
       })
       if (!result.ok) {
         return c.json({ error: { code: result.error.code, message: result.error.message } }, result.error.status as 404 | 422)
