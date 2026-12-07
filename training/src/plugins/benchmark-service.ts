@@ -83,7 +83,7 @@ export class BenchmarkService extends Service {
    * Run a recall benchmark against an adapter.
    * Generates test cases from the knowledge store, queries the model, scores results.
    */
-  async runRecallBenchmark(adapterId: string, options?: { sampleSize?: number; maxTestsPerDoc?: number }): Promise<RecallBenchmarkResult> {
+  async runRecallBenchmark(adapterId: string, options?: { sampleSize?: number; maxTestsPerDoc?: number; maxTokens?: number }): Promise<RecallBenchmarkResult> {
     const sampleSize = options?.sampleSize ?? this.sampleSize
     const maxTestsPerDoc = options?.maxTestsPerDoc ?? this.maxTestsPerDoc
 
@@ -96,12 +96,13 @@ export class BenchmarkService extends Service {
       tests = tests.filter((_, i) => i % step === 0).slice(0, sampleSize)
     }
 
-    // Run benchmark
+    // Run benchmark. maxTokens must outlast the thinking preamble AND the full section
+    // reproduction; 1600 measured enough for both on the 4B-AWQ engine.
     const result = await runRecallBenchmark(tests, {
       gatewayUrl: this.inferenceUrl,
       authToken: this.authToken,
       adapterId,
-      maxTokens: 1024,
+      maxTokens: options?.maxTokens ?? 1600,
       temperature: 0.1,
     })
 

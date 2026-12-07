@@ -62,9 +62,9 @@ const harnessSpec: CommandSpec = {
     if (!action || !['start', 'stop', 'status', 'url'].includes(action)) {
       process.stdout.write('Usage: saip harness <start|stop|status|url> [--browser] [--port <port>]\n\n')
       process.stdout.write('Actions:\n')
-      process.stdout.write('  start   Build and start the DSH Web GUI container\n')
-      process.stdout.write('  stop    Stop the DSH Web GUI container\n')
-      process.stdout.write('  status  Show whether the DSH Web GUI is running\n')
+      process.stdout.write('  start   Build and start the Harness web UI container\n')
+      process.stdout.write('  stop    Stop the Harness web UI container\n')
+      process.stdout.write('  status  Show whether the Harness web UI is running\n')
       process.stdout.write('  url     Print the Web GUI URL\n')
       return
     }
@@ -86,7 +86,7 @@ const harnessSpec: CommandSpec = {
           }
         }
 
-        process.stdout.write('[saip] Starting DSH Web GUI...\n')
+        process.stdout.write('[saip] Starting Harness web UI...\n')
         try {
           docker(['compose', ...composeFiles, 'up', '-d'])
         } catch (e: any) {
@@ -105,7 +105,7 @@ const harnessSpec: CommandSpec = {
       }
 
       case 'stop': {
-        process.stdout.write('[saip] Stopping DSH Web GUI...\n')
+        process.stdout.write('[saip] Stopping Harness web UI...\n')
         try {
           docker(['compose', ...composeFiles, 'down'])
           process.stdout.write('[saip] Stopped.\n')
@@ -122,10 +122,10 @@ const harnessSpec: CommandSpec = {
           if (out.trim()) {
             process.stdout.write(out)
           } else {
-            process.stdout.write('[saip] DSH Web GUI is not running.\n')
+            process.stdout.write('[saip] Harness web UI is not running.\n')
           }
         } catch {
-          process.stdout.write('[saip] DSH Web GUI is not running.\n')
+          process.stdout.write('[saip] Harness web UI is not running.\n')
         }
         break
       }
@@ -142,6 +142,7 @@ const harnessSpec: CommandSpec = {
 function createHarnessPlugin() {
   return {
     name: 'harnessCommand',
+    inject: ['commandRegistry'] as const,
     apply(ctx: Context) {
       ctx.commandRegistry!.register(harnessSpec)
     },

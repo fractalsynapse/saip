@@ -103,6 +103,11 @@
           - id: general
             contextWindow: 65536
             maxTokens: 8192
+          # #376: the ML engineer specialist — SAIP codebase + arxiv ML training papers,
+          # improved iteratively by the benchmark-driven training loop.
+          - id: ml-engineer
+            contextWindow: 65536
+            maxTokens: 8192
           # #331: the preference-tuning profile, selectable as a model so a dsh chat can be served by the
           # adapter a weighted_kto run promoted. Same explicit window/limits as its siblings: omitting them
           # makes the harness send its own 128k default and vLLM rejects the request outright.

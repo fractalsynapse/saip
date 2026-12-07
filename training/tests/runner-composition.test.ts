@@ -44,7 +44,7 @@ async function bootDefault() {
     container: 'saip-test-no-such-container',
     adapters,
     // No `run` injected: the default executor is the point of this file.
-    env: { SAIP_STORAGE: 'memory', SAIP_TRAINING_DATA_DIR: dataDir, SAIP_ADAPTER_OUTPUT_DIR: outputDir },
+    env: { SAIP_STORAGE: 'memory', SAIP_TRAINING_GATE: '0', SAIP_TRAINING_DATA_DIR: dataDir, SAIP_ADAPTER_OUTPUT_DIR: outputDir },
     security: { dev_mode: true },
     config: { training: { precision: 'bf16', sequence_len: 2048 }, adapter: { default_rank: 16, default_alpha: 32, target_modules: ['q_proj'] } },
   }) as any
@@ -87,7 +87,7 @@ describe('training composition root installs the pipeline', () => {
   it('the strategy plugins the API accepts are the ones the runner can export with', async () => {
     const { ctx } = await bootDefault()
     const listed = (await (await ctx.learningApi.app.request('/v1/learning/strategies')).json()).strategies
-    expect(listed).toEqual(['corrective_sft', 'weighted_kto', 'knowledge_embedding']) // #307: the registry list is the proof registration reached the root
+    expect(listed).toEqual(['corrective_sft', 'weighted_kto', 'knowledge_embedding', 'knowledge_assembled']) // #307: the registry list is the proof registration reached the root
   })
 
   it('queuing through the real route and running with the default executor reaches the worker boundary', async () => {
@@ -125,7 +125,7 @@ describe('training composition root installs the pipeline', () => {
   it('a runner installed with no data dir still refuses to invent a path it cannot verify', async () => {
     const storage = new MemoryStorage()
     const ctx = await createApp({
-      storage, adapters, env: { SAIP_STORAGE: 'memory' }, security: { dev_mode: true },
+      storage, adapters, env: { SAIP_STORAGE: 'memory', SAIP_TRAINING_GATE: '0' }, security: { dev_mode: true },
     }) as any
     expect(ctx.axolotlRunner).toBeTruthy()
     // No job exists, so nothing is claimed — and no directory is created behind the caller's back.

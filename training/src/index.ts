@@ -222,11 +222,12 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // #376 Phase 3a: knowledge_assembled strategy for structure-aware training.
   // Complements knowledge_embedding with assembled-context rows that teach document hierarchy.
   await ctx.plugin(KnowledgeAssembledService)
-  // #376: BenchmarkService for integrated knowledge evaluation.
+  // #376: BenchmarkService for integrated knowledge evaluation. Env comes from the injected
+  // chain (hermetic-test rule), same as the runner's dataDir/outputDir below.
   await ctx.plugin(BenchmarkService, {
     storage,
-    inferenceUrl: process.env.SAIP_INFERENCE_URL ?? 'http://localhost:8711',
-    authToken: process.env.SAIP_GATEWAY_TOKEN,
+    inferenceUrl: (opts.env ?? process.env).SAIP_INFERENCE_URL ?? 'http://localhost:8711',
+    authToken: (opts.env ?? process.env).SAIP_GATEWAY_TOKEN,
     autoBenchmark: true,
     sampleSize: 30,
   })
@@ -262,6 +263,8 @@ export async function createApp(opts: CreateAppOptions = {}) {
     adapters: registryAdapters,
     strategies: plugins,
     compositeMerge: (ctx as any).compositeMerge,
+    // #376: injected like compositeMerge — the benchmark routes refuse an undeclared ctx read.
+    benchmark: (ctx as any).benchmarkService,
     registryAdapters,
     indexStorage: storage,
     // `training.methods` from the loaded profile, so `enabled: false` is a gate rather than a comment.

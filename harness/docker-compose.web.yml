@@ -3,14 +3,14 @@
 #   or:  docker compose -f harness/docker-compose.yml -f harness/docker-compose.web.yml up -d
 
 services:
-  dsh-web:
+  web:
     image: saip-dsh:0.2.2-rc.5
-    container_name: saip-dsh-web
-    # Run the DSH web GUI on a dedicated port, bound to localhost only.
+    container_name: saip-harness-web
+    # Run the Harness web UI on a dedicated port, bound to localhost only.
     # The 'web' profile serves the browser UI. SAIP provider config is patched on top
     # via the cordis.patch.yml baked into the image at build time.
     # No workspace mount — the agent relies solely on trained knowledge, not filesystem access.
-    # DSH web refuses wildcard binds for security. Use host networking so it binds
+    # Harness web refuses wildcard binds for security. Use host networking so it binds
     # to 127.0.0.1 directly on the host, which is both safe and reachable.
     command: ["sh", "-c", "exec dsh --profile web --patch /opt/saip/profile/cordis.patch.yml --host 127.0.0.1 --port ${SAIP_DSH_WEB_PORT:-3090} --no-open"]
     network_mode: host
@@ -20,6 +20,10 @@ services:
       DSH_PROFILE: saip
     volumes:
       - dsh-home:/root/.dsh
+      # Bind the host profile over the image-baked one: saip-dsh-boot.sh copies
+      # /opt/saip/profile over the volume at every start, so this is the supported way
+      # to update provider/model config without rebuilding the image (#256/#324 pattern).
+      - ../harness/profile:/opt/saip/profile:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped

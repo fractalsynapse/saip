@@ -200,6 +200,25 @@ adapters:
         micro_batch_size: 2
         gradient_checkpointing: true
 
+  # ML engineer specialist (#376). Trained on the SAIP repository corpus + arxiv ML training
+  # papers via knowledge_embedding, with the continuous-improvement loop (benchmark → weak spots
+  # → boost_docs/num_epochs/learning_rate tuning → retrain) driving successive versions.
+  # Same bf16 checkpoint as general/coding: LoRA trains on the original, serving uses the AWQ build.
+  - name: ml-engineer
+    scope: domain
+    trainable: true
+    description: "ML engineering specialist: SAIP codebase knowledge + ML training research (LoRA/DPO/RLHF/distillation)"
+    base: "Qwen/Qwen3.5-4B"
+    training:
+      strategy: knowledge_embedding
+      data_scopes: [documents]
+      params:
+        chunk_chars: 1600
+        num_epochs: 1
+        learning_rate: 0.00002
+        # Code files oversampled 2x: denser than prose, harder to retain (#376 weighted sampling).
+        code_weight: 2
+
   # Composite user adapter: weights per component + overall gain.
   # Compiled offline (ΔW = Σ wᵢ·ΔWᵢ, then ×gain) into one named artifact.
   - name: default-agent

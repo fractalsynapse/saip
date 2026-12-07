@@ -61,9 +61,13 @@ describe.skipIf(!built)('every --json run emits parseable JSONL on stdout (#113)
     // the test's own bug, and CI caught it — see the failure-path record in profiles.ts.
     const { code, stdout } = runJson(['profiles'])
     expect([0, 2]).toContain(code)
-    const [rec] = expectJsonl(stdout, 'profiles')
-    if (code === 0) expect(rec).toHaveProperty('gpu')
-    else expect(rec.level).toBe('error')
+    const recs = expectJsonl(stdout, 'profiles')
+    if (code === 0) expect(recs[0]).toHaveProperty('gpu')
+    // On a host where the probe SUCCEEDS but the ceiling gate fails (VRAM held by a live engine),
+    // the table prints first and the error follows — the invariant is that the failure path emits
+    // an error record, not that it is line one. (Earlier form assumed a no-GPU host, where the
+    // error was necessarily first; the machine changed, the guarantee did not.)
+    else expect(recs.some((r) => r.level === 'error'), 'failure path must still emit an error record').toBe(true)
     expect(stdout).not.toMatch(/\[saip\]/)
   })
 

@@ -100,7 +100,14 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       // #376: Weighted sampling — oversample code files relative to prose.
       // Code is denser and harder to learn; papers are prose the base model already handles well.
       const isCode = manifest?.ext && ['.ts', '.py', '.rs', '.js', '.go', '.java', '.rb', '.c', '.cpp'].includes(manifest.ext)
-      const sampleWeight = isCode ? Number(job.params?.code_weight ?? 2) : 1
+      // #376: boost_docs lets a benchmark's weak-spot analysis drive the next cycle's sampling.
+      // job.params.boost_docs = { "<doc-id>": <weight> } — the continuous improvement loop's tuning knob.
+      const boost = (job.params?.boost_docs ?? {}) as Record<string, number>
+      const docBoost = Number(boost[id]) || 0
+      // Default weight 1: the byte-exact reassembly invariant holds unless a caller asks otherwise.
+      // The ml-engineer adapter opts into 2x code weighting via adapters[].training.params.
+      const base = isCode ? Number(job.params?.code_weight ?? 1) : 1
+      const sampleWeight = Math.max(1, docBoost, Number.isFinite(base) ? base : 1)
 
       const chunkerMeta = {
         ext: manifest?.ext,

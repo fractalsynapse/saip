@@ -195,9 +195,12 @@ describe('the assembled command answers through the seam (#156, #76 rule)', () =
     const lines = r.stdout.split('\n').map((l) => l.trim()).filter(Boolean)
     if (r.status === 0) return                       // a machine with a working GPU cannot exercise this
     expect(lines.length, `exit ${r.status} with empty stdout: ${r.stderr.slice(0, 200)}`).toBeGreaterThan(0)
-    const rec = JSON.parse(lines[0]) as { kind?: string; level?: string }
-    expect(typeof rec.kind).toBe('string')
-    expect(rec.level).toBe('error')
+    const recs = lines.map((l) => JSON.parse(l) as { kind?: string; level?: string })
+    for (const rec of recs) expect(typeof rec.kind).toBe('string')
+    // Existence, not position: on a host whose profile table resolves before the probe fails, the
+    // table prints first and the refusal follows. The invariant (#113) is that the failure path
+    // never goes silent — every line is a record and an error record is present.
+    expect(recs.some((rec) => rec.level === 'error'), 'refusal must emit an error record').toBe(true)
   })
 
   it('piped output is plain because the renderer chose it', () => {

@@ -220,6 +220,7 @@ function printBenchmarkResult(result: any): void {
 function createBenchmarkPlugin() {
   return {
     name: 'benchmarkCommand',
+    inject: ['commandRegistry'] as const,
     apply(ctx: Context) {
       ctx.commandRegistry!.register(benchmarkSpec)
     },

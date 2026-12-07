@@ -71,13 +71,19 @@ beforeEach(() => {
   chmodSync(join(dir, 'bin', 'docker'), 0o755)
   writeFileSync(join(dir, 'ps'), '')
   writeFileSync(join(dir, 'rm.log'), '')
+  // Private profile copy carrying the same private web port the env below declares.
+  writeFileSync(join(dir, 'profile.yml'), `baseURL: http://host.docker.internal:${22000 + (process.pid % 500)}/v1\n`)
   env = {
     ...process.env as Record<string, string>,
     PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
     SAIP_LOOP_LOCK: join(dir, 'loop.lock'),
-    // WEB_PORT deliberately stays default (8711): the profile-port consistency check must pass so the
-    // run REACHES (and passes) the sweep and dies at image_missing, the same trick #320's test uses.
+    // Private WEB port + a matching private profile copy: the repo profile bakes 8711, and a machine
+    // with the SAIP integration stack running has a LIVE gateway there — preflight would abort on
+    // port_conflict before reaching the sweep this suite pins. SAIP_LOOP_PROFILE_PATH (added with the
+    // same hermeticity fix in loop-script.test.ts) lets the consistency check pass on the private pair.
     // Below 32768: outside the Linux ephemeral range (see loop-script.test.ts — same flake class).
+    SAIP_LOOP_WEB_PORT: String(22000 + (process.pid % 500)),
+    SAIP_LOOP_PROFILE_PATH: join(dir, 'profile.yml'),
     SAIP_LOOP_ENGINE_PORT: String(21500 + (process.pid % 400)),
     SAIP_LOOP_TRAIN_PORT: String(23500 + (process.pid % 400)),
     SAIP_LOOP_STORAGE_URL: '',

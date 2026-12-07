@@ -52,6 +52,17 @@ export interface LearningApiConfig {
    * #244's route. Absent means the compile endpoint answers 503 by name, never "ok" without a backend.
    */
   compositeMerge?: { merge(plan: unknown): Promise<unknown>; available: boolean }
+  /**
+   * Benchmark service, injected from the composition root the same way compositeMerge is (#376).
+   * Cordis refuses undeclared cross-service reads — "cannot get property without inject" — so the
+   * benchmark routes receive the instance here rather than reaching through ctx.
+   */
+  benchmark?: {
+    runRecallBenchmark(adapterId: string, options?: Record<string, unknown>): Promise<unknown>
+    generateReinforcementData(adapterId: string): Promise<Array<{ prompt: string; completion: string; weight: number }>>
+    getLatestResult(adapterId: string): Promise<unknown>
+    getHistory(adapterId: string): Promise<unknown[]>
+  }
   /** Adapter registry, needed to resolve a composite's declared components when the caller omits them. */
   registryAdapters?: import('@saip/shared').AdapterDefinition[]
   /** Storage for index reads (component versions resolve at call time, #247's lesson). */
@@ -79,6 +90,7 @@ export class LearningApiService extends Service {
   private defaultAdapterFor: (callerId?: string) => string | undefined
   private authMiddleware?: MiddlewareHandler<any>
   private mergeSvc?: { merge(plan: unknown): Promise<unknown>; available: boolean }
+  private benchmark?: LearningApiConfig['benchmark']
   private registryAdapters?: import('@saip/shared').AdapterDefinition[]
   private indexStorage?: import('@saip/shared').StorageProvider
   private plugins: TrainingStrategyPlugin[]
@@ -100,6 +112,7 @@ export class LearningApiService extends Service {
     this.defaultAdapterFor = config.defaultAdapterFor ?? (() => undefined)
     this.authMiddleware = config.authMiddleware
     this.mergeSvc = config.compositeMerge
+    this.benchmark = config.benchmark
     this.registryAdapters = config.registryAdapters
     this.indexStorage = config.indexStorage
     this.storageRef = config.storage
@@ -124,6 +137,9 @@ export class LearningApiService extends Service {
     // every persisted job — adapter, strategy, dataset hash, params — to anonymous readers
     // (design record §2.5). tests/job-routes-auth.test.ts is the guard.
     if (this.authMiddleware) (app as any).use('/v1/learning/jobs/*', this.authMiddleware)
+    // #376: benchmark subtree carries the same guard — history/latest expose corpus fragments
+    // through weak-spot data, and run/reinforce consume gateway + GPU resources.
+    if (this.authMiddleware) (app as any).use('/v1/benchmark/*', this.authMiddleware)
     // Same subtree rule for the compile surface (#245), and it matters more here: a compile executes
     // tensor arithmetic in the worker container and writes a new adapter version, so an anonymous
     // caller could spend GPU time and move `default-agent@latest` — a mutation, not a read. Mounting
@@ -319,7 +335,7 @@ export class LearningApiService extends Service {
 
     /** Run a recall benchmark against an adapter. */
     app.post('/v1/benchmark/run', async (c) => {
-      const svc = (this.ctx as any).benchmarkService
+      const svc = this.benchmark
       if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
       let body: any
       try { body = await c.req.json() } catch { body = {} }
@@ -335,7 +351,7 @@ export class LearningApiService extends Service {
 
     /** Get latest benchmark result for an adapter. */
     app.get('/v1/benchmark/latest', async (c) => {
-      const svc = (this.ctx as any).benchmarkService
+      const svc = this.benchmark
       if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
       const adapterId = c.req.query('adapter') ?? 'general'
       const result = await svc.getLatestResult(adapterId)
@@ -345,7 +361,7 @@ export class LearningApiService extends Service {
 
     /** Get benchmark history for an adapter. */
     app.get('/v1/benchmark/history', async (c) => {
-      const svc = (this.ctx as any).benchmarkService
+      const svc = this.benchmark
       if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
       const adapterId = c.req.query('adapter') ?? 'general'
       const runs = await svc.getHistory(adapterId)
@@ -354,7 +370,7 @@ export class LearningApiService extends Service {
 
     /** Generate SFT reinforcement data from weak spots. */
     app.post('/v1/benchmark/reinforce', async (c) => {
-      const svc = (this.ctx as any).benchmarkService
+      const svc = this.benchmark
       if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
       let body: any
       try { body = await c.req.json() } catch { body = {} }

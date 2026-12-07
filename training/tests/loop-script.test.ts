@@ -20,7 +20,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -119,6 +119,13 @@ describe('preflight reports the cause, not the symptom (#320)', () => {
   const test = dockerUp ? it : it.skip
 
   test('a nonexistent engine image yields image_missing, never gpu_unavailable', () => {
+    // Private WEB port + private profile copy: the repo profile bakes 8711, and a machine with the
+    // SAIP integration stack running has a LIVE gateway there — preflight then aborts on port_conflict
+    // before reaching the image check this test pins. The loop reads the port from the profile file, so
+    // pointing SAIP_LOOP_PROFILE_PATH at a copy with a private baseURL makes both hermetic together.
+    const webPort = 22000 + (process.pid % 700)
+    const profilePath = join(tmpdir(), `saip-loop-profile-${process.pid}-${Date.now()}.yml`)
+    writeFileSync(profilePath, `baseURL: http://host.docker.internal:${webPort}/v1\n`)
     const r = spawnSync(join(pkg, 'node_modules', '.bin', 'tsx'), [script], {
       encoding: 'utf8',
       timeout: 240_000,
@@ -138,11 +145,14 @@ describe('preflight reports the cause, not the symptom (#320)', () => {
         // connect — observed twice as a transient port_conflict that was nobody's bug and everybody's flake.
         SAIP_LOOP_ENGINE_PORT: String(21000 + (process.pid % 1000)),
         SAIP_LOOP_TRAIN_PORT: String(23000 + (process.pid % 1000)),
+        SAIP_LOOP_WEB_PORT: String(webPort),
+        SAIP_LOOP_PROFILE_PATH: profilePath,
         SAIP_LOOP_VLLM_IMAGE: 'saip-vllm:definitely-not-here',
         SAIP_LOOP_STORAGE_URL: '',
       },
     })
     const out = r.stderr + r.stdout
+    try { unlinkSync(profilePath) } catch { /* temp file, best effort */ }
     expect(out, `preflight exited ${r.status} without naming the image:\n${out.slice(-400)}`).toContain('image_missing')
     expect(out, 'preflight still blames the GPU for a missing image').not.toContain('gpu_unavailable')
     // The remedy travels with the diagnosis.
@@ -369,21 +379,27 @@ describe('the loop refuses ports it did not launch (#314)', () => {
     // `address()` is null until the socket is actually listening — the same trap in this file twice.
     await new Promise<void>((res) => srv.listen(0, '127.0.0.1', () => res()))
     const port = (srv.address() as { port: number }).port
+    const webPort = 22500 + (process.pid % 600)
+    const profilePath = join(tmpdir(), `saip-loop-profile2-${process.pid}-${Date.now()}.yml`)
+    writeFileSync(profilePath, `baseURL: http://host.docker.internal:${webPort}/v1\n`)
     const r = spawnSync(tsx, [script], {
       encoding: 'utf8', timeout: 120_000, cwd: pkg,
-      // Override ONLY the training port: blanking SAIP_LOOP_WEB_PORT trips the earlier
-      // `profile_port_mismatch` check (the profile bakes the gateway URL), which is a different guard and
-      // would make this assertion prove nothing about port ownership.
+      // Override ONLY the training port among the live-checked trio… plus a private WEB port with a
+      // matching private profile copy: a machine with the SAIP stack running holds the baked 8711, and
+      // preflight would report THAT conflict first — naming a port this test never held. The profile
+      // override keeps the consistency check passing on the private pair so the held port is the cause.
       env: {
         ...process.env,
         SAIP_LOOP_TRAIN_PORT: String(port),
+        SAIP_LOOP_WEB_PORT: String(webPort),
+        SAIP_LOOP_PROFILE_PATH: profilePath,
         // Isolate the engine port as well: with a live experiment engine on the default 8733, preflight
         // reported THAT conflict first and the assertion about the held port failed for the wrong reason.
-        // WEB_PORT stays default so the profile check passes and the port check is reached.
         SAIP_LOOP_ENGINE_PORT: String(21500 + (process.pid % 400)), // below the ephemeral range (32768+)
       },
     })
     srv.close()
+    try { unlinkSync(profilePath) } catch { /* temp file, best effort */ }
     expect(r.status, 'a held port did not abort the run').not.toBe(0)
     expect(`${r.stdout}${r.stderr}`, 'the abort did not name the port').toContain(String(port))
   })
