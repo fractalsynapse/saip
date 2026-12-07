@@ -39,6 +39,12 @@ export interface BenchmarkServiceConfig {
   storage: StorageProvider
   /** Inference gateway URL for running benchmark queries. */
   inferenceUrl?: string
+  /**
+   * vLLM engine base (…/v1) for raw completion probes (#376). Preferred over the chat route:
+   * a pretrain-format adapter is trained to continue text; instruction-shaped asks to a chat
+   * endpoint elicit refusals, which is what the first live cycle measured instead of recall.
+   */
+  engineUrl?: string
   /** Auth token for inference gateway. */
   authToken?: string
   /** Whether to auto-benchmark after training jobs complete. */
@@ -64,6 +70,7 @@ export class BenchmarkService extends Service {
 
   private readonly storage: StorageProvider
   private readonly inferenceUrl: string
+  private readonly engineUrl: string
   private readonly authToken: string
   private readonly autoBenchmark: boolean
   private readonly maxTestsPerDoc: number
@@ -73,6 +80,7 @@ export class BenchmarkService extends Service {
     super(ctx, 'benchmarkService')
     this.storage = config.storage
     this.inferenceUrl = config.inferenceUrl ?? process.env.SAIP_INFERENCE_URL ?? 'http://localhost:8711'
+    this.engineUrl = config.engineUrl ?? process.env.SAIP_VLLM_URL ?? 'http://host.docker.internal:8733/v1'
     this.authToken = config.authToken ?? process.env.SAIP_GATEWAY_TOKEN ?? ''
     this.autoBenchmark = config.autoBenchmark ?? false
     this.maxTestsPerDoc = config.maxTestsPerDoc ?? 2
@@ -83,7 +91,7 @@ export class BenchmarkService extends Service {
    * Run a recall benchmark against an adapter.
    * Generates test cases from the knowledge store, queries the model, scores results.
    */
-  async runRecallBenchmark(adapterId: string, options?: { sampleSize?: number; maxTestsPerDoc?: number; maxTokens?: number }): Promise<RecallBenchmarkResult> {
+  async runRecallBenchmark(adapterId: string, options?: { sampleSize?: number; maxTestsPerDoc?: number; maxTokens?: number; version?: number }): Promise<RecallBenchmarkResult> {
     const sampleSize = options?.sampleSize ?? this.sampleSize
     const maxTestsPerDoc = options?.maxTestsPerDoc ?? this.maxTestsPerDoc
 
@@ -98,11 +106,16 @@ export class BenchmarkService extends Service {
 
     // Run benchmark. maxTokens must outlast the thinking preamble AND the full section
     // reproduction; 1600 measured enough for both on the 4B-AWQ engine.
+    const modelId = options?.version !== undefined
+      ? `${adapterId}@${String(options.version).padStart(6, '0')}`
+      : adapterId
     const result = await runRecallBenchmark(tests, {
       gatewayUrl: this.inferenceUrl,
       authToken: this.authToken,
       adapterId,
-      maxTokens: options?.maxTokens ?? 1600,
+      modelId,
+      completionsUrl: this.engineUrl,
+      maxTokens: options?.maxTokens ?? 900,
       temperature: 0.1,
     })
 

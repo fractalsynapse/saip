@@ -16,6 +16,8 @@ services:
       # localhost:8711 is the container itself there. host.docker.internal + host-gateway
       # is how the harness profile reaches the same gateway.
       - SAIP_INFERENCE_URL=http://host.docker.internal:8711
+      # completion probes go to the engine directly (raw continuation, no chat template)
+      - SAIP_VLLM_URL=http://host.docker.internal:8733/v1
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
