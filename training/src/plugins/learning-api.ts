@@ -314,5 +314,57 @@ export class LearningApiService extends Service {
       // Shape mirrors the Data API document list so one client pages both.
       return c.json({ entries, total, limit, offset }, 200)
     })
+
+    // ─── Benchmark API (#376) ──────────────────────────────────────────────
+
+    /** Run a recall benchmark against an adapter. */
+    app.post('/v1/benchmark/run', async (c) => {
+      const svc = (this.ctx as any).benchmarkService
+      if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
+      let body: any
+      try { body = await c.req.json() } catch { body = {} }
+      const adapterId = body.adapterId ?? 'general'
+      const sampleSize = body.sampleSize ?? 30
+      try {
+        const result = await svc.runRecallBenchmark(adapterId, { sampleSize })
+        return c.json(result, 200)
+      } catch (e: any) {
+        return c.json({ error: { code: 'benchmark_failed', message: e.message } }, 500)
+      }
+    })
+
+    /** Get latest benchmark result for an adapter. */
+    app.get('/v1/benchmark/latest', async (c) => {
+      const svc = (this.ctx as any).benchmarkService
+      if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
+      const adapterId = c.req.query('adapter') ?? 'general'
+      const result = await svc.getLatestResult(adapterId)
+      if (!result) return c.json({ error: { code: 'not_found', message: `no benchmark results for ${adapterId}` } }, 404)
+      return c.json({ result }, 200)
+    })
+
+    /** Get benchmark history for an adapter. */
+    app.get('/v1/benchmark/history', async (c) => {
+      const svc = (this.ctx as any).benchmarkService
+      if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
+      const adapterId = c.req.query('adapter') ?? 'general'
+      const runs = await svc.getHistory(adapterId)
+      return c.json({ runs }, 200)
+    })
+
+    /** Generate SFT reinforcement data from weak spots. */
+    app.post('/v1/benchmark/reinforce', async (c) => {
+      const svc = (this.ctx as any).benchmarkService
+      if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
+      let body: any
+      try { body = await c.req.json() } catch { body = {} }
+      const adapterId = body.adapterId ?? 'general'
+      try {
+        const pairs = await svc.generateReinforcementData(adapterId)
+        return c.json({ pairs, count: pairs.length }, 200)
+      } catch (e: any) {
+        return c.json({ error: { code: 'reinforce_failed', message: e.message } }, 500)
+      }
+    })
   }
 }

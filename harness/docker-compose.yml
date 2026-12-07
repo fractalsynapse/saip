@@ -64,6 +64,10 @@ services:
       # The repo, mounted read-only, so a session can do real SAIP work (§D's acceptance is a real
       # task, not a prompt). Read-only because experience collection must not be able to edit the
       # checkout it is measuring.
+      #
+      # WARNING: This mount gives the agent filesystem access to the training corpus. For knowledge
+      # evaluation (testing whether the adapter actually learned something), use the web compose
+      # override which omits this mount: docker compose -f docker-compose.yml -f docker-compose.web.yml up -d
       - ../:/workspace:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"

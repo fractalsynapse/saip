@@ -100,8 +100,98 @@ export const paragraphChunker: Chunker = {
   },
 }
 
+/**
+ * Structure-aware chunker (#376). Uses the structure graph from structure.json to chunk
+ * by semantic boundaries (headings for markdown, symbols for code) instead of paragraph breaks.
+ * Falls back to paragraph chunking when no structure is available.
+ *
+ * This produces chunks that respect document semantics — a function stays together,
+ * a section stays together — which improves both recall fidelity and assembled-context quality.
+ */
+export interface StructureNode {
+  id: string
+  type: string
+  depth?: number
+  title?: string
+  char_range: [number, number]
+  parent: string | null
+  children: string[]
+}
+
+export interface StructureGraph {
+  version: string
+  structured_by: string
+  nodes: StructureNode[]
+  edges?: Array<{ from: string; to: string; type: string }>
+}
+
+export const structureAwareChunker: Chunker = {
+  name: 'structure-aware',
+  accepts: (meta) => meta.ext === '.md' || meta.ext === '.mdx' || meta.ext === '.ts' || meta.ext === '.py' || meta.ext === '.rs' || meta.ext === '.js',
+  chunk(text: string, opts: ChunkOptions, meta: ChunkerMeta & { structure?: StructureGraph }): Chunk[] {
+    const structure = meta.structure
+    if (!structure || structure.nodes.length <= 1) {
+      // No structure available — fall back to paragraph chunking
+      return paragraphChunker.chunk(text, opts, meta)
+    }
+
+    // Use structure nodes as chunk boundaries
+    const chunks: Chunk[] = []
+    const headingNodes = structure.nodes.filter((n) => n.type === 'heading' || n.type === 'function' || n.type === 'class' || n.type === 'method')
+
+    if (headingNodes.length === 0) {
+      return paragraphChunker.chunk(text, opts, meta)
+    }
+
+    // Group small sibling nodes into chunks that fit maxChars
+    let buf = ''
+    let bufStart = 0
+    for (let i = 0; i < headingNodes.length; i++) {
+      const node = headingNodes[i]
+      const sectionText = text.slice(node.char_range[0], node.char_range[1])
+
+      if (buf.length + sectionText.length > opts.maxChars && buf.length > 0) {
+        // Flush current buffer
+        chunks.push({ content: buf, index: chunks.length })
+        buf = ''
+        bufStart = node.char_range[0]
+      }
+
+      if (sectionText.length > opts.maxChars) {
+        // Section too large — split it with paragraph chunker
+        if (buf.length > 0) {
+          chunks.push({ content: buf, index: chunks.length })
+          buf = ''
+        }
+        const subChunks = paragraphChunker.chunk(sectionText, opts, meta)
+        for (const sc of subChunks) {
+          chunks.push({ content: sc.content, index: chunks.length })
+        }
+      } else {
+        buf += sectionText
+      }
+    }
+
+    // Flush remaining
+    if (buf.trim()) {
+      chunks.push({ content: buf, index: chunks.length })
+    }
+
+    // If nothing was produced (e.g., all nodes were empty), fall back
+    if (chunks.length === 0) {
+      return paragraphChunker.chunk(text, opts, meta)
+    }
+
+    // Set totals
+    const total = chunks.length
+    for (const c of chunks) c.total = total
+
+    return chunks
+  },
+}
+
 /** Built-in chunkers. New chunkers register here or via config. */
-export const BUILTIN_CHUNKERS: Chunker[] = [paragraphChunker]
+export const BUILTIN_CHUNKERS: Chunker[] = [structureAwareChunker, paragraphChunker]
 
 /**
  * Select a chunker for the given metadata. If chunkerName is specified, match by name.

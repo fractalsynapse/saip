@@ -1,0 +1,29 @@
+# SAIP DeepSeek Harness — Web GUI service
+# Usage: saip harness start [--browser]
+#   or:  docker compose -f harness/docker-compose.yml -f harness/docker-compose.web.yml up -d
+
+services:
+  dsh-web:
+    image: saip-dsh:0.2.2-rc.5
+    container_name: saip-dsh-web
+    # Run the DSH web GUI on a dedicated port, bound to localhost only.
+    # The 'web' profile serves the browser UI. SAIP provider config is patched on top
+    # via the cordis.patch.yml baked into the image at build time.
+    # No workspace mount — the agent relies solely on trained knowledge, not filesystem access.
+    # DSH web refuses wildcard binds for security. Use host networking so it binds
+    # to 127.0.0.1 directly on the host, which is both safe and reachable.
+    command: ["sh", "-c", "exec dsh --profile web --patch /opt/saip/profile/cordis.patch.yml --host 127.0.0.1 --port ${SAIP_DSH_WEB_PORT:-3090} --no-open"]
+    network_mode: host
+    environment:
+      SAIP_GATEWAY_TOKEN: ${SAIP_GATEWAY_TOKEN:-}
+      SAIP_GATEWAY_URL: ${SAIP_GATEWAY_URL:-http://host.docker.internal:8711/v1}
+      DSH_PROFILE: saip
+    volumes:
+      - dsh-home:/root/.dsh
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+volumes:
+  dsh-home:
+    name: saip-dsh-home
