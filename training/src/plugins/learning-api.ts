@@ -342,7 +342,7 @@ export class LearningApiService extends Service {
       const adapterId = body.adapterId ?? 'general'
       const sampleSize = body.sampleSize ?? 30
       try {
-        const result = await svc.runRecallBenchmark(adapterId, { sampleSize })
+        const result = await svc.runRecallBenchmark(adapterId, { sampleSize, version: body.version })
         return c.json(result, 200)
       } catch (e: any) {
         return c.json({ error: { code: 'benchmark_failed', message: e.message } }, 500)

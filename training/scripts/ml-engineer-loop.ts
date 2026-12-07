@@ -286,7 +286,8 @@ async function main(): Promise<void> {
       for (let attempt = 0; attempt < 3; attempt++) {
         b = await http(`${TRAIN_URL}/v1/benchmark/run`, {
           method: 'POST',
-          body: JSON.stringify({ adapterId: ADAPTER, sampleSize: SAMPLE_SIZE }),
+          // version pin: measure THIS cycle's artifact, not whatever @latest drifts to
+          body: JSON.stringify({ adapterId: ADAPTER, sampleSize: SAMPLE_SIZE, version: record.promoted }),
         })
         if (b.status === 200 || !String(b.body?.error?.message ?? '').includes('benchmark_unreachable')) break
         log(`cycle ${cycle}: benchmark unreachable (attempt ${attempt + 1}/3) — retrying in 30s`)

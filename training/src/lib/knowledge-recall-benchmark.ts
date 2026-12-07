@@ -32,8 +32,12 @@ export interface RecallTestCase {
   documentId: string
   /** Section/chunk within the document. */
   sectionTitle?: string
-  /** The prompt given to the model (derived from source). */
+  /** The prompt given to the model (derived from source). Chat-fallback form. */
   prompt: string
+  /** Raw continuation prefix for the completion probe — the section's first chars. #376:
+   * a pretrain-format adapter learns to CONTINUE text; an instruction-shaped ask to a chat
+   * endpoint elicits refusals ("I cannot access files"), which is what cycle 3 measured. */
+  completionPrefix?: string
   /** The expected output (original source text). */
   expectedOutput: string
   /** Category for grouping. */
@@ -215,12 +219,15 @@ export async function generateRecallTests(
 
     for (let i = 0; i < selected.length; i++) {
       const section = selected[i]
-      const expected = section.content.slice(0, maxSectionChars)
+      const prefix = section.content.slice(0, 60)
+      const expected = section.content.slice(60, 60 + maxSectionChars)
+      if (expected.length < minChunkChars) continue
       tests.push({
         id: `${docId}-section-${i}`,
         documentId: docId,
         sectionTitle: section.title,
         prompt: createRecallPrompt(section, entry.id, expected.length),
+        completionPrefix: prefix,
         expectedOutput: expected,
         category: categorizeDocument(entry.id),
       })
@@ -283,6 +290,10 @@ export interface RecallBenchmarkConfig {
   adapterId: string
   maxTokens?: number
   temperature?: number
+  /** vLLM base (…/v1) for raw completion probes. Preferred over chat: the probe is a continuation. */
+  completionsUrl?: string
+  /** Pinned model id for the completions probe (e.g. ml-engineer@000003). Defaults to adapterId. */
+  modelId?: string
 }
 
 /**
@@ -299,33 +310,62 @@ export async function runRecallBenchmark(
     let modelOutput = ''
     let httpStatus = 0
 
-    try {
-      const res = await fetch(`${config.gatewayUrl}/v1/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${config.authToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: config.adapterId,
-          messages: [{ role: 'user', content: test.prompt }],
-          max_tokens: config.maxTokens ?? 1024,
-          temperature: config.temperature ?? 0.1, // Low temp for faithful reproduction
-        }),
-      })
+    // Completion probe: raw continuation of the section's opening — the shape a
+    // pretrain-objective adapter is actually trained for. add_special_tokens:false
+    // so the model sees exactly the corpus prefix, nothing else.
+    if (config.completionsUrl && test.completionPrefix) {
+      try {
+        const res = await fetch(`${config.completionsUrl}/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: config.modelId ?? config.adapterId,
+            prompt: test.completionPrefix,
+            max_tokens: config.maxTokens ?? 900,
+            temperature: config.temperature ?? 0.1,
+            stop: ['<|endoftext|>'],
+          }),
+        })
+        httpStatus = res.status
+        if (res.ok) {
+          const data = await res.json() as any
+          modelOutput = data.choices?.[0]?.text ?? ''
+        } else if (res.status === 404) {
+          httpStatus = 0 // engine lacks /completions — fall through to the chat probe below
+        }
+      } catch { httpStatus = 0 }
+    }
 
-      httpStatus = res.status
-      if (res.ok) {
-        const data = await res.json() as any
-        modelOutput = data.choices?.[0]?.message?.content ?? ''
-      }
-    } catch { /* network error: httpStatus stays 0 */ }
+    // Chat fallback: instruction-shaped, kept for engines without a completions route.
+    if (httpStatus !== 200) {
+      try {
+        const res = await fetch(`${config.gatewayUrl}/v1/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${config.authToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: config.adapterId,
+            messages: [{ role: 'user', content: test.prompt }],
+            max_tokens: config.maxTokens ?? 1024,
+            temperature: config.temperature ?? 0.1, // Low temp for faithful reproduction
+          }),
+        })
+
+        httpStatus = res.status
+        if (res.ok) {
+          const data = await res.json() as any
+          modelOutput = data.choices?.[0]?.message?.content ?? ''
+        }
+      } catch { /* network error: httpStatus stays 0 */ }
+    }
 
     const latencyMs = Date.now() - start
 
     results.push({
       testCaseId: test.id,
-      prompt: test.prompt,
+      prompt: test.completionPrefix ?? test.prompt,
       modelOutput,
       expectedOutput: test.expectedOutput,
       fidelityScore: lcsRatio(modelOutput, test.expectedOutput),

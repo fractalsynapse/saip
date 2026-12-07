@@ -45,6 +45,57 @@ describe('generateRecallTests — generation-budget integrity', () => {
   })
 })
 
+describe('completion probe (#376) — the shape a pretrain adapter answers', () => {
+  it('sends a raw continuation with no chat messages and pins the version id', async () => {
+    const calls: Array<{ url: string; body: any }> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any) => {
+      calls.push({ url: String(url), body: JSON.parse(init.body) })
+      return {
+        ok: true, status: 200,
+        json: async () => ({ choices: [{ text: longSection.slice(60, 460) }] }),
+      }
+    }))
+    const tests = await generateRecallTests(await corpus(), { maxTestsPerDoc: 1, maxSectionChars: 400 })
+    const result = await runRecallBenchmark(tests, {
+      gatewayUrl: 'http://gateway', authToken: 'x', adapterId: 'ml-engineer',
+      completionsUrl: 'http://engine:8733/v1', modelId: 'ml-engineer@000003',
+    })
+    expect(calls.length).toBe(tests.length)
+    for (const c of calls) {
+      expect(c.url).toBe('http://engine:8733/v1/completions')
+      expect(c.body.model).toBe('ml-engineer@000003')
+      expect(c.body.messages, 'completion probe must not carry chat messages — that is what elicited refusals').toBeUndefined()
+      expect(c.body.prompt.length).toBeLessThanOrEqual(60)
+      expect(c.body.prompt.length, 'prefix must be the section opening').toBeGreaterThan(0)
+    }
+    expect(result.meanFidelity).toBeGreaterThan(0.9)
+  })
+
+  it('falls back to the chat route when the engine lacks /completions (404)', async () => {
+    const urls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      urls.push(String(url))
+      if (String(url).startsWith('http://engine')) return { ok: false, status: 404 }
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'fallback text' } }] }) }
+    }))
+    const tests = await generateRecallTests(await corpus(), { maxTestsPerDoc: 1 })
+    await runRecallBenchmark(tests, {
+      gatewayUrl: 'http://gateway', authToken: 'x', adapterId: 'ml-engineer',
+      completionsUrl: 'http://engine/v1',
+    })
+    expect(urls.some((u) => u.includes('/chat/completions')), 'chat fallback must run after 404').toBe(true)
+  })
+
+  it('completionPrefix carries the section opening for continuation', async () => {
+    const tests = await generateRecallTests(await corpus(), { maxTestsPerDoc: 1 })
+    for (const t of tests) {
+      expect(t.completionPrefix, 'tests need a completion prefix for the probe').toBeDefined()
+      expect(t.expectedOutput.startsWith(t.completionPrefix), 'expected must be AFTER the prefix, not re-including it').toBe(false)
+      expect(longSection.includes(t.completionPrefix! + t.expectedOutput.slice(0, 100))).toBe(true)
+    }
+  })
+})
+
 describe('runRecallBenchmark — unmeasured is not zero', () => {
   it('throws benchmark_unreachable when every request fails (the cycle-1 shape: 0-3ms, empty)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503 })))

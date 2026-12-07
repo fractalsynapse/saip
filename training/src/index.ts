@@ -227,6 +227,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
   await ctx.plugin(BenchmarkService, {
     storage,
     inferenceUrl: (opts.env ?? process.env).SAIP_INFERENCE_URL ?? 'http://localhost:8711',
+    engineUrl: (opts.env ?? process.env).SAIP_VLLM_URL,
     authToken: (opts.env ?? process.env).SAIP_GATEWAY_TOKEN,
     autoBenchmark: true,
     sampleSize: 30,
