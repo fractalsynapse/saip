@@ -59,6 +59,9 @@ interface DocIndexEntry {
   processed_key?: string
   /** Parsed frontmatter metadata from the source document. (#376 Phase 1c) */
   frontmatter?: Record<string, unknown>
+  /** Dotted extension from the source path ('.ts'). #376: strategies derive sampling weights
+   * from it; unrecorded here it could only be guessed from source, so new manifests name it. */
+  ext?: string
 }
 
 const MAX_BYTES = 10 * 1024 * 1024 // 10 MB text guard (MVP)
@@ -369,6 +372,7 @@ export class DataDocumentsService extends Service {
       id, source, source_type, hash, size_bytes: Buffer.byteLength(content, 'utf8'),
       processed_by: processed.processedBy, tags, created_at: new Date().toISOString(),
       ...(processed.frontmatter ? { frontmatter: processed.frontmatter } : {}),
+      ...(meta.ext ? { ext: meta.ext } : {}),
     }
 
     // `content<ext>` held the *processed* text and the upload itself was discarded, which made the

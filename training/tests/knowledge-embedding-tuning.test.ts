@@ -125,3 +125,32 @@ describe('structure-aware chunking (#376)', () => {
     expect(aRows.map((r: any) => r.content).join('')).toBe(md)
   })
 })
+
+describe('ext derivation — weighting must work on real manifests (#230 class)', () => {
+  it('code_weight applies when the manifest records ext', async () => {
+    const storage = await corpus()
+    // corpus() already writes ext — this pins the direct path.
+    const { KnowledgeEmbeddingService } = await import('../src/plugins/strategy-knowledge-embedding.js')
+    const ctx = new Context()
+    await ctx.plugin(KnowledgeEmbeddingService as never)
+    const rows = await (ctx as any).knowledgeEmbedding.build({ storage, job: job({ code_weight: 2 }) })
+    const b = rows.filter((r: any) => r.provenance?.doc_id === 'doc-b').length
+    expect(b).toBe(2)
+  })
+
+  it('code_weight STILL applies when ext is absent but source names a .py file', async () => {
+    // The upload path (data-documents.ts) wrote NO ext field before this fix — every real
+    // document in the bucket is like this. The strategy must derive the extension from
+    // manifest.source, or weighted sampling is a declared knob that reads nothing (#230).
+    const storage = await corpus()
+    const m = JSON.parse((await storage.get('knowledge/doc-b/manifest.json'))!)
+    delete m.ext
+    await storage.put('knowledge/doc-b/manifest.json', JSON.stringify(m))
+    const { KnowledgeEmbeddingService } = await import('../src/plugins/strategy-knowledge-embedding.js')
+    const ctx = new Context()
+    await ctx.plugin(KnowledgeEmbeddingService as never)
+    const rows = await (ctx as any).knowledgeEmbedding.build({ storage, job: job({ code_weight: 2 }) })
+    const b = rows.filter((r: any) => r.provenance?.doc_id === 'doc-b').length
+    expect(b, 'ext was not derived from the source path — weighting silently no-opped').toBe(2)
+  })
+})
