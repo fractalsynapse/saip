@@ -88,21 +88,44 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       if (text === undefined) text = await storage.get(key)
       if (!text || !text.trim()) { empty.push(id); continue }
       const maxChars = Number(job.params?.chunk_chars ?? DEFAULT_CHUNK_CHARS)
-      // #376 Phase 0c: use the chunker registry instead of inline chunk(). The registry dispatches
-      // by content type and is driven by sequence_len. Future chunkers (structure-aware, symbol-level)
-      // register in training/src/lib/chunker.ts without editing this strategy.
-      const chunkerMeta = { ext: manifest?.ext, sourceType: manifest?.source_type as 'document' | 'repository' | 'dataset' | undefined }
+
+      // #376: Load structure graph for structure-aware chunking when available.
+      // This chunks by semantic boundaries (headings, functions) instead of paragraph breaks.
+      let structure: any = undefined
+      try {
+        const structRaw = await storage.get(`knowledge/${id}/structure.json`)
+        if (structRaw) structure = JSON.parse(structRaw)
+      } catch { /* no structure available, chunker falls back to paragraphs */ }
+
+      // #376: Weighted sampling — oversample code files relative to prose.
+      // Code is denser and harder to learn; papers are prose the base model already handles well.
+      const isCode = manifest?.ext && ['.ts', '.py', '.rs', '.js', '.go', '.java', '.rb', '.c', '.cpp'].includes(manifest.ext)
+      // #376: boost_docs lets a benchmark's weak-spot analysis drive the next cycle's sampling.
+      // job.params.boost_docs = { "<doc-id>": <weight> } — the continuous improvement loop's tuning knob.
+      const boost = (job.params?.boost_docs ?? {}) as Record<string, number>
+      const docBoost = Number(boost[id]) || 0
+      // Default weight 1: the byte-exact reassembly invariant holds unless a caller asks otherwise.
+      // The ml-engineer adapter opts into 2x code weighting via adapters[].training.params.
+      const base = isCode ? Number(job.params?.code_weight ?? 1) : 1
+      const sampleWeight = Math.max(1, docBoost, Number.isFinite(base) ? base : 1)
+
+      const chunkerMeta = {
+        ext: manifest?.ext,
+        sourceType: manifest?.source_type as 'document' | 'repository' | 'dataset' | undefined,
+        structure,
+      }
       const chunks = chunkText(text, { maxChars, sequenceLen: Math.ceil(maxChars / 2) }, chunkerMeta)
       perDoc.set(id, chunks.length)
       chunks.forEach((c) => {
-        rows.push({
-          role: 'assistant',
-          content: c.content,
-          // No `label`: a pretraining row is content, not a rated turn. No `instruction` either — see the
-          // header on why that would change what the artifact claims.
-          provenance: { session_id: '', doc_id: id, chunk: c.index, chunks: c.total ?? chunks.length } as never,
-          created_at: String((manifest as unknown as { created_at?: string })?.created_at ?? '0000-00-00T00:00:00Z'),
-        })
+        // Duplicate rows for weighted sampling (simple oversampling)
+        for (let w = 0; w < sampleWeight; w++) {
+          rows.push({
+            role: 'assistant',
+            content: c.content,
+            provenance: { session_id: '', doc_id: id, chunk: c.index, chunks: c.total ?? chunks.length } as never,
+            created_at: String((manifest as unknown as { created_at?: string })?.created_at ?? '0000-00-00T00:00:00Z'),
+          })
+        }
       })
     }
 

@@ -101,7 +101,12 @@ const WORKER = process.env.SAIP_LOOP_WORKER ?? 'axolotl-worker'
  */
 const PROFILE_BASE_URL = (() => {
   try {
-    const y = readFileSync(join(repo, 'harness', 'profile', 'cordis.patch.yml'), 'utf8')
+    // SAIP_LOOP_PROFILE_PATH lets a test point the consistency check at a private copy of the
+    // profile with its own port: the machine hosting this repo may run a LIVE gateway on the
+    // baked 8711 (the integration stack does), and preflight would then abort on port_conflict
+    // before reaching the check each test exists to pin. Production behavior is unchanged: the
+    // default is still the repo's harness/profile/cordis.patch.yml.
+    const y = readFileSync(process.env.SAIP_LOOP_PROFILE_PATH ?? join(repo, 'harness', 'profile', 'cordis.patch.yml'), 'utf8')
     return /baseURL:\s*http:\/\/host\.docker\.internal:(\d+)/.exec(y)?.[1]
   } catch { return undefined }
 })()

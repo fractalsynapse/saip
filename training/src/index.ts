@@ -14,8 +14,10 @@ import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
 import { LearningApiService } from './plugins/learning-api.js'
 import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sft.js'
 import { KnowledgeEmbeddingService } from './plugins/strategy-knowledge-embedding.js'
+import { KnowledgeAssembledService } from './plugins/strategy-knowledge-assembled.js'
 import { WeightedKtoService } from './plugins/strategy-weighted-kto.js'
 import { AxolotlRunnerService } from './plugins/axolotl-runner.js'
+import { BenchmarkService } from './plugins/benchmark-service.js'
 import { NvidiaSmiProbe, containerGpuProbe, type GpuProbe } from '@saip/shared'
 
 /**
@@ -217,6 +219,18 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // `methods.<strategy>.enabled` everywhere else.
   await ctx.plugin(WeightedKtoService)
   await ctx.plugin(KnowledgeEmbeddingService)
+  // #376 Phase 3a: knowledge_assembled strategy for structure-aware training.
+  // Complements knowledge_embedding with assembled-context rows that teach document hierarchy.
+  await ctx.plugin(KnowledgeAssembledService)
+  // #376: BenchmarkService for integrated knowledge evaluation. Env comes from the injected
+  // chain (hermetic-test rule), same as the runner's dataDir/outputDir below.
+  await ctx.plugin(BenchmarkService, {
+    storage,
+    inferenceUrl: (opts.env ?? process.env).SAIP_INFERENCE_URL ?? 'http://localhost:8711',
+    authToken: (opts.env ?? process.env).SAIP_GATEWAY_TOKEN,
+    autoBenchmark: true,
+    sampleSize: 30,
+  })
   const methods = (fileConfig as { training?: { methods?: Record<string, { enabled?: boolean }> } })?.training?.methods ?? {}
   const ktoEnabled = methods.weighted_kto?.enabled !== false
   const plugins: TrainingStrategyPlugin[] = [asPlugin((ctx as any).correctiveSft)]
@@ -224,6 +238,8 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // #317: same rule as the other two — an `enabled: false` in `saip.yaml` removes the name from the
   // accepted list rather than leaving a strategy that resolves to a plugin nobody installed (#196b).
   if (methods.knowledge_embedding?.enabled !== false) plugins.push(asPlugin((ctx as any).knowledgeEmbedding))
+  // #376: knowledge_assembled is always available when installed.
+  if (methods.knowledge_assembled?.enabled !== false) plugins.push(asPlugin((ctx as any).knowledgeAssembled))
 
 
   const registryAdapters = opts.adapters ?? fileConfig?.adapters ?? []
@@ -247,6 +263,8 @@ export async function createApp(opts: CreateAppOptions = {}) {
     adapters: registryAdapters,
     strategies: plugins,
     compositeMerge: (ctx as any).compositeMerge,
+    // #376: injected like compositeMerge — the benchmark routes refuse an undeclared ctx read.
+    benchmark: (ctx as any).benchmarkService,
     registryAdapters,
     indexStorage: storage,
     // `training.methods` from the loaded profile, so `enabled: false` is a gate rather than a comment.
