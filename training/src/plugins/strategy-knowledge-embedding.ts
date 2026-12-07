@@ -51,11 +51,26 @@ export function chunk(text: string, maxChars = DEFAULT_CHUNK_CHARS): string[] {
   return chunkText(text, { maxChars, sequenceLen: Math.ceil(maxChars / 2) }).map((c) => c.content)
 }
 
-/** Pick the readable object for a document key returned by the scope resolver. */
+/**
+ * Pick the readable object for a document key returned by the scope resolver.
+ */
 function docId(key: string): string {
   const m = /^knowledge\/([^/]+)\//.exec(key)
   return m?.[1] ?? key
 }
+
+/** Dotted extension ('.ts'), or undefined. Real manifests omit `ext` — derive from source (#230). */
+function resolveExt(manifest: KnowledgeManifest | undefined, key: string): string | undefined {
+  if (manifest?.ext) return manifest.ext.startsWith('.') ? manifest.ext : `.${manifest.ext}`
+  // source is like 'training/src/lib/strategy.ts' or 'arxiv/2612.04462v1'; the storage key's
+  // basename is the last-resort carrier of the extension.
+  const src = manifest?.source ?? key
+  const base = src.split('/').pop() ?? src
+  const m = /\.([A-Za-z0-9]+)$/.exec(base)
+  return m ? `.${m[1].toLowerCase()}` : undefined
+}
+
+const CODE_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.py', '.rs', '.go', '.java', '.rb', '.c', '.cpp'])
 
 export class KnowledgeEmbeddingService extends Service implements TrainingStrategyPlugin {
   static readonly provide = 'knowledgeEmbedding'
@@ -98,8 +113,12 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       } catch { /* no structure available, chunker falls back to paragraphs */ }
 
       // #376: Weighted sampling — oversample code files relative to prose.
-      // Code is denser and harder to learn; papers are prose the base model already handles well.
-      const isCode = manifest?.ext && ['.ts', '.py', '.rs', '.js', '.go', '.java', '.rb', '.c', '.cpp'].includes(manifest.ext)
+      // ext is derived from the source path when the manifest omits it: the upload path only
+      // began recording ext with this fix, so every pre-existing document needs the fallback,
+      // or code_weight is a knob that reads nothing (#230 class — proven by the first
+      // ml-engineer cycle exporting 2936 rows with AND without code_weight).
+      const ext = resolveExt(manifest, key)
+      const isCode = ext !== undefined && CODE_EXT.has(ext)
       // #376: boost_docs lets a benchmark's weak-spot analysis drive the next cycle's sampling.
       // job.params.boost_docs = { "<doc-id>": <weight> } — the continuous improvement loop's tuning knob.
       const boost = (job.params?.boost_docs ?? {}) as Record<string, number>
@@ -110,7 +129,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       const sampleWeight = Math.max(1, docBoost, Number.isFinite(base) ? base : 1)
 
       const chunkerMeta = {
-        ext: manifest?.ext,
+        ext,
         sourceType: manifest?.source_type as 'document' | 'repository' | 'dataset' | undefined,
         structure,
       }

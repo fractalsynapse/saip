@@ -55,6 +55,18 @@ describe('Data API documents', () => {
     expect(await storage.list('knowledge/')).toHaveLength(0)
   })
 
+  it('manifest names ext so strategies can weight by type without re-guessing (#376)', async () => {
+    const { app, storage } = await boot()
+    const res = await app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'lib/widget.ts', source_type: 'repository', content: 'export const w = 1\n' }),
+    })
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    const manifest = JSON.parse(await storage.get(`knowledge/${body.id}/manifest.json`)!)
+    expect(manifest.ext).toBe('.ts')
+  })
+
   it('GET lists documents; DELETE removes content + index entry', async () => {
     const { app, storage } = await boot()
     const created = await (await app.request('/v1/data/documents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: 'd.md', source_type: 'document', content: '# D\ntext' }) })).json()
