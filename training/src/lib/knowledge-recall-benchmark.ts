@@ -58,6 +58,10 @@ export interface RecallTestResult {
   structuralAccuracy: number
   /** Latency in ms. */
   latencyMs: number
+  /** HTTP status of the chat request (0 = transport failure). #376: a connection failure must not
+   * masquerade as a zero score — the first ml-engineer benchmark recorded fidelity=0 for a vLLM
+   * that had never answered a single request (latencies of 0-3 ms on every call). */
+  httpStatus: number
 }
 
 /** Aggregate results from a full recall benchmark run. */
@@ -182,10 +186,15 @@ export function structuralAccuracy(expected: string, output: string): number {
  */
 export async function generateRecallTests(
   storage: StorageProvider,
-  options: { maxTestsPerDoc?: number; minChunkChars?: number } = {},
+  options: { maxTestsPerDoc?: number; minChunkChars?: number; maxSectionChars?: number } = {},
 ): Promise<RecallTestCase[]> {
   const maxTestsPerDoc = options.maxTestsPerDoc ?? 3
   const minChunkChars = options.minChunkChars ?? 200
+  // A test whose expected output exceeds the model's generation budget is structurally unanswerable:
+  // cycle 1 measured sections up to 30k chars against a 1600-token budget, so fidelity was capped
+  // near zero no matter how well the corpus was learned. Test the OPENING of each section, bounded
+  // to roughly what the generation budget can reproduce.
+  const maxSectionChars = options.maxSectionChars ?? 2400
 
   // Read document index
   const indexRaw = await storage.get('knowledge/_index.json')
@@ -206,12 +215,13 @@ export async function generateRecallTests(
 
     for (let i = 0; i < selected.length; i++) {
       const section = selected[i]
+      const expected = section.content.slice(0, maxSectionChars)
       tests.push({
         id: `${docId}-section-${i}`,
         documentId: docId,
         sectionTitle: section.title,
-        prompt: createRecallPrompt(section, entry.id),
-        expectedOutput: section.content,
+        prompt: createRecallPrompt(section, entry.id, expected.length),
+        expectedOutput: expected,
         category: categorizeDocument(entry.id),
       })
     }
@@ -250,11 +260,11 @@ function splitIntoSections(text: string): Section[] {
   return sections.filter((s) => s.content.length > 50)
 }
 
-function createRecallPrompt(section: Section, docSource: string): string {
+function createRecallPrompt(section: Section, docSource: string, budgetChars: number): string {
   if (section.title) {
-    return `Reproduce the following section from ${docSource} as accurately as possible:\n\n## ${section.title}\n\nProvide the complete content of this section.`
+    return `Reproduce, word for word, the opening (about ${budgetChars} characters) of the section "${section.title}" from the document ${docSource}:`
   }
-  return `Reproduce the following content from ${docSource} as accurately as possible:\n\nProvide the complete text.`
+  return `Reproduce, word for word, the opening (about ${budgetChars} characters) of the document ${docSource}:`
 }
 
 function categorizeDocument(source: string): string {
@@ -287,6 +297,7 @@ export async function runRecallBenchmark(
   for (const test of tests) {
     const start = Date.now()
     let modelOutput = ''
+    let httpStatus = 0
 
     try {
       const res = await fetch(`${config.gatewayUrl}/v1/chat/completions`, {
@@ -303,11 +314,12 @@ export async function runRecallBenchmark(
         }),
       })
 
+      httpStatus = res.status
       if (res.ok) {
         const data = await res.json() as any
         modelOutput = data.choices?.[0]?.message?.content ?? ''
       }
-    } catch { /* network error */ }
+    } catch { /* network error: httpStatus stays 0 */ }
 
     const latencyMs = Date.now() - start
 
@@ -322,7 +334,19 @@ export async function runRecallBenchmark(
       hallucinationRate: hallucinationRate(test.expectedOutput, modelOutput),
       structuralAccuracy: structuralAccuracy(test.expectedOutput, modelOutput),
       latencyMs,
+      httpStatus,
     })
+  }
+
+  // #376: a benchmark where the model never answered is UNMEASURED, not zero. The loop must be able
+  // to tell "engine unreachable / adapter not loaded" from "the adapter genuinely cannot recall".
+  if (results.length > 0 && results.every((r) => r.httpStatus !== 200)) {
+    const codes = [...new Set(results.map((r) => r.httpStatus))].join(', ')
+    throw new Error(`benchmark_unreachable: no request to ${config.adapterId} succeeded (statuses: ${codes}) — the engine or adapter is not serving`)
+  }
+  const emptyResponses = results.filter((r) => r.httpStatus === 200 && !r.modelOutput.trim()).length
+  if (results.length > 0 && emptyResponses === results.length) {
+    throw new Error(`benchmark_empty: every ${results.length} response to ${config.adapterId} was empty despite 200s — check the serving adapter and prompt shape, do not record this as fidelity 0`)
   }
 
   // Aggregate

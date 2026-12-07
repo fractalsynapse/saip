@@ -77,6 +77,7 @@ function docker(args: string[]): boolean {
 interface LoopState {
   cycle: number
   phase: 'train' | 'promote' | 'benchmark' | 'done'
+  benchmarkAttempts?: number
   jobId?: string
   baselineVersion: number
   weakDocs: Record<string, number> // docId → consecutive weak cycles
@@ -137,7 +138,9 @@ async function pollJob(jobId: string): Promise<{ status: string; error?: string 
     const r = await http(`${TRAIN_URL}/v1/learning/jobs/${jobId}`)
     const status = r.body?.status
     if (status === 'succeeded') return { status }
-    if (status === 'failed' || status === 'cancelled') {
+    // 'interrupted' is terminal too: the boot sweep marks it when a gateway died mid-run. Without
+    // this the poll would wait the full 4h timeout for a record that will never move again.
+    if (status === 'failed' || status === 'cancelled' || status === 'interrupted') {
       return { status, error: r.body?.error?.message ?? status }
     }
     await sleep(20_000)
@@ -245,10 +248,50 @@ async function main(): Promise<void> {
 
     // ── benchmark ──
     if (state.phase === 'benchmark') {
-      const b = await http(`${TRAIN_URL}/v1/benchmark/run`, {
-        method: 'POST',
-        body: JSON.stringify({ adapterId: ADAPTER, sampleSize: SAMPLE_SIZE }),
-      })
+      // Warm-up: the gateway loads adapters lazily and vLLM just restarted — the first chat to a
+      // fresh adapter can legitimately fail. Probe until the engine actually answers, so the
+      // benchmark measures recall, not adapter-load timing (the cycle-1 all-empty run proved the
+      // alternative is a bogus fidelity=0).
+      let warm = false
+      for (let attempt = 0; attempt < 10 && !warm; attempt++) {
+        const w = await http(`${INFER_URL}/v1/chat/completions`, {
+          method: 'POST',
+          body: JSON.stringify({
+            model: ADAPTER,
+            messages: [{ role: 'user', content: 'Reply with the single word: ready' }],
+            max_tokens: 64, temperature: 0,
+          }),
+        })
+        const content = w.body?.choices?.[0]?.message?.content ?? ''
+        warm = w.status === 200 && content.trim().length > 0
+        if (!warm) { log(`cycle ${cycle}: engine not answering ${ADAPTER} yet (attempt ${attempt + 1}/10) — waiting 15s`); await sleep(15_000) }
+      }
+      if (!warm) {
+        state.benchmarkAttempts = (state.benchmarkAttempts ?? 0) + 1
+        if (state.benchmarkAttempts < 3) {
+          log(`cycle ${cycle}: engine unwarm (attempt ${state.benchmarkAttempts}/3) — retrying the whole benchmark phase`)
+          state.phase = 'benchmark'; saveState(state)
+          continue
+        }
+        record.status = 'engine_unwarm'
+        state.cycles.push(record)
+        log(`cycle ${cycle}: ${ADAPTER} never answered after 3 attempts — recorded UNMEASURED, cycle advances`)
+        appendFileSync(metricsPath, JSON.stringify({ ts: new Date().toISOString(), cycle, status: 'engine_unwarm', fidelity: null, params: record.params }) + '\n')
+        state.cycle++; state.jobId = undefined; state.phase = 'train'; state.benchmarkAttempts = 0
+        saveState(state)
+        continue
+      }
+
+      let b: { status: number; body: any } = { status: 0, body: null }
+      for (let attempt = 0; attempt < 3; attempt++) {
+        b = await http(`${TRAIN_URL}/v1/benchmark/run`, {
+          method: 'POST',
+          body: JSON.stringify({ adapterId: ADAPTER, sampleSize: SAMPLE_SIZE }),
+        })
+        if (b.status === 200 || !String(b.body?.error?.message ?? '').includes('benchmark_unreachable')) break
+        log(`cycle ${cycle}: benchmark unreachable (attempt ${attempt + 1}/3) — retrying in 30s`)
+        await sleep(30_000)
+      }
       if (b.status === 200 && b.body?.meanFidelity !== undefined) {
         record.fidelity = b.body.meanFidelity
         record.coverage = b.body.meanCoverage
@@ -280,11 +323,16 @@ async function main(): Promise<void> {
         hallucination: record.hallucination, structural: record.structural, params: record.params,
       }) + '\n')
 
-      const trend = state.cycles.filter((c) => c.fidelity !== undefined)
-      const delta = trend.length >= 2 ? ((trend.at(-1)!.fidelity! - trend.at(-2)!.fidelity!) * 100).toFixed(1) : '—'
-      log(`cycle ${cycle}: fidelity=${((record.fidelity ?? 0) * 100).toFixed(1)}% (Δ ${delta}) coverage=${((record.coverage ?? 0) * 100).toFixed(1)}% weakDocs=${Object.keys(state.weakDocs).length}`)
+      // A failed benchmark must not print as fidelity=0.0% — that reads as a training result.
+      if (record.status === 'succeeded') {
+        const trend = state.cycles.filter((c) => c.status === 'succeeded' && c.fidelity !== undefined)
+        const delta = trend.length >= 2 ? ((trend.at(-1)!.fidelity! - trend.at(-2)!.fidelity!) * 100).toFixed(1) : '—'
+        log(`cycle ${cycle}: fidelity=${((record.fidelity ?? 0) * 100).toFixed(1)}% (Δ ${delta}) coverage=${((record.coverage ?? 0) * 100).toFixed(1)}% weakDocs=${Object.keys(state.weakDocs).length}`)
+      } else {
+        log(`cycle ${cycle}: ${record.status} — UNMEASURED, no fidelity number recorded`)
+      }
 
-      state.cycle++; state.jobId = undefined; state.phase = 'train'
+      state.cycle++; state.jobId = undefined; state.phase = 'train'; state.benchmarkAttempts = 0
       saveState(state)
     } else {
       break
