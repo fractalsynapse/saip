@@ -50,7 +50,7 @@ profiles:
       enforce_eager: true
       enable_lora: true
       max_loras: 4
-      max_lora_rank: 16
+      max_lora_rank: 32
       # Tool calling must be enabled here or the gateway's forwarded `tools` (inference #239)
       # reaches an engine that answers every request with
       #   502 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser
@@ -79,7 +79,7 @@ profiles:
       max_num_seqs: 128
       enable_lora: true
       max_loras: 4
-      max_lora_rank: 16
+      max_lora_rank: 32
       # Tool calling must be enabled here or the gateway's forwarded `tools` (inference #239)
       # reaches an engine that answers every request with
       #   502 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser
