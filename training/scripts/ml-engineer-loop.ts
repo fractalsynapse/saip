@@ -74,6 +74,16 @@ function docker(args: string[]): boolean {
 }
 
 // ── state ─────────────────────────────────────────────────────────────────────
+/** The gate verdict the promotion path writes onto the job record (#385). */
+interface GateDecision {
+  decision: string
+  version: number
+  candidate?: { version: number; fidelity?: number; error?: string }
+  incumbent?: { version: number; fidelity: number | null } | null
+  margin?: number
+  reason?: string
+}
+
 interface LoopState {
   cycle: number
   phase: 'train' | 'promote' | 'benchmark' | 'done'
@@ -85,6 +95,7 @@ interface LoopState {
     cycle: number
     jobId?: string
     promoted?: number
+    gate?: string
     fidelity?: number
     coverage?: number
     hallucination?: number
@@ -105,21 +116,18 @@ function saveState(s: LoopState): void { writeFileSync(statePath, JSON.stringify
 
 // ── tuning schedule ───────────────────────────────────────────────────────────
 function tuneFor(cycle: number, weakDocs: Record<string, number>): Record<string, unknown> {
+  // Round 2 (#376): the base config is the round-1 conclusion, not a ramp. Exposure was falsified
+  // (1 ep vs 2 ep: 25.1/25.4/24.9); capacity was confirmed (lora_r 32: 28.4/28.0); and the lr
+  // decay to 1.3e-5 gave the gains back (v10 24.9) — so 1.6e-5 is the FLOOR, applied from the
+  // first cycle rather than reached by a schedule. No per-cycle epochs/lr variation: the only
+  // variable is the boost set (now threshold-selected, see weak-doc logic).
   const params: Record<string, unknown> = {
     chunk_chars: 1600,
-    num_epochs: cycle >= 6 ? 2 : 1,
-    learning_rate: cycle >= 9 ? 0.000013 : cycle >= 6 ? 0.000016 : 0.00002,
+    num_epochs: 2,
+    learning_rate: 0.000016,
+    lora_r: 32,
+    lora_alpha: 64,
     code_weight: 2,
-  }
-  // Capacity experiment (cycles 8+): cycles 4-7 proved exposure is NOT the ceiling —
-  // 1 epoch vs 2 epochs held fidelity at ~25% (25.1/25.4/24.9), so more sampling of the
-  // same weights cannot add verbatim recall. lora_r is emitted by the config generator as
-  // the trainer's real field name; job params override profile defaults (axolotl-config.ts).
-  // alpha scales with rank to keep the effective LoRA scale (alpha/r = 2) unchanged — a
-  // silent scale change would confound capacity with learning rate.
-  if (cycle >= 8) {
-    params.lora_r = 32
-    params.lora_alpha = 64
   }
   if (cycle >= 2 && Object.keys(weakDocs).length > 0) {
     const boost: Record<string, number> = {}
@@ -168,6 +176,27 @@ async function waitForPromotion(baseline: number): Promise<number | undefined> {
     await sleep(4000)
   }
   return undefined
+}
+
+/**
+ * Poll BOTH promotion signals: the gate decision on the job record (#385 — the authoritative
+ * verdict, which may legitimately say "deferred", meaning the index never moves) and the adapter
+ * index (the ungated legacy path, where index movement is the only evidence). Whichever arrives
+ * first wins; no silent timeout on a deferral that never touches the index.
+ */
+async function waitForOutcome(jobId: string, baseline: number): Promise<{ decision?: GateDecision; promoted?: number }> {
+  const deadline = Date.now() + PROMOTE_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    const job = await http(`${TRAIN_URL}/v1/learning/jobs/${jobId}`)
+    const p = job.body?.promotion as GateDecision | undefined
+    if (p?.decision) return { decision: p }
+    const r = await http(`${INFER_URL}/v1/adapters`)
+    const entry = (r.body?.adapters ?? []).find((a: any) => a.name === ADAPTER)
+    const latest = Number(entry?.latest ?? 0)
+    if (latest > baseline) return { promoted: latest }
+    await sleep(5000)
+  }
+  return {}
 }
 
 // ── main loop ─────────────────────────────────────────────────────────────────
@@ -242,16 +271,65 @@ async function main(): Promise<void> {
         state.phase = 'promote'; state.jobId = undefined; saveState(state)
         continue
       }
-      const promoted = await waitForPromotion(state.baselineVersion)
-      if (!promoted) {
+      const outcome = await waitForOutcome(state.jobId!, state.baselineVersion)
+      const decision = outcome.decision
+      if (!decision && !outcome.promoted) {
         record.status = 'no_promotion'
         state.cycles.push(record)
-        log(`cycle ${cycle}: adapter index never advanced past v${state.baselineVersion}`)
+        log(`cycle ${cycle}: neither a gate decision nor an index move — recorded, cycle advances`)
         state.cycle++; state.jobId = undefined; state.phase = 'train'; saveState(state)
         continue
       }
-      record.promoted = promoted
-      log(`cycle ${cycle}: promoted ${ADAPTER}@v${promoted}`)
+      let gateConsumed = false
+      if (decision) {
+        record.gate = decision.decision
+        record.promoted = (decision.decision === 'committed' || decision.decision === 'first_version')
+          ? decision.version : undefined
+        log(`cycle ${cycle}: gate ${decision.decision} — ${ADAPTER}@v${decision.version} `
+          + `(candidate ${decision.candidate?.fidelity !== undefined ? (decision.candidate.fidelity * 100).toFixed(1) + '%' : 'n/a'} vs incumbent ${decision.incumbent?.fidelity !== undefined && decision.incumbent?.fidelity !== null ? (decision.incumbent.fidelity * 100).toFixed(1) + '%' : 'n/a'})`)
+        // The gate ALREADY measured this cycle's artifact (the candidate run persists last) — the
+        // benchmark phase reads that evidence instead of re-running 15 generations.
+        if (decision.candidate?.fidelity !== undefined) {
+          gateConsumed = true
+          record.fidelity = decision.candidate.fidelity
+          record.status = decision.decision === 'deferred' ? 'succeeded_deferred' : 'succeeded'
+          const latest = await http(`${TRAIN_URL}/v1/benchmark/latest?adapter=${ADAPTER}`)
+          const full = latest.body?.result
+          if (full?.results) {
+            writeFileSync(join(outDir, `benchmark-cycle-${cycle}.json`), JSON.stringify(full, null, 2))
+            record.coverage = full.meanCoverage
+            record.hallucination = full.meanHallucinationRate
+            record.structural = (full.results as any[]).reduce((s, r) => s + (r.structuralAccuracy ?? 0), 0) / Math.max(1, (full.results as any[]).length)
+            // Weak docs: ABSOLUTE threshold (#376 round 2). The bottom-20% quantile always named
+            // ~3 docs even when the whole sample had learned — a forced failure list. "fidelity
+            // < 0.25 on the frozen sample" means not-yet-recalled and can shrink to zero.
+            const weakNow = new Set<string>((full.results as any[])
+              .filter((r) => Number(r.fidelityScore) < 0.25)
+              .map((r) => String(r.testCaseId).replace(/-section-\d+$/, '')))
+            const next: Record<string, number> = {}
+            for (const [doc, streak] of Object.entries(state.weakDocs)) if (weakNow.has(doc)) next[doc] = Number(streak) + 1
+            for (const doc of weakNow) if (!(doc in next)) next[doc] = 1
+            state.weakDocs = next
+            writeFileSync(weakPath, JSON.stringify(next, null, 2))
+          }
+        }
+      } else {
+        record.promoted = outcome.promoted
+        log(`cycle ${cycle}: promoted ${ADAPTER}@v${outcome.promoted} (ungated)`)
+      }
+      if (gateConsumed) {
+        state.cycles.push(record)
+        appendFileSync(metricsPath, JSON.stringify({
+          ts: new Date().toISOString(), cycle, jobId: record.jobId, promoted: record.promoted,
+          gate: record.gate, status: record.status, fidelity: record.fidelity, coverage: record.coverage,
+          hallucination: record.hallucination, structural: record.structural, params: record.params,
+          incumbentFidelity: decision?.incumbent?.fidelity ?? null, margin: decision?.margin,
+        }) + '\n')
+        log(`cycle ${cycle}: fidelity=${(record.fidelity! * 100).toFixed(1)}%${record.gate === 'deferred' ? ' (held below — incumbent keeps serving)' : ''} weakDocs=${Object.keys(state.weakDocs).length}`)
+        state.cycle++; state.jobId = undefined; state.phase = 'train'; state.benchmarkAttempts = 0
+        saveState(state)
+        continue
+      }
       state.phase = 'benchmark'
       saveState(state)
     }

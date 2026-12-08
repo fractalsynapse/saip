@@ -623,3 +623,44 @@ exists to surface. Wait for the job to finish or fail.
 | `404`  | `job_not_found` — no job with that id. |
 | `409`  | `cannot_cancel_running` — training is in flight; or `already_terminal` — the job already ended (`succeeded` / `failed` / `cancelled`). A second cancel is a named no-op, never a silent success. |
 | `401`  | No or invalid bearer credential — the route sits under the same `/v1/learning/jobs/*` guard as the rest of the API; there is no anonymous cancel. |
+
+## POST /v1/learning/adapters/:name/rollback
+
+Move an adapter's `latest` pointer back to a previously promoted version (#385). Artifacts are immutable per version — rollback changes visibility, never history — so "which adapter served that traffic?" stays answerable for every version in the bucket.
+
+The promotion gate makes deferral automatic (a candidate that cannot beat the incumbent never becomes `latest`); rollback is the manual counterpart for regressions discovered **after** serving — or the recovery a live loop needed when v10 auto-promoted over a v8 that was measurably better. The target version must already have a manifest in storage, so rollback cannot name a version that was never promoted.
+
+### Request
+
+`{ "version": number }` — a previously promoted version of `:name`.
+
+### Responses
+
+| Status | Meaning |
+|--------|---------|
+| `200`  | `{ "adapter", "latest" }` — the index moved; the inference gateway resolves `name` to the rolled-back version. |
+| `400`  | Malformed body, or `version` is not a positive integer. |
+| `401`  | No or invalid bearer credential — mutating route, guarded on the `/v1/learning/adapters/*` subtree. |
+| `404`  | `unknown_adapter` — no lineage for `:name`; `unknown_version` — that version was never promoted. |
+
+## Benchmark routes (#376)
+
+The recall suite the promotion gate decides on, exposed for operators. All four routes sit behind the bearer guard on `/v1/benchmark/*`: history and latest return corpus fragments through weak-spot data, and run/reinforce consume gateway and GPU time.
+
+### POST /v1/benchmark/run
+
+`{ "adapterId"?: string = "general", "sampleSize"?: number = 30, "version"?: number, "maxTokens"?: number }` — generates the deterministic recall sample from the knowledge corpus, probes the adapter (completion probes pinned to `adapterId@version` when `version` is given, chat fallback otherwise), and returns the full `RecallBenchmarkResult`: `{ id, adapterId, totalTests, meanFidelity, meanCoverage, meanHallucinationRate, results[] }`, persisted under `benchmarks/<adapterId>/`.
+
+`500 benchmark_failed` carries the library's named causes verbatim — `benchmark_unreachable`, `benchmark_empty` — because an unmeasured run is a different fact than a zero score (#380). `503 benchmark_unavailable` when no BenchmarkService is installed.
+
+### GET /v1/benchmark/latest?adapter=
+
+`{ "result" }` — the most recent persisted run for the adapter (`404 not_found` if none). The promotion gate stores incumbent scores here.
+
+### GET /v1/benchmark/history?adapter=
+
+`{ "runs": RecallBenchmarkResult[] }` — persisted run summaries, newest first.
+
+### POST /v1/benchmark/reinforce
+
+`{ "adapterId"? }` — derives SFT reinforcement pairs from the adapter's most recent benchmark weak spots: `{ "pairs", "count" }` (`500 reinforce_failed` if no stored result exists yet).

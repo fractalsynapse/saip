@@ -268,6 +268,9 @@ export async function createApp(opts: CreateAppOptions = {}) {
     benchmark: (ctx as any).benchmarkService,
     registryAdapters,
     indexStorage: storage,
+    // #385: rollback is promoted-path state, and r2Sync is installed AFTER this plugin — a direct
+    // reference here would be undefined at construction. Late-bound through the context instead.
+    r2Sync: { rollback: (a: string, v: number) => (ctx as any).r2Sync.rollback(a, v) },
     // `training.methods` from the loaded profile, so `enabled: false` is a gate rather than a comment.
     // Read from `fileConfig` here at the composition root: the API takes the config the deployment has,
     // not a second copy resolved elsewhere (#230).
@@ -340,18 +343,49 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
   })
 
   ctx.on('learning/adapter-trained', (payload: { adapter: string; job_id: string; path: string }) => {
-    void (ctx as any).r2Sync
-      .promote({ adapter: payload.adapter, job_id: payload.job_id, path: payload.path })
+    // #385: with `promotion.gate: recall-benchmark` on the adapter, success at the trainer is not
+    // enough to serve — the version is staged, benchmarked against the incumbent in one engine
+    // session, and committed only on measured improvement beyond the margin. Without the gate the
+    // chain below is exactly what it always was: promote, annotate, recompile.
+    const gate = (registryAdapters as Array<{ name: string; promotion?: { gate?: string; margin?: number } }>)
+      .find((a) => a.name === payload.adapter)?.promotion
+    const gateEvaluate = async (candidate: number, incumbent: number | null): Promise<{ candidate: number; incumbent: number | null }> => {
+      const bench = (ctx as any).benchmarkService
+      if (!bench) throw new Error('benchmark_unavailable: BenchmarkService not installed')
+      // Incumbent FIRST: both runs persist to the benchmark history, so ordering the candidate
+      // last makes it the stored `latest` — what the loop (and an operator checking
+      // GET /v1/benchmark/latest) reads to pick weak docs. Any probe failing still aborts the
+      // whole evaluation as unmeasured; same deterministic sample both times.
+      const pinned = async (v: number) => (await bench.runRecallBenchmark(payload.adapter, { version: v, sampleSize: 15 })).meanFidelity as number
+      if (incumbent === null) return { candidate: await pinned(candidate), incumbent: null }
+      const inc = await pinned(incumbent)
+      return { candidate: await pinned(candidate), incumbent: inc }
+    }
+    void (gate?.gate === 'recall-benchmark'
+      ? (ctx as any).r2Sync
+          .promoteGated(
+            { adapter: payload.adapter, job_id: payload.job_id, path: payload.path },
+            { margin: gate.margin },
+            gateEvaluate,
+          )
+      : (ctx as any).r2Sync
+          .promote({ adapter: payload.adapter, job_id: payload.job_id, path: payload.path })
+          .then((r: { version: number }) => ({ ...r, decision: null as null | { decision: string } })))
       // A version assignment is not a status change — the job already succeeded — so it is recorded
       // with annotate rather than appending a second `succeeded` row to history.
-      .then(async (r: { version: number }) => {
+      .then(async (r: { version: number; decision?: { decision: string } | null }) => {
         // Order matters. The composite recompile is the loop's continuation; the version annotation is
         // bookkeeping on a job record. When the first threw, the second never ran and the promotion
         // silently stopped propagating — observed in #245's verification, where `coding` advanced to
         // v000002 and no composite was ever compiled. Record-keeping failures are logged, not allowed to
         // swallow the chain.
+        const published = !r.decision || r.decision.decision === 'committed' || r.decision.decision === 'first_version'
+        if (r.decision) {
+          process.stderr.write(`[saip-training] promotion ${r.decision.decision}: ${payload.adapter}@v${r.version}${published ? '' : ' — incumbent keeps serving'}
+`)
+        }
         try {
-          await (ctx as any).learningApi.store.annotate(payload.job_id, { version: r.version })
+          await (ctx as any).learningApi.store.annotate(payload.job_id, { version: r.version, ...(r.decision ? { promotion: r.decision } : {}) })
         } catch (e) {
           process.stderr.write(
             `[saip-training] WARNING: promoted ${payload.adapter} to v${r.version} but could not annotate job ` +
@@ -362,7 +396,7 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
         // §P8 addendum: a leaf landing is the trigger for recompiling the composites that use it.
         // Deliberately non-fatal to the loop — a broken composite must leave the leaf promoted and
         // visible in the log, because silence here is how #244's inert compiler stayed unnoticed.
-        if (!targetIsComposite(registryAdapters, payload.adapter)) {
+        if (published && !targetIsComposite(registryAdapters, payload.adapter)) {
           try {
             const res = await triggerCompositeRecompile({
               svc: (ctx as any).compositeMerge, storage, adapters: registryAdapters, promoted: payload.adapter,

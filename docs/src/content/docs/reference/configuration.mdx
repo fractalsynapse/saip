@@ -239,6 +239,8 @@ order, so a crash leaves an orphan object rather than a dangling index entry.
 
 Array of first-class adapter definitions — the **adapter registry**. Entries are independent of users and scoped (`global` / `domain` / `project` / `user`). Each entry is a leaf (declares `training:` linkage) or a composite (declares `composite:` weights). Full contract: [Adapter Definitions](/saip/reference/adapter-definitions/).
 
+A leaf may additionally declare `promotion:` (`gate: recall-benchmark`, optional `margin`) to hold a trained version as **staged** until it benchmarks better than the serving incumbent — see [Promotion Gate](/saip/reference/adapter-definitions/#promotion-gate-promotion) (#385). Without it, promotion is immediate, as it has always been.
+
 | Field | Type | Description |
 |-------|------|-------------|
 | `name` | `string` | Unique adapter name (required) |
