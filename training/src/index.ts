@@ -52,6 +52,7 @@ function gateEnabled(env: Record<string, string | undefined>): boolean {
   return !/^(0|false|no)$/i.test(v.trim())
 }
 import { R2SyncService } from './plugins/r2-sync.js'
+import { withEngineRetry } from './lib/gate-retry.js'
 import { CompositeMergeService } from './plugins/composite-merge.js'
 import { SCANNED_SECRET_NAMES } from './lib/secret-scan.js'
 
@@ -356,7 +357,24 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
       // last makes it the stored `latest` — what the loop (and an operator checking
       // GET /v1/benchmark/latest) reads to pick weak docs. Any probe failing still aborts the
       // whole evaluation as unmeasured; same deterministic sample both times.
-      const pinned = async (v: number) => (await bench.runRecallBenchmark(payload.adapter, { version: v, sampleSize: 15 })).meanFidelity as number
+      //
+      // Engine-restart retry (#385): on the single-GPU lifecycle the engine is DOWN while a job
+      // trains and comes back only after the loop restarts it — 2-4 minutes after the gate fires.
+      // Round-2 cycle 2 measured a 503 storm and recorded `unmeasured` for a perfectly good
+      // candidate. `benchmark_unreachable`/`benchmark_empty` are transient engine states, so the
+      // probe rides them out (8 × 30 s ≈ the observed restart + adapter-load window). Any OTHER
+      // failure propagates immediately: a real evaluation error must not be laundered by retries.
+      const pinned = (v: number): Promise<number> =>
+        withEngineRetry(
+          async () => (await bench.runRecallBenchmark(payload.adapter, { version: v, sampleSize: 15 })).meanFidelity as number,
+          {
+            // Deployments restart engines at different speeds; tests must not sleep 30s per retry
+            // (hermetic-suite rule). Same env-injection pattern as every other timing knob here.
+            delayMs: Number((opts.env ?? process.env).SAIP_GATE_RETRY_DELAY_MS ?? 30_000),
+            onRetry: (attempt, e) => process.stderr.write(
+              `[saip-training] gate: engine not answering ${payload.adapter}@v${v} (attempt ${attempt}/8: ${e.message.slice(0, 80)}) — retrying\n`),
+          },
+        )
       if (incumbent === null) return { candidate: await pinned(candidate), incumbent: null }
       const inc = await pinned(incumbent)
       return { candidate: await pinned(candidate), incumbent: inc }

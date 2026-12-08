@@ -45,7 +45,7 @@ async function gated(margin?: number, scoreOf?: (version: number) => number | 'f
   const ctx = await createApp({
     storage,
     adapters,
-    env: { SAIP_STORAGE: 'memory', SAIP_TRAINING_DATA_DIR: mkdtempSync(join(tmpdir(), 'saip-gd-')), SAIP_ADAPTER_OUTPUT_DIR: mkdtempSync(join(tmpdir(), 'saip-go-')) },
+    env: { SAIP_STORAGE: 'memory', SAIP_TRAINING_DATA_DIR: mkdtempSync(join(tmpdir(), 'saip-gd-')), SAIP_ADAPTER_OUTPUT_DIR: mkdtempSync(join(tmpdir(), 'saip-go-')), SAIP_GATE_RETRY_DELAY_MS: '5' },
     security: { dev_mode: true },
     config: { training: { precision: 'bf16' }, adapter: { default_rank: 16, default_alpha: 32, target_modules: ['q_proj'] } },
   }) as any
@@ -126,6 +126,23 @@ describe('promotion gate — decisions (#385)', () => {
     expect(manifest, 'deferred ≠ deleted: the staged version must remain auditable and loadable by pin').toBeTruthy()
     const weights = await storage.getBytes('adapters/coding/v000002/adapter_model.safetensors')
     expect(Buffer.from(weights!).toString()).toBe('LORA-BYTES')
+  })
+
+  it('rides out a TRANSIENT engine outage and still commits (the round-2 cycle-2 regression)', async () => {
+    // vLLM is down for the first probes after a training cycle (single-GPU lifecycle) and comes
+    // back mid-evaluation. Recorded live: candidate v12 was written off as `unmeasured` while
+    // healthy because the gate one-shotted its probes into a 503 storm.
+    let outages = 0
+    const { latestOf, decisionOf, trainAndGate } = await gated(undefined, (v) => {
+      if (v === 1) return 0.25
+      if (outages < 2) { outages++; return 'fail' as const } // benchmark_unreachable twice, then answers
+      return 0.40
+    })
+    await trainAndGate()
+    await trainAndGate()
+    expect(outages).toBe(2)
+    expect(await latestOf(), 'a recovered evaluation must reach a real verdict').toBe(2)
+    expect((await decisionOf(2))?.decision).toBe('committed')
   })
 
   it('unmeasured neither commits nor rejects — an outage cannot fire the gate in either direction', async () => {

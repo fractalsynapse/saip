@@ -52,7 +52,12 @@ const TOKEN = envGet('SAIP_GATEWAY_TOKEN')
 const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` }
 
 const TRAIN_TIMEOUT_MS = 4 * 3600_000
-const PROMOTE_TIMEOUT_MS = 6 * 60_000
+// Gated promotion ( #385) stages, then benchmarks candidate AND incumbent back-to-back:
+// ~2 min upload/verify + ~6-8 min of 15-completion probes × 2 versions + engine loads.
+// 6 min (the ungated-era value) timed out before the decision existed — cycle 1 of round 2
+// recorded no_promotion while the gateway was mid-gate, and the real verdict (deferred) landed
+// minutes later, unread.
+const PROMOTE_TIMEOUT_MS = 25 * 60_000
 const log = (m: string): void => { process.stdout.write(`[loop] ${m}\n`) }
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
@@ -276,12 +281,21 @@ async function main(): Promise<void> {
       if (!decision && !outcome.promoted) {
         record.status = 'no_promotion'
         state.cycles.push(record)
-        log(`cycle ${cycle}: neither a gate decision nor an index move — recorded, cycle advances`)
+        log(`cycle ${cycle}: neither a gate decision nor an index move within ${PROMOTE_TIMEOUT_MS / 60000}min — recorded, cycle advances`)
+        appendFileSync(metricsPath, JSON.stringify({
+          ts: new Date().toISOString(), cycle, jobId: record.jobId, status: 'no_promotion',
+          fidelity: null, params: record.params,
+        }) + '\n')
         state.cycle++; state.jobId = undefined; state.phase = 'train'; saveState(state)
         continue
       }
       let gateConsumed = false
       if (decision) {
+        // ANY decision consumes the cycle. Falling through to the benchmark phase on an unmeasured
+        // verdict re-ran an UNPINNED probe — which measures @latest, the INCUMBENT — and recorded
+        // 26.7% as if it were this cycle's candidate (round-2 cycle 2). A version the gate could
+        // not measure has no fidelity; saying so is the whole unmeasured-is-not-zero discipline.
+        gateConsumed = true
         record.gate = decision.decision
         record.promoted = (decision.decision === 'committed' || decision.decision === 'first_version')
           ? decision.version : undefined
@@ -290,7 +304,6 @@ async function main(): Promise<void> {
         // The gate ALREADY measured this cycle's artifact (the candidate run persists last) — the
         // benchmark phase reads that evidence instead of re-running 15 generations.
         if (decision.candidate?.fidelity !== undefined) {
-          gateConsumed = true
           record.fidelity = decision.candidate.fidelity
           record.status = decision.decision === 'deferred' ? 'succeeded_deferred' : 'succeeded'
           const latest = await http(`${TRAIN_URL}/v1/benchmark/latest?adapter=${ADAPTER}`)
@@ -312,6 +325,9 @@ async function main(): Promise<void> {
             state.weakDocs = next
             writeFileSync(weakPath, JSON.stringify(next, null, 2))
           }
+        } else {
+          record.status = decision.decision === 'unmeasured' ? 'unmeasured' : 'deferred'
+          if (decision.decision === 'unmeasured') record.error = decision.reason ?? decision.candidate?.error
         }
       } else {
         record.promoted = outcome.promoted
@@ -325,7 +341,7 @@ async function main(): Promise<void> {
           hallucination: record.hallucination, structural: record.structural, params: record.params,
           incumbentFidelity: decision?.incumbent?.fidelity ?? null, margin: decision?.margin,
         }) + '\n')
-        log(`cycle ${cycle}: fidelity=${(record.fidelity! * 100).toFixed(1)}%${record.gate === 'deferred' ? ' (held below — incumbent keeps serving)' : ''} weakDocs=${Object.keys(state.weakDocs).length}`)
+        log(`cycle ${cycle}: ${record.fidelity !== undefined ? `fidelity=${(record.fidelity * 100).toFixed(1)}%` : `UNMEASURED (${record.gate})`} — ${record.gate} weakDocs=${Object.keys(state.weakDocs).length}`)
         state.cycle++; state.jobId = undefined; state.phase = 'train'; state.benchmarkAttempts = 0
         saveState(state)
         continue
