@@ -96,6 +96,53 @@ describe('completion probe (#376) — the shape a pretrain adapter answers', () 
   })
 })
 
+describe('pinned attribution (#385) — a pinned probe is never answered by an unpinned model', () => {
+  it('the chat fallback keeps the pinned model id (the v11-verdict regression)', async () => {
+    // Engine 404s the unloaded LoRA; the fallback must ask the gateway for ml-engineer@000011
+    // EXACTLY. The first implementation sent the bare adapterId — the gateway resolved @latest,
+    // and the gate compared two chat runs of the incumbent, reading noise as a candidate score.
+    const bodies: any[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any) => {
+      if (String(url).startsWith('http://engine')) return { ok: false, status: 404 }
+      bodies.push(JSON.parse(init.body))
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'answered' } }] }) }
+    }))
+    const tests = await generateRecallTests(await corpus(), { maxTestsPerDoc: 1 })
+    await runRecallBenchmark(tests, {
+      gatewayUrl: 'http://gateway', authToken: 'x', adapterId: 'ml-engineer',
+      completionsUrl: 'http://engine/v1', modelId: 'ml-engineer@000011',
+    })
+    expect(bodies.length).toBeGreaterThan(0)
+    for (const b of bodies) {
+      expect(b.model, 'fallback must stay pinned').toBe('ml-engineer@000011')
+    }
+  })
+
+  it('every result records which instrument answered, and the run summarizes it', async () => {
+    // Mixed run: first test completes on the engine, the rest fall back to chat.
+    let n = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).startsWith('http://engine')) {
+        n++
+        if (n === 1) return { ok: true, status: 200, json: async () => ({ choices: [{ text: longSection.slice(60, 200) }] }) }
+        return { ok: false, status: 404 }
+      }
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'chat answer' } }] }) }
+    }))
+    const tests = await generateRecallTests(await corpus(), { maxTestsPerDoc: 3 })
+    const result = await runRecallBenchmark(tests, {
+      gatewayUrl: 'http://gateway', authToken: 'x', adapterId: 'ml-engineer',
+      completionsUrl: 'http://engine/v1', modelId: 'ml-engineer@000012',
+    })
+    expect(result.modelId).toBe('ml-engineer@000012')
+    expect(result.completionProbeCount, 'one engine completion among chat fallbacks').toBe(1)
+    const modes = result.results.map((r) => r.probeMode)
+    expect(modes.filter((m) => m === 'completion').length).toBe(1)
+    expect(modes.filter((m) => m === 'chat').length).toBe(result.results.length - 1)
+    for (const r of result.results) expect(r.modelId).toBe('ml-engineer@000012')
+  })
+})
+
 describe('runRecallBenchmark — unmeasured is not zero', () => {
   it('throws benchmark_unreachable when every request fails (the cycle-1 shape: 0-3ms, empty)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503 })))

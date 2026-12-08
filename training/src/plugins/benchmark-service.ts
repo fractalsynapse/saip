@@ -109,6 +109,34 @@ export class BenchmarkService extends Service {
     const modelId = options?.version !== undefined
       ? `${adapterId}@${String(options.version).padStart(6, '0')}`
       : adapterId
+
+    // Pre-load the pinned version THROUGH THE GATEWAY (#385). The engine only serves LoRAs it was
+    // told to load; the completion probes go straight to the engine and would 404 into the chat
+    // fallback for any version the gateway hasn't materialized yet. One tiny pinned chat makes the
+    // loader do exactly that (R2 → volume → load_lora_adapter), so the real instrument — the
+    // continuation probe — is the one that answers. Failure taxonomy matters: a version the
+    // gateway cannot resolve is a permanent fact (throw, do not retry), an engine that is down or
+    // restarting is transient (benchmark_unreachable, which the promotion gate rides out).
+    if (options?.version !== undefined) {
+      let warmStatus = 0
+      let warmError = ''
+      try {
+        const res = await fetch(`${this.inferenceUrl}/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${this.authToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: modelId, messages: [{ role: 'user', content: 'hi' }], max_tokens: 1, temperature: 0 }),
+        })
+        warmStatus = res.status
+        if (!res.ok) warmError = (await res.text()).slice(0, 200)
+      } catch (e) { warmError = (e as Error).message }
+      if (warmStatus === 404) {
+        throw new Error(`pinned_version_unservable: the gateway cannot resolve ${modelId} — ${warmError}`)
+      }
+      if (warmStatus !== 200) {
+        throw new Error(`benchmark_unreachable: pinned warm-up of ${modelId} failed (${warmStatus || 'transport'}): ${warmError}`)
+      }
+    }
+
     const result = await runRecallBenchmark(tests, {
       gatewayUrl: this.inferenceUrl,
       authToken: this.authToken,
