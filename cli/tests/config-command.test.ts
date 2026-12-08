@@ -6,14 +6,14 @@
  * Second: the store sits below the shell in resolution order, which is a footgun the tool must
  * surface rather than leave for someone to discover at 2am.
  */
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest'
 import { Context } from 'cordis'
-import { mkdtempSync, readFileSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, statSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CommandRegistryService } from '../src/lib/command-registry.js'
 import configPlugin, { runConfig, maskValue, buildStore } from '../src/commands/config.js'
-import { SecretStore, MemoryKeySource, PassphraseKey, KeyFileKey } from '@saip/shared'
+import { SecretStore, MemoryKeySource, PassphraseKey, KeyFileKey, envFilePath } from '@saip/shared'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MemoryKeySource, SecretStore } from '@saip/shared'
@@ -46,6 +46,22 @@ async function boot() {
 let out: string[]
 beforeEach(() => { out = [] })
 const capture = () => { const o = console.log; console.log = (...a: unknown[]) => out.push(a.map(String).join(' ')); return () => { console.log = o } }
+
+/**
+ * Whole-file hermeticity guard (#390). `runConfig` resolves its env file through `envFilePath()`,
+ * which — with no injected path and an empty `env` — walks up from cwd and discovers the REAL
+ * repo `.env`. A mutating `config unset SAIP_R2_BUCKET` without a pinned `envPath` therefore
+ * deleted the developer's live bucket line, crash-looping the next gateway restart. This snapshot
+ * fails the whole file if any case mutates the discovered `.env`, so the leak cannot silently
+ * return. Read-only on the real file; on CI (no `.env`) both snapshots are null and it passes.
+ */
+const DISCOVERED_ENV = envFilePath({})
+let envBefore: string | null = null
+beforeAll(() => { envBefore = existsSync(DISCOVERED_ENV) ? readFileSync(DISCOVERED_ENV, 'utf8') : null })
+afterAll(() => {
+  const after = existsSync(DISCOVERED_ENV) ? readFileSync(DISCOVERED_ENV, 'utf8') : null
+  expect(after, `this suite mutated the developer's real .env at ${DISCOVERED_ENV} (#390) — pin envPath: NO_ENV on every mutating runConfig call`).toBe(envBefore)
+})
 
 describe('saip config dispatch through the registry', () => {
   it('registers with positional arguments declared', async () => {
@@ -161,7 +177,7 @@ describe('maskValue', () => {
 describe('saip config set / unset', () => {
   it('persists a value that a fresh reader can retrieve', async () => {
     const store = await mkStore()
-    const r = await runConfig(store, { value: 'rotated' }, ['set', 'SAIP_HF_TOKEN'], { env: {} })
+    const r = await runConfig(store, { value: 'rotated' }, ['set', 'SAIP_HF_TOKEN'], { env: {}, envPath: NO_ENV })
     expect(r.code).toBe(0)
     expect(await new SecretStore({ path: store.path, keySources: [new MemoryKeySource('passphrase', KEY)] }).get('SAIP_HF_TOKEN')).toBe('rotated')
     // The write path must not print the value it was given.
@@ -171,7 +187,7 @@ describe('saip config set / unset', () => {
   it('reads a piped value from stdin mode without it becoming an argument', async () => {
     const store = await mkStore()
     const r = await runConfig(store, { stdin: true }, ['set', 'SAIP_X'], {
-      env: {}, readStdin: async () => 'piped-secret\n',
+      env: {}, envPath: NO_ENV, readStdin: async () => 'piped-secret\n',
     })
     expect(r.code).toBe(0)
     expect(await store.get('SAIP_X')).toBe('piped-secret')
@@ -179,15 +195,15 @@ describe('saip config set / unset', () => {
 
   it('refuses an interactive-less empty value rather than storing nothing', async () => {
     const store = await mkStore()
-    const r = await runConfig(store, { stdin: true }, ['set', 'SAIP_X'], { env: {}, readStdin: async () => '' })
+    const r = await runConfig(store, { stdin: true }, ['set', 'SAIP_X'], { env: {}, envPath: NO_ENV, readStdin: async () => '' })
     expect(r.code).toBe(1)
     expect(await store.get('SAIP_X')).toBeUndefined()
   })
 
   it('unset reports whether anything was removed', async () => {
     const store = await mkStore()
-    expect((await runConfig(store, {}, ['unset', 'SAIP_R2_BUCKET'], { env: {} })).code).toBe(0)
-    const r = await runConfig(store, {}, ['unset', 'SAIP_R2_BUCKET'], { env: {} })
+    expect((await runConfig(store, {}, ['unset', 'SAIP_R2_BUCKET'], { env: {}, envPath: NO_ENV })).code).toBe(0)
+    const r = await runConfig(store, {}, ['unset', 'SAIP_R2_BUCKET'], { env: {}, envPath: NO_ENV })
     expect(r.code).toBe(1)
     expect(r.lines.join(' ')).toMatch(/not set|was not/i)
   })
@@ -262,7 +278,7 @@ describe('store creation prompts (#73)', () => {
     // Answers are keyed to the question, not the call count: the value itself is prompted for
     // when no --stdin/--value is given, so an order-based fake silently shifts out of phase.
     const r = await runConfig(store, { value: 'the-secret' }, ['set', 'SAIP_X'], {
-      env: {},
+      env: {}, envPath: NO_ENV,
       prompt: async (q) => { asked.push(q); return q.startsWith('confirm') ? 'two' : 'one' },
     })
     expect(asked.length).toBe(2)
@@ -273,7 +289,7 @@ describe('store creation prompts (#73)', () => {
 
   it('refuses an empty passphrase rather than creating an unrecoverable store', async () => {
     const store = new SecretStore({ path: join(mkdtempSync(join(tmpdir(), 'saip-c-')), 's.enc.json'), keySources: [new MemoryKeySource('passphrase', null)] })
-    const r = await runConfig(store, { value: 'v' }, ['set', 'SAIP_X'], { env: {}, prompt: async () => '' })
+    const r = await runConfig(store, { value: 'v' }, ['set', 'SAIP_X'], { env: {}, envPath: NO_ENV, prompt: async () => '' })
     expect(r.code).toBe(1)
     expect(r.lines.join(' ')).toMatch(/passphrase is required/)
     expect(store.exists()).toBe(false)
@@ -283,7 +299,7 @@ describe('store creation prompts (#73)', () => {
     const path = join(mkdtempSync(join(tmpdir(), 'saip-c-')), 's.enc.json')
     // No usable key to begin with, so creation must come from the prompt itself.
     const store = new SecretStore({ path, keySources: [new MemoryKeySource('passphrase', null)] })
-    const r = await runConfig(store, { value: 'v' }, ['set', 'SAIP_X'], { env: {}, prompt: async () => 'same-twice' })
+    const r = await runConfig(store, { value: 'v' }, ['set', 'SAIP_X'], { env: {}, envPath: NO_ENV, prompt: async () => 'same-twice' })
     expect(r.code).toBe(0)
     // Read it back through a passphrase source, not the raw placeholder key: the store is keyed
     // by scrypt('same-twice'), which is the whole point of the confirm flow.
