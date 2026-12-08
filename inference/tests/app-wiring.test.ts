@@ -19,7 +19,7 @@ describe('createApp wiring', () => {
     // Asserted as the SET, not a count: a numeric assert breaks on every legitimate new profile and
     // tells an reader nothing about which adapters the gateway actually loaded (#331 added `preference`).
     expect(ctx.gatewayState.config.adapters.map((a: { name: string }) => a.name).sort())
-      .toEqual(['coding', 'default-agent', 'general', 'ml-engineer', 'preference'])
+      .toEqual(['coding', 'default-agent', 'general', 'ml-engineer', 'ml-engineer-behavior', 'ml-engineer-hybrid', 'ml-engineer-preference', 'preference'])
     // same storage instance is shared across plugins
     await ctx.gatewayState.storage.put('x', 'y')
     expect(await storage.get('x')).toBe('y')
