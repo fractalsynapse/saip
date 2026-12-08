@@ -352,13 +352,14 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
     const gateEvaluate = async (candidate: number, incumbent: number | null): Promise<{ candidate: number; incumbent: number | null }> => {
       const bench = (ctx as any).benchmarkService
       if (!bench) throw new Error('benchmark_unavailable: BenchmarkService not installed')
-      // Incumbent measured AFTER the candidate: if the candidate probe cannot run, the whole
-      // evaluation fails as unmeasured — no partial scores to misread. Same deterministic sample
-      // both times (corpus unchanged between the two back-to-back runs).
+      // Incumbent FIRST: both runs persist to the benchmark history, so ordering the candidate
+      // last makes it the stored `latest` — what the loop (and an operator checking
+      // GET /v1/benchmark/latest) reads to pick weak docs. Any probe failing still aborts the
+      // whole evaluation as unmeasured; same deterministic sample both times.
       const pinned = async (v: number) => (await bench.runRecallBenchmark(payload.adapter, { version: v, sampleSize: 15 })).meanFidelity as number
-      const cand = await pinned(candidate)
-      if (incumbent === null) return { candidate: cand, incumbent: null }
-      return { candidate: cand, incumbent: await pinned(incumbent) }
+      if (incumbent === null) return { candidate: await pinned(candidate), incumbent: null }
+      const inc = await pinned(incumbent)
+      return { candidate: await pinned(candidate), incumbent: inc }
     }
     void (gate?.gate === 'recall-benchmark'
       ? (ctx as any).r2Sync
