@@ -214,10 +214,20 @@ adapters:
       data_scopes: [documents]
       params:
         chunk_chars: 1600
-        num_epochs: 1
-        learning_rate: 0.00002
+        # Round-1 findings baked in as defaults (#376): 1 epoch plateaued at ~25% and a 2nd
+        # epoch changed nothing (exposure is not the lever), while lora_r 32 lifted fidelity
+        # to ~28% — but the cycle-10 decay to 1.3e-5 gave it all back, so the floor is 1.6e-5.
+        num_epochs: 2
+        learning_rate: 0.000016
+        lora_r: 32
+        lora_alpha: 64
         # Code files oversampled 2x: denser than prose, harder to retain (#376 weighted sampling).
         code_weight: 2
+    # #385: a trained version serves only when it beats the incumbent on the recall benchmark.
+    # The loop's v10 auto-promoted over v8 at 3.5 points worse — this gate makes that impossible.
+    promotion:
+      gate: recall-benchmark
+      margin: 0.01
 
   # Composite user adapter: weights per component + overall gain.
   # Compiled offline (ΔW = Σ wᵢ·ΔWᵢ, then ×gain) into one named artifact.

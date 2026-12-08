@@ -183,6 +183,26 @@ against `general` (rather than the default `coding`) shows dsh talked to the tra
 `adapters/_index.json` for the promoted version and `Loaded new LoRA adapter: name 'general@000002'` in the
 engine log closes the chain: **trained → promoted → loaded → selected by the harness → answered**.
 
+## The Promotion Gate
+
+Success at the trainer and readiness to serve are different claims (#385). The promotion path splits at its own existing seam — bytes uploaded and verified, version manifest written, **then** the index moves — and a gated adapter stops at the manifest:
+
+```
+job succeeds ─→ stage (bytes + manifest, index untouched)
+                    │
+                    ├─ benchmark candidate  (name@vNNNNNN, pinned)
+                    ├─ benchmark incumbent  (the live @latest, same session, same sample)
+                    │
+                    ├─ candidate > incumbent + margin ─→ commit (index moves) ─→ composite recompile
+                    └─ otherwise ─→ deferred: incumbent keeps serving, decision recorded
+```
+
+The decision (`committed` / `deferred` / `first_version` / `unmeasured`) lands on the job record and in `adapters/<name>/decisions/`, because the question "why is v8 serving instead of the newer v10?" must be answerable from storage months later, not from anyone's memory.
+
+Two properties make this safe rather than clever. The **staged version is benchmarkable**: the loader accepts any pinned version whose manifest exists, so measurement never requires publication. And **unmeasured is never a verdict**: if the engine cannot be reached, the incumbent stays live and the candidate waits — a broken probe must not reject a good adapter any more than it may approve one. This is the same discipline the recall suite learned the hard way in its first live loops, where an unreachable engine scored a fake `fidelity=0`.
+
+The live evidence for the gate is the ml-engineer loop itself: v10 trained successfully at a degraded learning rate and auto-promoted over v8 while scoring **3.5 points worse** — the deployment served a regression until it was rolled back by hand.
+
 ### Why restarts matter here
 
 vLLM keeps only the LoRAs it was given at boot (`--lora-modules`); anything registered at runtime is lost
@@ -212,7 +232,7 @@ SAIP encourages generalization through several mechanisms:
 - **Aggregation across sessions**: KTO training sees rewards from many callers and many contexts. Patterns that hold across diverse situations survive; idiosyncratic preferences wash out.
 - **Feedback dimensions**: multi-dimensional feedback (not just a scalar) allows the model to learn that "concise" and "accurate" are separate axes that sometimes conflict.
 - **Adapter composition**: specialized adapters capture domain-specific knowledge while the base model retains general capabilities. Generalization happens at the composition level, not just within a single model's weights.
-- **Versioned promotion**: adapters are versioned and evaluated before promotion. An adapter that improves performance on held-out evaluations has generalized; one that only improves on training data has memorized.
+- **Versioned promotion**: adapters are versioned, and a gated adapter is benchmarked against the incumbent **before** it can serve (#385, `promotion:` in [Adapter Definitions](/saip/reference/adapter-definitions/)). An adapter that improves performance on the held-out recall evaluation has generalized; one that only improves on training data has memorized; and one that cannot be measured does not displace what is already serving.
 
 The learning loop does not guarantee generalization. No system does. But by making the transformation from experience to training data explicit, by separating knowledge from strategy from preference, and by tracking epistemic provenance, SAIP makes generalization failures visible and addressable rather than invisible and permanent.
 

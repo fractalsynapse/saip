@@ -47,6 +47,11 @@ export interface LearningApiConfig {
   /** Optional auth middleware applied to the whole jobs subtree (fail-closed enforcement). */
   authMiddleware?: MiddlewareHandler<any>
   /**
+   * Promotion path, injected for the rollback route (#385). Absent means the route answers 503 by
+   * name — the compositeMerge/benchmark precedent: a route without a backend never fakes success.
+   */
+  r2Sync?: { rollback(adapter: string, version: number): Promise<unknown> }
+  /**
    * Composite merge executor, injected rather than reached through the context so the dependency is
    * declared — Cordis throws on an undeclared property read, which is what caught the same mistake in
    * #244's route. Absent means the compile endpoint answers 503 by name, never "ok" without a backend.
@@ -89,6 +94,7 @@ export class LearningApiService extends Service {
   private trainingConfig?: Record<string, unknown>
   private defaultAdapterFor: (callerId?: string) => string | undefined
   private authMiddleware?: MiddlewareHandler<any>
+  private r2Sync?: LearningApiConfig['r2Sync']
   private mergeSvc?: { merge(plan: unknown): Promise<unknown>; available: boolean }
   private benchmark?: LearningApiConfig['benchmark']
   private registryAdapters?: import('@saip/shared').AdapterDefinition[]
@@ -111,6 +117,7 @@ export class LearningApiService extends Service {
     this.trainingConfig = config.trainingConfig
     this.defaultAdapterFor = config.defaultAdapterFor ?? (() => undefined)
     this.authMiddleware = config.authMiddleware
+    this.r2Sync = config.r2Sync
     this.mergeSvc = config.compositeMerge
     this.benchmark = config.benchmark
     this.registryAdapters = config.registryAdapters
@@ -146,6 +153,8 @@ export class LearningApiService extends Service {
     // the guard on the prefix rather than the exact path is the lesson #197a already paid for; any
     // route added under /v1/learning/compiles later is covered without anyone remembering.
     if (this.authMiddleware) (app as any).use('/v1/learning/compiles*', this.authMiddleware)
+    // #385: rollback is mutating and index-moving — same fail-closed treatment as cancel.
+    if (this.authMiddleware) (app as any).use('/v1/learning/adapters/*', this.authMiddleware)
 
     // Compile on demand (#245): a composite whose components moved while the gateway was down, or an
     // operator retuning merge weights without retraining anything.
@@ -334,6 +343,26 @@ export class LearningApiService extends Service {
     // ─── Benchmark API (#376) ──────────────────────────────────────────────
 
     /** Run a recall benchmark against an adapter. */
+    // Roll the served pointer back to a previously promoted version (#385). Immutable artifacts
+    // make this cheap: no bytes move, only the index does — which is also why the promotion gate
+    // can defer confidently (the incumbent stays complete) and why recovery needs no retraining.
+    app.post('/v1/learning/adapters/:name/rollback', async (c) => {
+      if (!this.r2Sync) return c.json({ error: { code: 'promotion_unavailable', message: 'r2Sync not installed' } }, 503)
+      let body: any
+      try { body = await c.req.json() } catch { return c.json({ error: { code: 'bad_request', message: 'JSON body required' } }, 400) }
+      const version = body?.version
+      if (!Number.isInteger(version) || version < 1) {
+        return c.json({ error: { code: 'bad_request', message: 'version must be a positive integer' } }, 400)
+      }
+      try {
+        const idx = await this.r2Sync.rollback(c.req.param('name'), version) as any
+        return c.json({ adapter: c.req.param('name'), latest: idx?.adapters?.[c.req.param('name')]?.latest }, 200)
+      } catch (e: any) {
+        const status = e?.code === 'unknown_adapter' || e?.code === 'unknown_version' ? 404 : 500
+        return c.json({ error: { code: e?.code ?? 'rollback_failed', message: e.message } }, status)
+      }
+    })
+
     app.post('/v1/benchmark/run', async (c) => {
       const svc = this.benchmark
       if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)

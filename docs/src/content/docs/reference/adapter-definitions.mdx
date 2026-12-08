@@ -46,6 +46,29 @@ Declares how a leaf adapter learns — the formal path from accumulated data to 
 
 A learning job that targets an adapter inherits its `strategy` and `data_scopes` unless the request overrides them explicitly. A `library:<name>` scope resolves at job time against the manifest the inference gateway materializes from the [libraries config](/saip/reference/configuration/#libraries); an unknown or empty library fails the job before any training runs. See [Learning API](/saip/reference/api-training/).
 
+## Promotion Gate (`promotion:`)
+
+Without a gate, a successful training job publishes immediately: bytes verified, manifest written, `adapters/_index.json` moves `latest`, and the deployment serves it. The gate turns that step into a decision with evidence (#385):
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `gate` | string | No | `recall-benchmark` — the version is **staged** (uploaded, verified, manifest written, index untouched) until the gateway benchmarks it against the incumbent with the recall suite. |
+| `margin` | number | No | Improvement required to publish, absolute on benchmark fidelity (default `0.01`). Measured run-to-run noise on the live loop is ±0.005; anything smaller is a coin flip. |
+
+With the gate on, the flow is: job succeeds → **stage** → benchmark the candidate pinned (`name@vNNNNNN`) and the incumbent pinned, in the same engine session on the same deterministic sample → **commit iff candidate > incumbent + margin**. Otherwise the version stays staged, `latest` is untouched, and the decision is annotated on the job record and written to `adapters/<name>/decisions/<version>.json`.
+
+Two verifications make staging safe: the promotion ordering already keeps the index as the only object readers consult (bytes exist before `latest` names them, never after), and the inference loader accepts **any pinned version whose manifest exists** — so a staged candidate is benchmarkable without being live.
+
+A failed measurement neither commits nor rejects: the `unmeasured` verdict keeps the incumbent serving. Scoring an unreachable engine as zero — and letting a broken probe *reject* a good adapter — is the same failure this whole gate exists to eliminate. Adapters with no incumbent commit as `first_version` (the benchmark still runs, recording the baseline). Composite recompiles fire on commit only; a deferred version never propagates into a merge.
+
+```yaml
+adapters:
+  - name: ml-engineer
+    trainable: true
+    training: { strategy: knowledge_embedding, data_scopes: [documents] }
+    promotion: { gate: recall-benchmark, margin: 0.01 }
+```
+
 ## Composition Spec (`composite:`)
 
 Composites merge component deltas offline into one artifact so vLLM can serve them as a single adapter (its per-request constraint):

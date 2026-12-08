@@ -45,6 +45,24 @@ export interface PromoteResult {
   id: string
 }
 
+/**
+ * The record a promotion decision leaves behind (#385). `deferred` and `unmeasured` both mean the
+ * incumbent still serves; only their reasons differ, and the reason must be readable without
+ * re-measuring anything.
+ */
+export interface PromotionDecision {
+  decision: 'committed' | 'deferred' | 'first_version' | 'unmeasured'
+  adapter: string
+  job_id: string
+  /** The staged version this decision is about. */
+  version: number
+  at: string
+  margin?: number
+  reason?: string
+  candidate: { version: number; fidelity?: number; error?: string }
+  incumbent: { version: number; fidelity: number | null } | null
+}
+
 export class PromotionError extends Error {
   constructor(message: string, readonly code: string) {
     super(message)
@@ -76,8 +94,33 @@ export class R2SyncService extends Service {
     }
   }
 
-  /** Upload a trained adapter as the next version of its lineage. */
-  async promote(req: PromoteRequest): Promise<PromoteResult> {
+  /**
+   * The next version number: past every directory that exists, not just the committed `latest` (#385).
+   *
+   * With the gate on, a deferred candidate stays staged — bytes and manifest present, index silent.
+   * Assigning `latest + 1` after that would hand the NEXT candidate the same prefix: two different
+   * artifacts, one directory, a manifest that flips underneath the first. The version counter must
+   * count history, not visibility.
+   */
+  private async nextVersion(adapter: string, committedLatest: number): Promise<number> {
+    let highest = committedLatest
+    const keys = await this.storage.list(`adapters/${adapter}/`).catch(() => [] as string[])
+    for (const key of keys) {
+      const m = /^adapters\/[^/]+\/v(\d{6})\//.exec(key)
+      if (m) highest = Math.max(highest, Number(m[1]))
+    }
+    return highest + 1
+  }
+
+  /**
+   * Steps 1–3 of a promotion: upload, verify by read-back, write the version manifest.
+   *
+   * A staged version is complete but INVISIBLE: the index has not moved, so `@latest` and every
+   * reader that resolves through it never see it — while the inference loader's pinned form
+   * (`name@vNNNNNN`, manifest probe) can. That is exactly what makes a pre-commit benchmark
+   * possible without publishing anything (#385).
+   */
+  async stage(req: PromoteRequest): Promise<PromoteResult> {
     const bodies = new Map<string, Buffer>()
     for (const file of ARTIFACT_FILES) {
       const local = join(req.path, file)
@@ -93,7 +136,7 @@ export class R2SyncService extends Service {
 
     const index = await this.readIndex()
     const lineage: AdapterLineage = index.adapters[req.adapter] ?? { latest: 0, versions: {} }
-    const version = lineage.latest + 1
+    const version = await this.nextVersion(req.adapter, lineage.latest)
     const prefix = `adapters/${req.adapter}/v${pad(version)}/`
 
     // 1. bytes
@@ -143,18 +186,99 @@ export class R2SyncService extends Service {
     }
     await this.storage.put(`${prefix}manifest.json`, JSON.stringify(manifest, null, 2))
 
-    // 4. the commit: index last, and only now does @latest move
-    const entry: AdapterVersionEntry = {
+    return { version, prefix, id: manifest.id }
+  }
+
+  /** Step 4: the commit. Index last, and only now does @latest move. */
+  async commitStage(adapter: string, version: number, entry: AdapterVersionEntry): Promise<void> {
+    const index = await this.readIndex()
+    const lineage: AdapterLineage = index.adapters[adapter] ?? { latest: 0, versions: {} }
+    index.adapters[adapter] = { latest: version, versions: { ...lineage.versions, [String(version)]: entry } }
+    index.updated_at = entry.trained_at
+    await this.storage.put(INDEX_KEY, JSON.stringify(index, null, 2))
+  }
+
+  /** Upload a trained adapter as the next version of its lineage (stage + commit). */
+  async promote(req: PromoteRequest): Promise<PromoteResult> {
+    const staged = await this.stage(req)
+    const at = new Date().toISOString()
+    await this.commitStage(req.adapter, staged.version, {
       job_id: req.job_id,
       base_model: req.base_model ?? '',
       trained_at: at,
       ...(req.records !== undefined ? { records: req.records } : {}),
-    }
-    index.adapters[req.adapter] = { latest: version, versions: { ...lineage.versions, [String(version)]: entry } }
-    index.updated_at = at
-    await this.storage.put(INDEX_KEY, JSON.stringify(index, null, 2))
+    })
+    return staged
+  }
 
-    return { version, prefix, id: manifest.id }
+  /**
+   * Promotion as a decision with evidence (#385).
+   *
+   * stage → benchmark candidate + incumbent (back to back, one engine session, the deterministic
+   * sample) → commit iff the candidate beats the incumbent by more than `margin`. The verdict is
+   * written to `adapters/<name>/decisions/vNNNNNN.json` beside the manifest, because "why is the
+   * older version serving?" must be answerable from storage months later.
+   *
+   * `unmeasured` is its own verdict: a failed evaluation neither commits nor rejects. The incumbent
+   * keeps serving and the candidate waits, staged — a broken probe firing this gate in either
+   * direction would be the #380 bug wearing a new hat.
+   */
+  async promoteGated(
+    req: PromoteRequest,
+    gate: { margin?: number },
+    evaluate: (candidateVersion: number, incumbentVersion: number | null) => Promise<{ candidate: number; incumbent: number | null }>,
+  ): Promise<PromoteResult & { decision: PromotionDecision }> {
+    const staged = await this.stage(req)
+    const margin = gate.margin ?? 0.01
+    const index = await this.readIndex()
+    const incumbent = index.adapters[req.adapter]?.latest ?? 0
+
+    let decision: PromotionDecision
+    const at = new Date().toISOString()
+    if (!incumbent) {
+      // Nothing to protect: the first version commits unconditionally so the adapter can serve at
+      // all; the evaluation still runs when possible to record the baseline of its own history.
+      let baseline: number | null = null
+      let baselineError: string | undefined
+      try { baseline = (await evaluate(staged.version, null)).candidate } catch (e) { baselineError = (e as Error).message }
+      decision = {
+        decision: 'first_version', adapter: req.adapter, job_id: req.job_id, version: staged.version, at,
+        candidate: { version: staged.version, ...(baseline !== null ? { fidelity: baseline } : { error: baselineError }) },
+        incumbent: null,
+      }
+    } else {
+      try {
+        const scores = await evaluate(staged.version, incumbent)
+        const beats = scores.candidate > scores.incumbent! + margin
+        decision = {
+          decision: beats ? 'committed' : 'deferred',
+          adapter: req.adapter, job_id: req.job_id, version: staged.version, at, margin,
+          candidate: { version: staged.version, fidelity: scores.candidate },
+          incumbent: { version: incumbent, fidelity: scores.incumbent },
+        }
+      } catch (e) {
+        decision = {
+          decision: 'unmeasured',
+          adapter: req.adapter, job_id: req.job_id, version: staged.version, at, margin,
+          reason: (e as Error).message,
+          candidate: { version: staged.version, error: (e as Error).message },
+          incumbent: { version: incumbent, fidelity: null },
+        }
+      }
+    }
+
+    if (decision.decision === 'committed' || decision.decision === 'first_version') {
+      await this.commitStage(req.adapter, staged.version, {
+        job_id: req.job_id,
+        base_model: req.base_model ?? '',
+        trained_at: at,
+        ...(req.records !== undefined ? { records: req.records } : {}),
+      })
+    }
+
+    const key = `adapters/${req.adapter}/decisions/${pad(staged.version)}.json`
+    await this.storage.put(key, JSON.stringify(decision, null, 2))
+    return { ...staged, decision }
   }
 
   /**

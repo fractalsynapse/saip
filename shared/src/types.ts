@@ -47,8 +47,25 @@ export interface AdapterDefinition {
   base?: string
   /** Present on leaf adapters: how this adapter learns */
   training?: TrainingLinkage
+  /**
+   * Gate that decides whether a trained version becomes the served one (#385). Absent means
+   * today's behavior: a successful job promotes immediately. `recall-benchmark` stages the version
+   * and only moves `latest` when the candidate benchmarks above the incumbent by `margin`.
+   */
+  promotion?: PromotionGate
   /** Present on composite adapters: what it is built from */
   composite?: CompositeSpec
+}
+
+/** Promotion gate configuration (adapters[].promotion). */
+export interface PromotionGate {
+  /** Which evaluation must a candidate clear before it can serve. */
+  gate: 'recall-benchmark'
+  /**
+   * Improvement required over the incumbent, absolute on benchmark fidelity (default 0.01).
+   * Kept above the loop's measured ±0.005 run-to-run noise so a commit is never a coin flip.
+   */
+  margin?: number
 }
 
 /** Composition provenance recorded in a compiled adapter's manifest */

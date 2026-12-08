@@ -285,8 +285,11 @@ describe('the deployed promotion chain recompiles composites (#245)', () => {
     expect(index.adapters['default-agent'], 'the compiled composite was never published to the index').toBeTruthy()
     expect(index.adapters['default-agent'].latest).toBe(1)
     const composition = index.adapters['default-agent'].versions['1'].composition
-    // coding was at latest=1 in the seeded index and the promotion wrote v000002; the composite must
-// name the version current when it compiled, not the one in the registry (which declares none).
-expect(composition.components.find((c: any) => c.id === 'coding').version).toBe(2)
+    // The composite must name the version CURRENT AT COMPILE TIME — the promoted one — not the one
+    // the registry declares (which names none). Hardcoded `2` here once assumed a fresh bucket; with
+    // #385 the version counter advances past every directory that exists (staged or committed), so
+    // the assertion is now the real invariant: component version === coding's index latest.
+    expect(composition.components.find((c: any) => c.id === 'coding').version).toBe(index.adapters.coding.latest)
+    expect(index.adapters.coding.latest, 'the promoted version must be beyond the seeded index latest').toBeGreaterThan(1)
   })
 })
