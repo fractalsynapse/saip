@@ -66,12 +66,25 @@ export interface RecallTestResult {
    * masquerade as a zero score — the first ml-engineer benchmark recorded fidelity=0 for a vLLM
    * that had never answered a single request (latencies of 0-3 ms on every call). */
   httpStatus: number
+  /**
+   * Which route actually answered (#385). `completion` = engine continuation probe; `chat` =
+   * gateway fallback. Without this the persisted run cannot be audited: the gate's first live
+   * decisions mixed refusal-shaped chat answers into "completion" scores and nobody could tell
+   * from the artifact.
+   */
+  probeMode: 'completion' | 'chat'
+  /** The model id this result's probe REQUESTED — pinned attribution lives on the row (#314). */
+  modelId: string
 }
 
 /** Aggregate results from a full recall benchmark run. */
 export interface RecallBenchmarkResult {
   id: string
   adapterId: string
+  /** The pinned model this run requested (`name@000011`), or the bare adapter id. */
+  modelId: string
+  /** How many tests were answered by the engine completion probe vs the chat fallback (#385). */
+  completionProbeCount: number
   timestamp: string
   totalTests: number
   results: RecallTestResult[]
@@ -337,6 +350,12 @@ export async function runRecallBenchmark(
     }
 
     // Chat fallback: instruction-shaped, kept for engines without a completions route.
+    // The fallback keeps the PINNED model id (#385): sending `adapterId` here silently measured
+    // whatever @latest resolved to — the gate's v11 "deferred" verdict compared two chat runs of
+    // the SAME incumbent and read the 8-point spread as a candidate regression. A pinned request
+    // answered by an unpinned model is the #314 attribution failure; the gateway's loader resolves
+    // `name@000011` exactly, so the pin survives the fallback.
+    let probeMode: 'completion' | 'chat' = httpStatus === 200 ? 'completion' : 'chat'
     if (httpStatus !== 200) {
       try {
         const res = await fetch(`${config.gatewayUrl}/v1/chat/completions`, {
@@ -346,7 +365,7 @@ export async function runRecallBenchmark(
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            model: config.adapterId,
+            model: config.modelId ?? config.adapterId,
             messages: [{ role: 'user', content: test.prompt }],
             max_tokens: config.maxTokens ?? 1024,
             temperature: config.temperature ?? 0.1, // Low temp for faithful reproduction
@@ -375,8 +394,16 @@ export async function runRecallBenchmark(
       structuralAccuracy: structuralAccuracy(test.expectedOutput, modelOutput),
       latencyMs,
       httpStatus,
+      probeMode: httpStatus === 200 ? probeMode : 'chat',
+      modelId: config.modelId ?? config.adapterId,
     })
   }
+
+  // #385: a pinned run where the engine never served the pin is not a completion measurement.
+  // If EVERY answer came through the chat fallback, the number describes chat-shaped behavior of
+  // the pinned model — still attributed correctly (the fallback keeps the pin), but the artifact
+  // must say so loudly: mixing instruments across compared runs is how the v11 verdict went wrong.
+  const completionCount = results.filter((r) => r.probeMode === 'completion').length
 
   // #376: a benchmark where the model never answered is UNMEASURED, not zero. The loop must be able
   // to tell "engine unreachable / adapter not loaded" from "the adapter genuinely cannot recall".
@@ -421,6 +448,8 @@ export async function runRecallBenchmark(
   return {
     id: `recall-${Date.now().toString(36)}`,
     adapterId: config.adapterId,
+    modelId: config.modelId ?? config.adapterId,
+    completionProbeCount: completionCount,
     timestamp: new Date().toISOString(),
     totalTests: results.length,
     results,
