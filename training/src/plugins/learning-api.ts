@@ -343,6 +343,28 @@ export class LearningApiService extends Service {
     // ─── Benchmark API (#376) ──────────────────────────────────────────────
 
     /** Run a recall benchmark against an adapter. */
+    // Promotion-gate verdicts for one adapter, newest first (#388). Leaf decisions (committed/
+    // deferred/first_version/unmeasured) and composite decisions (committed/blocked/unmeasured)
+    // share the same `adapters/<name>/decisions/` layout, so one route serves both — and the
+    // scores that drove every verdict are inside each record, not re-derivable guesswork.
+    app.get('/v1/learning/adapters/:name/decisions', async (c) => {
+      if (!this.storageRef) return c.json({ error: { code: 'storage_unavailable', message: 'no storage configured' } }, 503)
+      const name = c.req.param('name')
+      if (!/^[A-Za-z0-9_.:-]+$/.test(name)) {
+        return c.json({ error: { code: 'bad_request', message: 'adapter name must be [A-Za-z0-9_.:-]+' } }, 400)
+      }
+      const keys = await this.storageRef.list(`adapters/${name}/decisions/`)
+      const decisions: any[] = []
+      for (const key of keys) {
+        try {
+          const raw = await this.storageRef.get(key)
+          if (raw) decisions.push(JSON.parse(raw))
+        } catch { /* an unreadable decision is skipped, never fabricated */ }
+      }
+      decisions.sort((a, b) => Number(b.version ?? 0) - Number(a.version ?? 0))
+      return c.json({ adapter: name, decisions }, 200)
+    })
+
     // Roll the served pointer back to a previously promoted version (#385). Immutable artifacts
     // make this cheap: no bytes move, only the index does — which is also why the promotion gate
     // can defer confidently (the incumbent stays complete) and why recovery needs no retraining.

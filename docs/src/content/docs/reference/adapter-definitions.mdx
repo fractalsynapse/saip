@@ -69,6 +69,28 @@ adapters:
     promotion: { gate: recall-benchmark, margin: 0.01 }
 ```
 
+### Composites: gated against their own components
+
+On a **composite** entry the same `promotion` block means something stronger (#388). A recompiled composite is staged (merged bytes + manifest, index untouched), then benchmarked pinned alongside every component leaf in one engine session. The rule is component-relative, not incumbent-relative:
+
+- **commit** iff `composite ≥ every component + margin` — a merge that scores below any artifact it was built from destroyed value on net
+- otherwise **blocked**: the previous composite keeps serving, the staged version stays pinnable for diagnosis, and its version prefix is never reused
+
+Verdicts (`committed` / `blocked` / `unmeasured`, with every component score) are written to `adapters/<composite>/decisions/` and listed by `GET /v1/learning/adapters/:name/decisions`. `unmeasured` — an engine that cannot be reached even after retries — neither publishes nor rejects.
+
+```yaml
+  - name: ml-engineer-hybrid
+    trainable: false
+    composite:
+      gain: 1.0
+      merge: weighted_linear
+      components:
+        - { adapter: ml-engineer, weight: 1.0 }            # knowledge_embedding leaf
+        - { adapter: ml-engineer-behavior, weight: 0.5 }   # corrective_sft leaf
+        - { adapter: ml-engineer-preference, weight: 0.5 } # weighted_kto leaf
+    promotion: { gate: recall-benchmark }   # margin 0: ties publish, strictly-below blocks
+```
+
 ## Composition Spec (`composite:`)
 
 Composites merge component deltas offline into one artifact so vLLM can serve them as a single adapter (its per-request constraint):

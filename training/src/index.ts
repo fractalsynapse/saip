@@ -379,6 +379,26 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
       const inc = await pinned(incumbent)
       return { candidate: await pinned(candidate), incumbent: inc }
     }
+    // #388: the composite gate's evaluator. Components are measured FIRST and the staged composite
+    // LAST, so the persisted benchmark `latest` is the composite — the artifact the verdict is about.
+    // Same pinned pre-load path as the leaf gate (BenchmarkService), same transient-retry wrapper.
+    const compositeEvaluate = async (plan: { name: string; components: Array<{ id: string; version: number }> }, compositeVersion: number) => {
+      const bench = (ctx as any).benchmarkService
+      if (!bench) throw new Error('benchmark_unavailable: BenchmarkService not installed')
+      const score = (name: string, version: number): Promise<number> =>
+        withEngineRetry(
+          async () => (await bench.runRecallBenchmark(name, { version, sampleSize: 15 })).meanFidelity as number,
+          {
+            delayMs: Number((opts.env ?? process.env).SAIP_GATE_RETRY_DELAY_MS ?? 30_000),
+            onRetry: (attempt, e) => process.stderr.write(
+              `[saip-training] composite gate: engine not answering ${name}@${version} (attempt ${attempt}/8: ${e.message.slice(0, 80)}) — retrying\n`),
+          },
+        )
+      const components: Array<{ id: string; version: number; fidelity: number }> = []
+      for (const c of plan.components) components.push({ id: c.id, version: c.version, fidelity: await score(c.id, c.version) })
+      const composite = await score(plan.name, compositeVersion)
+      return { composite, components }
+    }
     void (gate?.gate === 'recall-benchmark'
       ? (ctx as any).r2Sync
           .promoteGated(
@@ -419,6 +439,10 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
             const res = await triggerCompositeRecompile({
               svc: (ctx as any).compositeMerge, storage, adapters: registryAdapters, promoted: payload.adapter,
               log: (m: string) => process.stderr.write(`[saip-training] ${m}\n`),
+              // #388: composites that declare `promotion.gate` are staged and benchmarked against
+              // EVERY component before publishing; the rest compile exactly as they always did.
+              gates: Object.fromEntries(registryAdapters.map((a: any) => [a.name, a.promotion])),
+              evaluate: compositeEvaluate,
             })
             if (res.failed.length) {
               process.stderr.write(

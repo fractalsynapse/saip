@@ -203,6 +203,27 @@ Two properties make this safe rather than clever. The **staged version is benchm
 
 The live evidence for the gate is the ml-engineer loop itself: v10 trained successfully at a degraded learning rate and auto-promoted over v8 while scoring **3.5 points worse** — the deployment served a regression until it was rolled back by hand.
 
+### The composite gate: the merge must answer for itself
+
+A composite — the merged specialist that is the deployment's actual deliverable — recompiles when a component leaf commits. Since #388 that recompile is **staged, measured, and only then published**:
+
+```
+leaf commits ─→ recompile affected composites
+                    │
+                    ├─ stageMerge: container merge → bytes + manifest (index untouched)
+                    ├─ benchmark every component leaf, pinned   (same engine session)
+                    ├─ benchmark the staged composite, pinned   (stored last = the artifact of interest)
+                    │
+                    ├─ composite ≥ every component + margin ─→ commitIndex (@latest moves)
+                    └─ composite < any component ────────────→ blocked: staged, unpublished, verdict recorded
+```
+
+The comparison is against the composite's **own components**, not a previous composite: weighted-linear merging (ΔW = Σ wᵢΔWᵢ × gain) is an approximation of sequential specialization, and deltas can destructively interfere — a preference delta eroding knowledge the knowledge leaf paid epochs to store. A merge that scores below any artifact it was built from has destroyed value on net, whatever its absolute number, and the deployment is better served by the previous composite (or by the best leaf directly). Ties publish; the margin (per-composite `promotion.margin`) is the operator's noise buffer.
+
+Verdicts (`committed` / `blocked` / `unmeasured`) land in `adapters/<composite>/decisions/vNNNNNN.json` with every component score and the blocking rule, readable through `GET /v1/learning/adapters/:name/decisions`. `blocked` and `unmeasured` both leave the previous composite serving — and a blocked version stays staged, so it remains pinnable for diagnosis and its prefix is never reused.
+
+Two honest limits. Every component is currently judged with the *same* recall suite, which is the right instrument for a knowledge leaf and a weak one for behavior or preference leaves — per-component instrument choice belongs to the benchmark-suite plane, and the gate's evaluator is injected so that plane slots in without touching the gate. And same-artifact measurement spread runs ±1.5 fidelity points, so strict below-blocking will occasionally block on noise: the margin exists for that, and repeat-sampled suites are the durable fix.
+
 ### Why restarts matter here
 
 vLLM keeps only the LoRAs it was given at boot (`--lora-modules`); anything registered at runtime is lost

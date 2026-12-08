@@ -643,6 +643,38 @@ The promotion gate makes deferral automatic (a candidate that cannot beat the in
 | `401`  | No or invalid bearer credential — mutating route, guarded on the `/v1/learning/adapters/*` subtree. |
 | `404`  | `unknown_adapter` — no lineage for `:name`; `unknown_version` — that version was never promoted. |
 
+## GET /v1/learning/adapters/:name/decisions
+
+List the promotion-gate verdicts for one adapter, newest version first (#388). Leaf verdicts (`committed` / `deferred` / `first_version` / `unmeasured`, from the incumbent comparison) and composite verdicts (`committed` / `blocked` / `unmeasured`, from the component comparison) share this surface — both live at `adapters/<name>/decisions/vNNNNNN.json`, and every score that drove a verdict is inside its record.
+
+Bearer-guarded like the rest of `/v1/learning/adapters/*`.
+
+### Responses
+
+| Status | Meaning |
+|--------|---------|
+| `200`  | `{ "adapter", "decisions": [...] }` — empty list when nothing has been gated for this adapter. |
+| `401`  | No or invalid bearer credential. |
+
+Composite decision shape:
+
+```json
+{
+  "decision": "blocked",
+  "adapter": "ml-engineer-hybrid",
+  "version": 3,
+  "at": "2026-12-09T01:00:00.000Z",
+  "margin": 0,
+  "rule": "composite >= every component + margin",
+  "composite": { "version": 3, "fidelity": 0.241 },
+  "components": [
+    { "id": "ml-engineer", "version": 8, "fidelity": 0.252 },
+    { "id": "ml-engineer-behavior", "version": 1, "fidelity": 0.221 }
+  ],
+  "blockedBy": [{ "id": "ml-engineer", "version": 8, "fidelity": 0.252 }]
+}
+```
+
 ## Benchmark routes (#376)
 
 The recall suite the promotion gate decides on, exposed for operators. All four routes sit behind the bearer guard on `/v1/benchmark/*`: history and latest return corpus fragments through weak-spot data, and run/reinforce consume gateway and GPU time.

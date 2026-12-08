@@ -12,9 +12,13 @@ describe('loadConfig', () => {
     expect(cfg.model.base).toBe('QuantTrio/Qwen3.5-4B-AWQ')
     // One selectable profile per training strategy (#331): without `preference` the KTO strategy was
     // reachable only by an explicit per-job override, so a profile-driven deploy could not ask for it.
-    expect(cfg.adapters.map((a) => a.name).sort()).toEqual(['coding', 'default-agent', 'general', 'ml-engineer', 'preference'])
+    expect(cfg.adapters.map((a) => a.name).sort()).toEqual(['coding', 'default-agent', 'general', 'ml-engineer', 'ml-engineer-behavior', 'ml-engineer-hybrid', 'ml-engineer-preference', 'preference'])
     const stratOf = Object.fromEntries(cfg.adapters.map((a) => [a.name, a.training?.strategy]))
-    expect(stratOf).toMatchObject({ coding: 'corrective_sft', general: 'knowledge_embedding', preference: 'weighted_kto' })
+    expect(stratOf).toMatchObject({ coding: 'corrective_sft', general: 'knowledge_embedding', preference: 'weighted_kto', 'ml-engineer-behavior': 'corrective_sft', 'ml-engineer-preference': 'weighted_kto' })
+    // The hybrid is the deliverable shape (#388): a gated composite of the three ml-engineer leaves.
+    const hybrid = cfg.adapters.find((a) => a.name === 'ml-engineer-hybrid')!
+    expect(hybrid.composite?.components.map((c: any) => c.adapter)).toEqual(['ml-engineer', 'ml-engineer-behavior', 'ml-engineer-preference'])
+    expect(hybrid.promotion?.gate).toBe('recall-benchmark')
     expect(cfg.users[0].adapters.inference).toBe('default-agent@latest')
     expect(cfg.inference.systemone.enabled).toBe(true)
     expect(cfg.inference.maxLoras).toBe(4)

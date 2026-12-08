@@ -18,13 +18,15 @@
  *    must not be swallowed. The result carries `failed[]` with each reason, and the caller logs it.
  */
 import type { AdapterDefinition, CompilePlan, StorageProvider } from '@saip/shared'
-import type { CompositeMergeService } from '../plugins/composite-merge.js'
+import type { CompositeMergeService, CompositeEvaluation } from '../plugins/composite-merge.js'
 
 export interface TriggerResult {
   attempted: number
   succeeded: string[]
   failed: Array<{ name: string; code: string; message: string }>
   skipped: string[]
+  /** Gate verdicts for composites that declare `promotion.gate` (#388) — published or not. */
+  gated: Array<{ name: string; version: number; decision: string }>
 }
 
 /** Composites whose component list references `leaf`. */
@@ -43,6 +45,14 @@ export interface TriggerOptions {
   /** Explicit overrides, for an operator-requested compile. */
   components?: Array<{ adapter: string; version: number; weight: number }>
   gain?: number
+  /**
+   * Per-composite promotion gates from the registry (#388). A composite with
+   * `promotion: { gate: 'recall-benchmark' }` is staged, benchmarked against every component,
+   * and published only on measured merit; without an entry it publishes exactly as before.
+   */
+  gates?: Record<string, { gate?: string; margin?: number } | undefined>
+  /** Pinned benchmark evaluation for gated composites: (plan, stagedVersion) → scores. */
+  evaluate?: (plan: CompilePlan, compositeVersion: number) => Promise<CompositeEvaluation>
 }
 
 /**
@@ -55,7 +65,7 @@ export interface TriggerOptions {
  */
 export async function triggerCompositeRecompile(opts: TriggerOptions): Promise<TriggerResult> {
   const { svc, adapters, promoted } = opts
-  const result: TriggerResult = { attempted: 0, succeeded: [], failed: [], skipped: [] }
+  const result: TriggerResult = { attempted: 0, succeeded: [], failed: [], skipped: [], gated: [] }
 
   const target = adapters.find((a) => a.name === promoted)
   if (target?.composite) {
@@ -111,9 +121,25 @@ export async function triggerCompositeRecompile(opts: TriggerOptions): Promise<T
       continue
     }
     try {
-      const out = await svc.merge(plan)
-      result.succeeded.push(out.artifactId)
-      opts.log?.(`recompiled ${out.artifactId} (${out.composition.components.map((c) => `${c.id}@${c.version}`).join(', ')})`)
+      const gate = opts.gates?.[composite.name]
+      if (gate?.gate === 'recall-benchmark' && opts.evaluate) {
+        // Gated compile (#388): staged → benchmarked against every component → published only
+        // if it scores at or above all of them (+ margin). blocked/unmeasured leave the previous
+        // compile serving; every verdict is recorded beside the artifact.
+        const out = await svc.mergeGated(plan, { margin: gate.margin }, (v) => opts.evaluate!(plan, v))
+        const d = out.decision.decision
+        result.gated.push({ name: plan.name, version: out.version, decision: d })
+        if (d === 'committed') {
+          result.succeeded.push(out.artifactId)
+          opts.log?.(`recompiled ${out.artifactId} — gate COMMITTED (composite ${((out.decision.composite?.fidelity ?? 0) * 100).toFixed(1)}% ≥ every component)`)
+        } else {
+          opts.log?.(`composite ${plan.name}@v${out.version} ${d.toUpperCase()} — not published${d === 'blocked' ? ` (below ${out.decision.blockedBy?.map((b) => `${b.id}@${b.version}`).join(', ')})` : ` (${out.decision.reason ?? ''})`}`)
+        }
+      } else {
+        const out = await svc.merge(plan)
+        result.succeeded.push(out.artifactId)
+        opts.log?.(`recompiled ${out.artifactId} (${out.composition.components.map((c) => `${c.id}@${c.version}`).join(', ')})`)
+      }
     } catch (e) {
       const err = e as { code?: string; message: string }
       result.failed.push({ name: composite.name, code: err.code ?? 'merge_failed', message: err.message })
