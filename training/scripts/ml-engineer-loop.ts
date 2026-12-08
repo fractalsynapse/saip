@@ -111,6 +111,16 @@ function tuneFor(cycle: number, weakDocs: Record<string, number>): Record<string
     learning_rate: cycle >= 9 ? 0.000013 : cycle >= 6 ? 0.000016 : 0.00002,
     code_weight: 2,
   }
+  // Capacity experiment (cycles 8+): cycles 4-7 proved exposure is NOT the ceiling —
+  // 1 epoch vs 2 epochs held fidelity at ~25% (25.1/25.4/24.9), so more sampling of the
+  // same weights cannot add verbatim recall. lora_r is emitted by the config generator as
+  // the trainer's real field name; job params override profile defaults (axolotl-config.ts).
+  // alpha scales with rank to keep the effective LoRA scale (alpha/r = 2) unchanged — a
+  // silent scale change would confound capacity with learning rate.
+  if (cycle >= 8) {
+    params.lora_r = 32
+    params.lora_alpha = 64
+  }
   if (cycle >= 2 && Object.keys(weakDocs).length > 0) {
     const boost: Record<string, number> = {}
     for (const [docId, streak] of Object.entries(weakDocs)) {
