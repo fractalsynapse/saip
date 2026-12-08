@@ -60,6 +60,31 @@ export interface MergeResult {
   files: Array<{ name: string; sha256: string; size: number }>
 }
 
+/** A compiled composite whose bytes and manifest are in the bucket but whose index entry is not. */
+export interface StagedMerge extends MergeResult {
+  at: string
+}
+
+/** What the gate's evaluator must produce: one scalar for the merge, one per component, same session. */
+export interface CompositeEvaluation {
+  composite: number
+  components: Array<{ id: string; version: number; fidelity: number }>
+}
+
+/** The composite analogue of the leaf PromotionDecision (#388). */
+export interface CompositeGateDecision {
+  decision: 'committed' | 'blocked' | 'unmeasured'
+  adapter: string
+  version: number
+  at: string
+  margin: number
+  rule: string
+  composite?: { version: number; fidelity: number }
+  components?: Array<{ id: string; version: number; fidelity: number }>
+  blockedBy?: Array<{ id: string; version: number; fidelity: number }>
+  reason?: string
+}
+
 export type MergeErrorCode =
   | 'merge_unsupported'
   | 'merge_component_missing'
@@ -141,6 +166,19 @@ export class CompositeMergeService extends Service {
    * through the same index and materializes through the same verifier.
    */
   async merge(plan: CompilePlan): Promise<MergeResult> {
+    const staged = await this.stageMerge(plan)
+    await this.commitIndex(plan, staged)
+    return { artifactId: staged.artifactId, version: staged.version, composition: staged.composition, files: staged.files }
+  }
+
+  /**
+   * Compile `plan` into a STAGED version: container merge, bytes uploaded, manifest written —
+   * index untouched (#388). The staging seam mirrors r2-sync's leaf promotion exactly: a staged
+   * composite is complete and pinnable (the loader's manifest probe accepts it) while `@latest`
+   * still resolves to the previous compile. That is what makes "benchmark the merge before
+   * publishing it" possible at all.
+   */
+  async stageMerge(plan: CompilePlan): Promise<StagedMerge> {
     await this.checkPlan(plan)
 
     const version = await this.nextVersion(plan.name)
@@ -186,11 +224,11 @@ export class CompositeMergeService extends Service {
       )
     }
 
-    return this.publish(plan, version, hostOut)
+    return this.stageArtifacts(plan, version, hostOut)
   }
 
-  /** Read what the worker produced, hash it, upload bytes, then manifest, then the index. */
-  private async publish(plan: CompilePlan, version: number, hostOut: string): Promise<MergeResult> {
+  /** Read what the worker produced, hash it, upload bytes, then the manifest. The index is NOT moved here. */
+  private async stageArtifacts(plan: CompilePlan, version: number, hostOut: string): Promise<StagedMerge> {
     const names = readdirSync(hostOut).filter((n) => n.endsWith('.safetensors') || n === 'adapter_config.json')
     if (!names.includes('adapter_model.safetensors') || !names.includes('adapter_config.json')) {
       // Exit 0 with nothing to show is the P6 trap AxolotlRunnerService documents; the same discipline
@@ -225,36 +263,95 @@ export class CompositeMergeService extends Service {
       created_at: at,
     }, null, 2))
 
-    // Index last, merged so other adapters survive the write.
+    return { artifactId: `${plan.name}@${padAdapterVersion(version)}`, version, composition, files, at }
+  }
+
+  /** The commit: index last, merged so other adapters survive the write. Only now does @latest move. */
+  private async commitIndex(plan: CompilePlan, staged: StagedMerge): Promise<void> {
     const raw = await this.cfg.storage.get('adapters/_index.json')
     const index = raw ? JSON.parse(raw) : { adapters: {} }
     index.adapters ??= {}
     index.adapters[plan.name] = {
-      latest: version,
+      latest: staged.version,
       versions: {
         ...(index.adapters[plan.name]?.versions ?? {}),
-        [String(version)]: {
-          job_id: `compile-${version}`,
+        [String(staged.version)]: {
+          job_id: `compile-${staged.version}`,
           base_model: plan.base ?? '',
-          trained_at: at,
-          composition,
+          trained_at: staged.at,
+          composition: staged.composition,
         },
       },
     }
     await this.cfg.storage.put('adapters/_index.json', JSON.stringify(index, null, 2))
-
-    return { artifactId: `${plan.name}@${padAdapterVersion(version)}`, version, composition, files }
   }
 
-  private async nextVersion(name: string): Promise<number> {
-    const raw = await this.cfg.storage.get('adapters/_index.json')
-    if (!raw) return 1
+  /**
+   * Compile, MEASURE, and publish only on measured merit (#388).
+   *
+   * The comparison is component-relative, per the operator's rule: block if the composite scores
+   * below ANY component (+ margin, default 0 — ties publish). A merge that underperforms an
+   * artifact it was built from destroyed value on net, whatever its absolute score. `unmeasured`
+   * (the evaluator threw — engine down even after retries) neither publishes nor rejects: the
+   * previous composite keeps serving and the staged version waits, diagnosable by pin.
+   *
+   * Every verdict — including the component scores that drove it — is written to
+   * `adapters/<name>/decisions/vNNNNNN.json`, the composite mirror of the leaf gate's record.
+   */
+  async mergeGated(
+    plan: CompilePlan,
+    gate: { margin?: number },
+    evaluate: (compositeVersion: number) => Promise<CompositeEvaluation>,
+  ): Promise<MergeResult & { decision: CompositeGateDecision }> {
+    const staged = await this.stageMerge(plan)
+    const margin = gate.margin ?? 0
+    const at = new Date().toISOString()
+    let decision: CompositeGateDecision
     try {
-      const idx = JSON.parse(raw)
-      return (idx.adapters?.[name]?.latest ?? 0) + 1
-    } catch {
-      return 1
+      const scores = await evaluate(staged.version)
+      const blockedBy = scores.components.filter((c) => scores.composite < c.fidelity + margin)
+      decision = {
+        decision: blockedBy.length ? 'blocked' : 'committed',
+        adapter: plan.name, version: staged.version, at, margin,
+        rule: 'composite >= every component + margin',
+        composite: { version: staged.version, fidelity: scores.composite },
+        components: scores.components,
+        ...(blockedBy.length ? { blockedBy } : {}),
+      }
+    } catch (e) {
+      decision = {
+        decision: 'unmeasured',
+        adapter: plan.name, version: staged.version, at, margin,
+        rule: 'composite >= every component + margin',
+        reason: (e as Error).message,
+      }
     }
+    if (decision.decision === 'committed') await this.commitIndex(plan, staged)
+    await this.cfg.storage.put(
+      `adapters/${plan.name}/decisions/${padAdapterVersion(staged.version)}.json`,
+      JSON.stringify(decision, null, 2),
+    )
+    return { artifactId: staged.artifactId, version: staged.version, composition: staged.composition, files: staged.files, decision }
+  }
+
+  /**
+   * Next version = past every directory that EXISTS, not just the committed `latest` (#388).
+   * A blocked or unmeasured compile stays staged; `latest + 1` after it would hand the next
+   * compile the same prefix and overwrite the blocked artifact's manifest underneath a decision
+   * record that names it. Same fix the leaf gate needed in r2-sync.
+   */
+  private async nextVersion(name: string): Promise<number> {
+    let highest = 0
+    const raw = await this.cfg.storage.get('adapters/_index.json')
+    if (raw) {
+      try { highest = JSON.parse(raw).adapters?.[name]?.latest ?? 0 } catch { /* index unreadable: directories still count below */ }
+    }
+    const keys = await this.cfg.storage.list(`adapters/${name}/`).catch(() => [] as string[])
+    for (const key of keys) {
+      const m = /^adapters\/[^/]+\/v(\d{6})\//.exec(key)
+      if (m) highest = Math.max(highest, Number(m[1]))
+    }
+    return highest + 1
   }
 
   /** Whether this build can execute merges at all — a route must not report progress it cannot make. */

@@ -229,6 +229,68 @@ adapters:
       gate: recall-benchmark
       margin: 0.01
 
+  # ── ml-engineer hybrid (#376/#388) ─────────────────────────────────────────
+  # The specialist's end state: knowledge + behavior + preference leaves, merged into one
+  # composite that the gate publishes ONLY if it scores at or above every component.
+  # Data readiness (2026-12-08): sessions/ holds 4.4k objects and feedback/ 160 — both new
+  # leaves are trainable now. Until each has a promoted version, hybrid recompiles report
+  # merge_component_missing (named, skipped, never silent).
+  - name: ml-engineer-behavior
+    scope: domain
+    trainable: true
+    description: "ml-engineer behavior leaf: corrective SFT mined from harness sessions (question → wrong → correction → right)"
+    base: "Qwen/Qwen3.5-4B"
+    training:
+      strategy: corrective_sft
+      data_scopes: [sessions, feedback]
+      params:
+        num_epochs: 2
+        learning_rate: 0.000016
+        lora_r: 32
+        lora_alpha: 64
+    # Recall gate on a behavior leaf is a KNOWLEDGE-DAMAGE guard, not a behavior metric:
+    # corrective training that erodes the corpus shows up as a fidelity drop and gets deferred.
+    # The per-leaf instrument (behavior evals) belongs to the benchmark-suite plane.
+    promotion:
+      gate: recall-benchmark
+      margin: 0.01
+
+  - name: ml-engineer-preference
+    scope: domain
+    trainable: true
+    description: "ml-engineer preference leaf: weighted KTO over feedback rewards/approvals"
+    base: "Qwen/Qwen3.5-4B"
+    training:
+      strategy: weighted_kto
+      data_scopes: [feedback]
+      params:
+        num_epochs: 1
+        learning_rate: 0.000005
+        lora_r: 32
+        lora_alpha: 64
+    promotion:
+      gate: recall-benchmark
+      margin: 0.01
+
+  - name: ml-engineer-hybrid
+    scope: domain
+    trainable: false
+    description: "ml-engineer specialist: knowledge-dominant merge of the three leaves; publishes only if it beats every component (#388)"
+    base: "Qwen/Qwen3.5-4B"
+    composite:
+      gain: 1.0
+      merge: weighted_linear
+      components:
+        - adapter: ml-engineer
+          weight: 1.0
+        - adapter: ml-engineer-behavior
+          weight: 0.5
+        - adapter: ml-engineer-preference
+          weight: 0.5
+    # margin 0: a tie publishes, strictly-below blocks — the operator's rule.
+    promotion:
+      gate: recall-benchmark
+
   # Composite user adapter: weights per component + overall gain.
   # Compiled offline (ΔW = Σ wᵢ·ΔWᵢ, then ×gain) into one named artifact.
   - name: default-agent

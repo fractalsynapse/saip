@@ -93,6 +93,8 @@ interface LoopState {
   cycle: number
   phase: 'train' | 'promote' | 'benchmark' | 'done'
   benchmarkAttempts?: number
+  /** Highest composite-gate decision version already mirrored into metrics.jsonl, per composite (#388). */
+  mirroredComposites?: Record<string, number>
   jobId?: string
   baselineVersion: number
   weakDocs: Record<string, number> // docId → consecutive weak cycles
@@ -204,6 +206,39 @@ async function waitForOutcome(jobId: string, baseline: number): Promise<{ decisi
   return {}
 }
 
+/** Composites whose gate verdicts belong in the research ledger alongside the leaf cycles (#388). */
+const TRACK_COMPOSITES = ['ml-engineer-hybrid']
+
+/**
+ * Mirror unseen composite-gate decisions into metrics.jsonl. The gateway's decision artifacts are
+ * authoritative; the ledger is the researcher's single read. Failures are logged, never fatal —
+ * a metrics mirror must not kill a training loop.
+ */
+async function mirrorCompositeDecisions(state: LoopState, metricsPath: string): Promise<void> {
+  state.mirroredComposites ??= {}
+  for (const name of TRACK_COMPOSITES) {
+    try {
+      const r = await http(`${TRAIN_URL}/v1/learning/adapters/${name}/decisions`)
+      if (r.status !== 200) continue
+      const seen = state.mirroredComposites[name] ?? 0
+      for (const d of (r.body?.decisions ?? []).slice().reverse()) {
+        if (Number(d.version) <= seen) continue
+        appendFileSync(metricsPath, JSON.stringify({
+          ts: d.at, cycle: state.cycle, status: 'composite_gate', composite: name,
+          version: d.version, decision: d.decision,
+          compositeFidelity: d.composite?.fidelity ?? null,
+          components: (d.components ?? []).map((c: any) => ({ id: c.id, version: c.version, fidelity: c.fidelity })),
+          blockedBy: (d.blockedBy ?? []).map((b: any) => b.id),
+          reason: d.reason, margin: d.margin,
+        }) + '\n')
+        log(`composite ${name}@v${d.version}: gate ${d.decision}${d.decision === 'blocked' ? ` (below ${(d.blockedBy ?? []).map((b: any) => b.id).join(', ')})` : ''} — mirrored to ledger`)
+        state.mirroredComposites[name] = Number(d.version)
+      }
+    } catch { /* mirror is best-effort */ }
+  }
+  saveState(state)
+}
+
 // ── main loop ─────────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
   let state = loadState()
@@ -211,6 +246,8 @@ async function main(): Promise<void> {
 
   for (; state.cycle <= TOTAL_CYCLES; ) {
     const cycle = state.cycle
+    // Once per cycle: pull any new composite-gate verdicts into the ledger (#388).
+    await mirrorCompositeDecisions(state, metricsPath)
     const params = tuneFor(cycle, state.weakDocs)
     const record: LoopState['cycles'][number] = { cycle, params, status: 'running' }
     log(`── cycle ${cycle} ── params: epochs=${params.num_epochs} lr=${params.learning_rate} boost=${Object.keys((params.boost_docs as object) ?? {}).length}`)
