@@ -45,6 +45,10 @@ const code = await runCli()
 // about a piped or non-interactive command changes. Commands do not do this themselves: they are
 // library code whose caller may not want its process ended, which is exactly why this file exists
 // (#101) — it is the only thing in the package that is a program rather than a module.
+//
+// #395: under Bun the tty teardown in releaseTty() is skipped (on macOS it BLOCKS — measured), so this
+// exit is the only release Bun ever gets. It is sufficient: the linux Bun artifact exits through this
+// path alone in the #172 gate, and the darwin artifact does too once teardown no longer stalls runCli.
 if (promptingHappened()) {
   await flush(process.stdout)
   await flush(process.stderr)
