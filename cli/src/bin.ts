@@ -33,6 +33,7 @@ async function flush(stream: NodeJS.WriteStream, deadlineMs = 1_000): Promise<vo
 }
 
 const code = await runCli()
+process.stderr.write(`[395diag] runCli returned code=${code} prompting=${promptingHappened()}\n`)
 
 // #172: the dispatcher releases the terminal, but releasing is not sufficient under Bun. Measured in a
 // real pty against both `bun run` and `bun build --compile` (the artifact shape): once a `/dev/tty`
@@ -55,12 +56,23 @@ if (promptingHappened()) {
   // it. This branch is entered only for prompted (interactive) runs that have already printed their
   // final report, so a bounded forced exit is correct here — piped/non-interactive commands never
   // reach it, leaving #113/#147 pipe-truncation behavior unchanged.
-  const lastResortExit = setTimeout(() => process.exit(code), 2_000)
+  // DIAGNOSTIC (#395, temporary): the timer is deliberately NOT cleared and SIGKILLs instead of
+  // process.exit — whether it fires at all, and whether SIGKILL succeeds where process.exit did
+  // not, discriminates a stalled flush from a blocked exit path from a starved timer queue.
+  setTimeout(() => {
+    process.stderr.write('[395diag] TIMER FIRED — clean exit path stalled; SIGKILL self\n')
+    process.kill(process.pid, 'SIGKILL')
+  }, 2_000)
+  process.stderr.write('[395diag] entering prompted-exit branch\n')
   try {
     await flush(process.stdout)
     await flush(process.stderr)
-  } finally {
-    clearTimeout(lastResortExit)
+    process.stderr.write('[395diag] flushes settled\n')
+  } catch (e) {
+    process.stderr.write(`[395diag] flush threw: ${String(e)}\n`)
   }
+  process.stderr.write('[395diag] calling process.exit\n')
   process.exit(code)
+  process.stderr.write('[395diag] SURVIVED process.exit\n')
 }
+process.stderr.write('[395diag] end of module reached\n')
