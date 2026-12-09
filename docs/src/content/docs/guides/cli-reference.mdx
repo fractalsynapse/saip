@@ -54,7 +54,7 @@ checkout** on the server:
 | `saip-windows-x64.exe` | Windows |
 
 ```bash
-BASE=https://github.com/adrianwebb/saip/releases/latest/download
+BASE=https://github.com/fractalsynapse/saip/releases/latest/download
 curl -fLO $BASE/saip-linux-x64
 curl -fLO $BASE/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing          # verify before running anything
@@ -151,7 +151,7 @@ setup, not from Ink. Re-measured with the configuration attached:
 
 So the hand-rolled renderer ships for a weaker but honest reason: no dependencies, identical
 behaviour in every row above, and a deliberate plain-text path for non-TTY output. If Bun becomes
-the packager ([#71](https://github.com/adrianwebb/saip/issues/71)), Ink for interactive use with
+the packager ([#71](https://github.com/fractalsynapse/saip/issues/71)), Ink for interactive use with
 this as the fallback is a live option rather than a rejected one.
 
 ### `saip` vs `saip-dev` — which build you are running
@@ -308,7 +308,7 @@ agree on which file is in play.
 > `--verbose`. Listing them was the same defect as documenting `${VAR}` interpolation that no code
 > performed — the flag is accepted by nothing, and `saip --config x` exits with
 > `error: unknown option`. Implementing them, with tests written first, is
-> [#149](https://github.com/adrianwebb/saip/issues/149).
+> [#149](https://github.com/fractalsynapse/saip/issues/149).
 
 ---
 
@@ -328,12 +328,12 @@ saip awake [--host <name>] [--profile <name>] [--bucket <name>]
 |------|---------|-------------|
 | `--host <name>` | `default` | The host in `hosts.yaml` to bring up. |
 | `--profile <name>` | auto-resolved | Service profile to run (`inference-8gb` or `full-loop-12gb`). Overrides `saip.yaml`; without it, the GPU is probed and the highest tier the card satisfies is chosen. Fails with exit 2 if no profile fits. |
-| `--bucket <name>` | — | **Accepted and currently ignored** by the local provider: it is threaded into the deployment call and no provider reads it. See [#179](https://github.com/adrianwebb/saip/issues/179); the bucket the stack uses comes from `saip.yaml` / `SAIP_R2_BUCKET`. |
+| `--bucket <name>` | — | **Accepted and currently ignored** by the local provider: it is threaded into the deployment call and no provider reads it. See [#179](https://github.com/fractalsynapse/saip/issues/179); the bucket the stack uses comes from `saip.yaml` / `SAIP_R2_BUCKET`. |
 
 :::caution[Flags that used to be listed here]
 `--model`, `--gpu`, `--no-sync` and `--port` were documented and implemented nowhere — every one exited
 `error: unknown option`. They are listed as candidate features in
-[#179](https://github.com/adrianwebb/saip/issues/179) rather than silently deleted, because they
+[#179](https://github.com/fractalsynapse/saip/issues/179) rather than silently deleted, because they
 describe real behaviour the platform will want: the model and port are set in `saip.yaml` and the
 compose files today, and there is no per-run override. The rows went because
 `tests/docs-flag-parity.test.ts` (#162) now fails on any documented flag the built program rejects —
@@ -342,7 +342,7 @@ which is how all eight were found.
 
 ### What It Does
 
-What the command actually does, in order (see [#179](https://github.com/adrianwebb/saip/issues/179) —
+What the command actually does, in order (see [#179](https://github.com/fractalsynapse/saip/issues/179) —
 this list previously described a pull/sync/health-check pipeline the CLI never performed, with sample
 output it never printed):
 
@@ -394,7 +394,7 @@ saip sleep [--host <name>]
 
 `--force` and `--no-sync-back` were documented and implemented nowhere (`error: unknown option`), and are
 now covered by the flag-parity guard (#162) with the feature decision tracked in
-[#179](https://github.com/adrianwebb/saip/issues/179).
+[#179](https://github.com/fractalsynapse/saip/issues/179).
 
 ### What It Does
 
@@ -443,7 +443,7 @@ saip down [--host <name>]
 
 `--purge-cache` and `--keep-images` were documented and implemented nowhere; `down` runs
 `docker compose down` and removes nothing from the model cache or the image store. The decision about
-whether it *should* is [#179](https://github.com/adrianwebb/saip/issues/179).
+whether it *should* is [#179](https://github.com/fractalsynapse/saip/issues/179).
 
 ### What It Does
 

@@ -2,21 +2,31 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
 export default defineConfig({
-  site: 'https://adrianwebb.github.io',
+  site: 'https://fractalsynapse.github.io',
   base: '/saip',
   integrations: [
     starlight({
       title: 'SAIP Documentation',
       description: 'Simple AI Platform — continual learning with QLoRA adapters',
+      // The oval badge, trimmed and right-sized (#399). Replaces the plain title text in the
+      // header on every page; the splash hero uses a larger cut, and link previews get the
+      // 1200x630 render from public/ (transparency renders unpredictably in social cards).
+      logo: { src: './src/assets/saip-logo.png', alt: 'SAIP' },
+      head: [
+        { tag: 'meta', attrs: { property: 'og:image', content: 'https://fractalsynapse.github.io/saip/saip-logo-og.png' } },
+        { tag: 'meta', attrs: { property: 'og:image:alt', content: 'SAIP — Simple AI Platform badge' } },
+        { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
+        { tag: 'meta', attrs: { name: 'twitter:image', content: 'https://fractalsynapse.github.io/saip/saip-logo-og.png' } },
+      ],
       social: [
         {
           icon: 'github',
           label: 'GitHub',
-          href: 'https://github.com/adrianwebb/saip',
+          href: 'https://github.com/fractalsynapse/saip',
         },
       ],
       editLink: {
-        baseUrl: 'https://github.com/adrianwebb/saip/edit/staging/docs/',
+        baseUrl: 'https://github.com/fractalsynapse/saip/edit/staging/docs/',
       },
       sidebar: [
         {

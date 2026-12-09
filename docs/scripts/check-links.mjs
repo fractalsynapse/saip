@@ -26,11 +26,17 @@ const positional = argv.filter((a) => !a.startsWith('--'))
 const DIST = resolve(dirname(fileURLToPath(import.meta.url)), '..', positional[0] ?? 'dist')
 const BASE = (argv.find((a) => a.startsWith('--base=')) ?? '--base=/saip').split('=').slice(1).join('=')
 const LIVE = argv.includes('--live')
-// `--origin=https://adrianwebb.github.io` turns the internal-link check into a request against the
+// `--origin=https://fractalsynapse.github.io` turns the internal-link check into a request against the
 // DEPLOYED site. That is the only check that can see a base/path mistake of the kind #123 shipped: the
 // build output contains the same files at the same paths either way, so an on-disk check passes while
 // the server 404s. Opt-in because it runs after deployment, not during a build.
 const ORIGIN = (argv.find((a) => a.startsWith('--origin=')) ?? '').split('=').slice(1).join('=')
+// Live-probe memo (#397): one fetch per UNIQUE deployed path per run. The per-occurrence probing
+// this replaces fired ~3.4k requests in ~30s and GitHub Pages answered with a wall of HTTP 429 —
+// which the checker recorded as hundreds of "broken" links. The pages are few dozen; the links
+// pointing at them are thousands, and the server's answer does not differ per referrer.
+const LIVE_RESULTS = new Map()
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 if (!existsSync(DIST)) {
   console.error(`❌ build directory not found: ${DIST}\n   run 'pnpm --filter @saip/docs build' first`)
@@ -137,11 +143,32 @@ for (const file of HTML_FILES) {
     if (ORIGIN) {
       // Ask the real server for the real URL. A 200 on disk and a 404 from GitHub Pages is exactly
       // the #123 failure, and only this request distinguishes them.
-      try {
-        const res = await fetch(`${ORIGIN.replace(/\/$/, '')}${resolved}`, { method: 'GET', redirect: 'follow', signal: AbortSignal.timeout(15_000) })
-        if (!res.ok) record(pageUrl, href, `deployed ${resolved} returned HTTP ${res.status}`)
-      } catch (e) {
-        record(pageUrl, href, `deployed request failed for ${resolved}: ${e?.name ?? e}`)
+      //
+      // Once per unique path (LIVE_RESULTS), and 429/5xx retry with bounded backoff: rate limiting
+      // is a transient server state, not a property of the link — recording it as "broken" is the
+      // checker crying wolf, the exact failure its own asset-check comment warns against (#397).
+      const prior = LIVE_RESULTS.get(resolved)
+      if (prior === true) {
+        /* already verified this run */
+      } else if (prior !== undefined) {
+        record(pageUrl, href, prior)
+      } else {
+        let why = null
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const res = await fetch(`${ORIGIN.replace(/\/$/, '')}${resolved}`, { method: 'GET', redirect: 'follow', signal: AbortSignal.timeout(15_000) })
+            if (res.ok) break
+            if ((res.status === 429 || res.status >= 500) && attempt < 3) { await sleep(1000 * 2 ** attempt); continue }
+            why = `deployed ${resolved} returned HTTP ${res.status}`
+            break
+          } catch (e) {
+            if (attempt < 1) { await sleep(1000); continue }
+            why = `deployed request failed for ${resolved}: ${e?.name ?? e}`
+            break
+          }
+        }
+        LIVE_RESULTS.set(resolved, why === null ? true : why)
+        if (why) record(pageUrl, href, why)
       }
     }
     if (fragment && !IDS.get(target).has(fragment)) {

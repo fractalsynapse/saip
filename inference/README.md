@@ -87,7 +87,7 @@ cleanly:
 
 A compiled composite is stored in R2 like any adapter version, tagged for its lineage, and served
 by name — the same transparent resolution as leaf adapters. Composites are never trained directly;
-training always targets their components (see [Adapter Definitions](https://adrianwebb.github.io/saip/reference/adapter-definitions/)).
+training always targets their components (see [Adapter Definitions](https://fractalsynapse.github.io/saip/reference/adapter-definitions/)).
 
 ### Adapter Selection
 

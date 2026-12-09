@@ -16,7 +16,7 @@
  */
 import { isSensitiveName } from './secrets-store.js'
 
-const SITE = 'https://adrianwebb.github.io/saip'
+const SITE = 'https://fractalsynapse.github.io/saip'
 const R2_DOCS = 'https://developers.cloudflare.com/r2/api/tokens/'
 const HF_DOCS = 'https://huggingface.co/docs/hub/en/security-tokens'
 const HS_DOCS = 'https://docs.hyperstack.cloud/docs/api-reference/authentication/'

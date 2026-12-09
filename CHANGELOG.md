@@ -5,8 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-
 ## [Unreleased]
+
+## [0.7.1] - 2026-12-09
+### Added
+- docs: **the SAIP badge is now the site's logo** (#399). Trimmed from the maintainer-supplied transparent PNG into three purpose-sized cuts: a 28 KB header logo on every page (Starlight `logo`), a square-composed hero image on the splash landing (Starlight's hero slot renders a hardcoded 400×400, so a 2:1 badge would have stretched — the hero asset is composed square), and a 1200×630 social-preview render wired to `og:image`/`twitter:image`. Favicon untouched.
+
+### Fixed
+- docs,cli,shared: **every site URL now points at the organization Pages site** (#397). The repo moved from `adrianwebb` to `fractalsynapse`, but the deploy workflow's verify step, astro's `site:` (canonical URLs/sitemap), both docs scripts, the `SITE` constant surfaced by `saip config` guidance, five READMEs, AGENTS.md and nine published pages still named the dead personal origin — the post-release verify step died on a wall of HTTP 429 from the dead domain. The live link checker now probes each unique deployed path once instead of once per link occurrence (~3.4k requests → dozens; the storm was self-inflicted) and retries 429/5xx with bounded backoff instead of recording rate limiting as broken links.
 
 ## [0.7.0] - 2026-12-08
 
