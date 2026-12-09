@@ -32,8 +32,8 @@ implementation behind any of them.
 if they shipped. None of them existed — no source file, no built output, and `@saip/shared/config-schema`
 would have failed at import for anyone following this README. The Cloudflare R2 client is the substantive
 one and is the remaining work of epic
-[#63](https://github.com/adrianwebb/saip/issues/63) (A3); the rest are
-[#187](https://github.com/adrianwebb/saip/issues/187)'s deleted specifiers, to be re-added in the change
+[#63](https://github.com/fractalsynapse/saip/issues/63) (A3); the rest are
+[#187](https://github.com/fractalsynapse/saip/issues/187)'s deleted specifiers, to be re-added in the change
 that implements them.
 
 ## Architecture Role
@@ -46,7 +46,7 @@ service, `saip status`, inference routing and training sync cannot disagree abou
 
 It does **not** yet extend to storage: there is no shared R2 client, so object-key layout is today a
 convention documented in [the R2 bucket layout
-reference](https://adrianwebb.github.io/saip/reference/r2-bucket-layout/) rather than one implementation
+reference](https://fractalsynapse.github.io/saip/reference/r2-bucket-layout/) rather than one implementation
 three applications consult (#63 A3/A3b).
 
 ```typescript

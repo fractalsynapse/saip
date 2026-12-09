@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+### Fixed
+- docs,cli,shared: **every site URL now points at the organization Pages site** (#397). The repo moved from `adrianwebb` to `fractalsynapse`, but the deploy workflow's verify step, astro's `site:` (canonical URLs/sitemap), both docs scripts, the `SITE` constant surfaced by `saip config` guidance, five READMEs, AGENTS.md and nine published pages still named the dead personal origin — the post-release verify step died on a wall of HTTP 429 from the dead domain. The live link checker now probes each unique deployed path once instead of once per link occurrence (~3.4k requests → dozens; the storm was self-inflicted) and retries 429/5xx with bounded backoff instead of recording rate limiting as broken links.
 
 ## [0.7.0] - 2026-12-08
 

@@ -99,16 +99,16 @@ jobs:
       - name: Build (the checker reads the built page set)
         run: cd docs && pnpm build
       - name: Check every internal link against the live site
-        run: cd docs && node scripts/check-links.mjs dist --origin=https://adrianwebb.github.io
+        run: cd docs && node scripts/check-links.mjs dist --origin=https://fractalsynapse.github.io
       - name: Spot-check the pages the maintainer reported 404ing
         run: |
           set -euo pipefail
           for u in \
-            "https://adrianwebb.github.io/saip/" \
-            "https://adrianwebb.github.io/saip/tutorials/getting-started/" \
-            "https://adrianwebb.github.io/saip/guides/deploy-local/" \
-            "https://adrianwebb.github.io/saip/reference/configuration/" \
-            "https://adrianwebb.github.io/saip/explanation/architecture/" ; do
+            "https://fractalsynapse.github.io/saip/" \
+            "https://fractalsynapse.github.io/saip/tutorials/getting-started/" \
+            "https://fractalsynapse.github.io/saip/guides/deploy-local/" \
+            "https://fractalsynapse.github.io/saip/reference/configuration/" \
+            "https://fractalsynapse.github.io/saip/explanation/architecture/" ; do
             code=$(curl -s -o /dev/null -w "%{http_code}" -L "$u")
             test "$code" = "200" || { echo "::error::$u returned $code"; exit 1; }
             echo "200  $u"

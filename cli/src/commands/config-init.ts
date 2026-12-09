@@ -96,7 +96,7 @@ export interface Io {
   ask(question: string, opts: { secret: boolean }): Promise<string>
 }
 
-const SITE = 'https://adrianwebb.github.io/saip'
+const SITE = 'https://fractalsynapse.github.io/saip'
 const R2_DOCS = 'https://developers.cloudflare.com/r2/api/tokens/'
 const CF_ACCOUNT = 'https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/'
 const HF_DOCS = 'https://huggingface.co/docs/hub/en/security-tokens'

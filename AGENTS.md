@@ -143,7 +143,7 @@ The existing docs package defines build and pack-context operations. Generated p
 docs/dist/context-pack are deployment artifacts and must not be committed.
 
 Read the relevant current context pack when practical. The published pack is available as
-[XML](https://adrianwebb.github.io/saip/context-pack/saip-docs.xml), Markdown and JSON. Verify its
+[XML](https://fractalsynapse.github.io/saip/context-pack/saip-docs.xml), Markdown and JSON. Verify its
 embedded source commit against the checkout; regenerate locally if they differ instead of
 trusting a stale pack. After significant documentation or guidance changes, verify clean pack
 regeneration. Use scoped source reads when they answer the question more directly.

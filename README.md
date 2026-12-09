@@ -99,7 +99,7 @@ saip/
 └── examples/cordis/       # Cordis framework reference
 ```
 
-Hosting, security, and monitoring are **pluggable seams** (`DeploymentProvider`, `AuthProvider`, `MonitoringProvider`) so adding a host kind, an auth mechanism, or a metrics backend never means editing feature code. Local is always the baseline host; cloud targets are additional named entries in `hosts.yaml`. See the [Hosting Model](https://adrianwebb.github.io/saip/explanation/hosting/) docs.
+Hosting, security, and monitoring are **pluggable seams** (`DeploymentProvider`, `AuthProvider`, `MonitoringProvider`) so adding a host kind, an auth mechanism, or a metrics backend never means editing feature code. Local is always the baseline host; cloud targets are additional named entries in `hosts.yaml`. See the [Hosting Model](https://fractalsynapse.github.io/saip/explanation/hosting/) docs.
 
 Each subproject has its own `package.json`, `tsconfig.json`, `CHANGELOG.md`, and `README.md`.
 
@@ -130,7 +130,7 @@ Each subproject has its own `package.json`, `tsconfig.json`, `CHANGELOG.md`, and
 
 ```bash
 # 1. Clone and install
-git clone https://github.com/adrianwebb/saip.git
+git clone https://github.com/fractalsynapse/saip.git
 cd saip
 pnpm install
 

@@ -3,7 +3,7 @@ title: Hosts Configuration
 description: Reference for hosts.yaml — the host registry that drives local and cloud deployment
 ---
 
-`hosts.yaml` (repo root) declares every machine SAIP can deploy to or run on. It is loaded and validated by `@saip/shared`'s `HostRegistryService`, so the CLI, inference gateway, and training gateway all enforce identical rules. A committed template ships as [`hosts.example.yaml`](https://github.com/adrianwebb/saip/blob/staging/hosts.example.yaml).
+`hosts.yaml` (repo root) declares every machine SAIP can deploy to or run on. It is loaded and validated by `@saip/shared`'s `HostRegistryService`, so the CLI, inference gateway, and training gateway all enforce identical rules. A committed template ships as [`hosts.example.yaml`](https://github.com/fractalsynapse/saip/blob/staging/hosts.example.yaml).
 
 :::caution[Secrets by name only]
 Never put secret values in `hosts.yaml`. Fields like `key_secret` and entries under `secrets:` hold **secret names** resolved at runtime via the SecretsProvider (shell env / CI store). This is what makes the file safe to commit.

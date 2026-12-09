@@ -2,7 +2,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
 export default defineConfig({
-  site: 'https://adrianwebb.github.io',
+  site: 'https://fractalsynapse.github.io',
   base: '/saip',
   integrations: [
     starlight({
@@ -12,11 +12,11 @@ export default defineConfig({
         {
           icon: 'github',
           label: 'GitHub',
-          href: 'https://github.com/adrianwebb/saip',
+          href: 'https://github.com/fractalsynapse/saip',
         },
       ],
       editLink: {
-        baseUrl: 'https://github.com/adrianwebb/saip/edit/staging/docs/',
+        baseUrl: 'https://github.com/fractalsynapse/saip/edit/staging/docs/',
       },
       sidebar: [
         {
