@@ -60,11 +60,11 @@ async function main() {
       `Generated at:  ${generatedAt}`,
       `Format:        ${style}`,
       '',
-      'Docs site: https://adrianwebb.github.io/saip/',
-      'Repo:      https://github.com/adrianwebb/saip',
+      'Docs site: https://fractalsynapse.github.io/saip/',
+      'Repo:      https://github.com/fractalsynapse/saip',
       '',
       'This pack is a build artifact regenerated on every deploy. Stable URL:',
-      'https://adrianwebb.github.io/saip/context-pack/saip-docs.' + ext,
+      'https://fractalsynapse.github.io/saip/context-pack/saip-docs.' + ext,
     ].join('\n')
 
     // Write a per-format temp config so the CLI handles all default merging.

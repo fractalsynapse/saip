@@ -176,7 +176,7 @@ claim with no artifact behind it.
 ### Adapter Registry Linkage
 
 Every leaf adapter in the `saip.yaml` registry declares its training linkage — `strategy` plus
-`data_scopes` (see [Adapter Definitions](https://adrianwebb.github.io/saip/reference/adapter-definitions/)).
+`data_scopes` (see [Adapter Definitions](https://fractalsynapse.github.io/saip/reference/adapter-definitions/)).
 A learning job targeting an adapter inherits that linkage, so the path from user experience to
 updated weights is explicit and auditable:
 

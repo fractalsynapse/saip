@@ -10,7 +10,7 @@ plugin that registers itself with the CLI context, and cross-cutting concerns â€
 secrets resolution, Docker orchestration helpers â€” are injected services from `@saip/shared`.
 New commands arrive as new plugins without modifying the dispatcher, and the CLI's view of
 adapter resolution uses the exact same shared service the inference gateway uses. See
-[Cordis Plugin Model](https://adrianwebb.github.io/saip/explanation/cordis-plugin-model/).
+[Cordis Plugin Model](https://fractalsynapse.github.io/saip/explanation/cordis-plugin-model/).
 
 ## Commands
 
