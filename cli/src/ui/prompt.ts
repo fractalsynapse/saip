@@ -100,6 +100,20 @@ export function releaseTty(): void {
   const stream = ttyStream
   if (!stream) return
   ttyStream = undefined
+  // Under Bun this teardown is skipped entirely (#395), for two measured reasons:
+  //
+  // - It never helped. #172 measured that destroy() leaves Bun's `_getActiveHandles()` EMPTY and
+  //   the process STILL alive once a /dev/tty reader delivered data; the release under Bun is
+  //   bin.ts's forced `process.exit` for prompted runs, not this function.
+  // - On macOS it never returns. #395 instrumented the compiled darwin binary (both arches): the
+  //   report printed, this function was entered, and the process then hung past a 20s deadline
+  //   between the entry marker and destroy()/closeSync() completing. Identical source exits in
+  //   milliseconds under Bun/linux and under Node everywhere.
+  //
+  // Skipping is terminal-safe: every prompt's cleanup() already restored canonical mode
+  // (setRawMode(false)) before the command reported, and the descriptor is closed by the OS when
+  // the process exits. The Node path below is unchanged — destroy() genuinely releases Node's loop.
+  if (typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined') return
   try { stream.destroy() } catch { /* already destroyed, or a mid-teardown error we must not raise */ }
   // destroy() is not enough on Bun: measured, `_getActiveHandles()` comes back EMPTY and the process
   // still never exits, because the descriptor `ttyInput()` opened stays open. Node closes it on

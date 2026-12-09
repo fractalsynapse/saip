@@ -339,7 +339,6 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
     const program = await buildProgram()
     try {
       await program.parseAsync(argv)
-      process.stderr.write('[395diag] parseAsync resolved\n') // DIAGNOSTIC (#395, temporary)
     } catch (err: any) {
       // `exitOverride` removes commander's own `process.exit`, so the dispatcher owns the code now —
       // in BOTH modes. Omitting this turned every usage error into exit 0 while the text still read
@@ -352,13 +351,11 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
     return typeof process.exitCode === 'number' ? process.exitCode : 0
   } finally {
     setJsonMode(false)
-    process.stderr.write('[395diag] finally: pre-releaseTty\n') // DIAGNOSTIC (#395, temporary)
     // Give the terminal back before the process is allowed to end (#172). Once a prompt has put the
     // tty stream into flowing mode, `unref()` alone drains the loop under Node but NOT under Bun — and
     // Bun compiles the artifact users run — so a command could print its whole report and leave the
     // user's shell frozen. The dispatcher owns the process lifecycle, so the release happens once
     // here instead of at every command's exit path; it is a no-op when nothing was ever prompted.
     releaseTty()
-    process.stderr.write('[395diag] finally: post-releaseTty\n') // DIAGNOSTIC (#395, temporary)
   }
 }
