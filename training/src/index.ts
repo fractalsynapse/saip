@@ -8,8 +8,74 @@
 
 import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
-import { EnvSecrets, BearerTokenAuth, AllowAllDevAuth, MetricsService, type AuthProvider, type MonitoringProvider } from '@saip/shared'
+import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider,
+  type AuthProvider, type AdapterDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider } from '@saip/shared'
+import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
 import { LearningApiService } from './plugins/learning-api.js'
+import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sft.js'
+import { KnowledgeEmbeddingService } from './plugins/strategy-knowledge-embedding.js'
+import { KnowledgeAssembledService } from './plugins/strategy-knowledge-assembled.js'
+import { WeightedKtoService } from './plugins/strategy-weighted-kto.js'
+import { AxolotlRunnerService } from './plugins/axolotl-runner.js'
+import { BenchmarkService } from './plugins/benchmark-service.js'
+import { NvidiaSmiProbe, containerGpuProbe, type GpuProbe } from '@saip/shared'
+
+/**
+ * The GPU feasibility probe for the training gateway (#345), in preference order.
+ *
+ * Host `nvidia-smi` when it works (simplest, no container dependency), then a probe that runs the query
+ * inside the training container, then nothing. Returns `undefined` only when neither path can reach the
+ * card, in which case the runner proceeds and warns — a gateway that refuses to train on a box where the
+ * probe happens to fail would be worse than one without a gate.
+ */
+async function trainingGpuProbe(container?: string): Promise<GpuProbe | undefined> {
+  const host = new NvidiaSmiProbe()
+  try {
+    await host.probe()
+    return host
+  } catch { /* host cannot see the driver; try the container */ }
+  if (!container) return undefined
+  try {
+    return (await containerGpuProbe(container)) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether to consult the card before claiming work (#345). On by default: an infeasible job costs ~10
+ * minutes to fail and leaves a `failed` record that looks like a training bug. Opt out with
+ * SAIP_TRAINING_GATE=0 (CI boxes with no GPU, or a probe the deployment cannot trust).
+ */
+function gateEnabled(env: Record<string, string | undefined>): boolean {
+  const v = env.SAIP_TRAINING_GATE ?? ''
+  return !/^(0|false|no)$/i.test(v.trim())
+}
+import { R2SyncService } from './plugins/r2-sync.js'
+import { withEngineRetry } from './lib/gate-retry.js'
+import { CompositeMergeService } from './plugins/composite-merge.js'
+import { SCANNED_SECRET_NAMES } from './lib/secret-scan.js'
+
+/**
+ * Resolve the credential values `redactSecrets` needs, without letting a locked or partial store break
+ * startup. A secret that cannot be read is simply absent from the list — which is the honest degradation,
+ * because the shape-based patterns still run and a gateway that refused to train over an unlocked store
+ * would be a worse outcome than one that redacts what it knows.
+ */
+async function resolveScannedSecretValues(secrets: any, env: NodeJS.ProcessEnv): Promise<Array<string | undefined>> {
+  const out: Array<string | undefined> = []
+  for (const name of SCANNED_SECRET_NAMES) {
+    try {
+      out.push((await secrets?.get?.(name)) ?? env[name])
+    } catch {
+      out.push(undefined)
+    }
+  }
+  return out.filter((v) => typeof v === 'string' && v.length > 0)
+}
+import { triggerCompositeRecompile } from './lib/composite-trigger.js'
+import type { TrainingStrategyPlugin } from './lib/strategy.js'
+import { TrainingServerService } from './plugins/server.js'
 import { createMiddleware } from 'hono/factory'
 
 export interface SecurityConfig {
@@ -17,12 +83,86 @@ export interface SecurityConfig {
   api_tokens?: Array<{ caller: string; token_secret: string }>
 }
 
+/** The slice of `saip.yaml` the training gateway reads. */
+export interface TrainingConfig {
+  storage?: StorageConfig
+  /**
+   * Auth policy, read like the inference gateway reads it. Before #218 this was not in the config
+   * type at all: `createApp()` used `opts.security ?? { dev_mode: false, api_tokens: [] }`, so a
+   * deployed gateway — which passes no options — always ended up with an empty token list and
+   * answered 401 to every request, including one carrying a valid bearer. The documented routes
+   * were unreachable in production even once something was listening.
+   */
+  security?: SecurityConfig
+  /** Profile-resolved training block, used as the floor for a generated Axolotl config. */
+  training?: Record<string, unknown>
+  /** Registry-wide LoRA defaults (rank, alpha, target modules). */
+  adapter?: { default_rank?: number; default_alpha?: number; target_modules?: string[] }
+  /**
+   * Adapter registry as declared in `saip.yaml`. Neither this nor `opts.adapters` was supplied by the
+   * entry point, so the shipped gateway booted with an empty registry and every job request answered
+   * `404 adapter_not_found`, whatever the file declared (#218).
+   */
+  adapters?: AdapterDefinition[]
+  /** Caller → adapter assignment, the source of the inherited default training adapter. */
+  users?: Array<{ id: string; adapters: { inference?: string; training?: string } }>
+}
+
 export interface CreateAppOptions {
+  /**
+   * Resolved by `storageProviderFor()` when absent: `storage.r2` from config, credentials by
+   * name (#198). Training writes `jobs/<id>.json` and promoted adapters there, so the same
+   * fail-closed rule applies as at the inference gateway — a job record that lives in a Map is
+   * not a job record.
+   */
+  storage?: StorageProvider
+  config?: TrainingConfig
+  /** Environment for selection. Defaults to process.env. */
+  env?: NodeJS.ProcessEnv
+  /** Defaults to the env → encrypted-store chain. */
+  secrets?: SecretsProvider
+  /** Worker container name for `docker exec`. Tests pin a name that cannot exist. */
+  container?: string
   security?: SecurityConfig
   adapters?: any[]
   registeredStrategies?: string[]
+  /** Overrides `saip.yaml` users; used by tests. */
+  users?: Array<{ id: string; adapters: { inference?: string; training?: string } }>
   defaultAdapterFor?: (callerId?: string) => string | undefined
   monitoring?: MonitoringProvider
+  /**
+   * Injects the `docker exec` implementation for the composite merge, mirroring the runner's `run` seam.
+   * Tests use it to avoid a live container; production leaves it undefined. Without a seam here the only
+   * way to exercise the promotion chain in a test was to actually shell out to docker — which is precisely
+   * why #245's broken chain went unnoticed by every unit test that existed.
+   */
+  mergeRun?: (cmd: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>
+}
+
+/**
+ * Read the `storage:` block from `saip.yaml`. The training gateway had no config loader at all —
+ * it took adapters/security by argument only — so an operator who configured a bucket in the file
+ * still got the empty-bucket refusal, which reads as "your config is wrong" when the truth is that
+ * nothing read the file. Absent/unreadable is reported by the selection error that follows, not
+ * swallowed: `SAIP_R2_BUCKET is empty` plus a line saying the config could not be read is a
+ * diagnosable pair; silence is not.
+ */
+function readStorageConfig(opts: CreateAppOptions): { config?: TrainingConfig; unreadable?: string } {
+  if (opts.config) return { config: opts.config }
+  const env = opts.env ?? process.env
+  try {
+    // #297: tier training defaults resolved here, once, before any consumer sees the config.
+    return { config: applyTierTrainingDefaults(loadYamlConfig<TrainingConfig>(env.SAIP_CONFIG ?? 'saip.yaml', { env, envFile: env.SAIP_ENV_FILE }), env) }
+  } catch (e) {
+    return { unreadable: (e as Error).message }
+  }
+}
+
+/** One line naming the selected store, never a secret value. */
+function storageSummary(storage: StorageProvider): string {
+  return storage instanceof MemoryStorage
+    ? 'storage: EXPLICIT MEMORY — job records die at restart'
+    : `storage: ${storage.constructor.name}`
 }
 
 function pickAuthProvider(security: SecurityConfig, secrets: any): AuthProvider {
@@ -30,13 +170,39 @@ function pickAuthProvider(security: SecurityConfig, secrets: any): AuthProvider 
   return new BearerTokenAuth(security.api_tokens ?? [], secrets)
 }
 
+export { exportDataset } from './lib/dataset-export.js'
+export type { DatasetExportOptions, DatasetExportResult } from './lib/dataset-export.js'
+export { CorrectiveSftService } from './plugins/strategy-corrective-sft.js'
+export { canonicalRow, compareRows, findStrategy } from './lib/strategy.js'
+export type { StrategyRow, StrategyInput, TrainingStrategyPlugin } from './lib/strategy.js'
+export { JobStore, newJobId, findSecretParam } from './lib/job-store.js'
+export type { JobListQuery, JobListResult } from './lib/job-store.js'
 export async function createApp(opts: CreateAppOptions = {}) {
   const ctx = new Context()
   await ctx.plugin(AdapterRegistryService)
-  await ctx.plugin(SecretsService, { provider: new EnvSecrets() })
+  // Was `{ provider: new EnvSecrets() }`: env only, never the encrypted store. That made the
+  // design record's premise false for this root — it assumed training already resolved
+  // store → env like inference, and the R2 credentials #198 requires exist precisely to make
+  // that the rule. The injected `env` is threaded through so a test's environment is the one the
+  // chain reads; a provider consulting process.env instead is untestable (#86's lesson).
+  await ctx.plugin(SecretsService, { provider: opts.secrets ?? defaultSecretsProvider(opts.env ?? process.env) })
+
+  // Storage selection is fail-closed here exactly as it is at the inference gateway (#198):
+  // no bucket means refuse to boot, never an in-process Map that a later job read would find
+  // empty after a restart.
+  const { config: fileConfig, unreadable } = readStorageConfig(opts)
+  if (unreadable) process.stderr.write(`[saip-training] WARNING: could not read config: ${unreadable}\n`)
+  const storage = opts.storage ?? await storageProviderFor({
+    config: fileConfig, secrets: (ctx as any).secrets, env: opts.env ?? process.env,
+    log: (line) => process.stderr.write(`[saip-training] ${line}\n`),
+  })
   await ctx.plugin(MetricsService, { provider: opts.monitoring })
 
-  const security = opts.security ?? { dev_mode: false, api_tokens: [] }
+  process.stderr.write(`[saip-training] ${storageSummary(storage)}\n`)
+
+  // Config first, then an explicit argument: the entry point supplies no options, so reading only
+  // `opts.security` left every deployed instance with zero accepted tokens.
+  const security = fileConfig?.security ?? opts.security ?? { dev_mode: false, api_tokens: [] }
   const provider = pickAuthProvider(security, (ctx as any).secrets)
   const authMiddleware = createMiddleware(async (c: any, next: any) => {
     const principal = await provider.verifyApi({ headers: { authorization: c.req.header('authorization') ?? c.req.header('Authorization') } })
@@ -45,19 +211,300 @@ export async function createApp(opts: CreateAppOptions = {}) {
     await next()
   })
 
+  // Strategy plugins are installed here, at the root, so the API's accepted list is a fact about
+  // this build rather than a string in a config file (#196b). `knowledge_embedding` remains absent
+  // deliberately: registering a name with no plugin behind it is the defect this replaces.
+  await ctx.plugin(CorrectiveSftService)
+  // #307: registered, and gated by the config the deployment already carries. `enabled: false` means the
+  // name is refused rather than silently falling back to another strategy — the same rule #199 applies to
+  // `methods.<strategy>.enabled` everywhere else.
+  await ctx.plugin(WeightedKtoService)
+  await ctx.plugin(KnowledgeEmbeddingService)
+  // #376 Phase 3a: knowledge_assembled strategy for structure-aware training.
+  // Complements knowledge_embedding with assembled-context rows that teach document hierarchy.
+  await ctx.plugin(KnowledgeAssembledService)
+  // #376: BenchmarkService for integrated knowledge evaluation. Env comes from the injected
+  // chain (hermetic-test rule), same as the runner's dataDir/outputDir below.
+  await ctx.plugin(BenchmarkService, {
+    storage,
+    inferenceUrl: (opts.env ?? process.env).SAIP_INFERENCE_URL ?? 'http://localhost:8711',
+    engineUrl: (opts.env ?? process.env).SAIP_VLLM_URL,
+    authToken: (opts.env ?? process.env).SAIP_GATEWAY_TOKEN,
+    autoBenchmark: true,
+    sampleSize: 30,
+  })
+  const methods = (fileConfig as { training?: { methods?: Record<string, { enabled?: boolean }> } })?.training?.methods ?? {}
+  const ktoEnabled = methods.weighted_kto?.enabled !== false
+  const plugins: TrainingStrategyPlugin[] = [asPlugin((ctx as any).correctiveSft)]
+  if (ktoEnabled) plugins.push(asPlugin((ctx as any).weightedKto))
+  // #317: same rule as the other two — an `enabled: false` in `saip.yaml` removes the name from the
+  // accepted list rather than leaving a strategy that resolves to a plugin nobody installed (#196b).
+  if (methods.knowledge_embedding?.enabled !== false) plugins.push(asPlugin((ctx as any).knowledgeEmbedding))
+  // #376: knowledge_assembled is always available when installed.
+  if (methods.knowledge_assembled?.enabled !== false) plugins.push(asPlugin((ctx as any).knowledgeAssembled))
+
+
+  const registryAdapters = opts.adapters ?? fileConfig?.adapters ?? []
+  const registryUsers = opts.users ?? fileConfig?.users ?? []
+
+  // The entry point passed neither, so the shipped gateway booted with an empty registry:
+  // GET /v1/learning/strategies answered `[]` and every POST /v1/learning/jobs was
+  // `404 adapter_not_found`, whatever saip.yaml declared (#218).
+  const validation = (ctx as any).adapterRegistry.validate({ adapters: registryAdapters, users: registryUsers })
+  if (!validation.valid) {
+    throw new Error(`invalid adapter registry: ${validation.errors.map((e: any) => `${e.code}@${e.path}`).join(', ')}`)
+  }
+
+  // A caller with no explicit adapter trains the one their user entry names; requiring the request
+  // body to repeat a mapping that already exists in config is how inheritance bugs get written down twice.
+  const defaultAdapterFor = opts.defaultAdapterFor ?? ((callerId?: string) =>
+    callerId ? registryUsers.find((u) => u.id === callerId)?.adapters.training : undefined)
+
   await ctx.plugin(LearningApiService, {
-    adapters: opts.adapters,
-    registeredStrategies: opts.registeredStrategies,
-    defaultAdapterFor: opts.defaultAdapterFor,
+    storage,
+    adapters: registryAdapters,
+    strategies: plugins,
+    compositeMerge: (ctx as any).compositeMerge,
+    // #376: injected like compositeMerge — the benchmark routes refuse an undeclared ctx read.
+    benchmark: (ctx as any).benchmarkService,
+    registryAdapters,
+    indexStorage: storage,
+    // #385: rollback is promoted-path state, and r2Sync is installed AFTER this plugin — a direct
+    // reference here would be undefined at construction. Late-bound through the context instead.
+    r2Sync: { rollback: (a: string, v: number) => (ctx as any).r2Sync.rollback(a, v) },
+    // `training.methods` from the loaded profile, so `enabled: false` is a gate rather than a comment.
+    // Read from `fileConfig` here at the composition root: the API takes the config the deployment has,
+    // not a second copy resolved elsewhere (#230).
+    ...(fileConfig?.training?.methods ? { methods: fileConfig.training.methods as Record<string, { enabled?: boolean }> } : {}),
+    // #376 Phase 0d: thread the full training config so the chunk_chars guard can resolve sequence_len.
+    ...(fileConfig?.training ? { trainingConfig: fileConfig.training as Record<string, unknown> } : {}),
+    ...(opts.registeredStrategies ? { registeredStrategies: opts.registeredStrategies } : {}),
+    defaultAdapterFor,
     authMiddleware,
   })
 
+  // The interruption sweep is part of coming up, not a background chore: until it finishes, the
+  // store still says a dead process's job is `running`, and anything reading during that window —
+  // including the first request of the boot — is told a lie about live work (#197a).
+  try {
+    await (ctx as any).learningApi.ready
+  } catch (e) {
+    // Refusing to boot is the point: without reading `jobs/` this gateway cannot know whether a
+    // job is running on a worker somewhere else, and "single-flight" is only real if the record
+    // store answers. Starting anyway would let a second job claim the same GPU.
+    throw new Error(`refusing to start: ${(e as Error).message} (jobs/ must be reconciled before queueing work)`)
+  }
+
+  // The runner is installed but does not start itself: on a single card, training and serving are
+  // time-shared through `saip awake`/`saip sleep`, so a gateway that grabbed the GPU on boot would
+  // fight the engine. An operator (or the hardware tier) calls runNext() when the card is theirs.
+  await ctx.plugin(AxolotlRunnerService, {
+    storage,
+    adapters: registryAdapters,
+    config: fileConfig ?? {},
+    dataDir: (opts.env ?? process.env).SAIP_TRAINING_DATA_DIR,
+    outputDir: (opts.env ?? process.env).SAIP_ADAPTER_OUTPUT_DIR,
+    container: opts.container,
+    strategies: plugins,
+    // Credentials this deployment knows about, so every recorded worker log tail is scrubbed before it
+    // reaches the job record (#258). Best-effort by design: a locked store or an unset name must not stop
+    // the gateway from training — the shape-based patterns in redactSecrets still apply, and a failure to
+    // resolve is reported once rather than thrown.
+    secretValues: await resolveScannedSecretValues((ctx as any).secrets, opts.env ?? process.env),
+    // #345: the VRAM feasibility gate. This is the composition root's job precisely because the runner must
+    // not decide how to look at the card: the gateway runs on the host (`harness-loop` launches it with
+    // `node training/dist/index.js`), where `nvidia-smi` works, while the training runs inside a container
+    // that is passed `CONTAINER_NAME`. So the host probe is the right collaborator here, and a deployment
+    // without one sets SAIP_TRAINING_GATE=0 rather than silently gating nothing.
+    // The host probe is tried first, then a container-backed one. This machine is the reason: the gateway
+    // runs on the host where `nvidia-smi` cannot reach the driver (verified: "couldn't communicate with the
+    // NVIDIA driver"), while the card IS reachable through the training container — which is exactly how
+    // `hardware-run.ts` and `serve-proof.ts` have always sampled it. A gate that is blind here protects
+    // nothing, and silently proceeding is what it was doing (#345, measured live in the same session).
+    gpu: gateEnabled(opts.env ?? process.env) ? await trainingGpuProbe(opts.container ?? process.env.CONTAINER_NAME) : undefined,
+    minFreeMiB: Number((opts.env ?? process.env).SAIP_TRAINING_MIN_FREE_MIB ?? '') || undefined,
+  })
+
+  // P7: promotion consumes the runner's event, so the loop closes through storage rather than a
+  // caller remembering to invoke it. A failed promotion is written to the job record: an adapter
+  // that trained but never reached the bucket must be visible as failed, not as succeeded.
+  await ctx.plugin(R2SyncService, { storage })
+/** Composites are never triggers; this makes the one-step rule explicit at the call site too. */
+function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }>, name: string): boolean {
+  return !!adapters.find((a) => a.name === name)?.composite
+}
+
+  // Composite compilation (#245). Installed next to the promotion path because both need storage and the
+  // same dataDir contract; the executor reaches the worker container the same way AxolotlRunnerService does.
+  await ctx.plugin(CompositeMergeService, {
+    storage,
+    dataDir: (opts.env ?? process.env).SAIP_TRAINING_DATA_DIR,
+    container: opts.container,
+    ...(opts.mergeRun ? { run: opts.mergeRun } : {}),
+  })
+
+  ctx.on('learning/adapter-trained', (payload: { adapter: string; job_id: string; path: string }) => {
+    // #385: with `promotion.gate: recall-benchmark` on the adapter, success at the trainer is not
+    // enough to serve — the version is staged, benchmarked against the incumbent in one engine
+    // session, and committed only on measured improvement beyond the margin. Without the gate the
+    // chain below is exactly what it always was: promote, annotate, recompile.
+    const gate = (registryAdapters as Array<{ name: string; promotion?: { gate?: string; margin?: number } }>)
+      .find((a) => a.name === payload.adapter)?.promotion
+    const gateEvaluate = async (candidate: number, incumbent: number | null): Promise<{ candidate: number; incumbent: number | null }> => {
+      const bench = (ctx as any).benchmarkService
+      if (!bench) throw new Error('benchmark_unavailable: BenchmarkService not installed')
+      // Incumbent FIRST: both runs persist to the benchmark history, so ordering the candidate
+      // last makes it the stored `latest` — what the loop (and an operator checking
+      // GET /v1/benchmark/latest) reads to pick weak docs. Any probe failing still aborts the
+      // whole evaluation as unmeasured; same deterministic sample both times.
+      //
+      // Engine-restart retry (#385): on the single-GPU lifecycle the engine is DOWN while a job
+      // trains and comes back only after the loop restarts it — 2-4 minutes after the gate fires.
+      // Round-2 cycle 2 measured a 503 storm and recorded `unmeasured` for a perfectly good
+      // candidate. `benchmark_unreachable`/`benchmark_empty` are transient engine states, so the
+      // probe rides them out (8 × 30 s ≈ the observed restart + adapter-load window). Any OTHER
+      // failure propagates immediately: a real evaluation error must not be laundered by retries.
+      const pinned = (v: number): Promise<number> =>
+        withEngineRetry(
+          async () => (await bench.runRecallBenchmark(payload.adapter, { version: v, sampleSize: 15 })).meanFidelity as number,
+          {
+            // Deployments restart engines at different speeds; tests must not sleep 30s per retry
+            // (hermetic-suite rule). Same env-injection pattern as every other timing knob here.
+            delayMs: Number((opts.env ?? process.env).SAIP_GATE_RETRY_DELAY_MS ?? 30_000),
+            onRetry: (attempt, e) => process.stderr.write(
+              `[saip-training] gate: engine not answering ${payload.adapter}@v${v} (attempt ${attempt}/8: ${e.message.slice(0, 80)}) — retrying\n`),
+          },
+        )
+      if (incumbent === null) return { candidate: await pinned(candidate), incumbent: null }
+      const inc = await pinned(incumbent)
+      return { candidate: await pinned(candidate), incumbent: inc }
+    }
+    // #388: the composite gate's evaluator. Components are measured FIRST and the staged composite
+    // LAST, so the persisted benchmark `latest` is the composite — the artifact the verdict is about.
+    // Same pinned pre-load path as the leaf gate (BenchmarkService), same transient-retry wrapper.
+    const compositeEvaluate = async (plan: { name: string; components: Array<{ id: string; version: number }> }, compositeVersion: number) => {
+      const bench = (ctx as any).benchmarkService
+      if (!bench) throw new Error('benchmark_unavailable: BenchmarkService not installed')
+      const score = (name: string, version: number): Promise<number> =>
+        withEngineRetry(
+          async () => (await bench.runRecallBenchmark(name, { version, sampleSize: 15 })).meanFidelity as number,
+          {
+            delayMs: Number((opts.env ?? process.env).SAIP_GATE_RETRY_DELAY_MS ?? 30_000),
+            onRetry: (attempt, e) => process.stderr.write(
+              `[saip-training] composite gate: engine not answering ${name}@${version} (attempt ${attempt}/8: ${e.message.slice(0, 80)}) — retrying\n`),
+          },
+        )
+      const components: Array<{ id: string; version: number; fidelity: number }> = []
+      for (const c of plan.components) components.push({ id: c.id, version: c.version, fidelity: await score(c.id, c.version) })
+      const composite = await score(plan.name, compositeVersion)
+      return { composite, components }
+    }
+    void (gate?.gate === 'recall-benchmark'
+      ? (ctx as any).r2Sync
+          .promoteGated(
+            { adapter: payload.adapter, job_id: payload.job_id, path: payload.path },
+            { margin: gate.margin },
+            gateEvaluate,
+          )
+      : (ctx as any).r2Sync
+          .promote({ adapter: payload.adapter, job_id: payload.job_id, path: payload.path })
+          .then((r: { version: number }) => ({ ...r, decision: null as null | { decision: string } })))
+      // A version assignment is not a status change — the job already succeeded — so it is recorded
+      // with annotate rather than appending a second `succeeded` row to history.
+      .then(async (r: { version: number; decision?: { decision: string } | null }) => {
+        // Order matters. The composite recompile is the loop's continuation; the version annotation is
+        // bookkeeping on a job record. When the first threw, the second never ran and the promotion
+        // silently stopped propagating — observed in #245's verification, where `coding` advanced to
+        // v000002 and no composite was ever compiled. Record-keeping failures are logged, not allowed to
+        // swallow the chain.
+        const published = !r.decision || r.decision.decision === 'committed' || r.decision.decision === 'first_version'
+        if (r.decision) {
+          process.stderr.write(`[saip-training] promotion ${r.decision.decision}: ${payload.adapter}@v${r.version}${published ? '' : ' — incumbent keeps serving'}
+`)
+        }
+        try {
+          await (ctx as any).learningApi.store.annotate(payload.job_id, { version: r.version, ...(r.decision ? { promotion: r.decision } : {}) })
+        } catch (e) {
+          process.stderr.write(
+            `[saip-training] WARNING: promoted ${payload.adapter} to v${r.version} but could not annotate job ` +
+            `${payload.job_id} (${(e as Error).message}); the adapter is published and usable\n`,
+          )
+        }
+
+        // §P8 addendum: a leaf landing is the trigger for recompiling the composites that use it.
+        // Deliberately non-fatal to the loop — a broken composite must leave the leaf promoted and
+        // visible in the log, because silence here is how #244's inert compiler stayed unnoticed.
+        if (published && !targetIsComposite(registryAdapters, payload.adapter)) {
+          try {
+            const res = await triggerCompositeRecompile({
+              svc: (ctx as any).compositeMerge, storage, adapters: registryAdapters, promoted: payload.adapter,
+              log: (m: string) => process.stderr.write(`[saip-training] ${m}\n`),
+              // #388: composites that declare `promotion.gate` are staged and benchmarked against
+              // EVERY component before publishing; the rest compile exactly as they always did.
+              gates: Object.fromEntries(registryAdapters.map((a: any) => [a.name, a.promotion])),
+              evaluate: compositeEvaluate,
+            })
+            if (res.failed.length) {
+              process.stderr.write(
+                `[saip-training] WARNING: ${res.failed.length} composite(s) failed to recompile: ` +
+                `${res.failed.map((f: { name: string; code: string }) => `${f.name}(${f.code})`).join(', ')}\n`,
+              )
+            }
+          } catch (e) {
+            process.stderr.write(`[saip-training] WARNING: composite recompile errored: ${(e as Error).message}\n`)
+          }
+        }
+      })
+      .catch(async (e: Error) => {
+        try {
+          await (ctx as any).learningApi.store.transition(payload.job_id, 'failed', {
+            error: { code: (e as { code?: string }).code ?? 'promotion_failed', message: e.message },
+          }, e.message)
+        } catch (recordError) {
+          // The failure must be visible even when the job record it belongs to cannot be updated.
+          // `void promise.catch(...)` swallowed exactly this: a promotion that rejected before any
+          // `jobs/<id>.json` existed (or against a storage outage) left no trace in the log and no
+          // status on the record — an adapter that trained and never reached the bucket, reported as
+          // nothing at all. Silent loss is the failure mode every rule in this file is fighting.
+          process.stderr.write(
+            `[saip-training] ERROR: promotion failed for job ${payload.job_id} (${(e as Error).message})` +
+            ` and the job record could not be updated (${(recordError as Error).message}); the artifact is unpublished\n`,
+          )
+        }
+      })
+  })
+  // The HTTP surface. Constructing it binds nothing — `start()` does — so tests that only assert on
+  // routes keep using the in-process app while the entry point gets a listener (#218: the process
+  // used to log "starting" and exit 0 with a mapped port and no socket).
+  await ctx.plugin(TrainingServerService, { env: opts.env ?? process.env, configPath: (opts.env ?? process.env).SAIP_CONFIG })
+
   // Monitoring bridge: count queued learning jobs. Observe-only.
   ctx.on('learning/job-queued', () => (ctx as any).metrics.counter('saip_learning_jobs_queued_total'))
+  // The provider is named in boot output because it decides where job records go: an operator
+  // asking "why did my job vanish" needs to know the gateway booted on a volatile store.
+  // `r2Sync` (#198b) is the other consumer.
   // Remaining plugins (axolotlRunner, r2Sync) register here as they are implemented.
   return ctx
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  void createApp().then(() => console.log('[saip-training] Gateway starting...'))
+  void createApp()
+    .then((ctx) => {
+      const env = process.env
+      const port = TrainingServerService.portFrom(undefined, env, env.SAIP_CONFIG)
+      const c = ctx as any
+      c.trainingServer.start(port)
+      // Claiming is opt-in: on one card, awake/sleep decides who owns the GPU, and a gateway that
+      // trained the moment it booted would take memory from whatever was serving.
+      if (env.SAIP_TRAINING_RUN === '1' && c.axolotlRunner) {
+        const seconds = Number(env.SAIP_TRAINING_POLL_SECONDS ?? '') || 5
+        c.trainingServer.startClaiming(c.axolotlRunner, seconds)
+        console.log(`[saip-training] claiming queued jobs every ${seconds}s`)
+      }
+      console.log(`[saip-training] Learning API listening on :${port}`)
+    })
+    .catch((e: unknown) => {
+      process.stderr.write(`[saip-training] cannot start: ${(e as Error).message}\n`)
+      process.exit(2)
+    })
 }

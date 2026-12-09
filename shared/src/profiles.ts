@@ -29,6 +29,25 @@ export type KvCacheDtype =
   | 'fp8_e5m2'
   | 'int8_per_token_head'
 
+/**
+ * Parser names the pinned engine (`vllm/vllm-openai:v0.31.0`) reports as valid, captured verbatim from its
+ * own rejection output — NOT recalled. My first pass hand-wrote this list and invented five names
+ * (`qwen`, `json`, `glm4_moe`, `internlm2`, `nova2`) while omitting real ones (`deepseek_v4`, `dots`,
+ * `functiongemma`, `kimi_k2`, …), which is the #199 failure this repo's guidance explicitly names:
+ * "verify versions/flags against the actual artifact." Regenerate with:
+ *
+ *   docker run --rm --gpus all --entrypoint sh saip-vllm:v0.31.0 -c \
+ *     'vllm serve --model Qwen/Qwen3.5-4B --tool-call-parser=definitely_not_real --enable-auto-tool-choice' \
+ *     | grep -oE 'chose from \{[^}]*\}'
+ *
+ * 51 names as of v0.31.0.
+ */
+
+const VERIFIED_TOOL_PARSER_LIST = ['apertus', 'cohere_command3', 'cohere_command4', 'deepseek_v3', 'deepseek_v31', 'deepseek_v32', 'deepseek_v4', 'deepseek_v41', 'dots', 'ernie45', 'functiongemma', 'gemma4', 'gigachat3', 'glm45', 'glm47', 'granite', 'granite-20b-fc', 'granite4', 'hermes', 'hunyuan_a13b', 'hy_v3', 'hy_v4', 'inkling', 'internlm', 'jamba', 'k2_horizon', 'kimi_k2', 'kimi_k3', 'lfm2', 'ling3', 'llama3_json', 'llama4_json', 'llama4_pythonic', 'longcat', 'mimo', 'minicpm5', 'minimax_m2', 'minimax_m3', 'mistral', 'muse_glimmer', 'olmo3', 'openai', 'phi4_mini_json', 'poolside_v1', 'pythonic', 'qwen3_coder', 'qwen3_xml', 'seed_oss', 'step3', 'step3p5', 'xlam'] as const
+export type ToolCallParser = typeof VERIFIED_TOOL_PARSER_LIST[number]
+/** Same values as the type, for runtime validation. */
+export const VERIFIED_TOOL_PARSERS: ReadonlySet<string> = new Set<string>(VERIFIED_TOOL_PARSER_LIST)
+
 export interface EngineArgs {
   max_model_len?: number
   kv_cache_dtype?: KvCacheDtype
@@ -49,10 +68,34 @@ export interface EngineArgs {
    * the engine boots; it also caps practical concurrency, which is what costs memory here.
    */
   max_num_seqs?: number
+  /**
+   * Allow `tool_choice: "auto"` in chat requests (#288). Must be paired with
+   * `tool_call_parser`: vLLM answers an `"auto"` request with
+   * `502 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set`,
+   * so half-configuring here produces a gateway that forwards tools to an engine that cannot
+   * read them. #239 fixed the proxy hop; this is the engine hop it depended on.
+   */
+  enable_auto_tool_choice?: boolean
+  /**
+   * How vLLM parses tool calls out of model output. Names are **version-specific** — the set below
+   * is what `vllm/vllm-openai:v0.31.0` advertises in its own rejection message when given a bogus
+   * name, read from the running engine rather than recalled. Unlisted names are refused at
+   * composition time: a typo'd parser boots an engine that silently produces no tool calls, which is
+   * indistinguishable from "the model cannot use tools" (#244's shape).
+   */
+  tool_call_parser?: ToolCallParser
 }
 
+/** Parser names verified against the pinned engine (v0.31.0). Extend only from that artifact's own list. */
 export interface TrainingArgs {
-  precision?: 'bf16' | 'fp16'
+  /**
+   * `4bit` is QLoRA: the base loads 4-bit (~2.5 GiB for the 4.56B checkpoint) while compute stays
+   * bfloat16. It is not an optimization preference on a 16 GB card — measured on this 3080, a bf16 run over
+   * a *real* tool-traffic dataset (27 weighted pairs) reached 10.82 GiB in use of 15.58 with the serving
+   * engine already stopped, and died with `torch.OutOfMemoryError` (#294). bf16 fits a 1-record fixture run
+   * and not the thing the loop exists to do.
+   */
+  precision?: 'bf16' | 'fp16' | '4bit'
   sequence_len?: number
   gradient_checkpointing?: boolean
   optimizer?: string
@@ -178,6 +221,45 @@ export class GpuProbeError extends Error {
   }
 }
 
+/**
+ * A probe that reaches the card through a container, for hosts where `nvidia-smi` is not visible to the
+ * gateway process.
+ *
+ * Discovered empirically on the machine this project targets (#345): the training gateway ran on the host,
+ * `nvidia-smi` answered nothing, the probe reported unavailable, and the VRAM feasibility gate therefore
+ * protected nothing — a KTO job needing the measured 14,603 MiB was claimed anyway. The card IS reachable,
+ * just not from that process: `hardware-run.ts` and `serve-proof.ts` have sampled it via `docker exec` for
+ * exactly this reason, and that is the path reused here. Returns `undefined` when no container is available,
+ * so the caller falls back to the plain host probe rather than silently disabling the gate.
+ */
+export async function containerGpuProbe(container: string, image?: string): Promise<GpuProbe | undefined> {
+  const { execFile } = await import('node:child_process')
+  const { promisify } = await import('node:util')
+  const run = promisify(execFile)
+  const query = ['--query-gpu=name,memory.total,memory.free,compute_cap', '--format=csv,noheader,nounits']
+  const viaExec = async (): Promise<string> => {
+    const { stdout } = await run('docker', ['exec', container, 'nvidia-smi', ...query])
+    return stdout
+  }
+  const viaRun = async (): Promise<string> => {
+    if (!image) throw new Error('no image configured for a container probe')
+    const { stdout } = await run('docker', ['run', '--rm', '--gpus', 'all', '--entrypoint', 'nvidia-smi', image,
+      ...query.map((q) => q.replace('=', '='))])
+    return stdout
+  }
+  try {
+    return new NvidiaSmiProbe(async () => (await tryBoth(viaExec, viaRun)))
+  } catch {
+    return undefined
+  }
+
+  async function tryBoth(a: () => Promise<string>, b: () => Promise<string>): Promise<string> {
+    try { return await a() } catch (e) {
+      try { return await b() } catch { throw e }
+    }
+  }
+}
+
 async function defaultExec(cmd: string, args: string[]): Promise<string> {
   const { execFile } = await import('node:child_process')
   const { promisify } = await import('node:util')
@@ -277,7 +359,7 @@ export function validateProfiles(profiles: ProfileMap): ProfileValidationError[]
     }
 
     // bf16 training requires Ampere (compute capability 8.0); transformers refuses below it.
-    if (prof.training?.precision === 'bf16' && typeof prof.min_capability === 'number' && prof.min_capability < 8.0) {
+    if ((prof.training?.precision === 'bf16' || prof.training?.precision === '4bit') && typeof prof.min_capability === 'number' && prof.min_capability < 8.0) {
       errors.push({
         path: `${p}.training.precision`,
         code: 'training_capability_unsupported',
@@ -416,6 +498,25 @@ export function renderVllmArgs(profile: ServiceProfile, opts: RenderOptions): st
   // "auto" is vLLM's own default; saying nothing keeps the flag surface honest.
   if (dtype !== 'auto') argv.push('--kv-cache-dtype', dtype)
   argv.push('--gpu-memory-utilization', opts.utilization.toFixed(4))
+  // Tool calling is all-or-nothing, checked before anything is rendered (#288).
+  if (e.enable_auto_tool_choice !== undefined && e.tool_call_parser === undefined) {
+    throw new Error(
+      `profile engine.enable_auto_tool_choice is set but tool_call_parser is missing: vLLM would reject every `
+      + `tool_choice="auto" request with 502. Set engine.tool_call_parser to a name this engine advertises.`)
+  }
+  if (e.tool_call_parser !== undefined && !e.enable_auto_tool_choice) {
+    throw new Error(
+      `profile engine.tool_call_parser="${e.tool_call_parser}" is set but enable_auto_tool_choice is not: `
+      + `the parser does nothing without tool_choice="auto" support. Set engine.enable_auto_tool_choice: true.`)
+  }
+  if (e.tool_call_parser !== undefined && !VERIFIED_TOOL_PARSERS.has(e.tool_call_parser)) {
+    throw new Error(
+      `unknown engine.tool_call_parser "${e.tool_call_parser}" for vllm/vllm-openai:v0.31.0. `
+      + `Verified names: ${[...VERIFIED_TOOL_PARSERS].sort().join(', ')}. `
+      + `Confirm against the pinned engine's own error output before extending the list (never add a recalled name).`)
+  }
+  if (e.enable_auto_tool_choice) argv.push('--enable-auto-tool-choice')
+  if (e.tool_call_parser) argv.push('--tool-call-parser', e.tool_call_parser)
   if (e.language_model_only) argv.push('--language-model-only')
   if (e.max_num_seqs !== undefined) argv.push('--max-num-seqs', String(e.max_num_seqs))
   if (e.enforce_eager) argv.push('--enforce-eager')

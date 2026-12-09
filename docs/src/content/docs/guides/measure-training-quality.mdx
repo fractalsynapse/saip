@@ -1,0 +1,92 @@
+---
+title: Measure Training Quality
+description: Compare two adapter versions on identical prompts and persist a verdict you can audit
+---
+
+Promotion proves an adapter **changed**. It cannot prove the change **helped**. The quality gate is the
+instrument for that second question: it sends identical prompts to two pinned adapter versions and writes a
+comparison artifact to the bucket. Everything below was measured on a 16 GB RTX 3080 laptop; the digests are
+real artifacts in `saip-test`.
+
+## Running it
+
+```bash
+pnpm --filter @saip/training quality-gate
+```
+
+The gate needs a running inference gateway that can serve both versions (any gateway pointed at an engine
+holding the adapters — a `SAIP_LOOP_KEEP=1` harness run leaves one behind, or start your own). Configuration
+is environment-only; `--help` prints the current list:
+
+| Variable | Meaning |
+|---|---|
+| `SAIP_QG_URL` | gateway base URL (default `http://127.0.0.1:8711`) |
+| `SAIP_QG_TOKEN` | **name** of the env var holding the bearer token — never a value |
+| `SAIP_QG_ADAPTER` | adapter lineage, e.g. `coding` |
+| `SAIP_QG_BASELINE` / `SAIP_QG_CANDIDATE` | the two versions to compare, e.g. `1` and `14` |
+| `SAIP_QG_PROMPTS` | JSON file: `[{"prompt": "…", "expect": "TOKEN"}]` — `expect` optional per prompt |
+| `SAIP_QG_THRESHOLD` | delta required to call a change real (default `1`) |
+| `SAIP_QG_SCORER` | model id that rates the replies (default: the candidate — see the bias note below) |
+| `SAIP_QG_THINKING` | `1` keeps the reasoning trace; default suppresses it via `chat_template_kwargs` |
+| `SAIP_QG_MAX_TOKENS` | reply budget (default 1024 suppressed / 8192 with thinking) |
+| `SAIP_QG_JOB` | job id that produced the candidate, recorded for provenance |
+| `SAIP_QG_OUT` | also write the artifact to this local path |
+
+## What decides the verdict
+
+**Precedence rule (#352): when every prompt carries an `expect` marker, the verdict is mechanical.** The
+compliance delta — how many replies contain the expected token, candidate minus baseline — decides
+`improved` / `unchanged` / `regressed` against `SAIP_QG_THRESHOLD`. The LLM rater's approvals are recorded
+but do not steer. This is not stylistic: on invented facts (the only facts a controlled experiment can use),
+the rater was measured **wrong in both directions** — it scored replies containing the exact trained token
+`-5` ("invents a fact… cannot be verified"; it cannot know the fact exists) and a tokenless control `+5`
+(artifact `31400e7f6808`). Exact-token presence is a fact about the text; the rater is an opinion.
+
+Fixtures that are mixed (some markers) or unmarked stay **rater-driven**: approvals on `-5..5` from
+`/v1/systemone/completions`, with compliance reported alongside and a `mixed` verdict when the two signals
+disagree. No prompt set silently changes meaning.
+
+`insufficient_evidence` overrides everything: if any prompt fails to score on either side, `mean_delta` is
+`null` and no verdict about quality is made. A mean over 3 of 5 prompts is not evidence.
+
+## Reading the artifact
+
+Written to `eval/<stamp>-<adapter>-<verdict>.json` and **read back before the run claims success**. The
+fields that decide what you may conclude:
+
+- `compliance: {baseline, candidate, delta}` — the mechanical signal, over prompts that have `expect`.
+- `identical_texts` / `saturated` — byte-identical replies at temperature 0. A majority means the prompt set
+  **cannot detect improvement**, whatever the verdict line says (`SATURATED` prints in the summary).
+- `truncated` — rows where either reply hit `SAIP_QG_MAX_TOKENS`. Nonzero means you measured the budget,
+  not the model: a live run at 512 tokens scored every reply `-5` for being "cut off mid-sentence", and at
+  2048 still truncated 11 of 12. Read this field first.
+- `unscored[]` — per-prompt stage and message; empty in a valid run.
+- `verdict_driver` — `mechanical` or `rater`: which instrument decided.
+- `rows[].baseline_reason` / `candidate_reason`, `rows[].*_source` — the rater's justification and whether a
+  rating came from the validated `output` object or was recovered from `raw` after a schema miss.
+- `attribution` is enforced, not assumed: a reply whose `model` differs from the requested pinned version
+  aborts the run (`attribution_failed`), because comparing a build with itself produces confident nonsense.
+
+## Worked example: what "improvement" looked like here
+
+Fifty synthetic registry facts (invented codenames a base model cannot know) were trained into `coding@14`
+through the ordinary corrective pipeline. The gate against the seed adapter, 12 trained facts + 4 held-out
+controls, artifact `31400e7f6808`:
+
+```
+verdict=improved · compliance 0→8 · trained 8/12 · held-out 0/4 · identical 0 · unscored 0 · truncated 0
+probe: seed answers "85"; trained answers "CODENAME=TUNDRA-46" — the exact seeded value
+```
+
+The held-out controls are the reason to believe it: had the model merely learned to emit plausible tokens,
+controls would have scored too. They did not.
+
+## Limits, stated
+
+- **The rater is the candidate by default** — it grades replies from the model wearing its own weights.
+  Point `SAIP_QG_SCORER` at a stable adapter for comparisons where rater drift would matter; the chosen id is
+  recorded in `scoring.model` so the bias is visible.
+- One run is one sample. No error bars exist at these corpus sizes; `regressed` and `improved` are
+  directions, not proofs.
+- Reasoning-trace suppression (`SAIP_QG_THINKING` unset) is what makes an A/B affordable: the same 12-prompt
+  comparison cost 48+ minutes with traces and about 1 minute without, and truncated everything in between.

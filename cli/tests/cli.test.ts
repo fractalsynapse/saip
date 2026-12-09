@@ -73,7 +73,22 @@ describe('CLI dispatcher (buildProgram)', () => {
     const out = logs.join('\n')
     expect(out).toMatch(/Platform Status/)
     // adapters line should reflect the registry (3 defined in shipped example)
-    expect(out).toMatch(/Adapters:\s+3 defined/)
+    // The count follows the repo config, so it is asserted against the config the command actually
+    // loaded rather than a literal that breaks on any new profile (#331 added `preference`).
+    // Derive the count from the repo config the command actually loads — the literal broke on every
+    // new profile (#331 then #376), which is exactly what the comment above warns about.
+    const { readFileSync: _rfs } = await import('node:fs')
+    const repoCfg = _rfs(new URL('../../saip.yaml', import.meta.url).pathname, 'utf8')
+    // Walk lines from `adapters:` to the next top-level key — the m-flag version of this regex let $
+    // match every line end and reported 0.
+    const cfgLines = repoCfg.split('\n')
+    const start = cfgLines.findIndex((l) => /^adapters:/.test(l))
+    let expectedAdapters = 0
+    for (let i = start + 1; start >= 0 && i < cfgLines.length; i++) {
+      if (/^[A-Za-z]/.test(cfgLines[i])) break
+      if (/^  - name:/.test(cfgLines[i])) expectedAdapters += 1
+    }
+    expect(out, 'status must report the adapters from the loaded config').toMatch(new RegExp(`Adapters:\\s+${expectedAdapters} defined`))
     expect(out).toMatch(/registry valid/)
   })
 })

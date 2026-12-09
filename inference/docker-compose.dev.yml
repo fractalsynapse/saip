@@ -1,0 +1,33 @@
+# SAIP Inference Gateway — Development Mode
+# Installs deps in container, mounts pre-built dist from host.
+# Connects to the existing vLLM engine on the inference_default network.
+# Usage: docker compose -f inference/docker-compose.dev.yml up -d
+
+services:
+  inference-api:
+    build:
+      context: ..
+      dockerfile: inference/Dockerfile.dev
+    ports:
+      - "${SAIP_INFERENCE_PORT:-8711}:8000"
+    env_file:
+      - ../.env
+    environment:
+      # Reach the existing vLLM engine by its container name on the shared network
+      SAIP_VLLM_BASE_URL: http://inference-vllm-1:8000/v1
+    volumes:
+      - ../shared/dist:/app/shared/dist:ro
+      - ../inference/dist:/app/inference/dist:ro
+      - ../saip.yaml:/app/saip.yaml:ro
+      - saip-adapter-cache:/app/adapters
+    networks:
+      - inference_default
+    restart: unless-stopped
+
+networks:
+  inference_default:
+    external: true
+
+volumes:
+  saip-adapter-cache:
+    external: true

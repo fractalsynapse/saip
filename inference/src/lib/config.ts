@@ -9,12 +9,27 @@
 
 import { existsSync } from 'node:fs'
 import { loadYamlConfig } from '@saip/shared'
-import type { AdapterDefinition, UserEntry, ApiTokenConfig } from '@saip/shared'
+import type { AdapterDefinition, LibraryDefinition, UserEntry, ApiTokenConfig, StorageConfig } from '@saip/shared'
 import type { ProfileMap } from '@saip/shared'
 
+/**
+ * An OpenAI-shaped chat message, passed through so a tool-calling conversation can be replayed (#239).
+ *
+ * `content` is nullable because an assistant turn that only invoked tools legitimately carries no text.
+ * `tool_calls` / `tool_call_id` / `name` exist so an agent's own history survives a round trip: without
+ * them a caller could send a second turn, but not its first, and §D's harness — whose whole purpose is
+ * multi-step work — could not run against this gateway at all. Extra fields the model produced are
+ * preserved rather than reshaped; the session collector already stringifies the whole object.
+ */
 export interface Message {
   role: string
-  content: string
+  content: string | null
+  /** Function calls the assistant asked for; forwarded verbatim in both directions. */
+  tool_calls?: unknown[]
+  /** On a `role: "tool"` message: which call this result answers. */
+  tool_call_id?: string
+  /** Optional participant label (e.g. a named tool result); OpenAI-compatible, preserved. */
+  name?: string
 }
 
 export interface SecurityConfig {
@@ -51,6 +66,8 @@ export interface SaipRuntimeConfig {
   profiles: ProfileMap
   users: UserEntry[]
   adapters: AdapterDefinition[]
+  /** Declared knowledge selectors, materialized by the Data API (#196). */
+  libraries?: LibraryDefinition[]
   inference: {
     port: number
     maxLoras: number
@@ -61,7 +78,8 @@ export interface SaipRuntimeConfig {
       weighted_kto?: { reward_range?: [number, number] }
     }
   }
-  storage?: Record<string, unknown>
+  /** Read by `storageProviderFor()`; `bucket`/`endpoint` arrive interpolated. */
+  storage?: StorageConfig
   security: SecurityConfig
 }
 
@@ -127,6 +145,12 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
     profiles: raw.profiles && typeof raw.profiles === 'object' ? (raw.profiles as ProfileMap) : {},
     users: Array.isArray(raw.users) ? raw.users : [],
     adapters: Array.isArray(raw.adapters) ? raw.adapters : [],
+    // Malformed entries are dropped rather than thrown on: the section is additive, and a typo in a
+    // library name must not make an otherwise working gateway unbootable. Training fails the *job*
+    // that asks for the missing library, which is where the error belongs.
+    libraries: Array.isArray(raw.libraries)
+      ? (raw.libraries as LibraryDefinition[]).filter((l) => typeof l?.name === 'string' && l.name.length > 0)
+      : [],
     inference: {
       port: Number(inf.port ?? 8000),
       maxLoras: Number(inf.max_loras ?? 4),

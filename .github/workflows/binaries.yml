@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
-          version: latest
+          version: 9.15.0  # pinned, not `latest` (#270): a new pnpm release broke node-pty's postinstall and failed every PR on that day
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -60,6 +60,27 @@ jobs:
           test "$CODE" = "0" -o "$CODE" = "2" || { echo "::error::profiles exited $CODE (expected 0 or 2)"; exit 1; }
           test -s cli/dist/binaries/SHA256SUMS || { echo "::error::no checksums produced"; exit 1; }
           echo "binary executes: $ACTUAL"
+          # #148: the compiled artifact must not autoload the working directory's .env. A canary in
+          # cwd proves it either way, so a Bun upgrade that re-enables autoload fails CI instead of
+          # shipping a binary that reads files it was never told to read.
+          CANARY_DIR=$(mktemp -d)
+          printf 'ZZZ_CI_CANARY=leaked\n' > "$CANARY_DIR/.env"
+          printf 'hosts: []\n' > "$CANARY_DIR/hosts.yaml"
+          OUT=$(cd "$CANARY_DIR" && SAIP_SECRETS_FILE="$CANARY_DIR/s.enc.json" SAIP_ENV_FILE="$CANARY_DIR/none.env" \
+            SAIP_SECRETS_PASSPHRASE=ci-probe : > "$CANARY_DIR/none.env" && \
+            SAIP_SECRETS_FILE="$CANARY_DIR/s.enc.json" SAIP_ENV_FILE="$CANARY_DIR/none.env" \
+            SAIP_SECRETS_PASSPHRASE=ci-probe "$PWD/../../cli/dist/binaries/saip-linux-x64" config get ZZZ_CI_CANARY 2>&1 || true)
+          case "$OUT" in
+            *leaked*) echo "::error::the compiled binary autoloaded the cwd .env (#148): $OUT"; exit 1 ;;
+          esac
+          echo "no implicit .env autoload in the compiled artifact"
+      - name: Prompt the artifact under a real pty (#172)
+        # Everything above executes the binary NON-interactively, which is exactly how #151's hang
+        # class survived into a release: a prompted command that reports and then refuses to exit is
+        # invisible to `--version`/`--help`/`--json` checks, and Node releases the tty handle with
+        # unref() while Bun does not — Bun is what compiles this artifact. So the prompted paths are
+        # driven in a real pty against THIS binary and must exit on their own.
+        run: pnpm --filter @saip/cli exec tsx scripts/check-artifact-exit.ts
       - name: Upload host artifact
         uses: actions/upload-artifact@v4
         with:
@@ -105,13 +126,23 @@ jobs:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
-          version: latest
+          version: 9.15.0  # pinned, not `latest` (#270): a new pnpm release broke node-pty's postinstall and failed every PR on that day
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile || pnpm install
+      - name: Restore node-pty spawn-helper execute bit (macOS, node-pty#850)
+        # node-pty 1.1.0 publishes its macOS spawn-helper as mode 0644 (no execute bit) in the npm
+        # tarball, and pnpm's content-addressable store preserves that broken mode — so the #172 pty
+        # gate below dies with `posix_spawnp failed` on every darwin runner (microsoft/node-pty#850).
+        # Linux ships the helper executable and Windows is excluded from the pty step, so this is
+        # macOS-only. `-L` follows pnpm's symlinks to the real hardlinked file; chmod is the documented
+        # fix. Without it the darwin gate is red for a runner reason, which the #172 step's own comment
+        # calls worse than no gate — so we repair the helper rather than exclude the platform.
+        if: ${{ contains(matrix.runs-on, 'macos') }}
+        run: find -L node_modules -type f -name spawn-helper -exec chmod 0755 {} +
       - name: Build the workspace
         run: pnpm --filter @saip/shared build
       - name: Compile for ${{ matrix.target }}
@@ -126,6 +157,13 @@ jobs:
           ./cli/dist/binaries/${{ matrix.bin }} --help | grep -qE "^  config"
           ./cli/dist/binaries/${{ matrix.bin }} --help | grep -qE "^  profiles"
           echo "${{ matrix.name }} executes: $ACTUAL"
+      - name: Prompt the artifact on native architecture (#172, #110 row 9)
+        # Same gate as the host job, on every architecture the matrix can spawn a pty for. Windows is
+        # excluded rather than skipped: node-pty needs a different spawn path there and a red suite
+        # that means "the runner" is worse than no gate.
+        if: ${{ !contains(matrix.runs-on, 'windows') }}
+        shell: bash
+        run: pnpm --filter @saip/cli exec tsx scripts/check-artifact-exit.ts
       - name: Upload
         uses: actions/upload-artifact@v4
         with:

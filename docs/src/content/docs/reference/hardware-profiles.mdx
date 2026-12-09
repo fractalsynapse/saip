@@ -201,6 +201,21 @@ vllm serve QuantTrio/Qwen3.5-4B-AWQ \
   --trust-remote-code --host 0.0.0.0 --port 8000
 ```
 
+**None of the tool flags above are hand-passed.** `enable_auto_tool_choice` and `tool_call_parser` are
+profile keys (`profiles.<tier>.engine`), and `renderVllmArgs()` emits both — or refuses to render, because
+half-configuring them produces an engine that answers every `tool_choice: "auto"` request with a 502 and
+looks, from outside, like a model that cannot use tools (#288). Verified live on this card with
+`vllm/vllm-openai:v0.31.0`: a request with one `calculator` tool returned
+`tool_calls: 1 → calculator({"expression": "127 * 43"})`, `finish_reason: tool_calls`.
+
+The parser name is not free-form. `profiles.ts` validates it against the list the **pinned engine itself
+advertises** (51 names on v0.31.0, captured from its rejection output rather than recalled), and the
+shipped `saip.yaml` uses `qwen3_coder`. To re-derive the list after an engine bump:
+
+```bash
+docker run --rm --gpus all --entrypoint sh saip-vllm:v0.31.0 -c   'vllm serve --model Qwen/Qwen3.5-4B --tool-call-parser=definitely_not_real --enable-auto-tool-choice'   | grep -oE 'chose from \{[^}]*\}'
+```
+
 (`--kv-cache-dtype` is omitted when it is `auto`, vLLM's own default. `full-loop-12gb`
 drops `--enforce-eager`, adds `--max-num-seqs 128`, and raises the ceiling to 11 GiB.)
 
@@ -265,6 +280,22 @@ Constraints that fail at load time rather than degrading quietly:
 The `full-loop-12gb` tier trains on the same GPU it serves, time-shared through
 [awake/sleep mode](/saip/explanation/architecture/#awakesleep-mode-single-gpu-time-sharing),
 never concurrently.
+
+The tier's `training:` block (`sequence_len: 2048`, `gradient_checkpointing: true`,
+`optimizer: adamw_bnb_8bit`) is applied since #297 **when the tier is selected** — via the top-level
+`profile:` key or `SAIP_PROFILE` — as the lowest layer of the precedence chain: tier defaults lose to
+the top-level `training:` block, to `training.methods.<strategy>`, to adapter `training.params`, and to
+per-job params. The tier deliberately declares no `precision`: 4-bit QLoRA is this deployment's host
+choice (top-level `precision: 4bit`), not a property of every 12 GB card. Full semantics:
+[configuration reference](/saip/reference/configuration/#profilesnametraining).
+
+Because it is never concurrent, contention is the **expected** outcome of training while the engine serves,
+and the training gateway says so: a job whose worker output reports CUDA out of memory fails as
+`training_oom` with the remedy in the message — stop the serving engine (`saip sleep`) or lower
+`training.methods.corrective_sft.sequence_len` / batch size — rather than the generic `training_failed` that
+a configuration fault gets. See [the training API](/saip/reference/api-training/). Measured on an RTX 3080
+Laptop 16 GB with the AWQ engine at `gpu_memory_utilization: 0.6875`: training failed at 94 MiB free of
+15.58 GiB and succeeded after the engine was stopped, which is this tier's design, not a defect (#258).
 
 - **bf16 LoRA, not QLoRA, is the documented default.** [Unsloth's Qwen3.5
   guide](https://unsloth.ai/docs/models/qwen3.5/fine-tune) states *"It is not recommended

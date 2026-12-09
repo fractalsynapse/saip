@@ -161,6 +161,77 @@ Preference learning changes what the model *optimizes for*. Unlike strategy lear
 
 These three types of learning are **complementary, not interchangeable**. A model with knowledge but no strategy is a knowledgeable fool. A model with strategy but no preferences is a competent but tone-deaf executor. A model with preferences but no knowledge is confidently wrong.
 
+## Selecting a Trained Profile as the Model in dsh
+
+The harness reaches SAIP through a provider route in its profile
+(`harness/profile/cordis.patch.yml`), and two separate things must line up for a chat turn to be answered by
+a **trained** adapter rather than the base checkpoint:
+
+1. **The model must exist as an alias.** The `saip` provider declares one entry per adapter
+   (`coding`, `general`, `default-agent`), each repeating the engine's window and output limits, because an
+   omitted limit makes the harness send its own default and vLLM rejects the request.
+2. **A session must be started with one selected.** `dsh headless` has **no `--model` flag** (its options
+   are `--json`, `--session-id`, `--permission-mode`, `--approval-policy`, `--add-dir`), so a headless
+   session inherits the profile's `agent-default-model` entry. The interactive UI offers the declared ids in
+   its model picker. `training/scripts/harness-loop.ts` therefore generates a patched copy of the profile
+   whose default model is the adapter under test and bind-mounts it over the image's source, which is the
+   supported override because `saip-dsh-boot.sh` copies that directory over the volume at every start.
+
+Evidence that the selection actually took effect is **not** the log line — it is the exported session record.
+`POST /v1/data/sessions` stores the `adapter_id` the gateway resolved for the caller, so a session recorded
+against `general` (rather than the default `coding`) shows dsh talked to the trained adapter. Reading
+`adapters/_index.json` for the promoted version and `Loaded new LoRA adapter: name 'general@000002'` in the
+engine log closes the chain: **trained → promoted → loaded → selected by the harness → answered**.
+
+## The Promotion Gate
+
+Success at the trainer and readiness to serve are different claims (#385). The promotion path splits at its own existing seam — bytes uploaded and verified, version manifest written, **then** the index moves — and a gated adapter stops at the manifest:
+
+```
+job succeeds ─→ stage (bytes + manifest, index untouched)
+                    │
+                    ├─ benchmark candidate  (name@vNNNNNN, pinned)
+                    ├─ benchmark incumbent  (the live @latest, same session, same sample)
+                    │
+                    ├─ candidate > incumbent + margin ─→ commit (index moves) ─→ composite recompile
+                    └─ otherwise ─→ deferred: incumbent keeps serving, decision recorded
+```
+
+The decision (`committed` / `deferred` / `first_version` / `unmeasured`) lands on the job record and in `adapters/<name>/decisions/`, because the question "why is v8 serving instead of the newer v10?" must be answerable from storage months later, not from anyone's memory.
+
+Two properties make this safe rather than clever. The **staged version is benchmarkable**: the loader accepts any pinned version whose manifest exists, so measurement never requires publication. And **unmeasured is never a verdict**: if the engine cannot be reached, the incumbent stays live and the candidate waits — a broken probe must not reject a good adapter any more than it may approve one. This is the same discipline the recall suite learned the hard way in its first live loops, where an unreachable engine scored a fake `fidelity=0`.
+
+The live evidence for the gate is the ml-engineer loop itself: v10 trained successfully at a degraded learning rate and auto-promoted over v8 while scoring **3.5 points worse** — the deployment served a regression until it was rolled back by hand.
+
+### The composite gate: the merge must answer for itself
+
+A composite — the merged specialist that is the deployment's actual deliverable — recompiles when a component leaf commits. Since #388 that recompile is **staged, measured, and only then published**:
+
+```
+leaf commits ─→ recompile affected composites
+                    │
+                    ├─ stageMerge: container merge → bytes + manifest (index untouched)
+                    ├─ benchmark every component leaf, pinned   (same engine session)
+                    ├─ benchmark the staged composite, pinned   (stored last = the artifact of interest)
+                    │
+                    ├─ composite ≥ every component + margin ─→ commitIndex (@latest moves)
+                    └─ composite < any component ────────────→ blocked: staged, unpublished, verdict recorded
+```
+
+The comparison is against the composite's **own components**, not a previous composite: weighted-linear merging (ΔW = Σ wᵢΔWᵢ × gain) is an approximation of sequential specialization, and deltas can destructively interfere — a preference delta eroding knowledge the knowledge leaf paid epochs to store. A merge that scores below any artifact it was built from has destroyed value on net, whatever its absolute number, and the deployment is better served by the previous composite (or by the best leaf directly). Ties publish; the margin (per-composite `promotion.margin`) is the operator's noise buffer.
+
+Verdicts (`committed` / `blocked` / `unmeasured`) land in `adapters/<composite>/decisions/vNNNNNN.json` with every component score and the blocking rule, readable through `GET /v1/learning/adapters/:name/decisions`. `blocked` and `unmeasured` both leave the previous composite serving — and a blocked version stays staged, so it remains pinnable for diagnosis and its prefix is never reused.
+
+Two honest limits. Every component is currently judged with the *same* recall suite, which is the right instrument for a knowledge leaf and a weak one for behavior or preference leaves — per-component instrument choice belongs to the benchmark-suite plane, and the gate's evaluator is injected so that plane slots in without touching the gate. And same-artifact measurement spread runs ±1.5 fidelity points, so strict below-blocking will occasionally block on noise: the margin exists for that, and repeat-sampled suites are the durable fix.
+
+### Why restarts matter here
+
+vLLM keeps only the LoRAs it was given at boot (`--lora-modules`); anything registered at runtime is lost
+when the process restarts. SAIP's single-card design **does** restart the engine — it is stopped to free
+VRAM for Axolotl, then started again to serve — so the gateway's record of what it registered must be
+invalidated, or the next request for any adapter other than the one just promoted fails with the engine's
+`The model X does not exist`. See `api-inference.md#engine-restarts-and-lora-registrations` (#324).
+
 ## Epistemic Provenance
 
 Where experience comes from matters for how much to trust it. SAIP tracks three provenance categories:
@@ -182,9 +253,50 @@ SAIP encourages generalization through several mechanisms:
 - **Aggregation across sessions**: KTO training sees rewards from many callers and many contexts. Patterns that hold across diverse situations survive; idiosyncratic preferences wash out.
 - **Feedback dimensions**: multi-dimensional feedback (not just a scalar) allows the model to learn that "concise" and "accurate" are separate axes that sometimes conflict.
 - **Adapter composition**: specialized adapters capture domain-specific knowledge while the base model retains general capabilities. Generalization happens at the composition level, not just within a single model's weights.
-- **Versioned promotion**: adapters are versioned and evaluated before promotion. An adapter that improves performance on held-out evaluations has generalized; one that only improves on training data has memorized.
+- **Versioned promotion**: adapters are versioned, and a gated adapter is benchmarked against the incumbent **before** it can serve (#385, `promotion:` in [Adapter Definitions](/saip/reference/adapter-definitions/)). An adapter that improves performance on the held-out recall evaluation has generalized; one that only improves on training data has memorized; and one that cannot be measured does not displace what is already serving.
 
 The learning loop does not guarantee generalization. No system does. But by making the transformation from experience to training data explicit, by separating knowledge from strategy from preference, and by tracking epistemic provenance, SAIP makes generalization failures visible and addressable rather than invisible and permanent.
+
+## Concurrent Runs, the Lock, and Container Reclaim
+
+One GPU means one loop at a time, and the loop defends that with a lock file (`var/loop.lock`, or
+`SAIP_LOOP_LOCK=<path>` for a deliberately separate instance). Two rules matter in practice:
+
+- **Never delete `var/loop.lock` to retry.** The lock protects your *neighbour*, not the retry: deleting it
+  while another run is live lets two runs fight over the card. If a run died and left the lock behind,
+  confirm nothing is alive — `docker ps --filter name=saip-loop` — and only then use `SAIP_LOOP_FORCE=1`,
+  which bypasses both the lock refusal and the reclaim evidence checks. Tests and parallel experiments
+  should point `SAIP_LOOP_LOCK` (and the `SAIP_LOOP_*_PORT` overrides) at private values instead.
+- **The startup reclaim sweep destroys containers only on evidence (#318).** Every `saip-loop-*` container
+  is *labelled with its owner* (`saip.loop.owner=<pid>-<runId>`) at creation. A candidate is reclaimed only
+  when it is **exited**, **started longer ago than `SAIP_LOOP_STALE_HOURS`** (default 2 — longer than a
+  sleep phase, so a live run's stopped engine is safe), and **no live owner pid** answers `kill -0` or is
+  named by a `var/loop*.lock`. A **running** container is never destroyed: if it binds a port this run
+  needs, the run refuses with `already_running` and names the container and owner; otherwise it is kept and
+  a warning names it — leftover garbage is strictly cheaper than a destroyed neighbour, and a running
+  orphan still holds VRAM, which the quality of your next training window depends on. Each reclaimed
+  container's last 5,000 log lines are preserved under `var/loop-evidence/reclaimed/` before removal (#348).
+
+Cleanup at the end of a run is scoped the same way: it removes only containers carrying *this* run's owner
+label, never the whole prefix — a run that refuses to start must touch nothing that belongs to another.
+
+## Build Provenance: Which Tree Answered?
+
+Liveness is not provenance. A gateway process from an earlier run passes every readiness check —
+`/health`, `/v1/models`, auth probes — while serving **old code**, and a run that trusts liveness
+attributes the old behavior to the new tree. That trap cost two live runs and two wrong diagnoses
+before a contradiction exposed it: the mirrored `axolotl.yaml` said `batch_size: 1` while rendering the
+same input through both `src/` and `dist/` returned `batch_size: 2`. The lesson, worth more than the
+mechanism: **if a run's result contradicts the source, render the function yourself before believing the
+run.**
+
+The mechanism that followed (#314): the loop computes its launch SHA (`SAIP_LOOP_SHA`, or
+`git rev-parse --short HEAD`), injects it into every child gateway's environment, and each gateway
+echoes it as `build` on `/health`. After both gateways answer and before **anything is queued**, the
+loop compares the echoed values to the SHA it launched from; a mismatch — or a gateway that reports no
+build — aborts the run with `build_provenance` and the remedy (`ss -tlnp` on the port, stop the
+impostor, rerun). The run report's SHA line is marked verified only when this check passed: a report
+that prints a SHA it never verified is a claim, not evidence.
 
 ## Why This Structure?
 

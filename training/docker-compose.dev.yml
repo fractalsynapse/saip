@@ -1,0 +1,61 @@
+# SAIP Training Gateway — Development Mode
+# Installs deps in container, mounts pre-built dist + config from host.
+
+services:
+  training-api:
+    build:
+      context: ..
+      dockerfile: training/Dockerfile.dev
+    ports:
+      - "${SAIP_TRAINING_PORT:-8001}:8001"
+    env_file:
+      - ../.env
+    environment:
+      - SAIP_ADAPTER_OUTPUT_DIR=/app/output
+      # The benchmark service calls the inference gateway from INSIDE this container —
+      # localhost:8711 is the container itself there. host.docker.internal + host-gateway
+      # is how the harness profile reaches the same gateway.
+      - SAIP_INFERENCE_URL=http://host.docker.internal:8711
+      # completion probes go to the engine directly (raw continuation, no chat template)
+      - SAIP_VLLM_URL=http://host.docker.internal:8733/v1
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Mount only pre-built dist and config (not node_modules)
+      - ../shared/dist:/app/shared/dist:ro
+      - ../training/dist:/app/training/dist:ro
+      - ../saip.yaml:/app/saip.yaml:ro
+      - training-data:/app/data
+      # Docker socket so runner can exec into axolotl worker
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Share output volume with axolotl worker
+      - adapter-output:/app/output
+    depends_on:
+      axolotl-worker:
+        condition: service_started
+    restart: unless-stopped
+
+  axolotl-worker:
+    container_name: axolotl-worker
+    image: saip-axolotl:worker-2026-11-28
+    runtime: nvidia
+    env_file:
+      - ../.env
+    volumes:
+      - ../saip.yaml:/app/saip.yaml:ro
+      - training-data:/app/data
+      - model-cache:/root/.cache/huggingface
+      - adapter-output:/app/output
+    command: ["tail", "-f", "/dev/null"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  training-data:
+  model-cache:
+  adapter-output:

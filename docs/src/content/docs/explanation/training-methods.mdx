@@ -83,7 +83,24 @@ There is a subtle but important distinction between two ways to handle correctio
 
 **Correction-context training** keeps both the bad response and the correction in the training data, formatted as a multi-turn exchange: "Here is my initial answer... Actually, that was wrong because... Here is the correct approach..." The model learns to self-correct. This is preferred when the mistake reveals a reasoning pattern worth preserving (e.g., common misconceptions that should be addressed proactively).
 
-SAIP supports both modes. The choice depends on the nature of the feedback: systematic errors benefit from internalized correction; context-dependent errors benefit from correction-context training.
+**SAIP implements internalized correction as recall extraction (#350), and the choice is measured, not
+stylistic.** When an upvoted reply completes a correction sequence — question → wrong answer ↓ → user
+correction → right answer ↑ — the exporter rebuilds the training row's instruction from the **question
+turn alone**, dropping the correction that spells out the answer. Detection is structural (the verdict
+pattern), not content heuristics; ambiguous cases (two or more user turns between the downvote and the
+upvote, i.e. a possible topic change) fall back to the accumulated context rather than guess.
+
+Why this is the default rather than an option: with the correction left in the instruction, every row is
+satisfiable by **copying from context**, and a 2026-12-05 measurement on a 16 GB RTX 3080 (#347) found
+three epochs of copy-shaped rows installed *nothing* — 16 of 16 evaluation replies were byte-identical to
+the seed adapter's. The same corpus, recall-extracted and trained 15 epochs at lr 5e-4, installed **8 of 12
+probed invented facts exactly**, with held-out controls at 0/4 (the model recalled the trained tokens; it
+did not learn to emit plausible-looking ones). Correction-context rows are still preserved: the wrong
+answers are exported to `rejected.jsonl` for audit, and weighted KTO keeps the user's reaction in the
+*undesirable* row's prompt, where the contrast is the signal rather than a leak.
+
+Instructions are also scoped per session (#351): a target's context never contains another session's turns,
+however the global `created_at` sort interleaves them.
 
 ### Span-Level Feedback Weighting
 

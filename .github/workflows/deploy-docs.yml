@@ -42,7 +42,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: latest
+          version: 9.15.0  # pinned, not `latest` (#270): a new pnpm release broke node-pty's postinstall and failed every PR on that day
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile || pnpm install
@@ -89,7 +89,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
-          version: latest
+          version: 9.15.0  # pinned, not `latest` (#270): a new pnpm release broke node-pty's postinstall and failed every PR on that day
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

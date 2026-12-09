@@ -2,23 +2,76 @@
  * learning-api — training gateway Cordis plugin.
  *
  * Serves the Learning API (`/v1/learning/*`) on a Hono app. Job creation resolves
- * adapter → strategy → data-scope linkage through the pure resolver in
- * lib/job-linkage.ts, honoring the documented inheritance and error contract.
+ * adapter → strategy → data-scope linkage through the pure resolver in lib/job-linkage.ts,
+ * honoring the documented inheritance and error contract, and then **persists** the result:
+ * the record at `jobs/<id>.json` is the truth and the event is a notification (#197a).
  */
 
 import { Service } from 'cordis'
 import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
-import type { AdapterDefinition } from '@saip/shared'
+import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
 import { resolveJobLinkage, type JobRequest } from '../lib/job-linkage.js'
+import { JobStore, findSecretParam, newJobId } from '../lib/job-store.js'
+import { resolveScopes } from '@saip/shared'
+import type { TrainingStrategyPlugin } from '../lib/strategy.js'
 
 export interface LearningApiConfig {
+  /**
+   * Where job records live. Required: a job that exists only in an HTTP response body cannot be
+   * queried after the process that queued it is gone, which is the entire purpose of #197. The
+   * composition root resolves it from config (#198's `storageProviderFor()`).
+   */
+  storage: StorageProvider
   adapters?: AdapterDefinition[]
+  /**
+   * Names accepted by `POST /v1/learning/jobs`. When omitted, they are derived from `strategies` —
+   * the plugins this gateway actually installed. A config list that names a strategy with no plugin
+   * behind it is how a job gets accepted, queued, and then fails for want of a dataset (#196b).
+   */
   registeredStrategies?: string[]
+  /**
+   * `training.methods` from the deployment config. Only `enabled` is read here; the training block keys
+   * are consumed by the config generator, and `weighted_kto.reward_range` by the inference Data API.
+   */
+  methods?: Record<string, { enabled?: boolean }>
+  /**
+   * The full training configuration block, used by the chunk_chars ↔ sequence_len guard (#376 Phase 0d).
+   * Resolves the effective sequence_len using the same precedence chain as axolotl-config.ts.
+   */
+  trainingConfig?: Record<string, unknown>
+  /** Installed strategy plugins, used by the export path and by the default name list. */
+  strategies?: TrainingStrategyPlugin[]
   /** Resolve a caller id to their default training adapter (users[].adapters.training). */
   defaultAdapterFor?: (callerId?: string) => string | undefined
-  /** Optional auth middleware applied to mutating job routes (fail-closed enforcement). */
+  /** Optional auth middleware applied to the whole jobs subtree (fail-closed enforcement). */
   authMiddleware?: MiddlewareHandler<any>
+  /**
+   * Promotion path, injected for the rollback route (#385). Absent means the route answers 503 by
+   * name — the compositeMerge/benchmark precedent: a route without a backend never fakes success.
+   */
+  r2Sync?: { rollback(adapter: string, version: number): Promise<unknown> }
+  /**
+   * Composite merge executor, injected rather than reached through the context so the dependency is
+   * declared — Cordis throws on an undeclared property read, which is what caught the same mistake in
+   * #244's route. Absent means the compile endpoint answers 503 by name, never "ok" without a backend.
+   */
+  compositeMerge?: { merge(plan: unknown): Promise<unknown>; available: boolean }
+  /**
+   * Benchmark service, injected from the composition root the same way compositeMerge is (#376).
+   * Cordis refuses undeclared cross-service reads — "cannot get property without inject" — so the
+   * benchmark routes receive the instance here rather than reaching through ctx.
+   */
+  benchmark?: {
+    runRecallBenchmark(adapterId: string, options?: Record<string, unknown>): Promise<unknown>
+    generateReinforcementData(adapterId: string): Promise<Array<{ prompt: string; completion: string; weight: number }>>
+    getLatestResult(adapterId: string): Promise<unknown>
+    getHistory(adapterId: string): Promise<unknown[]>
+  }
+  /** Adapter registry, needed to resolve a composite's declared components when the caller omits them. */
+  registryAdapters?: import('@saip/shared').AdapterDefinition[]
+  /** Storage for index reads (component versions resolve at call time, #247's lesson). */
+  indexStorage?: import('@saip/shared').StorageProvider
 }
 
 declare module 'cordis' {
@@ -30,40 +83,144 @@ declare module 'cordis' {
   }
 }
 
-let jobCounter = 0
-const nextJobId = () => `train-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(++jobCounter).padStart(3, '0')}`
-
 export class LearningApiService extends Service {
   static readonly provide = 'learningApi'
   readonly app = new Hono()
 
   private adapters: AdapterDefinition[]
   private strategies: string[]
+  /** Read-only view of `training.methods`; only `enabled` is consulted here. */
+  private methods?: Record<string, { enabled?: boolean }>
+  private trainingConfig?: Record<string, unknown>
   private defaultAdapterFor: (callerId?: string) => string | undefined
   private authMiddleware?: MiddlewareHandler<any>
+  private r2Sync?: LearningApiConfig['r2Sync']
+  private mergeSvc?: { merge(plan: unknown): Promise<unknown>; available: boolean }
+  private benchmark?: LearningApiConfig['benchmark']
+  private registryAdapters?: import('@saip/shared').AdapterDefinition[]
+  private indexStorage?: import('@saip/shared').StorageProvider
+  private plugins: TrainingStrategyPlugin[]
+  readonly store: JobStore
+  /**
+   * Resolves when the boot-time interruption sweep finishes. Every route awaits it, so a request
+   * arriving during startup cannot read a record that is about to be marked `interrupted` — the
+   * race is closed by construction rather than by hoping startup finished.
+   */
+  readonly ready: Promise<void>
 
-  constructor(ctx: any, config: LearningApiConfig = {}) {
+  constructor(ctx: any, config: LearningApiConfig) {
     super(ctx, 'learningApi')
     this.adapters = config.adapters ?? []
-    this.strategies = config.registeredStrategies ?? []
+    this.plugins = config.strategies ?? []
+    this.strategies = config.registeredStrategies ?? this.plugins.map((p) => p.name)
+    this.methods = config.methods
+    this.trainingConfig = config.trainingConfig
     this.defaultAdapterFor = config.defaultAdapterFor ?? (() => undefined)
     this.authMiddleware = config.authMiddleware
+    this.r2Sync = config.r2Sync
+    this.mergeSvc = config.compositeMerge
+    this.benchmark = config.benchmark
+    this.registryAdapters = config.registryAdapters
+    this.indexStorage = config.indexStorage
+    this.storageRef = config.storage
+    this.store = new JobStore(config.storage)
+    this.ready = this.store.sweepInterrupted().then(() => undefined)
     this.routes()
   }
 
+  /** The provider jobs were resolved against — scope resolution must not build a second one. */
+  private storageRef?: StorageProvider
+  private storeStorage(): StorageProvider { return this.storageRef! }
+
   setRegistry(adapters: AdapterDefinition[]) { this.adapters = adapters }
   setStrategies(strategies: string[]) { this.strategies = strategies }
+  /** The installed plugins, for callers that export a dataset. */
+  strategyPlugins(): TrainingStrategyPlugin[] { return this.plugins }
 
   private routes() {
     const { app } = this
-    if (this.authMiddleware) (app as any).use('/v1/learning/jobs', this.authMiddleware)
+    // Mounted on the subtree, not the exact path. Hono's `use('/v1/learning/jobs', mw)` does not
+    // cover `/v1/learning/jobs/:id`, so adding the read route under the old pattern would publish
+    // every persisted job — adapter, strategy, dataset hash, params — to anonymous readers
+    // (design record §2.5). tests/job-routes-auth.test.ts is the guard.
+    if (this.authMiddleware) (app as any).use('/v1/learning/jobs/*', this.authMiddleware)
+    // #376: benchmark subtree carries the same guard — history/latest expose corpus fragments
+    // through weak-spot data, and run/reinforce consume gateway + GPU resources.
+    if (this.authMiddleware) (app as any).use('/v1/benchmark/*', this.authMiddleware)
+    // Same subtree rule for the compile surface (#245), and it matters more here: a compile executes
+    // tensor arithmetic in the worker container and writes a new adapter version, so an anonymous
+    // caller could spend GPU time and move `default-agent@latest` — a mutation, not a read. Mounting
+    // the guard on the prefix rather than the exact path is the lesson #197a already paid for; any
+    // route added under /v1/learning/compiles later is covered without anyone remembering.
+    if (this.authMiddleware) (app as any).use('/v1/learning/compiles*', this.authMiddleware)
+    // #385: rollback is mutating and index-moving — same fail-closed treatment as cancel.
+    if (this.authMiddleware) (app as any).use('/v1/learning/adapters/*', this.authMiddleware)
+
+    // Compile on demand (#245): a composite whose components moved while the gateway was down, or an
+    // operator retuning merge weights without retraining anything.
+    app.post('/v1/learning/compiles', async (c) => {
+      if (!this.mergeSvc) {
+        return c.json({ error: { code: 'merge_unavailable', message: 'no composite merge service is installed in this gateway' } }, 503)
+      }
+      const body = await c.req.json().catch(() => null) as { name?: string; components?: Array<{ adapter: string; version?: number; weight: number }>; gain?: number } | null
+      if (!body?.name) return c.json({ error: { code: 'invalid_request', message: 'name is required' } }, 400)
+      const def = (this.registryAdapters ?? []).find((a) => a.name === body.name)
+      if (!def?.composite) {
+        // Composites are derived; leaves are trained. A request against a leaf is a category error, not
+        // something to attempt and fail deeper.
+        return c.json({ error: { code: 'not_composite', message: `adapter "${body.name}" is not a composite; composites are compiled, leaves are trained` } }, 404)
+      }
+      const declared = def.composite
+      const wanted = body.components?.length
+        ? body.components.map((x) => ({ id: x.adapter, version: x.version, weight: x.weight }))
+        : (declared.components ?? []).map((x: any) => ({ id: x.adapter, version: undefined as number | undefined, weight: x.weight }))
+      // Resolve latest from the index at call time — a stored snapshot would compile versions that no
+      // longer exist, the same class as #247's stale status surface.
+      let index: any = { adapters: {} }
+      if (this.indexStorage) {
+        try { index = JSON.parse((await this.indexStorage.get('adapters/_index.json')) ?? '{"adapters":{}}') } catch { /* index outage surfaces as merge_component_missing below */ }
+      }
+      const components: Array<{ id: string; version: number; weight: number }> = []
+      for (const w of wanted) {
+        const version = w.version ?? index.adapters?.[w.id]?.latest
+        if (version === undefined) {
+          return c.json({ error: { code: 'merge_component_missing', message: `component "${w.id}" has no promoted version in the index` } }, 422)
+        }
+        components.push({ id: w.id, version, weight: w.weight })
+      }
+      try {
+        const out = await this.mergeSvc.merge({
+          name: body.name, gain: body.gain ?? declared.gain ?? 1, merge: declared.merge ?? 'weighted_linear',
+          base: def.base, components,
+        }) as { artifactId: string; version: number; composition: unknown; files: unknown }
+        return c.json({ artifact_id: out.artifactId, adapter: body.name, version: out.version, composition: out.composition, files: out.files }, 201)
+      } catch (e) {
+        const err = e as { code?: string; message: string }
+        const code = err.code ?? 'merge_failed'
+        const status = code === 'merge_worker_unavailable' ? 503 : code === 'merge_unsupported' || code === 'merge_component_missing' ? 422 : 502
+        return c.json({ error: { code, message: err.message } }, status as 422 | 502 | 503)
+      }
+    })
 
     app.get('/v1/learning/strategies', (c) => {
       return c.json({ strategies: this.strategies })
     })
 
     app.post('/v1/learning/jobs', async (c) => {
+      await this.ready
       const body = (await c.req.json().catch(() => ({}))) as JobRequest
+      // Refused at the API rather than sanitized on the way out: the record is stored in object
+      // storage beside the dataset it produces, so a credential arriving as a "training parameter"
+      // would be published with it. Same stance `saip deploy` takes.
+      const offending = findSecretParam(body.params)
+      if (offending) {
+        return c.json({
+          error: {
+            code: 'forbidden_param',
+            message: `params."${offending}" looks like a credential. Job records are written to object storage; pass only training parameters.`,
+          },
+        }, 422)
+      }
       // Caller identity comes from the authenticated principal when present.
       const principal = (c as any).get?.('principal') as { callerId?: string } | undefined
       const caller = principal?.callerId ?? c.req.header('x-saip-caller') ?? undefined
@@ -71,22 +228,210 @@ export class LearningApiService extends Service {
         adapters: this.adapters,
         defaultAdapter: this.defaultAdapterFor(caller),
         registeredStrategies: this.strategies,
+        // #322: derived from the installed plugins rather than declared in configuration, so the accepted
+        // scope rule and the accepted strategy list come from the same source of truth (#196b). An empty
+        // map simply disables the check, which is why composition-root tests cover it end to end.
+        strategyConsumes: Object.fromEntries(this.plugins.map((pl) => [pl.name, pl.consumes ?? []])),
+        // #376 Phase 0d: chunk_chars ↔ sequence_len guard needs the training config to resolve the
+        // effective sequence_len. Absent means the guard is skipped (backward compat).
+        ...(this.trainingConfig ? { trainingConfig: this.trainingConfig } : {}),
       })
       if (!result.ok) {
         return c.json({ error: { code: result.error.code, message: result.error.message } }, result.error.status as 404 | 422)
       }
       const job = result.job
-      const jobId = nextJobId()
-      this.ctx.emit('learning/job-queued', { jobId, adapter: job.adapter, strategy: job.strategy })
-      return c.json({
-        job_id: jobId,
+      // `training.methods.<strategy>.enabled` is enforced here, not merely recorded (#230). Before this,
+      // an operator could set `corrective_sft: { enabled: false }` in saip.yaml and the gateway would
+      // queue jobs for it regardless — a control that reads as enforced while doing nothing, which is
+      // the #225 shape (a documented guarantee with no gate behind it) arriving in configuration.
+      // Checked after linkage resolution so the strategy is the final one, inherited or explicit.
+      const method = this.methods?.[job.strategy]
+      if (method && method.enabled === false) {
+        return c.json(
+          { error: { code: 'method_disabled', message: `training method "${job.strategy}" is disabled in this deployment's configuration (training.methods.${job.strategy}.enabled: false)` } },
+          422,
+        )
+      }
+      const at = new Date().toISOString()
+      const record: LearningJobRecord = {
+        id: newJobId(),
+        ...(caller ? { caller } : {}),
         adapter: job.adapter,
         strategy: job.strategy,
-        inherited: { data_scopes: job.data_scopes },
-        params: job.params,
+        data_scopes: job.data_scopes,
+        ...(job.data_ids ? { data_ids: job.data_ids } : {}),
+        params: job.params ?? {},
+        inherited: job.inherited,
         status: 'queued',
-        created_at: new Date().toISOString(),
-      }, 202)
+        history: [{ at, status: 'queued' }],
+        created_at: at,
+        updated_at: at,
+      }
+      // Write-ahead, in this order: the object, then the index, then the event. A consumer of the
+      // event can always read the record it describes.
+      await this.store.create(record)
+
+      // P1 scope resolution, at the boundary rather than in a later worker (#196, Review Focus #5).
+      // The gateway has the storage seam, so it can answer "is there anything to train on?" now
+      // instead of after a runner exists. A refusal is still a job: the record is transitioned to
+      // failed with the structured code, because an untraceable 422 leaves the operator asking why
+      // nothing happened, and "nothing happened" is exactly the silence this whole slice is against.
+      const resolution = await resolveScopes(record, this.storeStorage())
+      if (!resolution.ok) {
+        const failed = await this.store.transition(record.id, 'failed', { error: resolution.error })
+        return c.json({ error: resolution.error, job: failed ?? { ...record, status: 'failed', error: resolution.error } }, 422)
+      }
+
+      this.ctx.emit('learning/job-queued', { jobId: record.id, adapter: record.adapter, strategy: record.strategy })
+      return c.json(record, 202)
+    })
+
+    app.get('/v1/learning/jobs/:id', async (c) => {
+      await this.ready
+      const record = await this.store.get(c.req.param('id'))
+      if (!record) {
+        return c.json({ error: { code: 'job_not_found', message: `no learning job with id "${c.req.param('id')}"` } }, 404)
+      }
+      return c.json(record, 200)
+    })
+
+    // #355: the cancel path. Queued jobs were immortal: two deferred by a misconfigured VRAM gate were
+    // claimed and promoted HOURS later by the next gateway to boot, and nothing could stop them. Terminal
+    // states are a named no-op rather than a silent success — an operator must be able to tell "I stopped
+    // it" from "it was already over".
+    app.post('/v1/learning/jobs/:id/cancel', async (c) => {
+      await this.ready
+      const id = c.req.param('id')
+      const record = await this.store.get(id)
+      if (!record) {
+        return c.json({ error: { code: 'job_not_found', message: `no learning job with id "${id}"` } }, 404)
+      }
+      if (record.status === 'running') {
+        // Refused, not best-effort: killing the worker exec mid-training leaves the record claiming a
+        // state the GPU never reached, which is exactly the interrupted-job lie #335 exists to surface.
+        return c.json({ error: {
+          code: 'cannot_cancel_running',
+          message: `job ${id} is running; training cannot be interrupted mid-run on this stack without`
+            + ' the record lying about what the worker did. It will finish or fail on its own.',
+        } }, 409)
+      }
+      if (record.status !== 'queued') {
+        return c.json({ error: {
+          code: 'already_terminal',
+          message: `job ${id} already ended: ${record.status}`,
+        } }, 409)
+      }
+      const principal = (c as any).get?.('principal') as { callerId?: string } | undefined
+      const by = principal?.callerId ?? 'api'
+      const updated = await this.store.transition(id, 'cancelled', {}, `cancelled via API by ${by}`)
+      return c.json({ id, status: updated?.status ?? 'cancelled' }, 200)
+    })
+
+    app.get('/v1/learning/jobs', async (c) => {
+      await this.ready
+      const { entries, total, limit, offset } = await this.store.list({
+        adapter: c.req.query('adapter') || undefined,
+        status: c.req.query('status') || undefined,
+        limit: c.req.query('limit') ? Number(c.req.query('limit')) : undefined,
+        offset: c.req.query('offset') ? Number(c.req.query('offset')) : undefined,
+        order: c.req.query('order') === 'desc' ? 'desc' : undefined, // #365
+      })
+      // Shape mirrors the Data API document list so one client pages both.
+      return c.json({ entries, total, limit, offset }, 200)
+    })
+
+    // ─── Benchmark API (#376) ──────────────────────────────────────────────
+
+    /** Run a recall benchmark against an adapter. */
+    // Promotion-gate verdicts for one adapter, newest first (#388). Leaf decisions (committed/
+    // deferred/first_version/unmeasured) and composite decisions (committed/blocked/unmeasured)
+    // share the same `adapters/<name>/decisions/` layout, so one route serves both — and the
+    // scores that drove every verdict are inside each record, not re-derivable guesswork.
+    app.get('/v1/learning/adapters/:name/decisions', async (c) => {
+      if (!this.storageRef) return c.json({ error: { code: 'storage_unavailable', message: 'no storage configured' } }, 503)
+      const name = c.req.param('name')
+      if (!/^[A-Za-z0-9_.:-]+$/.test(name)) {
+        return c.json({ error: { code: 'bad_request', message: 'adapter name must be [A-Za-z0-9_.:-]+' } }, 400)
+      }
+      const keys = await this.storageRef.list(`adapters/${name}/decisions/`)
+      const decisions: any[] = []
+      for (const key of keys) {
+        try {
+          const raw = await this.storageRef.get(key)
+          if (raw) decisions.push(JSON.parse(raw))
+        } catch { /* an unreadable decision is skipped, never fabricated */ }
+      }
+      decisions.sort((a, b) => Number(b.version ?? 0) - Number(a.version ?? 0))
+      return c.json({ adapter: name, decisions }, 200)
+    })
+
+    // Roll the served pointer back to a previously promoted version (#385). Immutable artifacts
+    // make this cheap: no bytes move, only the index does — which is also why the promotion gate
+    // can defer confidently (the incumbent stays complete) and why recovery needs no retraining.
+    app.post('/v1/learning/adapters/:name/rollback', async (c) => {
+      if (!this.r2Sync) return c.json({ error: { code: 'promotion_unavailable', message: 'r2Sync not installed' } }, 503)
+      let body: any
+      try { body = await c.req.json() } catch { return c.json({ error: { code: 'bad_request', message: 'JSON body required' } }, 400) }
+      const version = body?.version
+      if (!Number.isInteger(version) || version < 1) {
+        return c.json({ error: { code: 'bad_request', message: 'version must be a positive integer' } }, 400)
+      }
+      try {
+        const idx = await this.r2Sync.rollback(c.req.param('name'), version) as any
+        return c.json({ adapter: c.req.param('name'), latest: idx?.adapters?.[c.req.param('name')]?.latest }, 200)
+      } catch (e: any) {
+        const status = e?.code === 'unknown_adapter' || e?.code === 'unknown_version' ? 404 : 500
+        return c.json({ error: { code: e?.code ?? 'rollback_failed', message: e.message } }, status)
+      }
+    })
+
+    app.post('/v1/benchmark/run', async (c) => {
+      const svc = this.benchmark
+      if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
+      let body: any
+      try { body = await c.req.json() } catch { body = {} }
+      const adapterId = body.adapterId ?? 'general'
+      const sampleSize = body.sampleSize ?? 30
+      try {
+        const result = await svc.runRecallBenchmark(adapterId, { sampleSize, version: body.version })
+        return c.json(result, 200)
+      } catch (e: any) {
+        return c.json({ error: { code: 'benchmark_failed', message: e.message } }, 500)
+      }
+    })
+
+    /** Get latest benchmark result for an adapter. */
+    app.get('/v1/benchmark/latest', async (c) => {
+      const svc = this.benchmark
+      if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
+      const adapterId = c.req.query('adapter') ?? 'general'
+      const result = await svc.getLatestResult(adapterId)
+      if (!result) return c.json({ error: { code: 'not_found', message: `no benchmark results for ${adapterId}` } }, 404)
+      return c.json({ result }, 200)
+    })
+
+    /** Get benchmark history for an adapter. */
+    app.get('/v1/benchmark/history', async (c) => {
+      const svc = this.benchmark
+      if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
+      const adapterId = c.req.query('adapter') ?? 'general'
+      const runs = await svc.getHistory(adapterId)
+      return c.json({ runs }, 200)
+    })
+
+    /** Generate SFT reinforcement data from weak spots. */
+    app.post('/v1/benchmark/reinforce', async (c) => {
+      const svc = this.benchmark
+      if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
+      let body: any
+      try { body = await c.req.json() } catch { body = {} }
+      const adapterId = body.adapterId ?? 'general'
+      try {
+        const pairs = await svc.generateReinforcementData(adapterId)
+        return c.json({ pairs, count: pairs.length }, 200)
+      } catch (e: any) {
+        return c.json({ error: { code: 'reinforce_failed', message: e.message } }, 500)
+      }
     })
   }
 }

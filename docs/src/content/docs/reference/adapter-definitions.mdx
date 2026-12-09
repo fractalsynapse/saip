@@ -32,7 +32,7 @@ An entry must define exactly one of `training` or `composite`.
 | `project` | Scoped to one project (`project:` required) | Only that project's composites/users |
 | `user` | Owned by one user identity | Referenced by that user's mapping and their composites |
 
-Scopes exist so adapters can be "more general purpose, or scoped differently than users" — a shared `coding` adapter trains once from everyone's sessions; a `treeseed-project` adapter learns only that project's conventions.
+Scopes exist so adapters can be "more general purpose, or scoped differently than users" — a shared `coding` adapter trains once from everyone's sessions; a `northstar-project` adapter learns only that project's conventions.
 
 ## Training Linkage (`training:`)
 
@@ -41,10 +41,55 @@ Declares how a leaf adapter learns — the formal path from accumulated data to 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `strategy` | string | Yes | Registered training strategy plugin name (`knowledge_embedding`, `corrective_sft`, `weighted_kto`, …) |
-| `data_scopes` | string[] | Yes | Data types from the Data API registry feeding this adapter (`documents`, `sessions`, `feedback`, …) |
+| `data_scopes` | string[] | Yes | Data sources feeding this adapter: `documents`, `sessions`, `feedback`, or a saved selector `library:<name>` (see [libraries](/saip/reference/configuration/#libraries)) |
 | `params` | object | No | Strategy-specific job defaults (epochs, learning_rate, …) |
 
-A learning job that targets an adapter inherits its `strategy` and `data_scopes` unless the request overrides them explicitly. See [Learning API](/saip/reference/api-training/).
+A learning job that targets an adapter inherits its `strategy` and `data_scopes` unless the request overrides them explicitly. A `library:<name>` scope resolves at job time against the manifest the inference gateway materializes from the [libraries config](/saip/reference/configuration/#libraries); an unknown or empty library fails the job before any training runs. See [Learning API](/saip/reference/api-training/).
+
+## Promotion Gate (`promotion:`)
+
+Without a gate, a successful training job publishes immediately: bytes verified, manifest written, `adapters/_index.json` moves `latest`, and the deployment serves it. The gate turns that step into a decision with evidence (#385):
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `gate` | string | No | `recall-benchmark` — the version is **staged** (uploaded, verified, manifest written, index untouched) until the gateway benchmarks it against the incumbent with the recall suite. |
+| `margin` | number | No | Improvement required to publish, absolute on benchmark fidelity (default `0.01`). Measured run-to-run noise on the live loop is ±0.005; anything smaller is a coin flip. |
+
+With the gate on, the flow is: job succeeds → **stage** → benchmark the candidate pinned (`name@vNNNNNN`) and the incumbent pinned, in the same engine session on the same deterministic sample → **commit iff candidate > incumbent + margin**. Otherwise the version stays staged, `latest` is untouched, and the decision is annotated on the job record and written to `adapters/<name>/decisions/<version>.json`.
+
+Two verifications make staging safe: the promotion ordering already keeps the index as the only object readers consult (bytes exist before `latest` names them, never after), and the inference loader accepts **any pinned version whose manifest exists** — so a staged candidate is benchmarkable without being live.
+
+A failed measurement neither commits nor rejects: the `unmeasured` verdict keeps the incumbent serving. Scoring an unreachable engine as zero — and letting a broken probe *reject* a good adapter — is the same failure this whole gate exists to eliminate. Adapters with no incumbent commit as `first_version` (the benchmark still runs, recording the baseline). Composite recompiles fire on commit only; a deferred version never propagates into a merge.
+
+```yaml
+adapters:
+  - name: ml-engineer
+    trainable: true
+    training: { strategy: knowledge_embedding, data_scopes: [documents] }
+    promotion: { gate: recall-benchmark, margin: 0.01 }
+```
+
+### Composites: gated against their own components
+
+On a **composite** entry the same `promotion` block means something stronger (#388). A recompiled composite is staged (merged bytes + manifest, index untouched), then benchmarked pinned alongside every component leaf in one engine session. The rule is component-relative, not incumbent-relative:
+
+- **commit** iff `composite ≥ every component + margin` — a merge that scores below any artifact it was built from destroyed value on net
+- otherwise **blocked**: the previous composite keeps serving, the staged version stays pinnable for diagnosis, and its version prefix is never reused
+
+Verdicts (`committed` / `blocked` / `unmeasured`, with every component score) are written to `adapters/<composite>/decisions/` and listed by `GET /v1/learning/adapters/:name/decisions`. `unmeasured` — an engine that cannot be reached even after retries — neither publishes nor rejects.
+
+```yaml
+  - name: ml-engineer-hybrid
+    trainable: false
+    composite:
+      gain: 1.0
+      merge: weighted_linear
+      components:
+        - { adapter: ml-engineer, weight: 1.0 }            # knowledge_embedding leaf
+        - { adapter: ml-engineer-behavior, weight: 0.5 }   # corrective_sft leaf
+        - { adapter: ml-engineer-preference, weight: 0.5 } # weighted_kto leaf
+    promotion: { gate: recall-benchmark }   # margin 0: ties publish, strictly-below blocks
+```
 
 ## Composition Spec (`composite:`)
 
@@ -77,7 +122,7 @@ They are different parameters with different failure modes; see [Adapter Composi
 
 ## Independent Cadences
 
-Components version separately in R2. A fast-moving `coding` adapter may promote daily while `treeseed-project` changes weekly; the composite re-references whichever versions are current at compile time (or pinned ones). This is the point of composites: **a user adapter can depend on adapters that train at different speeds** without any of them knowing about the others.
+Components version separately in R2. A fast-moving `coding` adapter may promote daily while `northstar-project` changes weekly; the composite re-references whichever versions are current at compile time (or pinned ones). This is the point of composites: **a user adapter can depend on adapters that train at different speeds** without any of them knowing about the others.
 
 ## Compile Semantics
 
@@ -98,9 +143,9 @@ adapters:
       strategy: knowledge_embedding
       data_scopes: [documents]
 
-  - name: treeseed-project
+  - name: northstar-project
     scope: project
-    project: treeseed
+    project: northstar
     training:
       strategy: corrective_sft
       data_scopes: [sessions, feedback]
@@ -113,17 +158,17 @@ adapters:
       gain: 1.25
       components:
         - { adapter: coding, weight: 0.7 }
-        - { adapter: treeseed-project, weight: 1.0 }
+        - { adapter: northstar-project, weight: 1.0 }
         - { adapter: research, weight: 0.45, version: "@000012" }
 
 users:
   - id: adrian
     adapters:
       inference: "northstar-architect@latest"
-      training: "treeseed-project"
+      training: "northstar-project"
 ```
 
-Adrian's requests resolve transparently to the compiled `northstar-architect` artifact. His project experience flows into `treeseed-project` sessions/feedback; documents feed `coding`; each moves at its own pace; every composite promotion records exactly which component versions produced it.
+Adrian's requests resolve transparently to the compiled `northstar-architect` artifact. His project experience flows into `northstar-project` sessions/feedback; documents feed `coding`; each moves at its own pace; every composite promotion records exactly which component versions produced it.
 
 ## Validation Contract
 
@@ -140,6 +185,7 @@ The registry is validated by a single implementation in `@saip/shared` (`validat
 | Component weights must be finite and ≥ 0 | `invalid_weight` |
 | A composite needs at least two components | `too_few_components` |
 | Users' `adapters.inference` / `adapters.training` must reference existing names | `unknown_adapter_ref` |
+| A built-in strategy must use its canonical spelling (underscores, not hyphens) | `strategy_not_canonical` |
 
 Validation returns structured `{ path, code, message }` errors (not thrown exceptions), so callers can render them. It passes against the shipped example above. The service wrapper (`AdapterRegistryService`) exposes both raw validation and resolved views used by compilation and job linkage.
 

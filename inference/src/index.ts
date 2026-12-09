@@ -8,7 +8,7 @@
 
 import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
-import { EnvSecrets, MetricsService, SecretAccessService } from '@saip/shared'
+import { defaultSecretsProvider, MetricsService, SecretAccessService, type SecretsProvider } from '@saip/shared'
 import { AdapterCompilerService } from './plugins/adapter-compiler.js'
 import { GatewayStateService } from './plugins/gateway-state.js'
 import { UserResolverService } from './plugins/user-resolver.js'
@@ -22,7 +22,7 @@ import { DataSessionsService } from './plugins/data-sessions.js'
 import { DataFeedbackService } from './plugins/data-feedback.js'
 import { ServerService } from './plugins/server.js'
 import { loadConfig, type SaipRuntimeConfig } from './lib/config.js'
-import { MemoryStorage, type StorageProvider, type VllmBackend } from './lib/backends.js'
+import { storageProviderFor, type StorageProvider, type VllmBackend } from './lib/backends.js'
 import { HttpVllmBackend } from './lib/vllm-http.js'
 import type { MonitoringProvider } from '@saip/shared'
 
@@ -30,28 +30,61 @@ export interface CreateAppOptions {
   config?: SaipRuntimeConfig
   /** Path to saip.yaml; used only when `config` is not provided. */
   configPath?: string
+  /** Injected in tests. Absent means: resolve from config + env, fail-closed (#198). */
   storage?: StorageProvider
+  /**
+   * The environment this app sees (#198). Replaces `process.env` rather than merging into it, so
+   * a test cannot pass while depending on the developer's shell or on the store at `~/.saip`.
+   * Production leaves it unset.
+   */
+  env?: NodeJS.ProcessEnv
+  /** Secrets source. Defaults to the env → encrypted-store chain built over `env`. */
+  secrets?: SecretsProvider
   vllm?: VllmBackend
+  /**
+   * Where promoted adapters are materialized, and how the engine sees that same volume.
+   *
+   * The compose stack mounts one volume twice — `/app/adapters` in the gateway, `/adapters` in vLLM —
+   * so a load request must carry the engine's path. Defaulting both here keeps a single-process
+   * development run working (same host path) while a deployment gets the two views right by
+   * construction. See lib/adapter-paths.ts and #233.
+   */
+  adapterCache?: { dir?: string; engineDir?: string }
   /** Override promoted-version lookup (defaults to reading adapters/_index.json). */
   latestVersion?: (name: string) => number | undefined
   /** Monitoring sink for the Metrics service (default noop). */
   monitoring?: MonitoringProvider
 }
 
-/** Build a latestVersion fn: prefer injected, else read the R2 adapter index. */
+/**
+ * Build a `latestVersion` fn: prefer an injected one, else read the adapter index (#198b).
+ *
+ * This is the production `VersionSource` the design record calls for — the adapter compiler and the
+ * chat path already defined the slot; what was missing was an implementation that reads the bucket
+ * rather than a test stand-in. `@latest` is derived from `adapters[name].latest`, so there is no
+ * alias object that can disagree with the version it names.
+ *
+ * The index is refreshed lazily because callers of `VersionSource` are synchronous: read once at
+ * boot, and re-read after a miss so a promotion becomes visible on the next request without a
+ * restart. A failed read is a warning, not an empty map (see the load body) — treating an outage as
+ * "nothing promoted yet" turns a bucket problem into a wave of `no promoted version` errors.
+ */
 async function makeLatestVersion(
   storage: StorageProvider,
   override?: (name: string) => number | undefined,
-): Promise<(name: string) => number | undefined> {
+): Promise<LatestVersionFn> {
   if (override) return override
-  let aliases: Record<string, string> = {}
+  let lineages: Record<string, { latest: number }> = {}
   let loaded = false
   const load = async (): Promise<void> => {
     try {
       const raw = await storage.get('adapters/_index.json')
-      if (raw) aliases = (JSON.parse(raw).aliases ?? {})
-    } catch {
-      /* no index yet */
+      if (raw) lineages = (JSON.parse(raw).adapters ?? {})
+    } catch (e) {
+      // Absent index is normal (nothing trained yet); an unreadable one is not. Silently treating
+      // a transport failure as "no versions" makes every later request fail with
+      // `no promoted version for "…"`, which reads as a registry problem instead of a storage one.
+      process.stderr.write(`[saip-inference] WARNING: adapter index unreadable from storage: ${(e as Error).message}\n`)
     }
     loaded = true
   }
@@ -61,18 +94,32 @@ async function makeLatestVersion(
   // "when a new adapter version is trained and promoted, the alias updates atomically ... and
   // the next request uses it without any client-side change".
   await load()
-  return (name: string) => {
-    const lookup = () => aliases[`${name}@latest`]
-    let concrete = lookup()
-    if (!concrete && loaded) {
-      // Fire a refresh and, since we cannot await here, resolve from the next request onward.
+  const fn = (name: string) => {
+    // `latest` is a number in the index; the six-digit padded form is an id-rendering concern of the
+    // chat path, not something the source should be re-parsing out of a string.
+    const resolved = lineages[name]?.latest
+    if (resolved !== undefined && resolved > 0) return resolved
+    if (loaded) {
+      // Nothing for this name in the snapshot. Refresh so a promotion that landed after boot becomes
+      // visible from the next request; the callers of VersionSource are synchronous, so this request
+      // answers with undefined and serve-resolver reports `no promoted version for "…"`.
       void load()
-      return undefined
     }
-    if (!concrete) return undefined
-    const m = concrete.match(/@(\d+)$/)
-    return m ? Number.parseInt(m[1], 10) : undefined
+    return undefined
   }
+  // Exposed so a staleness check can force a re-read. The lazy path above only refreshes when a name
+  // *misses*, but a composite plan resolves successfully from the cached snapshot and would otherwise
+  // never notice that a component promoted — which is the whole question #244 asks.
+  ;(fn as LatestVersionFn).refresh = load
+  ;(fn as LatestVersionFn).compositions = () => (lineages as Record<string, any>)
+  return fn as LatestVersionFn
+}
+
+/** The `latestVersion` function, widened with the refresh handle the composite trigger needs. */
+type LatestVersionFn = ((name: string) => number | undefined) & {
+  refresh?: () => Promise<void>
+  /** Compiled composites keyed by adapter name, from the same index read. */
+  compositions?: () => Record<string, any>
 }
 
 /**
@@ -101,14 +148,34 @@ export async function createApp(opts: CreateAppOptions = {}) {
   }
   // Defensive: a hand-built config may omit newer optional sections.
   const config: SaipRuntimeConfig = { ...loaded, security: loaded.security ?? { dev_mode: false, api_tokens: [] } }
-  const storage = opts.storage ?? new MemoryStorage()
   const vllm = opts.vllm ?? backendFromEnv()
 
   const ctx = new Context()
-  const latestVersion = await makeLatestVersion(storage, opts.latestVersion)
 
   // Shared services first so dependents can inject them via ctx.
   await ctx.plugin(AdapterRegistryService)
+
+  // No provider override: SecretsService defaults to the env -> encrypted-store chain. Passing a
+  // bare EnvSecrets here silently defeated the store — the config command would save credentials
+  // that the running gateway could never read. Discovered while wiring #93, and it is the
+  // composition-root failure #76 exists to catch: the seam worked in tests because tests inject
+  // providers, while production wiring overrode the one behaviour users were promised.
+  // The chain is still env → encrypted store; threading `env` is what makes it honor an injected
+  // environment instead of the developer's real store. Without that, `createApp({ env })` selects
+  // credentials from one place and storage from another, and a test can pass by reading whatever
+  // happens to live in ~/.saip on the machine running it.
+  await ctx.plugin(SecretsService, { provider: opts.secrets ?? defaultSecretsProvider(opts.env ?? process.env) })
+  await ctx.plugin(SecretAccessService, { env: opts.env ?? process.env })
+
+  // Storage is resolved from config + environment, never defaulted (#198). The previous line was
+  // `opts.storage ?? new MemoryStorage()`, which booted a gateway that accepted every write,
+  // reported success, and dropped the corpus at restart — and left training reading an empty
+  // `sessions/` prefix with nothing distinguishing "collected nothing" from "lost everything".
+  // Tests still inject a provider; that is the seam. What is no longer available is silence.
+  const storage = opts.storage ?? await storageProviderFor({
+    config, secrets: (ctx as any).secrets, env: opts.env ?? process.env,
+  })
+  const latestVersion = await makeLatestVersion(storage, opts.latestVersion)
 
   // Validate the registry FIRST — an invalid registry must fail loudly before any
   // dependent plugin boots (CLI/inference/training agree on validity).
@@ -118,26 +185,63 @@ export async function createApp(opts: CreateAppOptions = {}) {
     throw new Error(`invalid adapter registry: ${codes}`)
   }
 
-  // No provider override: SecretsService defaults to the env -> encrypted-store chain. Passing a
-  // bare EnvSecrets here silently defeated the store — the config command would save credentials
-  // that the running gateway could never read. Discovered while wiring #93, and it is the
-  // composition-root failure #76 exists to catch: the seam worked in tests because tests inject
-  // providers, while production wiring overrode the one behaviour users were promised.
-  await ctx.plugin(SecretsService, {})
-  await ctx.plugin(SecretAccessService, {})
   await ctx.plugin(MetricsService, { provider: opts.monitoring })
-  await ctx.plugin(AdapterCompilerService)
+  // The compiler was previously installed with no arguments at all, which made it inert: its defaults are
+  // an empty adapter list and a version source that answers `undefined`, so `plan()` returned
+  // `unknown_adapter` for every composite while the pure-function tests (which inject both) stayed green.
+  // `makeLatestVersion`'s own docstring claims this slot is served — it is, now, with the same registry and
+  // index the chat path uses (#244).
+  await ctx.plugin(AdapterCompilerService, {
+    adapters: config.adapters,
+    // The refresh handle rides on the function itself, so the compiler can force a re-read for
+    // staleness checks instead of seeing boot-time versions forever.
+    versions: {
+      latestVersion,
+      refresh: latestVersion.refresh,
+      // The composition recorded for a compiled composite, if one exists. Read from the same index load
+      // as `latestVersion` so a promotion and the composition it invalidates are seen together (#244).
+      // `composition` rides on the *version entry* (reference/adapter-manifest.md), not the lineage, so
+      // it is read through the latest pointer — the same indirection that makes `@latest` atomic.
+      compositionOf: (name: string) => {
+        const lineage = latestVersion.compositions?.()[name]
+        if (!lineage?.versions) return undefined
+        const entry = lineage.versions[String(lineage.latest)] ?? Object.values(lineage.versions).at(-1)
+        return (entry as any)?.composition
+      },
+    },
+  })
+  // Adapter serving (#233): wrap the engine so any request naming a promoted adapter guarantees it has
+  // been registered with the engine first. Installed before ApiChat/ApiSystemOne so both get the
+  // guarded backend, and it degrades to the plain engine when no promotion exists — the base model must
+  // keep answering for deployments that have never trained anything.
+  let servedBackend = vllm
+  if (vllm) {
+    const { AdapterLoaderService } = await import('./plugins/adapter-loader.js')
+    await ctx.plugin(AdapterLoaderService, {
+      storage,
+      backend: vllm,
+      cacheDir: opts.adapterCache?.dir ?? (opts.env ?? process.env).SAIP_ADAPTER_CACHE_DIR ?? '/app/adapters',
+      engineDir: opts.adapterCache?.engineDir ?? (opts.env ?? process.env).SAIP_ADAPTER_ENGINE_DIR ?? '/adapters',
+    })
+    servedBackend = (ctx as any).adapterLoader.guardedBackend
+    ;(ctx as any).adapterLoaderBound = true
+  }
   await ctx.plugin(GatewayStateService, { config, storage, vllm })
   await ctx.plugin(UserResolverService, { users: config.users })
   await ctx.plugin(AuthService, { security: config.security, secrets: (ctx as any).secrets })
   const authMiddleware = (ctx as any).auth.require()
-  await ctx.plugin(ApiCoreService, { modelBase: config.model.base, adapters: config.adapters })
-  await ctx.plugin(ApiChatService, { users: config.users, adapters: config.adapters, vllm, latestVersion, authMiddleware })
-  await ctx.plugin(ApiSystemOneService, { enabled: config.inference.systemone.enabled, users: config.users, adapters: config.adapters, vllm, latestVersion, authMiddleware })
+  await ctx.plugin(ApiCoreService, { modelBase: config.model.base, adapters: config.adapters, latest: (name: string) => latestVersion(name), authMiddleware,
+    // #324: present only when an engine is attached; the route reports 503 when it is not.
+    adapterLoader: (ctx as any).adapterLoader })
+  await ctx.plugin(ApiChatService, { users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })
+  await ctx.plugin(ApiSystemOneService, { enabled: config.inference.systemone.enabled, users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })
   await ctx.plugin(SessionCollectorService, { storage })
-  await ctx.plugin(DataDocumentsService, { storage })
-  await ctx.plugin(DataSessionsService, { storage })
-  await ctx.plugin(DataFeedbackService, { storage, rewardRange: config.training?.methods?.weighted_kto?.reward_range })
+  await ctx.plugin(DataDocumentsService, { storage, libraries: config.libraries, authMiddleware })
+  // Library manifests are materialized during construction; serving a chat before they exist would
+  // let a job queue against stale membership (#196).
+  await (ctx as any).dataDocuments.ready
+  await ctx.plugin(DataSessionsService, { storage, authMiddleware })
+  await ctx.plugin(DataFeedbackService, { storage, rewardRange: config.training?.methods?.weighted_kto?.reward_range, authMiddleware })
 
   // Monitoring bridge: map domain events → metrics. Observe-only; never affects
   // request handling (MetricsService already swallows sink errors).
@@ -154,9 +258,17 @@ export async function createApp(opts: CreateAppOptions = {}) {
 
 // Only boot when run directly (not when imported by tests).
 if (import.meta.url === `file://${process.argv[1]}`) {
-  void createApp().then((ctx) => {
-    const port = Number(process.env.SAIP_INFERENCE_PORT ?? (ctx as any).gatewayState.config.inference.port ?? 8000)
-    ;(ctx as any).server.start(port)
-    console.log(`[saip-inference] Gateway listening on :${port}`)
-  })
+  void createApp()
+    .then((ctx) => {
+      const port = Number(process.env.SAIP_INFERENCE_PORT ?? (ctx as any).gatewayState.config.inference.port ?? 8000)
+      ;(ctx as any).server.start(port)
+      console.log(`[saip-inference] Gateway listening on :${port}`)
+    })
+    // A refusal to start is not a crash. Left unhandled, Node prints the rejection with a stack
+    // trace, which reads as a bug in SAIP rather than as "your configuration is incomplete" —
+    // and the operator has to scroll past internals to find the variable to set (#198).
+    .catch((e: unknown) => {
+      process.stderr.write(`[saip-inference] cannot start: ${(e as Error).message}\n`)
+      process.exit(2)
+    })
 }
