@@ -133,6 +133,16 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile || pnpm install
+      - name: Restore node-pty spawn-helper execute bit (macOS, node-pty#850)
+        # node-pty 1.1.0 publishes its macOS spawn-helper as mode 0644 (no execute bit) in the npm
+        # tarball, and pnpm's content-addressable store preserves that broken mode — so the #172 pty
+        # gate below dies with `posix_spawnp failed` on every darwin runner (microsoft/node-pty#850).
+        # Linux ships the helper executable and Windows is excluded from the pty step, so this is
+        # macOS-only. `-L` follows pnpm's symlinks to the real hardlinked file; chmod is the documented
+        # fix. Without it the darwin gate is red for a runner reason, which the #172 step's own comment
+        # calls worse than no gate — so we repair the helper rather than exclude the platform.
+        if: ${{ contains(matrix.runs-on, 'macos') }}
+        run: find -L node_modules -type f -name spawn-helper -exec chmod 0755 {} +
       - name: Build the workspace
         run: pnpm --filter @saip/shared build
       - name: Compile for ${{ matrix.target }}
