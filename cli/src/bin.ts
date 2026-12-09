@@ -46,7 +46,21 @@ const code = await runCli()
 // library code whose caller may not want its process ended, which is exactly why this file exists
 // (#101) — it is the only thing in the package that is a program rather than a module.
 if (promptingHappened()) {
-  await flush(process.stdout)
-  await flush(process.stderr)
+  // #395: on Bun/macOS the flush await below can fail to settle — `flush`'s deadline timer is
+  // `.unref()`'d, and an unref'd timer that is the only pending work need not fire, so the race
+  // never resolves and `process.exit` is never reached. That is the same /dev/tty-keeps-the-loop-
+  // alive behavior #172 documents, one layer down, and it left the darwin binary hanging after a
+  // completed `config init`/`config set` (reported=true, never exited). A REF'd last-resort timer
+  // fires regardless of other pending work and guarantees the process ends; the normal path clears
+  // it. This branch is entered only for prompted (interactive) runs that have already printed their
+  // final report, so a bounded forced exit is correct here — piped/non-interactive commands never
+  // reach it, leaving #113/#147 pipe-truncation behavior unchanged.
+  const lastResortExit = setTimeout(() => process.exit(code), 2_000)
+  try {
+    await flush(process.stdout)
+    await flush(process.stderr)
+  } finally {
+    clearTimeout(lastResortExit)
+  }
   process.exit(code)
 }
