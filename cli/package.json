@@ -1,7 +1,7 @@
 {
   "name": "@saip/cli",
-  "version": "0.7.0",
-  "description": "SAIP CLI — manage inference and training services",
+  "version": "0.7.1",
+  "description": "SAIP CLI \u2014 manage inference and training services",
   "type": "module",
   "bin": {
     "saip": "dist/bin.js"

@@ -5,8 +5,9 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-
 ## [Unreleased]
+
+## [0.7.1] - 2026-12-09
 ### Added
 - docs: **the SAIP badge is now the site's logo** (#399). Trimmed from the maintainer-supplied transparent PNG into three purpose-sized cuts: a 28 KB header logo on every page (Starlight `logo`), a square-composed hero image on the splash landing (Starlight's hero slot renders a hardcoded 400×400, so a 2:1 badge would have stretched — the hero asset is composed square), and a 1200×630 social-preview render wired to `og:image`/`twitter:image`. Favicon untouched.
 
