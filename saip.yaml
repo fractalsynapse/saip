@@ -144,8 +144,8 @@ suites:
       - provider: lm-eval
         weight: 1.0
         params:
-          tasks: lambada_openai
-          limit: 25
+          tasks: gsm8k        # generative task: loglikelihood tasks (lambada) can't run on chat completions
+          limit: 10
       - provider: inspect
         weight: 0.5
 adapters:
