@@ -134,7 +134,26 @@ export function workerEnvFlags(workerPath?: string): string[] {
   const flags = ['-e', 'HF_HOME=/root/.cache/huggingface']
   if (workerPath) flags.unshift('-e', `PATH=${workerPath}`)
   if (process.env.SAIP_HF_TOKEN) flags.push('-e', 'HF_TOKEN')
+  // #403 phase 2: the trackio client inside the worker reads TRACKIO_SERVER_URL; forwarded BY NAME
+  // exactly like HF_TOKEN so the URL never enters argv or the recorded command.
+  if (process.env.SAIP_TRACKIO_URL) flags.push('-e', 'TRACKIO_SERVER_URL')
   return flags
+}
+
+/**
+ * Trackio run reporting (#403 phase 2): when a Trackio server is configured, every training run
+ * reports to it under a fixed project with the JOB ID as run name, so a run traces back to its
+ * record without a lookup table. Job-supplied values win — including an explicit `use_trackio:
+ * false`, which is how an experiment opts out of a deployment default.
+ */
+export function trackioParamsFor(
+  env: NodeJS.ProcessEnv,
+  jobId: string,
+  params: Record<string, unknown> = {},
+): Record<string, unknown> {
+  if (!env.SAIP_TRACKIO_URL) return params
+  if (params.use_trackio !== undefined) return params
+  return { ...params, use_trackio: true, trackio_project_name: 'saip', trackio_run_name: jobId }
 }
 
 /**
@@ -305,7 +324,10 @@ export class AxolotlRunnerService extends Service {
     let config
     try {
       config = await materializeConfig({
-        job: running, adapter, config: this.cfg.config ?? {}, dataDir, storage: this.cfg.storage, mirrorDir: dataDir,
+        // Trackio defaults are merged for the CONFIG only; the stored record keeps the params the
+        // caller submitted, and the generated yaml on disk is the provenance for what trained.
+        job: { ...running, params: trackioParamsFor(process.env, running.id, running.params) },
+        adapter, config: this.cfg.config ?? {}, dataDir, storage: this.cfg.storage, mirrorDir: dataDir,
         // Only the trained buckets. The rejected sidecar exists in the export but must never appear
         // here: listing it would feed the model its own mistakes as the answer to imitate.
         datasets: dataset.files.filter((f) => f.role === 'target'),
@@ -360,6 +382,7 @@ export class AxolotlRunnerService extends Service {
     // the pair above is sufficient; setting it here keeps the injection seam honest for tests that
     // replace `run` and assert on env instead of argv.
     if (process.env.SAIP_HF_TOKEN) env.HF_TOKEN = process.env.SAIP_HF_TOKEN
+    if (process.env.SAIP_TRACKIO_URL) env.TRACKIO_SERVER_URL = process.env.SAIP_TRACKIO_URL
 
     let result: RunResult
     try {

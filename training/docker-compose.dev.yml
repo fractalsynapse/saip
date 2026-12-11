@@ -21,6 +21,9 @@ services:
       # monitoring phase 1 (#403): opt this gateway into the Prometheus provider; noop stays the
       # platform default for deployments that never set it.
       - SAIP_MONITORING_PROVIDER=prometheus
+      # phase 2 (#403): training runs report to the Trackio server below; the runner forwards
+      # TRACKIO_SERVER_URL into the worker exec by name. Absent = runs report nowhere.
+      - SAIP_TRACKIO_URL=http://trackio:7860
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -36,6 +39,23 @@ services:
     depends_on:
       axolotl-worker:
         condition: service_started
+    restart: unless-stopped
+
+  trackio:
+    # HF Trackio: the training-run tracker decided in the design chats (phase 2, #403). No official
+    # image exists; slim python + pip at start keeps the version current without us maintaining a
+    # Dockerfile. Data lives on a named volume so runs survive restarts.
+    image: python:3.11-slim
+    container_name: saip-trackio
+    command: sh -c "pip install --no-cache-dir --quiet trackio && exec trackio show"
+    environment:
+      - GRADIO_SERVER_NAME=0.0.0.0
+      - GRADIO_SERVER_PORT=7860
+      - TRACKIO_DIR=/data/trackio
+    volumes:
+      - trackio-data:/data/trackio
+    ports:
+      - "${SAIP_TRACKIO_PORT:-7860}:7860"
     restart: unless-stopped
 
   prometheus:
@@ -86,3 +106,4 @@ volumes:
   training-data:
   model-cache:
   adapter-output:
+  trackio-data:
