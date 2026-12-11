@@ -131,6 +131,23 @@ storage:
 # Adapter registry — first-class adapter definitions, independent of users.
 # Leaf adapters declare training linkage (strategy + data scopes); composites
 # merge weighted components into a single compiled artifact for vLLM.
+# ── benchmark suites (#406) ────────────────────────────────────────────────
+# One scalar per artifact: weighted mean of per-benchmark repeat-means. Repeats fold the
+# measured +-1.5pt single-run noise before any margin is applied. A provider that cannot
+# run fails the whole suite — gates then record unmeasured, never a partial number.
+suites:
+  - id: ml-engineer-core
+    repeats: 2
+    benchmarks:
+      - provider: recall
+        weight: 1.0
+      - provider: lm-eval
+        weight: 1.0
+        params:
+          tasks: lambada_openai
+          limit: 25
+      - provider: inspect
+        weight: 0.5
 adapters:
   # General-purpose components with independent training cadences
   - name: general
@@ -288,8 +305,11 @@ adapters:
         - adapter: ml-engineer-preference
           weight: 0.5
     # margin 0: a tie publishes, strictly-below blocks — the operator's rule.
+    # The suite scalar is the comparison a hybrid needs: recall alone would block any merge
+    # that trades recall for behavior/preference (#406).
     promotion:
       gate: recall-benchmark
+      suite: ml-engineer-core
 
   # Composite user adapter: weights per component + overall gain.
   # Compiled offline (ΔW = Σ wᵢ·ΔWᵢ, then ×gain) into one named artifact.

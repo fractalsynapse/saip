@@ -62,10 +62,16 @@ export interface PromotionGate {
   /** Which evaluation must a candidate clear before it can serve. */
   gate: 'recall-benchmark'
   /**
-   * Improvement required over the incumbent, absolute on benchmark fidelity (default 0.01).
-   * Kept above the loop's measured ±0.005 run-to-run noise so a commit is never a coin flip.
+   * Improvement required over the incumbent, absolute on the gate scalar (default 0.01).
+   * Kept above the loop's measured ±0.005 run-to-run noise so a commit is never a coin flip;
+   * with a suite, repeats fold the ±1.5pt single-run spread before the margin applies (#406).
    */
   margin?: number
+  /**
+   * Id of a declared `suites:` entry (#406). When present, the gate's single scalar is the
+   * suite's weighted, repeat-folded score instead of raw recall fidelity. Absent = recall-only.
+   */
+  suite?: string
 }
 
 /** Composition provenance recorded in a compiled adapter's manifest */
