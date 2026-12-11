@@ -52,6 +52,13 @@ export interface LearningApiConfig {
    */
   r2Sync?: { rollback(adapter: string, version: number): Promise<unknown> }
   /**
+   * The metrics sink for GET /metrics (#403), injected like every other collaborator rather than
+   * reached through the context: Cordis refuses undeclared reads AND declared reads strand any
+   * composition that lacks the provider (the api-core/adapterLoader lesson, relearned the expensive
+   * way when an inject declaration red'd six test files). Absent = empty exposition, never an error.
+   */
+  metrics?: { exposition(): string }
+  /**
    * Composite merge executor, injected rather than reached through the context so the dependency is
    * declared — Cordis throws on an undeclared property read, which is what caught the same mistake in
    * #244's route. Absent means the compile endpoint answers 503 by name, never "ok" without a backend.
@@ -85,6 +92,7 @@ declare module 'cordis' {
 
 export class LearningApiService extends Service {
   static readonly provide = 'learningApi'
+
   readonly app = new Hono()
 
   private adapters: AdapterDefinition[]
@@ -95,6 +103,7 @@ export class LearningApiService extends Service {
   private defaultAdapterFor: (callerId?: string) => string | undefined
   private authMiddleware?: MiddlewareHandler<any>
   private r2Sync?: LearningApiConfig['r2Sync']
+  private metricsSink?: LearningApiConfig['metrics']
   private mergeSvc?: { merge(plan: unknown): Promise<unknown>; available: boolean }
   private benchmark?: LearningApiConfig['benchmark']
   private registryAdapters?: import('@saip/shared').AdapterDefinition[]
@@ -118,6 +127,7 @@ export class LearningApiService extends Service {
     this.defaultAdapterFor = config.defaultAdapterFor ?? (() => undefined)
     this.authMiddleware = config.authMiddleware
     this.r2Sync = config.r2Sync
+    this.metricsSink = config.metrics
     this.mergeSvc = config.compositeMerge
     this.benchmark = config.benchmark
     this.registryAdapters = config.registryAdapters
@@ -155,6 +165,14 @@ export class LearningApiService extends Service {
     if (this.authMiddleware) (app as any).use('/v1/learning/compiles*', this.authMiddleware)
     // #385: rollback is mutating and index-moving — same fail-closed treatment as cancel.
     if (this.authMiddleware) (app as any).use('/v1/learning/adapters/*', this.authMiddleware)
+    // #403: the metrics surface is bearer-guarded like every other protected route. Prometheus
+    // scrapes unauthenticated by default; SAIP does not — an anonymous /metrics is an anonymous
+    // census of request rates, job counts and adapter names. The scrape job carries the token.
+    if (this.authMiddleware) (app as any).use('/metrics', this.authMiddleware)
+    app.get('/metrics', (c) => {
+      const body = this.metricsSink?.exposition() ?? ''
+      return c.body(body ? `${body}\n` : '', 200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' })
+    })
 
     // Compile on demand (#245): a composite whose components moved while the gateway was down, or an
     // operator retuning merge weights without retraining anything.

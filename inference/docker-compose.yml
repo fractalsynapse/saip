@@ -31,6 +31,8 @@ services:
     environment:
       # Reach the engine by service name on the compose network.
       SAIP_VLLM_BASE_URL: http://vllm:8000/v1
+      # Monitoring phase 1 (#403): Prometheus provider opt-in; noop remains the platform default.
+      SAIP_MONITORING_PROVIDER: prometheus
     depends_on:
       vllm:
         condition: service_healthy

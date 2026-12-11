@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- monitoring: **phase 1 of the monitoring component — Prometheus behind the existing seam** (#403). `SAIP_MONITORING_PROVIDER=prometheus` swaps the noop default for a hand-rolled Prometheus provider (counters/gauges/histograms, label escaping, exposition format); both gateways serve it at bearer-guarded `GET /metrics` — the scrape job carries the token, there is no anonymous census endpoint; the dev compose runs a pinned Prometheus scraping both gateways (authenticated) and the engine's native `/metrics` (unauthenticated by upstream design), with the bearer delivered via `credentials_file` so no secret value is ever committed. Every emission wired since the foundations round (chat requests, job transitions, stored data, queued jobs) is now scrapeable; noop deployments answer an empty exposition with 200.
 
 ## [0.7.1] - 2026-12-09
 ### Added
