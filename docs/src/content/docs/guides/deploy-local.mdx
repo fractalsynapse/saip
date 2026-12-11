@@ -218,10 +218,20 @@ nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu 
 ```
 
 :::tip[vLLM Metrics]
-SAIP exposes Prometheus metrics at `http://localhost:8000/metrics`. Key metrics to watch:
+The engine exposes its native Prometheus metrics at `http://localhost:8000/metrics` (mapped to `8733` on the host). Key metrics to watch:
 - `vllm:gpu_cache_usage_perc` — KV cache utilization (high = near capacity)
 - `vllm:num_requests_running` — active inference requests
 - `vllm:avg_generation_throughput_tokens_per_s` — tokens generated per second
+:::
+
+:::tip[SAIP Metrics]
+With `SAIP_MONITORING_PROVIDER=prometheus` (set by the dev compose), both gateways expose their own counters at `GET /metrics` — **bearer-guarded**, like the rest of the API:
+
+```bash
+curl -H "Authorization: Bearer $SAIP_GATEWAY_TOKEN" http://localhost:8001/metrics
+```
+
+The dev stack also runs a Prometheus server at `http://localhost:9090` preconfigured to scrape both gateways (with the token) and the engine's native endpoint; `saip_chat_requests_total`, `saip_learning_jobs_queued_total` and friends appear under Status → Targets. Without the provider set, `/metrics` answers an empty exposition — observation is opt-in and never fatal (#403).
 :::
 
 ## Troubleshooting
@@ -249,7 +259,15 @@ utilization`, or `No available memory for the cache blocks`.
 6. Fewer adapter slots cost less: each LoRA slot is resident VRAM. Drop
    `max_loras` from 4 to 2 to reclaim roughly 0.25 GiB.
 
-:::danger[Do not enable 8-bit KV cache on Ampere or older]
+:::
+
+Training runs report to **Trackio** when the dev stack is up: the runner injects
+`use_trackio` with the job id as run name (project `saip`) whenever `SAIP_TRACKIO_URL` and a write
+token (`SAIP_TRACKIO_WRITE_TOKEN`, in your `.env`) are both set — self-hosted Trackio refuses
+client logs without one, so half-configured reporting stays off rather than failing jobs — and
+forwards `TRACKIO_SERVER_URL` into the worker exec by name. The dashboard lives at
+`http://localhost:7860` — one run per training job, traceable back to its job record. A job can
+opt out with `use_trackio: false` in its params; deployments without the URL report nowhere.danger[Do not enable 8-bit KV cache on Ampere or older]
 It is tempting to buy back VRAM with `kv_cache_dtype: int8_per_token_head` or `fp8`. On
 compute capability below 8.9 these are either rejected outright (fp8: *"native FP8
 (fp8e4nv) requires SM89+"*) or, in the case of `int8_per_token_head`, **accepted, report

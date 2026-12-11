@@ -643,6 +643,22 @@ The promotion gate makes deferral automatic (a candidate that cannot beat the in
 | `401`  | No or invalid bearer credential — mutating route, guarded on the `/v1/learning/adapters/*` subtree. |
 | `404`  | `unknown_adapter` — no lineage for `:name`; `unknown_version` — that version was never promoted. |
 
+## GET /metrics
+
+Prometheus exposition of the gateway's own counters, gauges and histograms (#403) — present only in
+meaningful form when `SAIP_MONITORING_PROVIDER=prometheus`; the noop default answers an empty
+exposition with `200` so a misconfigured scrape reads as "no series", never as a red endpoint.
+
+Bearer-guarded on the same subtree rule as the rest of the API: the Prometheus scrape job carries the
+token (`authorization.credentials`), there is no anonymous metrics surface.
+
+### Responses
+
+| Status | Meaning |
+|--------|---------|
+| `200`  | `text/plain; version=0.0.4` exposition; empty body under the noop provider. |
+| `401`  | No or invalid bearer credential. |
+
 ## GET /v1/learning/adapters/:name/decisions
 
 List the promotion-gate verdicts for one adapter, newest version first (#388). Leaf verdicts (`committed` / `deferred` / `first_version` / `unmeasured`, from the incumbent comparison) and composite verdicts (`committed` / `blocked` / `unmeasured`, from the component comparison) share this surface — both live at `adapters/<name>/decisions/vNNNNNN.json`, and every score that drove a verdict is inside its record.

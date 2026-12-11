@@ -8,7 +8,7 @@
 
 import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
-import { defaultSecretsProvider, MetricsService, SecretAccessService, type SecretsProvider } from '@saip/shared'
+import { defaultSecretsProvider, MetricsService, monitoringProviderFor, SecretAccessService, type SecretsProvider } from '@saip/shared'
 import { AdapterCompilerService } from './plugins/adapter-compiler.js'
 import { GatewayStateService } from './plugins/gateway-state.js'
 import { UserResolverService } from './plugins/user-resolver.js'
@@ -185,7 +185,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     throw new Error(`invalid adapter registry: ${codes}`)
   }
 
-  await ctx.plugin(MetricsService, { provider: opts.monitoring })
+  await ctx.plugin(MetricsService, { provider: opts.monitoring ?? monitoringProviderFor(opts.env ?? process.env) })
   // The compiler was previously installed with no arguments at all, which made it inert: its defaults are
   // an empty adapter list and a version source that answers `undefined`, so `plan()` returned
   // `unknown_adapter` for every composite while the pure-function tests (which inject both) stayed green.
@@ -230,7 +230,8 @@ export async function createApp(opts: CreateAppOptions = {}) {
   await ctx.plugin(UserResolverService, { users: config.users })
   await ctx.plugin(AuthService, { security: config.security, secrets: (ctx as any).secrets })
   const authMiddleware = (ctx as any).auth.require()
-  await ctx.plugin(ApiCoreService, { modelBase: config.model.base, adapters: config.adapters, latest: (name: string) => latestVersion(name), authMiddleware,
+  await ctx.plugin(ApiCoreService, {
+    metrics: (ctx as any).metrics, modelBase: config.model.base, adapters: config.adapters, latest: (name: string) => latestVersion(name), authMiddleware,
     // #324: present only when an engine is attached; the route reports 503 when it is not.
     adapterLoader: (ctx as any).adapterLoader })
   await ctx.plugin(ApiChatService, { users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })

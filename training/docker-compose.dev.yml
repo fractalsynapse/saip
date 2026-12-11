@@ -18,6 +18,14 @@ services:
       - SAIP_INFERENCE_URL=http://host.docker.internal:8711
       # completion probes go to the engine directly (raw continuation, no chat template)
       - SAIP_VLLM_URL=http://host.docker.internal:8733/v1
+      # monitoring phase 1 (#403): opt this gateway into the Prometheus provider; noop stays the
+      # platform default for deployments that never set it.
+      - SAIP_MONITORING_PROVIDER=prometheus
+      # phase 2 (#403): training runs report to the Trackio server below; the runner forwards
+      # TRACKIO_SERVER_URL into the worker exec by name. Absent = runs report nowhere.
+      - SAIP_TRACKIO_URL=http://trackio:7860
+      # SAIP_TRACKIO_WRITE_TOKEN arrives via env_file above; the runner forwards it into worker
+      # execs by name (TRACKIO_WRITE_TOKEN), same pattern as HF_TOKEN.
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -33,6 +41,54 @@ services:
     depends_on:
       axolotl-worker:
         condition: service_started
+    restart: unless-stopped
+
+  trackio:
+    # HF Trackio: the training-run tracker decided in the design chats (phase 2, #403). No official
+    # image exists; slim python + pip at start keeps the version current without us maintaining a
+    # Dockerfile. Data lives on a named volume so runs survive restarts.
+    image: python:3.11-slim
+    container_name: saip-trackio
+    # env_file (not interpolation): compose's variable interpolation reads training/.env, which
+    # does not exist — the operator file lives at the repo root and reaches services this way.
+    env_file:
+      - ../.env
+    # The server wants TRACKIO_WRITE_TOKEN; the operator's .env carries it under the SAIP_ name
+    # like every other secret. Self-hosted trackio refuses client logs without one; pre-setting it
+    # lets the runner forward the SAME value into worker execs by name.
+    command: sh -c "pip install --no-cache-dir --quiet trackio && export TRACKIO_WRITE_TOKEN=\"$$SAIP_TRACKIO_WRITE_TOKEN\" && exec trackio show"
+    environment:
+      - GRADIO_SERVER_NAME=0.0.0.0
+      - GRADIO_SERVER_PORT=7860
+      - TRACKIO_DIR=/data/trackio
+    volumes:
+      - trackio-data:/data/trackio
+    ports:
+      - "${SAIP_TRACKIO_PORT:-7860}:7860"
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: saip-prometheus
+    ports:
+      - "${SAIP_PROMETHEUS_PORT:-9090}:9090"
+    env_file:
+      - ../.env
+    # The template is committed; the rendered config (with the bearer token) exists only inside the
+    # container. envsubst is scoped to the one variable so nothing else in the template is touched.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        # The token goes to a nobody-owned file the scrape config reads via credentials_file; the
+        # committed template stays value-free. printf (no newline) + chmod 600: the file holds a
+        # bearer secret even though /tmp is container-local.
+        printf '%s' "$$SAIP_GATEWAY_TOKEN" > /tmp/saip-metrics-token && chmod 600 /tmp/saip-metrics-token
+        exec /bin/prometheus --config.file=/etc/prometheus/prometheus.yml.template --storage.tsdb.path=/prometheus --web.listen-address=:9090
+    volumes:
+      - ./prometheus.yml.template:/etc/prometheus/prometheus.yml.template:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
   axolotl-worker:
@@ -59,3 +115,4 @@ volumes:
   training-data:
   model-cache:
   adapter-output:
+  trackio-data:

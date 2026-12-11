@@ -9,7 +9,7 @@
 import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
 import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider,
-  type AuthProvider, type AdapterDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider } from '@saip/shared'
+  type AuthProvider, type AdapterDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider , monitoringProviderFor} from '@saip/shared'
 import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
 import { LearningApiService } from './plugins/learning-api.js'
 import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sft.js'
@@ -196,7 +196,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     config: fileConfig, secrets: (ctx as any).secrets, env: opts.env ?? process.env,
     log: (line) => process.stderr.write(`[saip-training] ${line}\n`),
   })
-  await ctx.plugin(MetricsService, { provider: opts.monitoring })
+  await ctx.plugin(MetricsService, { provider: opts.monitoring ?? monitoringProviderFor(opts.env ?? process.env) })
 
   process.stderr.write(`[saip-training] ${storageSummary(storage)}\n`)
 
@@ -272,6 +272,8 @@ export async function createApp(opts: CreateAppOptions = {}) {
     // #385: rollback is promoted-path state, and r2Sync is installed AFTER this plugin — a direct
     // reference here would be undefined at construction. Late-bound through the context instead.
     r2Sync: { rollback: (a: string, v: number) => (ctx as any).r2Sync.rollback(a, v) },
+    // #403: the metrics sink, injected at the seam (MetricsService installs above this plugin).
+    metrics: (ctx as any).metrics,
     // `training.methods` from the loaded profile, so `enabled: false` is a gate rather than a comment.
     // Read from `fileConfig` here at the composition root: the API takes the config the deployment has,
     // not a second copy resolved elsewhere (#230).
