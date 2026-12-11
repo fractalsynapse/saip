@@ -71,7 +71,13 @@ Every HTTP API / MCP surface authenticates through an **AuthProvider**; web UIs 
 
 ## Monitoring seam
 
-Gateways emit counters/gauges/histograms through a **MonitoringProvider** wrapped by a `MetricsService` that swallows all sink errors. Observation is decoupled from operation: a broken or absent metrics backend can never take down serving or training. Noop is the default; a Prometheus exporter plugs in behind the same interface.
+Gateways emit counters/gauges/histograms through a **MonitoringProvider** wrapped by a `MetricsService` that swallows all sink errors. Observation is decoupled from operation: a broken or absent metrics backend can never take down serving or training.
+
+The default provider is the inert **noop** — a deployment that never asks for metrics pays nothing and exposes nothing. Setting `SAIP_MONITORING_PROVIDER=prometheus` swaps in the **Prometheus provider** behind the identical interface (#403): every emission since the foundations round (chat requests, job transitions, stored data, queued-job counts) then appears in exposition format at `GET /metrics` on both gateways.
+
+That route is **bearer-guarded like every other protected surface**. Prometheus scrapes unauthenticated by default; SAIP does not — the scrape job carries the token (`authorization.credentials` in the scrape config, rendered at container start from a committed *template*, never a committed value). An anonymous `/metrics` would publish request rates, job counts and adapter names to anyone who can reach the port, which is exactly the class of leak the fail-closed auth rule exists to prevent. The engine's native `/metrics` (vLLM) is the exception by upstream design: it lives on the container network and carries no SAIP identifiers.
+
+A noop deployment answers `/metrics` with an empty exposition rather than an error, so a misconfigured scrape is visible as "no series", not as a red endpoint.
 
 ## Secrets rule
 

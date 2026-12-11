@@ -218,10 +218,20 @@ nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu 
 ```
 
 :::tip[vLLM Metrics]
-SAIP exposes Prometheus metrics at `http://localhost:8000/metrics`. Key metrics to watch:
+The engine exposes its native Prometheus metrics at `http://localhost:8000/metrics` (mapped to `8733` on the host). Key metrics to watch:
 - `vllm:gpu_cache_usage_perc` — KV cache utilization (high = near capacity)
 - `vllm:num_requests_running` — active inference requests
 - `vllm:avg_generation_throughput_tokens_per_s` — tokens generated per second
+:::
+
+:::tip[SAIP Metrics]
+With `SAIP_MONITORING_PROVIDER=prometheus` (set by the dev compose), both gateways expose their own counters at `GET /metrics` — **bearer-guarded**, like the rest of the API:
+
+```bash
+curl -H "Authorization: Bearer $SAIP_GATEWAY_TOKEN" http://localhost:8001/metrics
+```
+
+The dev stack also runs a Prometheus server at `http://localhost:9090` preconfigured to scrape both gateways (with the token) and the engine's native endpoint; `saip_chat_requests_total`, `saip_learning_jobs_queued_total` and friends appear under Status → Targets. Without the provider set, `/metrics` answers an empty exposition — observation is opt-in and never fatal (#403).
 :::
 
 ## Troubleshooting

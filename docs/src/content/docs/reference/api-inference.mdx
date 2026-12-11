@@ -13,6 +13,19 @@ The API is organized into three surfaces:
 - **SystemOne** (`/v1/systemone/*`) — Grammar-constrained structured output generation
 - **Data API** (`/v1/data/*`) — Document upload, processing, session history, and feedback ingestion
 
+## GET /metrics
+
+Prometheus exposition of the gateway's own counters, gauges and histograms (#403) — chat request
+counts, adapter resolution and backend health emissions. Bearer-guarded like the rest of the API;
+the scrape job carries the token. With the default noop provider the body is an empty exposition
+and the status `200`, so observation stays opt-in and never fatal.
+
+### Responses
+
+| Status | Meaning |
+|--------|---------|
+| `200`  | `text/plain; version=0.0.4` exposition; empty under the noop provider. |
+| `401`  | No or invalid bearer credential. |
 ## Authentication
 
 Every mutating/serving route (chat, systemone, data) is protected by a pluggable
