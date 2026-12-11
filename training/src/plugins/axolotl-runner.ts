@@ -137,6 +137,7 @@ export function workerEnvFlags(workerPath?: string): string[] {
   // #403 phase 2: the trackio client inside the worker reads TRACKIO_SERVER_URL; forwarded BY NAME
   // exactly like HF_TOKEN so the URL never enters argv or the recorded command.
   if (process.env.SAIP_TRACKIO_URL) flags.push('-e', 'TRACKIO_SERVER_URL')
+  if (process.env.SAIP_TRACKIO_WRITE_TOKEN) flags.push('-e', 'TRACKIO_WRITE_TOKEN')
   return flags
 }
 
@@ -151,7 +152,10 @@ export function trackioParamsFor(
   jobId: string,
   params: Record<string, unknown> = {},
 ): Record<string, unknown> {
-  if (!env.SAIP_TRACKIO_URL) return params
+  // BOTH the server URL and a write token: self-hosted trackio REFUSES client logs without one
+  // (ValueError at init), so injecting use_trackio with only a URL would turn "reporting is off"
+  // into "training fails at step 0". Absent either, runs report nowhere and nothing changes.
+  if (!env.SAIP_TRACKIO_URL || !env.SAIP_TRACKIO_WRITE_TOKEN) return params
   if (params.use_trackio !== undefined) return params
   return { ...params, use_trackio: true, trackio_project_name: 'saip', trackio_run_name: jobId }
 }
@@ -383,6 +387,7 @@ export class AxolotlRunnerService extends Service {
     // replace `run` and assert on env instead of argv.
     if (process.env.SAIP_HF_TOKEN) env.HF_TOKEN = process.env.SAIP_HF_TOKEN
     if (process.env.SAIP_TRACKIO_URL) env.TRACKIO_SERVER_URL = process.env.SAIP_TRACKIO_URL
+    if (process.env.SAIP_TRACKIO_WRITE_TOKEN) env.TRACKIO_WRITE_TOKEN = process.env.SAIP_TRACKIO_WRITE_TOKEN
 
     let result: RunResult
     try {

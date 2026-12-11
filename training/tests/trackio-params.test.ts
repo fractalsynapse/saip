@@ -18,8 +18,13 @@ describe('trackioParamsFor', () => {
     expect(trackioParamsFor({}, 'train-x', params)).toBe(params) // same object, nothing added
   })
 
+  it('URL without a write token injects NOTHING: trackio init would throw and fail the job', () => {
+    const params = { num_epochs: 2 }
+    expect(trackioParamsFor({ SAIP_TRACKIO_URL: 'http://trackio:7860' }, 'train-x', params)).toBe(params)
+  })
+
   it('server configured: every run reports under the job id', () => {
-    const out = trackioParamsFor({ SAIP_TRACKIO_URL: 'http://trackio:7860' }, 'train-20261211-abc', { num_epochs: 2 })
+    const out = trackioParamsFor({ SAIP_TRACKIO_URL: 'http://trackio:7860', SAIP_TRACKIO_WRITE_TOKEN: 'tok' }, 'train-20261211-abc', { num_epochs: 2 })
     expect(out).toMatchObject({
       use_trackio: true,
       trackio_project_name: 'saip',
@@ -29,13 +34,13 @@ describe('trackioParamsFor', () => {
   })
 
   it('an explicit use_trackio: false is a veto the default cannot override', () => {
-    const out = trackioParamsFor({ SAIP_TRACKIO_URL: 'http://trackio:7860' }, 'train-x', { use_trackio: false })
+    const out = trackioParamsFor({ SAIP_TRACKIO_URL: 'http://trackio:7860', SAIP_TRACKIO_WRITE_TOKEN: 'tok' }, 'train-x', { use_trackio: false })
     expect(out.use_trackio).toBe(false)
     expect(out.trackio_run_name).toBeUndefined()
   })
 
   it('job-named runs keep their name', () => {
-    const out = trackioParamsFor({ SAIP_TRACKIO_URL: 'http://trackio:7860' }, 'train-x', {
+    const out = trackioParamsFor({ SAIP_TRACKIO_URL: 'http://trackio:7860', SAIP_TRACKIO_WRITE_TOKEN: 'tok' }, 'train-x', {
       use_trackio: true, trackio_run_name: 'my-experiment',
     })
     expect(out.trackio_run_name).toBe('my-experiment')
@@ -47,7 +52,9 @@ describe('workerEnvFlags — TRACKIO_SERVER_URL forwarded by name', () => {
     vi.stubEnv('SAIP_TRACKIO_URL', '')
     expect(workerEnvFlags()).not.toContain('TRACKIO_SERVER_URL')
     vi.stubEnv('SAIP_TRACKIO_URL', 'http://trackio:7860')
+    vi.stubEnv('SAIP_TRACKIO_WRITE_TOKEN', 'tok')
     const flags = workerEnvFlags()
+    expect(flags).toContain('TRACKIO_WRITE_TOKEN')
     const i = flags.indexOf('-e')
     expect(flags).toContain('TRACKIO_SERVER_URL')
     // by name: the flag list carries the NAME, the value rides the client process env

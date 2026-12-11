@@ -262,7 +262,9 @@ utilization`, or `No available memory for the cache blocks`.
 :::
 
 Training runs report to **Trackio** when the dev stack is up: the runner injects
-`use_trackio` with the job id as run name (project `saip`) whenever `SAIP_TRACKIO_URL` is set, and
+`use_trackio` with the job id as run name (project `saip`) whenever `SAIP_TRACKIO_URL` and a write
+token (`SAIP_TRACKIO_WRITE_TOKEN`, in your `.env`) are both set — self-hosted Trackio refuses
+client logs without one, so half-configured reporting stays off rather than failing jobs — and
 forwards `TRACKIO_SERVER_URL` into the worker exec by name. The dashboard lives at
 `http://localhost:7860` — one run per training job, traceable back to its job record. A job can
 opt out with `use_trackio: false` in its params; deployments without the URL report nowhere.danger[Do not enable 8-bit KV cache on Ampere or older]
