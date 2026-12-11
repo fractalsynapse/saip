@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process'
+
 /**
  * The BenchmarkSuite plane (#406, monitoring phase 4).
  *
@@ -116,6 +118,37 @@ export class SuiteRunner {
 
 /** Injected execution, mirroring CompositeMergeService's run seam so tests fake the container. */
 export type SuiteExecCommand = (args: string[], envNames: string[]) => Promise<{ code: number; stdout: string; stderr: string }>
+
+/**
+ * Default production exec: docker-exec argv, with `-e NAME` flags spliced in after `exec` so
+ * secrets are forwarded by name from the client environment (#244) and never enter argv.
+ * Lives here, not inline in the composition root, because the live suite run proved the point
+ * AGENTS.md makes about seams: an inline closure using `require()` compiled fine and passed every
+ * fake-injecting test, then failed at runtime in this ESM package. The default construction gets
+ * its own test below precisely because fakes cannot catch it.
+ */
+export function dockerSuiteExec(env: NodeJS.ProcessEnv): SuiteExecCommand {
+  return (args, envNames) => {
+    const flags: string[] = []
+    const childEnv: Record<string, string> = {}
+    for (const n of envNames) {
+      const srcName = n === 'EVAL_GATEWAY_TOKEN' ? 'SAIP_GATEWAY_TOKEN' : n
+      const v = env[srcName]
+      if (v) { flags.push('-e', n); childEnv[n] = v }
+    }
+    const at = args[1] === 'exec' ? 2 : 1
+    const argv = [...args.slice(0, at), ...flags, ...args.slice(at)]
+    return new Promise((resolve) => {
+      let stdout = ''
+      let stderr = ''
+      const child = spawn(argv[0], argv.slice(1), { env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '', ...childEnv } })
+      child.stdout?.on('data', (c) => { stdout += c.toString() })
+      child.stderr?.on('data', (c) => { stderr += c.toString() })
+      child.on('error', (e) => resolve({ code: -1, stdout, stderr: stderr + String(e.message) }))
+      child.on('exit', (code) => resolve({ code: code ?? -1, stdout, stderr }))
+    })
+  }
+}
 
 /** Tail, not head: the reason a provider exec failed is the last thing it printed (#228). */
 function tail(text: string, chars = 800): string {

@@ -9,7 +9,7 @@
  * lm-eval / Inspect providers speak.
  */
 import { describe, it, expect, vi } from 'vitest'
-import { SuiteRunner, ExecBenchmarkProvider, type BenchmarkProvider, type SuiteSpec } from '../src/lib/benchmark-suite.js'
+import { SuiteRunner, ExecBenchmarkProvider, dockerSuiteExec, type BenchmarkProvider, type SuiteSpec } from '../src/lib/benchmark-suite.js'
 
 const provider = (name: string, scores: number[] | (() => number)): BenchmarkProvider => ({
   name,
@@ -105,6 +105,19 @@ describe('ExecBenchmarkProvider — the container contract', () => {
     const { exec } = runWith({ code: 0, stdout: JSON.stringify({ accuracy: 0.5 }), stderr: '' })
     const p = new ExecBenchmarkProvider('inspect', exec, () => ['python', 'y.py'], [])
     await expect(p.run({ adapter: 'a', version: 1 }, {})).rejects.toThrow(/numeric score/)
+  })
+})
+
+describe('dockerSuiteExec — the DEFAULT construction (the seam fakes cannot cover)', () => {
+  it('constructs and runs in this ESM package: a missing binary resolves code -1, not "require is not defined"', async () => {
+    // The live suite run died on exactly this: an inline closure in the composition root used
+    // require() inside an ESM package, compiled clean, passed every fake-injecting test, and
+    // threw at the first real exec. This test runs the DEFAULT path end to end (spawn included)
+    // with a binary that cannot exist, so it stays hermetic.
+    const exec = dockerSuiteExec({ PATH: '/nonexistent-path-for-test', SAIP_GATEWAY_TOKEN: 'tok' })
+    const res = await exec(['docker', 'exec', 'saip-evals', 'python', 'x.py'], ['EVAL_GATEWAY_TOKEN'])
+    expect(res.code).toBe(-1)
+    expect(res.stderr).not.toContain('require is not defined')
   })
 })
 

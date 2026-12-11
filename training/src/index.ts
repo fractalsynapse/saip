@@ -53,7 +53,7 @@ function gateEnabled(env: Record<string, string | undefined>): boolean {
 }
 import { R2SyncService } from './plugins/r2-sync.js'
 import { withEngineRetry } from './lib/gate-retry.js'
-import { SuiteRunner, ExecBenchmarkProvider, type BenchmarkProvider, type SuiteSpec, type SuiteExecCommand } from './lib/benchmark-suite.js'
+import { SuiteRunner, ExecBenchmarkProvider, dockerSuiteExec, type BenchmarkProvider, type SuiteSpec, type SuiteExecCommand } from './lib/benchmark-suite.js'
 import { CompositeMergeService } from './plugins/composite-merge.js'
 import { SCANNED_SECRET_NAMES } from './lib/secret-scan.js'
 
@@ -273,28 +273,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
   const suiteSpecs = (opts.suites ?? (fileConfig as any)?.suites ?? []) as SuiteSpec[]
   const suiteById = new Map(suiteSpecs.map((s) => [s.id, s]))
   const evalsEnv = opts.env ?? process.env
-  const evalsExec: SuiteExecCommand = opts.suiteRun ?? ((args, envNames) => {
-    const { spawn } = require('node:child_process') as typeof import('node:child_process')
-    return new Promise((resolve) => {
-      const flags: string[] = []
-      const env: Record<string, string> = {}
-      for (const n of envNames) {
-        const srcName = n === 'EVAL_GATEWAY_TOKEN' ? 'SAIP_GATEWAY_TOKEN' : n
-        const v = evalsEnv[srcName]
-        if (v) { flags.push('-e', n); env[n] = v }
-      }
-      // docker exec [flags…] CONTAINER cmd… — flags splice in right after `exec`.
-      const at = args[1] === 'exec' ? 2 : 1
-      const argv = [...args.slice(0, at), ...flags, ...args.slice(at)]
-      let stdout = ''
-      let stderr = ''
-      const child = spawn(argv[0], argv.slice(1), { env: { PATH: evalsEnv.PATH ?? '', HOME: evalsEnv.HOME ?? '', ...env } })
-      child.stdout?.on('data', (c) => { stdout += c.toString() })
-      child.stderr?.on('data', (c) => { stderr += c.toString() })
-      child.on('error', (e) => resolve({ code: -1, stdout, stderr: stderr + String(e.message) }))
-      child.on('exit', (code) => resolve({ code: code ?? -1, stdout, stderr }))
-    })
-  })
+  const evalsExec: SuiteExecCommand = opts.suiteRun ?? dockerSuiteExec(evalsEnv)
   const evalsArgv = (script: string, extra: (p: Record<string, unknown>) => string[]) =>
     (t: { adapter: string; version: number }, p: Record<string, unknown>): string[] => [
       'docker', 'exec', evalsEnv.SAIP_EVALS_CONTAINER ?? 'saip-evals',
