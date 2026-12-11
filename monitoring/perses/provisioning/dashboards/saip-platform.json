@@ -1,0 +1,345 @@
+{
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "saip-platform",
+    "project": "saip"
+  },
+  "spec": {
+    "display": {
+      "name": "SAIP Platform"
+    },
+    "duration": "6h",
+    "panels": {
+      "EngineKVCache": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine KV-cache utilization",
+            "description": "vLLM gpu_cache_usage_perc; high = near capacity, the OOM precursor"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "vllm:gpu_cache_usage_perc"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineRunningRequests": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine running requests",
+            "description": "vLLM num_requests_running \u2014 live inference load"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "vllm:num_requests_running"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineThroughput": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine generation throughput",
+            "description": "vLLM avg tokens/s \u2014 the number users feel"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "vllm:avg_generation_throughput_tokens_per_s"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ChatRequestRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Chat request rate",
+            "description": "rate of saip_chat_requests_total \u2014 gateway serve load"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(saip_chat_requests_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DataStoredRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Data stored rate by kind",
+            "description": "sessions/feedback/documents landing in storage \u2014 the flywheel's input"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (kind) (rate(saip_data_stored_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "SessionsRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Session collection rate",
+            "description": "rate of saip_sessions_collected_total"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(saip_sessions_collected_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "JobsQueuedRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Learning jobs queued rate",
+            "description": "rate of saip_learning_jobs_queued_total \u2014 training demand arriving"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(saip_learning_jobs_queued_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ScrapeHealth": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Scrape health",
+            "description": "up per scrape job \u2014 saip-training, saip-inference, vllm-engine, prometheus"
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "up",
+                    "seriesNameFormat": "{{job}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Engine, gateways, learning",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineKVCache"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineRunningRequests"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineThroughput"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/ChatRequestRate"
+              }
+            },
+            {
+              "x": 8,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/DataStoredRate"
+              }
+            },
+            {
+              "x": 16,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/SessionsRate"
+              }
+            },
+            {
+              "x": 0,
+              "y": 14,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/JobsQueuedRate"
+              }
+            },
+            {
+              "x": 8,
+              "y": 14,
+              "width": 16,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/ScrapeHealth"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

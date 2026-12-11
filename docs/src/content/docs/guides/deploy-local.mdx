@@ -267,6 +267,13 @@ token (`SAIP_TRACKIO_WRITE_TOKEN`, in your `.env`) are both set — self-hosted 
 client logs without one, so half-configured reporting stays off rather than failing jobs — and
 forwards `TRACKIO_SERVER_URL` into the worker exec by name. The dashboard lives at
 `http://localhost:7860` — one run per training job, traceable back to its job record. A job can
+
+The dev stack also runs **Perses** at `http://localhost:8080` (loopback-only, like Prometheus at
+`:9090` — both re-expose scraped series without their own auth, so neither is published widely):
+the provisioned *SAIP Platform* dashboard seeds engine panels (KV-cache utilization, running
+requests, generation throughput), gateway panels (chat request rate, stored-data rate by kind,
+session rate) and learning panels (job-queued rate, scrape health). Dashboards live as code in
+`monitoring/perses/provisioning/` and a test fails if a panel ever queries a series nothing emits.
 opt out with `use_trackio: false` in its params; deployments without the URL report nowhere.danger[Do not enable 8-bit KV cache on Ampere or older]
 It is tempting to buy back VRAM with `kv_cache_dtype: int8_per_token_head` or `fp8`. On
 compute capability below 8.9 these are either rejected outright (fp8: *"native FP8

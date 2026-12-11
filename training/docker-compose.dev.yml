@@ -43,6 +43,23 @@ services:
         condition: service_started
     restart: unless-stopped
 
+  perses:
+    # Dashboards over the stack Prometheus (#403 phase 3) — the Perses pick from the design chats
+    # (Trackio/Prometheus/Perses), not Grafana: nothing in the record revisits that choice.
+    image: persesdev/perses:v0.55.1
+    container_name: saip-perses
+    command: --config=/etc/perses/config/config.yaml
+    ports:
+      # Loopback-only, same reasoning as Prometheus: Perses runs with enable_auth false in the
+      # dev stack (its startup warning says so outright) and its datasource proxy can reach
+      # Prometheus. The dashboard is a local tool here; shared deployments put Perses behind auth.
+      - "127.0.0.1:${SAIP_PERSES_PORT:-8080}:8080"
+    volumes:
+      - ../monitoring/perses/config.yaml:/etc/perses/config/config.yaml:ro
+      - ../monitoring/perses/provisioning:/etc/perses/provisioning:ro
+    depends_on:
+      - prometheus
+    restart: unless-stopped
   trackio:
     # HF Trackio: the training-run tracker decided in the design chats (phase 2, #403). No official
     # image exists; slim python + pip at start keeps the version current without us maintaining a
@@ -71,22 +88,50 @@ services:
     image: prom/prometheus:v2.55.1
     container_name: saip-prometheus
     ports:
-      - "${SAIP_PROMETHEUS_PORT:-9090}:9090"
+      # Loopback-only: Prometheus re-exposes everything it scraped — including the bearer-guarded
+      # SAIP series — with no auth of its own. Publishing 9090 widely would be an end-run around
+      # the /metrics guard (#403). Remote lookups go through an SSH tunnel; Perses reaches it on
+      # the compose network without any host port.
+      - "127.0.0.1:${SAIP_PROMETHEUS_PORT:-9090}:9090"
     env_file:
       - ../.env
-    # The template is committed; the rendered config (with the bearer token) exists only inside the
-    # container. envsubst is scoped to the one variable so nothing else in the template is touched.
+    # The scrape config is INLINED here rather than mounted: this checkout's umask (0027) makes
+    # freshly created host files 0640, and the prom image runs as nobody — a mounted template came
+    # back "permission denied" twice (#403). Committed compose content has no host mode at all.
+    # The bearer VALUE still never lands in this file: the entrypoint writes it from container env
+    # to a nobody-owned 0600 file the config reads via credentials_file.
     entrypoint:
       - /bin/sh
       - -c
       - |
-        # The token goes to a nobody-owned file the scrape config reads via credentials_file; the
-        # committed template stays value-free. printf (no newline) + chmod 600: the file holds a
-        # bearer secret even though /tmp is container-local.
         printf '%s' "$$SAIP_GATEWAY_TOKEN" > /tmp/saip-metrics-token && chmod 600 /tmp/saip-metrics-token
-        exec /bin/prometheus --config.file=/etc/prometheus/prometheus.yml.template --storage.tsdb.path=/prometheus --web.listen-address=:9090
-    volumes:
-      - ./prometheus.yml.template:/etc/prometheus/prometheus.yml.template:ro
+        cat > /tmp/prometheus.yml <<'PROMCFG'
+        global:
+          scrape_interval: 15s
+          scrape_timeout: 10s
+
+        scrape_configs:
+          - job_name: saip-training
+            metrics_path: /metrics
+            authorization:
+              credentials_file: /tmp/saip-metrics-token
+            static_configs:
+              - targets: ['host.docker.internal:8001']
+
+          - job_name: saip-inference
+            metrics_path: /metrics
+            authorization:
+              credentials_file: /tmp/saip-metrics-token
+            static_configs:
+              - targets: ['host.docker.internal:8711']
+
+          # vLLM's native exporter: unauthenticated by upstream design, engine-internal series only.
+          - job_name: vllm-engine
+            metrics_path: /metrics
+            static_configs:
+              - targets: ['host.docker.internal:8733']
+        PROMCFG
+        exec /bin/prometheus --config.file=/tmp/prometheus.yml --storage.tsdb.path=/prometheus --web.listen-address=:9090
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
