@@ -53,7 +53,8 @@ Without a gate, a successful training job publishes immediately: bytes verified,
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `gate` | string | No | `recall-benchmark` — the version is **staged** (uploaded, verified, manifest written, index untouched) until the gateway benchmarks it against the incumbent with the recall suite. |
-| `margin` | number | No | Improvement required to publish, absolute on benchmark fidelity (default `0.01`). Measured run-to-run noise on the live loop is ±0.005; anything smaller is a coin flip. |
+| `suite` | string | No | Id of a declared `suites:` entry (#406). When present, the gate's single scalar is the suite's weighted, repeat-folded score instead of raw recall fidelity — the comparison a hybrid specialist needs. Absent = recall-only, back-compatible. |
+| `margin` | number | No | Improvement required to publish, absolute on the gate scalar (default `0.01`). With a suite, repeats fold the ±1.5pt single-run noise before the margin is applied. |
 
 With the gate on, the flow is: job succeeds → **stage** → benchmark the candidate pinned (`name@vNNNNNN`) and the incumbent pinned, in the same engine session on the same deterministic sample → **commit iff candidate > incumbent + margin**. Otherwise the version stays staged, `latest` is untouched, and the decision is annotated on the job record and written to `adapters/<name>/decisions/<version>.json`.
 
@@ -90,6 +91,27 @@ Verdicts (`committed` / `blocked` / `unmeasured`, with every component score) ar
         - { adapter: ml-engineer-preference, weight: 0.5 } # weighted_kto leaf
     promotion: { gate: recall-benchmark }   # margin 0: ties publish, strictly-below blocks
 ```
+
+### Suites (`suites:`)
+
+Top-level suite declarations; each names weighted benchmark providers and a repeat count:
+
+```yaml
+suites:
+  - id: ml-engineer-core
+    repeats: 2
+    benchmarks:
+      - provider: recall
+        weight: 1.0
+      - provider: lm-eval
+        weight: 1.0
+        params: { tasks: lambada_openai, limit: 25 }
+      - provider: inspect
+        weight: 0.5
+        params: { eval: saip-mini }
+```
+
+`recall` runs in-gateway; `lm-eval` and `inspect` exec in the dev stack's `evals` container against the pinned artifact through the serving gateway. The suite scalar is the weighted mean of per-benchmark repeat-means; any provider failure makes the whole suite `unmeasured` rather than partially scored.
 
 ## Composition Spec (`composite:`)
 

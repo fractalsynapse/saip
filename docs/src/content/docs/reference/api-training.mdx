@@ -691,6 +691,16 @@ Composite decision shape:
 }
 ```
 
+## POST /v1/benchmark/suite
+
+Run a declared suite against one pinned artifact (#406): `{ "adapterId", "version", "suite" }`. Returns the folded scalar plus the per-benchmark, per-repeat breakdown, and persists the run under `benchmarks/<adapter>/suites/`. Bearer-guarded with the rest of `/v1/benchmark/*`. A provider that cannot run fails the whole suite with its named error — partial suites are not evidence.
+
+| Status | Meaning |
+|--------|---------|
+| `200`  | `{ suite, target, score, perBenchmark[] }` |
+| `404`  | Unknown suite id |
+| `500`  | A provider failed; the message names which and why |
+
 ## Benchmark routes (#376)
 
 The recall suite the promotion gate decides on, exposed for operators. All four routes sit behind the bearer guard on `/v1/benchmark/*`: history and latest return corpus fragments through weak-spot data, and run/reinforce consume gateway and GPU time.
