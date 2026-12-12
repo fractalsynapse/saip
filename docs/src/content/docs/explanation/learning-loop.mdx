@@ -183,6 +183,22 @@ against `general` (rather than the default `coding`) shows dsh talked to the tra
 `adapters/_index.json` for the promoted version and `Loaded new LoRA adapter: name 'general@000002'` in the
 engine log closes the chain: **trained → promoted → loaded → selected by the harness → answered**.
 
+## The Benchmark Suite: one number an artifact can be judged by
+
+Every gate in this loop — leaf promotion, composite publication — reduces to comparing artifacts on a single scalar. For the first live cycles that scalar was recall fidelity alone, and the bring-up showed the ceiling of that choice: the knowledge leaf is the recall champion, so a hybrid merge that adds behavior or preference deltas can rarely score ≥ every component *on recall*, and a gate meant to protect the deliverable would block exactly the artifact it exists for. A single metric that judges a specialist must therefore be a **combination** of metrics — the operator's spec from the start.
+
+A **suite** is that combination, declared as config:
+
+```
+suite = Σᵦ wᵦ · mean(repeats of benchmark ᵦ on the artifact) / Σᵦ wᵦ
+```
+
+- **Benchmarks are providers** behind one contract (`run(artifact, params) → score + components`). Recall over the knowledge corpus is provider #1; **lm-evaluation-harness** (capability regression) and **Inspect AI** (agent behavioral evals) are the providers the design chats chose, executed in a dedicated evals container against the pinned artifact through the serving gateway.
+- **Repeats are the noise answer.** Same-artifact spread measured ±1.5 fidelity points across runs; a margin compared against a single sample is a coin flip. The suite folds repeats per benchmark before weighting, so `margin` regains meaning.
+- **Failures are verdicts, not numbers.** A provider that cannot run (engine down past retries, missing package, malformed output) propagates as a named error; the gate records `unmeasured` and the incumbent keeps serving. A suite that partially ran is not evidence.
+
+Gates consume the suite scalar when an adapter declares `promotion.suite`; without one they fall back to the recall-only comparison, so existing deployments change nothing. The composite gate compares suite-vs-suite per component — a merge now has to beat its parts on the *folded* measure, not on whichever single benchmark flatters them.
+
 ## The Promotion Gate
 
 Success at the trainer and readiness to serve are different claims (#385). The promotion path splits at its own existing seam — bytes uploaded and verified, version manifest written, **then** the index moves — and a gated adapter stops at the manifest:

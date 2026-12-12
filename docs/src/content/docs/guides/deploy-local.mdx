@@ -274,6 +274,12 @@ the provisioned *SAIP Platform* dashboard seeds engine panels (KV-cache utilizat
 requests, generation throughput), gateway panels (chat request rate, stored-data rate by kind,
 session rate) and learning panels (job-queued rate, scrape health). Dashboards live as code in
 `monitoring/perses/provisioning/` and a test fails if a panel ever queries a series nothing emits.
+
+Capability and behavioral benchmarks (**lm-evaluation-harness**, **Inspect AI**) run in a dedicated
+`evals` compose service: the axolotl worker image carries neither package, and baking them into a
+small python image keeps training images lean. Suite providers exec into it; the scripts live in
+`training/scripts/evals/` and speak JSON on stdout. The service is dev-stack only — a deployment
+that never configures `suites:` never starts it.
 opt out with `use_trackio: false` in its params; deployments without the URL report nowhere.danger[Do not enable 8-bit KV cache on Ampere or older]
 It is tempting to buy back VRAM with `kv_cache_dtype: int8_per_token_head` or `fp8`. On
 compute capability below 8.9 these are either rejected outright (fp8: *"native FP8

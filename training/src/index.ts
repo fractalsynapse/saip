@@ -53,6 +53,7 @@ function gateEnabled(env: Record<string, string | undefined>): boolean {
 }
 import { R2SyncService } from './plugins/r2-sync.js'
 import { withEngineRetry } from './lib/gate-retry.js'
+import { SuiteRunner, ExecBenchmarkProvider, dockerSuiteExec, type BenchmarkProvider, type SuiteSpec, type SuiteExecCommand } from './lib/benchmark-suite.js'
 import { CompositeMergeService } from './plugins/composite-merge.js'
 import { SCANNED_SECRET_NAMES } from './lib/secret-scan.js'
 
@@ -137,6 +138,10 @@ export interface CreateAppOptions {
    * why #245's broken chain went unnoticed by every unit test that existed.
    */
   mergeRun?: (cmd: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>
+  /** Injected suite exec for tests; defaults to docker-exec into the evals container (#406). */
+  suiteRun?: SuiteExecCommand
+  /** Declared suites, injected (tests/operators); defaults to the `suites:` config block. */
+  suites?: SuiteSpec[]
 }
 
 /**
@@ -260,6 +265,49 @@ export async function createApp(opts: CreateAppOptions = {}) {
   const defaultAdapterFor = opts.defaultAdapterFor ?? ((callerId?: string) =>
     callerId ? registryUsers.find((u) => u.id === callerId)?.adapters.training : undefined)
 
+  // ── Benchmark suite plane (#406) ────────────────────────────────────────────
+  // Suites are declared in config; providers are recall (in-gateway) plus the two decided
+  // external evaluators exec'd into the evals container. The runner is handed to the gates and
+  // the suite route explicitly rather than parked on the context: Cordis refuses undeclared
+  // reads, and both consumers are in this scope.
+  const suiteSpecs = (opts.suites ?? (fileConfig as any)?.suites ?? []) as SuiteSpec[]
+  const suiteById = new Map(suiteSpecs.map((s) => [s.id, s]))
+  const evalsEnv = opts.env ?? process.env
+  const evalsExec: SuiteExecCommand = opts.suiteRun ?? dockerSuiteExec(evalsEnv)
+  const evalsArgv = (script: string, extra: (p: Record<string, unknown>) => string[]) =>
+    (t: { adapter: string; version: number }, p: Record<string, unknown>): string[] => [
+      'docker', 'exec', evalsEnv.SAIP_EVALS_CONTAINER ?? 'saip-evals',
+      'python', `/usr/local/bin/${script}`,
+      '--base-url', evalsEnv.SAIP_INFERENCE_URL ?? 'http://localhost:8711',
+      '--model', `${t.adapter}@${String(t.version).padStart(6, '0')}`,
+      ...extra(p),
+    ]
+  const recallProvider: BenchmarkProvider = {
+    name: 'recall',
+    run: async (t, p) => {
+      const bench = (ctx as any).benchmarkService
+      if (!bench) throw new Error('benchmark_unavailable: BenchmarkService not installed')
+      const r = await bench.runRecallBenchmark(t.adapter, { version: t.version, sampleSize: Number(p.sampleSize ?? 15) })
+      return { score: r.meanFidelity as number, components: { fidelity: r.meanFidelity, coverage: r.meanCoverage } }
+    },
+  }
+  const suiteRunner = new SuiteRunner(new Map<string, BenchmarkProvider>([
+    ['recall', recallProvider],
+    ['lm-eval', new ExecBenchmarkProvider('lm-eval', evalsExec, evalsArgv('saip-lm-eval.py', (p) => ['--tasks', String(p.tasks ?? 'lambada_openai'), '--limit', String(p.limit ?? 10)]), ['EVAL_GATEWAY_TOKEN'])],
+    ['inspect', new ExecBenchmarkProvider('inspect', evalsExec, evalsArgv('saip-inspect-eval.py', (p) => ['--eval', String(p.eval ?? 'saip-mini')]), ['EVAL_GATEWAY_TOKEN'])],
+  ]))
+  /** One scalar per artifact: the suite fold when the gate names one, recall fidelity otherwise. */
+  const artifactScore = (gate: { suite?: string } | undefined) =>
+    async (adapter: string, version: number): Promise<number> => {
+      if (gate?.suite) {
+        const spec = suiteById.get(gate.suite)
+        if (!spec) throw new Error(`suite_unknown: gate names suite "${gate.suite}"; declared: ${[...suiteById.keys()].join(', ') || 'none'}`)
+        return (await suiteRunner.run(spec, { adapter, version })).score
+      }
+      return recallProvider.run({ adapter, version }, {})
+        .then((s) => s.score)
+    }
+
   await ctx.plugin(LearningApiService, {
     storage,
     adapters: registryAdapters,
@@ -267,6 +315,9 @@ export async function createApp(opts: CreateAppOptions = {}) {
     compositeMerge: (ctx as any).compositeMerge,
     // #376: injected like compositeMerge — the benchmark routes refuse an undeclared ctx read.
     benchmark: (ctx as any).benchmarkService,
+    // #406: the suite plane, injected like everything else the routes consume.
+    suiteRunner,
+    suites: suiteSpecs,
     registryAdapters,
     indexStorage: storage,
     // #385: rollback is promoted-path state, and r2Sync is installed AFTER this plugin — a direct
@@ -350,7 +401,7 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
     // enough to serve — the version is staged, benchmarked against the incumbent in one engine
     // session, and committed only on measured improvement beyond the margin. Without the gate the
     // chain below is exactly what it always was: promote, annotate, recompile.
-    const gate = (registryAdapters as Array<{ name: string; promotion?: { gate?: string; margin?: number } }>)
+    const gate = (registryAdapters as Array<{ name: string; promotion?: { gate?: string; margin?: number; suite?: string } }>)
       .find((a) => a.name === payload.adapter)?.promotion
     const gateEvaluate = async (candidate: number, incumbent: number | null): Promise<{ candidate: number; incumbent: number | null }> => {
       const bench = (ctx as any).benchmarkService
@@ -366,30 +417,28 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
       // candidate. `benchmark_unreachable`/`benchmark_empty` are transient engine states, so the
       // probe rides them out (8 × 30 s ≈ the observed restart + adapter-load window). Any OTHER
       // failure propagates immediately: a real evaluation error must not be laundered by retries.
-      const pinned = (v: number): Promise<number> =>
-        withEngineRetry(
-          async () => (await bench.runRecallBenchmark(payload.adapter, { version: v, sampleSize: 15 })).meanFidelity as number,
-          {
-            // Deployments restart engines at different speeds; tests must not sleep 30s per retry
-            // (hermetic-suite rule). Same env-injection pattern as every other timing knob here.
-            delayMs: Number((opts.env ?? process.env).SAIP_GATE_RETRY_DELAY_MS ?? 30_000),
-            onRetry: (attempt, e) => process.stderr.write(
-              `[saip-training] gate: engine not answering ${payload.adapter}@v${v} (attempt ${attempt}/8: ${e.message.slice(0, 80)}) — retrying\n`),
-          },
-        )
-      if (incumbent === null) return { candidate: await pinned(candidate), incumbent: null }
-      const inc = await pinned(incumbent)
-      return { candidate: await pinned(candidate), incumbent: inc }
+      const score = (name: string, version: number): Promise<number> =>
+        withEngineRetry(() => artifactScore(gate)(name, version), {
+          delayMs: Number((opts.env ?? process.env).SAIP_GATE_RETRY_DELAY_MS ?? 30_000),
+          onRetry: (attempt, e) => process.stderr.write(
+            `[saip-training] gate: engine not answering ${name}@v${version} (attempt ${attempt}/8: ${e.message.slice(0, 80)}) — retrying\n`),
+        })
+      if (incumbent === null) return { candidate: await score(payload.adapter, candidate), incumbent: null }
+      const inc = await score(payload.adapter, incumbent)
+      return { candidate: await score(payload.adapter, candidate), incumbent: inc }
     }
+    const componentGateOf = (name: string) =>
+      (registryAdapters as Array<{ name: string; promotion?: { gate?: string; margin?: number; suite?: string } }>).find((a) => a.name === name)?.promotion
     // #388: the composite gate's evaluator. Components are measured FIRST and the staged composite
     // LAST, so the persisted benchmark `latest` is the composite — the artifact the verdict is about.
-    // Same pinned pre-load path as the leaf gate (BenchmarkService), same transient-retry wrapper.
+    // Each artifact is scored with ITS OWN gate config (#406): a composite may declare a suite while
+    // its components stay recall-gated, or vice versa — the comparison stays like-for-like.
     const compositeEvaluate = async (plan: { name: string; components: Array<{ id: string; version: number }> }, compositeVersion: number) => {
-      const bench = (ctx as any).benchmarkService
-      if (!bench) throw new Error('benchmark_unavailable: BenchmarkService not installed')
+      const compositeGate = (registryAdapters as Array<{ name: string; promotion?: { gate?: string; margin?: number; suite?: string } }>)
+        .find((a) => a.name === plan.name)?.promotion
       const score = (name: string, version: number): Promise<number> =>
         withEngineRetry(
-          async () => (await bench.runRecallBenchmark(name, { version, sampleSize: 15 })).meanFidelity as number,
+          () => artifactScore(name === plan.name ? compositeGate : componentGateOf(name))(name, version),
           {
             delayMs: Number((opts.env ?? process.env).SAIP_GATE_RETRY_DELAY_MS ?? 30_000),
             onRetry: (attempt, e) => process.stderr.write(

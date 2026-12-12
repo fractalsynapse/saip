@@ -51,6 +51,9 @@ export interface LearningApiConfig {
    * name — the compositeMerge/benchmark precedent: a route without a backend never fakes success.
    */
   r2Sync?: { rollback(adapter: string, version: number): Promise<unknown> }
+  /** Suite runner + declared suites for POST /v1/benchmark/suite (#406). Absent = 503 by name. */
+  suiteRunner?: { run(spec: import('../lib/benchmark-suite.js').SuiteSpec, target: { adapter: string; version: number }): Promise<import('../lib/benchmark-suite.js').SuiteResult> }
+  suites?: import('../lib/benchmark-suite.js').SuiteSpec[]
   /**
    * The metrics sink for GET /metrics (#403), injected like every other collaborator rather than
    * reached through the context: Cordis refuses undeclared reads AND declared reads strand any
@@ -106,6 +109,8 @@ export class LearningApiService extends Service {
   private metricsSink?: LearningApiConfig['metrics']
   private mergeSvc?: { merge(plan: unknown): Promise<unknown>; available: boolean }
   private benchmark?: LearningApiConfig['benchmark']
+  private suiteRunner?: LearningApiConfig['suiteRunner']
+  private suites?: LearningApiConfig['suites']
   private registryAdapters?: import('@saip/shared').AdapterDefinition[]
   private indexStorage?: import('@saip/shared').StorageProvider
   private plugins: TrainingStrategyPlugin[]
@@ -127,6 +132,8 @@ export class LearningApiService extends Service {
     this.defaultAdapterFor = config.defaultAdapterFor ?? (() => undefined)
     this.authMiddleware = config.authMiddleware
     this.r2Sync = config.r2Sync
+    this.suiteRunner = config.suiteRunner
+    this.suites = config.suites
     this.metricsSink = config.metrics
     this.mergeSvc = config.compositeMerge
     this.benchmark = config.benchmark
@@ -400,6 +407,37 @@ export class LearningApiService extends Service {
       } catch (e: any) {
         const status = e?.code === 'unknown_adapter' || e?.code === 'unknown_version' ? 404 : 500
         return c.json({ error: { code: e?.code ?? 'rollback_failed', message: e.message } }, status)
+      }
+    })
+
+    // Run a declared suite against one pinned artifact (#406): the folded scalar the gates use,
+    // plus the per-benchmark repeat breakdown. A provider that cannot run fails the WHOLE suite —
+    // a partially scored suite is not evidence, same rule as the gates it feeds.
+    app.post('/v1/benchmark/suite', async (c) => {
+      if (!this.suiteRunner || !this.suites) {
+        return c.json({ error: { code: 'suite_unavailable', message: 'no suites configured in this gateway' } }, 503)
+      }
+      const body = await c.req.json().catch(() => null) as { adapterId?: string; version?: number; suite?: string } | null
+      const spec = this.suites.find((s) => s.id === body?.suite)
+      if (!spec) {
+        return c.json({ error: { code: 'suite_unknown', message: `no suite "${String(body?.suite)}"; declared: ${this.suites.map((s) => s.id).join(', ') || 'none'}` } }, 404)
+      }
+      const version = Number(body?.version)
+      if (!Number.isInteger(version) || version < 1) {
+        return c.json({ error: { code: 'bad_request', message: 'version must be a positive integer' } }, 400)
+      }
+      const adapterId = body?.adapterId ?? 'general'
+      try {
+        const result = await this.suiteRunner.run(spec, { adapter: adapterId, version })
+        try {
+          await this.storageRef?.put(
+            `benchmarks/${adapterId}/suites/${spec.id}-${Date.now().toString(36)}.json`,
+            JSON.stringify(result, null, 2),
+          )
+        } catch { /* a persisted copy is convenience; the response is the record */ }
+        return c.json(result, 200)
+      } catch (e: any) {
+        return c.json({ error: { code: 'suite_failed', message: e.message } }, 500)
       }
     })
 

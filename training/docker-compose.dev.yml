@@ -60,6 +60,18 @@ services:
     depends_on:
       - prometheus
     restart: unless-stopped
+  evals:
+    # lm-evaluation-harness + Inspect AI for the benchmark suite (#406). The axolotl worker image
+    # carries neither package; a dedicated image keeps training images lean and lets eval deps
+    # move on their own cadence. Suite providers docker-exec into it; idle it costs one sleep.
+    build:
+      context: ../training/scripts/evals
+      dockerfile: Dockerfile
+    container_name: saip-evals
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
   trackio:
     # HF Trackio: the training-run tracker decided in the design chats (phase 2, #403). No official
     # image exists; slim python + pip at start keeps the version current without us maintaining a

@@ -250,6 +250,33 @@ properties:
   # Adapters are first-class definitions independent of users. Each is either
   # a trainable leaf (with strategy + data-scope linkage) or a composite built
   # from weighted components that version on independent cadences.
+  suites:
+    description: "Benchmark suites (#406): one scalar per artifact, folded from weighted benchmarks x repeats. Referenced by adapters[].promotion.suite."
+    type: array
+    items:
+      type: object
+      required: [id, benchmarks]
+      properties:
+        id:
+          type: string
+        repeats:
+          type: integer
+          minimum: 1
+          description: "Samples per benchmark, folded to a mean before weighting (the noise answer)."
+        benchmarks:
+          type: array
+          items:
+            type: object
+            required: [provider]
+            properties:
+              provider:
+                type: string
+                enum: [recall, lm-eval, inspect]
+              weight:
+                type: number
+              params:
+                type: object
+                description: "Provider parameters (tasks/limit for lm-eval, eval for inspect, sampleSize for recall)."
   adapters:
     description: "First-class adapter definitions, independent of users. Each entry defines exactly one of leaf training linkage (strategy + data scopes) or a composite merge plan over weighted components."
     type: array
@@ -299,6 +326,21 @@ properties:
               type: object
               description: Strategy-specific defaults for jobs targeting this adapter
               additionalProperties: true
+        promotion:
+          type: object
+          description: "Promotion gate (#385/#388/#406) — a trained or recompiled version is staged and benchmarked before it can serve."
+          properties:
+            gate:
+              type: string
+              enum: [recall-benchmark]
+              description: Evaluation that must clear before publish. On leaves the candidate is compared to the incumbent; on composites to every component.
+            margin:
+              type: number
+              description: "Required improvement over the comparison scalar (default 0.01; composites default 0 — ties publish, strictly-below blocks)."
+            suite:
+              type: string
+              description: "Id of a declared suites entry (#406). When present the gate scalar is the suite fold instead of raw recall fidelity."
+
         composite:
           type: object
           description: Composition spec — merged offline into a single vLLM artifact
