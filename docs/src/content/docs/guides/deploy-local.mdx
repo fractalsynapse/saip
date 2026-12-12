@@ -275,6 +275,11 @@ requests, generation throughput), gateway panels (chat request rate, stored-data
 session rate) and learning panels (job-queued rate, scrape health). Dashboards live as code in
 `monitoring/perses/provisioning/` and a test fails if a panel ever queries a series nothing emits.
 
+Set `SAIP_OPTUNA=1` in `.env` and the learning loop draws its training parameters from a persisted
+**Optuna** study (ask at cycle start, tell with the measured fidelity at cycle end) instead of the
+fixed heuristic schedule; the study's SQLite file lives on the evals volume and survives restarts.
+`docker exec saip-evals python /usr/local/bin/saip-optuna.py best` prints the best draw so far.
+
 Capability and behavioral benchmarks (**lm-evaluation-harness**, **Inspect AI**) run in a dedicated
 `evals` compose service: the axolotl worker image carries neither package, and baking them into a
 small python image keeps training images lean. Suite providers exec into it; the scripts live in

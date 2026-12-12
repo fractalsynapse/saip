@@ -199,6 +199,14 @@ suite = Σᵦ wᵦ · mean(repeats of benchmark ᵦ on the artifact) / Σᵦ w�
 
 Gates consume the suite scalar when an adapter declares `promotion.suite`; without one they fall back to the recall-only comparison, so existing deployments change nothing. The composite gate compares suite-vs-suite per component — a merge now has to beat its parts on the *folded* measure, not on whichever single benchmark flatters them.
 
+## Parameter Selection: from schedule to study
+
+The loop's `tuneFor()` encodes round-1's experimental conclusions as *fixed* parameters: exposure falsified (1 epoch ≈ 2 epochs), capacity confirmed (lora_r 32 > 16), 1.6e-5 established as the learning-rate floor. That was the right response to five measured cycles — but a fixed schedule cannot keep learning as evidence accumulates.
+
+With `SAIP_OPTUNA=1`, the loop switches to **Optuna ask-and-tell**: at cycle start it asks a persisted study for the next draw, and at cycle end it tells the study what the gate measured. The round-1 conclusions become the search-space *bounds* rather than the values — lr loguniform(1.3e-5, 2.5e-5), epochs 1–3, lora_r {32, 48}, code_weight 1–3 — with `lora_alpha` coupled at 2×r and `chunk_chars` deliberately out of scope (chunking strategy is decoupled by architecture decision, not tuned per cycle). The study lives in SQLite inside the evals container's data volume, so crashes, restarts and rounds accumulate into one search history; a cycle the gate could not measure is told as a FAILED trial, never as a fabricated zero.
+
+The advisor is ignorable by construction: an ask that fails keeps the heuristic params, a tell that fails is logged and dropped. Observation never blocks training — the same invariant the whole monitoring component is built on. The weak-document `boost_docs` escalation also survives every draw: Optuna tunes hyperparameters, not data weights.
+
 ## The Promotion Gate
 
 Success at the trainer and readiness to serve are different claims (#385). The promotion path splits at its own existing seam — bytes uploaded and verified, version manifest written, **then** the index moves — and a gated adapter stops at the manifest:
