@@ -27,6 +27,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { parseAskOutput, mergeOptunaParams, tellArgs } from './lib/optuna-params.js'
 
 const repo = join(import.meta.dirname, '..', '..')
 const outDir = join(repo, 'var', 'ml-engineer-loop')
@@ -78,6 +79,41 @@ function docker(args: string[]): boolean {
   return r.status === 0
 }
 
+// ── Optuna ask-and-tell (#406 phase 4b) ──────────────────────────────────────
+// SAIP_OPTUNA=1 swaps tuneFor's FIXED base params for draws from a persisted study; the
+// heuristic conclusions (round 1) become the search-space BOUNDS inside saip-optuna.py.
+// The advisor is ignorable by construction: an ask that fails keeps the heuristic params, a
+// tell that fails is logged and dropped. Observation never blocks training.
+const OPTUNA = process.env.SAIP_OPTUNA === '1'
+const OPTUNA_CONTAINER = process.env.SAIP_EVALS_CONTAINER ?? 'saip-evals'
+const OPTUNA_STUDY = process.env.SAIP_OPTUNA_STUDY ?? 'saip-ml-engineer'
+const OPTUNA_STORAGE = process.env.SAIP_OPTUNA_STORAGE ?? 'sqlite:////data/optuna-saip.db'
+
+function optuna(...args: string[]): { code: number; stdout: string; stderr: string } {
+  const r = spawnSync('docker', ['exec', OPTUNA_CONTAINER, 'python', '/usr/local/bin/saip-optuna.py', ...args], {
+    encoding: 'utf8', timeout: 120_000, stdio: 'pipe',
+  })
+  return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
+}
+
+function askOptuna(): { trial: number; params: Record<string, unknown> } | null {
+  const r = optuna('ask', '--study', OPTUNA_STUDY, '--storage', OPTUNA_STORAGE)
+  if (r.code !== 0) { log(`optuna ask exited ${r.code}: ${r.stderr.slice(-160).trim()} — heuristic params stand`); return null }
+  const parsed = parseAskOutput(r.stdout)
+  if (!parsed) log('optuna ask produced no parsable contract — heuristic params stand')
+  return parsed
+}
+
+/** Single cycle-completion choke point: ledger push + tell the study what the cycle measured. */
+function pushCycle(state: LoopState, record: LoopState['cycles'][number]): void {
+  pushCycle(state, record)
+  if (!OPTUNA) return
+  const args = tellArgs(record)
+  if (!args) return
+  const r = optuna(...args, '--study', OPTUNA_STUDY, '--storage', OPTUNA_STORAGE)
+  if (r.code !== 0) log(`optuna tell failed (ignored): ${r.stderr.slice(-160).trim()}`)
+}
+
 // ── state ─────────────────────────────────────────────────────────────────────
 /** The gate verdict the promotion path writes onto the job record (#385). */
 interface GateDecision {
@@ -103,6 +139,7 @@ interface LoopState {
     jobId?: string
     promoted?: number
     gate?: string
+    trial?: number
     fidelity?: number
     coverage?: number
     hallucination?: number
@@ -248,8 +285,17 @@ async function main(): Promise<void> {
     const cycle = state.cycle
     // Once per cycle: pull any new composite-gate verdicts into the ledger (#388).
     await mirrorCompositeDecisions(state, metricsPath)
-    const params = tuneFor(cycle, state.weakDocs)
+    let params = tuneFor(cycle, state.weakDocs)
     const record: LoopState['cycles'][number] = { cycle, params, status: 'running' }
+    if (OPTUNA) {
+      const asked = askOptuna()
+      if (asked) {
+        params = mergeOptunaParams(params, asked)
+        record.params = params
+        record.trial = asked.trial
+        log(`optuna trial ${asked.trial}: lr=${params.learning_rate} epochs=${params.num_epochs} r=${params.lora_r} cw=${params.code_weight}`)
+      }
+    }
     log(`── cycle ${cycle} ── params: epochs=${params.num_epochs} lr=${params.learning_rate} boost=${Object.keys((params.boost_docs as object) ?? {}).length}`)
 
     // ── train ──
@@ -267,7 +313,7 @@ async function main(): Promise<void> {
         if (q.status !== 201 && q.status !== 202) {
           record.status = 'queue_failed'
           record.error = JSON.stringify(q.body).slice(0, 300)
-          state.cycles.push(record); state.phase = 'done'; saveState(state)
+          pushCycle(state, record); state.phase = 'done'; saveState(state)
           log(`cycle ${cycle}: queue refused (${q.status}): ${record.error}`)
           state.cycle++; state.jobId = undefined; state.phase = 'train'; saveState(state)
           continue
@@ -285,7 +331,7 @@ async function main(): Promise<void> {
       if (!state.jobId) {
         record.status = 'no_job_id'
         record.error = 'the queue response carried no job id'
-        state.cycles.push(record)
+        pushCycle(state, record)
         state.cycle++; state.phase = 'train'; saveState(state)
         continue
       }
@@ -293,7 +339,7 @@ async function main(): Promise<void> {
       if (outcome.status !== 'succeeded') {
         record.status = outcome.status
         record.error = outcome.error
-        state.cycles.push(record)
+        pushCycle(state, record)
         log(`cycle ${cycle}: training ${outcome.status}: ${outcome.error ?? ''} — skipping to next cycle`)
         state.cycle++; state.jobId = undefined; state.phase = 'train'; saveState(state)
         continue
@@ -308,7 +354,7 @@ async function main(): Promise<void> {
       const ready = await waitForVllm()
       if (!ready) {
         record.status = 'engine_not_ready'
-        state.cycles.push(record)
+        pushCycle(state, record)
         log(`cycle ${cycle}: vllm did not come back — retrying cycle`)
         state.phase = 'promote'; state.jobId = undefined; saveState(state)
         continue
@@ -317,7 +363,7 @@ async function main(): Promise<void> {
       const decision = outcome.decision
       if (!decision && !outcome.promoted) {
         record.status = 'no_promotion'
-        state.cycles.push(record)
+        pushCycle(state, record)
         log(`cycle ${cycle}: neither a gate decision nor an index move within ${PROMOTE_TIMEOUT_MS / 60000}min — recorded, cycle advances`)
         appendFileSync(metricsPath, JSON.stringify({
           ts: new Date().toISOString(), cycle, jobId: record.jobId, status: 'no_promotion',
@@ -371,7 +417,7 @@ async function main(): Promise<void> {
         log(`cycle ${cycle}: promoted ${ADAPTER}@v${outcome.promoted} (ungated)`)
       }
       if (gateConsumed) {
-        state.cycles.push(record)
+        pushCycle(state, record)
         appendFileSync(metricsPath, JSON.stringify({
           ts: new Date().toISOString(), cycle, jobId: record.jobId, promoted: record.promoted,
           gate: record.gate, status: record.status, fidelity: record.fidelity, coverage: record.coverage,
@@ -415,7 +461,7 @@ async function main(): Promise<void> {
           continue
         }
         record.status = 'engine_unwarm'
-        state.cycles.push(record)
+        pushCycle(state, record)
         log(`cycle ${cycle}: ${ADAPTER} never answered after 3 attempts — recorded UNMEASURED, cycle advances`)
         appendFileSync(metricsPath, JSON.stringify({ ts: new Date().toISOString(), cycle, status: 'engine_unwarm', fidelity: null, params: record.params }) + '\n')
         state.cycle++; state.jobId = undefined; state.phase = 'train'; state.benchmarkAttempts = 0
@@ -458,7 +504,7 @@ async function main(): Promise<void> {
         record.error = JSON.stringify(b.body).slice(0, 200)
       }
 
-      state.cycles.push(record)
+      pushCycle(state, record)
       appendFileSync(metricsPath, JSON.stringify({
         ts: new Date().toISOString(), cycle, jobId: record.jobId, promoted: record.promoted,
         status: record.status, fidelity: record.fidelity, coverage: record.coverage,
