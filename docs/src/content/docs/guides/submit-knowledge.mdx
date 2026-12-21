@@ -93,6 +93,22 @@ The document joins that collection; the collection manifest records it and appea
 membership to the same document instead of storing duplicate bytes. Delete the document to remove it
 from every collection.
 
+### Sync a Git Collection
+
+Declare a Git source on a knowledge collection (see
+[collections](/saip/reference/configuration/#collections)) and trigger a sync:
+
+```bash
+curl -X POST http://localhost:8000/v1/data/collections/engineer-knowledge/sync
+```
+
+The gateway clones each configured public HTTPS Git repository, selects tracked text files, runs
+them through the document processors, and adds them to the collection. The response reports per-source
+fetched/ingested/duplicate counts, skipped files, named errors and the resolved commit; the same
+report is persisted at `collections/<name>/sources/<index>-git.json`. A second sync of an unchanged
+repository stores no duplicate documents. The sync endpoint skips `uploads` sources; uploads remain
+the push path shown above.
+
 #### Response
 
 ```json

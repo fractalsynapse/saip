@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 ### Added
+- **Git collection sync (#422).** A collection may declare a public HTTPS `git` source with optional `ref`, `max_files` and `max_file_bytes`. `POST /v1/data/collections/:name/sync` clones into a temporary directory using argv-safe git commands, processes tracked text files through the shared byte-ingestion path, and persists per-source state (commit, counts, skips, errors) under `collections/<name>/sources/<index>-git.json`. Sync is single-flight per collection, idempotent by hash, and reports failures rather than dropping them. The collection boot check now accepts uploads and git sources; arxiv remains refused until its consumer lands.
+
+### Added
 - **Knowledge collections over uploads (#422).** `collections:` declares named knowledge sets; `POST /v1/data/documents` accepts an optional `collection`, materializes `collections/<name>/manifest.json` with sorted members, evaluation flag and count, refuses unknown collections and disallowed formats, and adds membership to an existing document on content-hash duplicate. `GET /v1/data/collections` and `GET /v1/data/collections/:name` expose the materialized manifests; deletion removes memberships. The boot path validates collections through the shared composition compiler and rejects non-knowledge kinds or non-uploads sources with a named error until those consumers land.
 
 ### Changed

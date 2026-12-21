@@ -24,7 +24,10 @@ SAIP uses a single Cloudflare R2 bucket (configured via `storage.r2` in `saip.ya
 │       ├── content.<ext>         # legacy: pre-#198 processed text
 │       └── manifest.json
 ├── collections/
-│   └── <name>/manifest.json
+│   ├── <name>/
+│   │   ├── manifest.json
+│   │   └── sources/
+│   │       └── <index>-git.json
 ├── sessions/
 │   ├── _index.json
 │   └── <session-id>/
@@ -290,6 +293,26 @@ populated still has a manifest with `count: 0`.
 
 **Writer:** the inference gateway. **Reader:** training scope resolution (when collection support
 lands) and the Data API.
+
+### collections/\<name\>/sources/\<index\>-git.json
+
+Last sync result for one Git source. `<index>` is the source's position in the collection's
+`sources` array. A failed pull or a per-document processing failure is recorded here rather than
+aborting the rest of the sync.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `index` | `number` | Position in the collection's `sources` array. |
+| `type` | `'git'` | Source type. |
+| `url` | `string` | Repository URL from config. |
+| `ref` | `string?` | Configured branch or tag, if any. |
+| `commit_sha` | `string?` | Resolved commit when the clone succeeded. |
+| `fetched` | `number` | Documents the source produced. |
+| `ingested` | `number` | New documents stored. |
+| `duplicates` | `number` | Content hashes already present; membership added when needed. |
+| `skipped` | `Array<{ path, reason }>` | Files excluded by extension, size or file-count limits. |
+| `errors` | `Array<{ source?, code, message }>` | Source or per-document failures. |
+| `last_synced_at` | `string` (ISO 8601) | When the sync ran. |
 
 ## Index File Conventions
 
