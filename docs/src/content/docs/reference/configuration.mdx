@@ -528,6 +528,10 @@ marked under `reviews/pending/` and retried at boot and on a timer while pending
 review replaces the pending state by producing its feedback record. See
 [R2 bucket layout](/saip/reference/r2-bucket-layout/).
 
+Messages are identified by their stored `id` or `message_id`; a message without either is referenced
+as `<session-id>:m<index>` (zero-based position in the parsed conversation), and the review record also
+stores `message_index` for consumers that need the position.
+
 ## inference
 
 Inference gateway service configuration.
