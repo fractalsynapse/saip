@@ -253,7 +253,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
 
   // Compose all API sub-apps into one server (registered last so every route
   // plugin already exists on ctx).
-  await ctx.plugin(ServerService)
+  await ctx.plugin(ServerService, { metrics: (ctx as any).metrics })
   return ctx
 }
 

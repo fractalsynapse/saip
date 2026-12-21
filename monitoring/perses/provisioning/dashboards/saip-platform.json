@@ -342,6 +342,186 @@
             }
           ]
         }
+      },
+      "LearningJobsByState": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Learning jobs by state",
+            "description": "Learning-job lifecycle transitions per second by state \u2014 queued, running, succeeded, failed, cancelled, unmeasured"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (state) (rate(saip_learning_jobs_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "LearningJobDurationP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Learning job duration p95 (s) by outcome",
+            "description": "p95 of saip_learning_job_duration_seconds, labelled by terminal state (and the unmeasured gate verdict)"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, state) (rate(saip_learning_job_duration_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "LearningFidelity": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Learning fidelity (latest recall benchmark)",
+            "description": "saip_learning_fidelity gauge \u2014 the latest recall-benchmark mean fidelity per adapter"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "saip_learning_fidelity"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "InferenceHttpLatencyP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway HTTP request latency p95 (s) by route",
+            "description": "p95 of saip_http_request_duration_seconds, labelled by matched route pattern"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, route) (rate(saip_http_request_duration_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "InferenceHttpErrors": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway HTTP errors/s by route and status",
+            "description": "Rate of gateway responses with status >= 400 (saip_http_errors_total)"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (route, status) (rate(saip_http_errors_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "InferenceHttpRequestRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway HTTP request rate by route",
+            "description": "Requests per second from the saip_http_request_duration_seconds histogram count, by matched route"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (route) (rate(saip_http_request_duration_seconds_count[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
       }
     },
     "layouts": [
@@ -452,6 +632,60 @@
               "height": 7,
               "content": {
                 "$ref": "#/spec/panels/EngineLatency"
+              }
+            },
+            {
+              "x": 0,
+              "y": 28,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/LearningJobsByState"
+              }
+            },
+            {
+              "x": 8,
+              "y": 28,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/LearningJobDurationP95"
+              }
+            },
+            {
+              "x": 16,
+              "y": 28,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/LearningFidelity"
+              }
+            },
+            {
+              "x": 0,
+              "y": 35,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/InferenceHttpLatencyP95"
+              }
+            },
+            {
+              "x": 8,
+              "y": 35,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/InferenceHttpErrors"
+              }
+            },
+            {
+              "x": 16,
+              "y": 35,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/InferenceHttpRequestRate"
               }
             }
           ]
