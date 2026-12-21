@@ -471,9 +471,11 @@ guidance.
 Each saved search keeps its own cursor in
 `collections/<name>/sources/<index>-arxiv.json`. After a successful sync the cursor records the
 newest paper `published` timestamp; the next sync sends a `submittedDate` range from that cursor to
-now, so a saved search finds publications that appeared after its last successful poll. An unchanged
-or re-seen paper is deduplicated by content hash. A query or category change starts a fresh cursor
-for that search. Per-search counts, errors and cursors are also returned in the sync report; see
+now, so a saved search finds publications that appeared after its last successful poll. The
+incremental query is oldest-first, so a `max_results` cap advances through a backlog on later syncs
+instead of skipping the remainder. An unchanged or re-seen paper is deduplicated by content hash. A
+query or category change starts a fresh cursor for that search. Per-search counts, errors and
+cursors are also returned in the sync report; see
 [`POST /v1/data/collections/:name/sync`](/saip/reference/api-inference/#post-v1datacollectionsnamesync).
 
 The inference gateway materializes each declared collection as
