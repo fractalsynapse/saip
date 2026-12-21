@@ -82,6 +82,8 @@ export interface SaipRuntimeConfig {
   profiles?: ProfileDefinition[]
   /** Benchmark suite ids referenced by strategies/profiles; full suite specs live in training. */
   suites?: Array<{ id: string }>
+  /** Installed extension package names loaded at boot (#422). */
+  extensions?: string[]
   inference: {
     port: number
     maxLoras: number
@@ -106,6 +108,7 @@ const DEFAULTS: SaipRuntimeConfig = {
   strategies: [],
   profiles: [],
   suites: [],
+  extensions: [],
   inference: { port: 8000, maxLoras: 4, systemone: { enabled: false } },
   security: { dev_mode: false, api_tokens: [] },
 }
@@ -148,6 +151,9 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
   if (raw.profiles !== undefined && !Array.isArray(raw.profiles)
     && (typeof raw.profiles !== 'object' || raw.profiles === null)) {
     throw new Error('profiles must be a list of model profiles')
+  }
+  if (raw.extensions !== undefined && !Array.isArray(raw.extensions)) {
+    throw new Error('extensions must be a list')
   }
   // Retired keys are reported, never silently dropped: the file still loads, but the owner is
   // told a security-shaped setting they set does nothing. Silence here is what made #90 a
@@ -194,6 +200,7 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
     // only an array is the model-profile composition section.
     profiles: Array.isArray(raw.profiles) ? (raw.profiles as ProfileDefinition[]) : [],
     suites: Array.isArray(raw.suites) ? (raw.suites as Array<{ id: string }>) : [],
+    extensions: Array.isArray(raw.extensions) ? (raw.extensions as string[]) : [],
     inference: {
       port: Number(inf.port ?? 8000),
       maxLoras: Number(inf.max_loras ?? 4),

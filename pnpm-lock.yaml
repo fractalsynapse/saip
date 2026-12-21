@@ -95,6 +95,9 @@ importers:
       '@hono/node-server':
         specifier: ^1.13.0
         version: 1.19.17(hono@4.13.13)
+      '@saip/extensions':
+        specifier: workspace:*
+        version: link:../extensions
       '@saip/shared':
         specifier: workspace:*
         version: link:../shared
@@ -154,6 +157,9 @@ importers:
       '@hono/node-server':
         specifier: ^1.13.0
         version: 1.19.17(hono@4.13.13)
+      '@saip/extensions':
+        specifier: workspace:*
+        version: link:../extensions
       '@saip/shared':
         specifier: workspace:*
         version: link:../shared

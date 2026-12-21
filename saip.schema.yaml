@@ -606,6 +606,16 @@ properties:
             margin:
               type: number
               minimum: 0
+  extensions:
+    description: >-
+      Installed extension package names to load at boot. Packages live under a controlled extension
+      root (SAIP_EXTENSIONS_DIR, else .saip/extensions beside the active config); boot imports only
+      these packages, merges their shared definitions with config, and never installs or uses the
+      network. Missing, incompatible or conflicting packages refuse startup.
+    type: array
+    items:
+      type: string
+      minLength: 1
   adapters:
     description: "First-class adapter definitions, independent of users. Each entry defines exactly one of leaf training linkage (strategy + data scopes) or a composite merge plan over weighted components."
     type: array

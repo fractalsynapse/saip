@@ -8,7 +8,7 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   EXTENSION_API_VERSION,
@@ -34,6 +34,29 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0
+
+export interface ExtensionsRootOptions {
+  /** Active saip.yaml path, when the caller knows it. */
+  configPath?: string
+  /** Environment used for the SAIP_EXTENSIONS_DIR override. */
+  env?: NodeJS.ProcessEnv
+}
+
+/**
+ * Resolve the controlled extension root without touching the filesystem or network.
+ *
+ * `SAIP_EXTENSIONS_DIR` wins when set; otherwise the root sits beside the active config so an
+ * installed CLI reads the deployment's packages rather than the caller's current directory.
+ */
+export function resolveExtensionsRoot(options: ExtensionsRootOptions = {}): string {
+  const env = options.env ?? process.env
+  const configured = env.SAIP_EXTENSIONS_DIR
+  if (isNonEmptyString(configured)) return resolve(configured)
+  if (isNonEmptyString(options.configPath)) {
+    return join(dirname(resolve(options.configPath)), '.saip', 'extensions')
+  }
+  return join(process.cwd(), '.saip', 'extensions')
+}
 
 function emptyDefinitions(): ExtensionDefinitions {
   return { collections: [], strategies: [], profiles: [], reviews: [], suites: [] }

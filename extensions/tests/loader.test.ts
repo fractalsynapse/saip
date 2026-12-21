@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { compileComposition } from '@saip/shared'
-import { EXTENSION_API_VERSION, loadExtensions } from '../src/index.js'
+import { EXTENSION_API_VERSION, loadExtensions, resolveExtensionsRoot } from '../src/index.js'
 
 const fixtureDir = fileURLToPath(new URL('./fixtures/fixture-package', import.meta.url))
 const roots: string[] = []
@@ -169,5 +169,14 @@ describe('extension package loader', () => {
     expect(result.inferenceContributions.map((c) => c.name)).toEqual([
       'fixture-source', 'fixture-processor',
     ])
+  })
+})
+
+describe('extension root resolution', () => {
+  it('prefers SAIP_EXTENSIONS_DIR, then the active config directory, then the current directory', () => {
+    const configPath = '/tmp/project/saip.yaml'
+    expect(resolveExtensionsRoot({ configPath, env: { SAIP_EXTENSIONS_DIR: '/opt/extensions' } })).toBe('/opt/extensions')
+    expect(resolveExtensionsRoot({ configPath, env: {} })).toBe(join('/tmp/project', '.saip', 'extensions'))
+    expect(resolveExtensionsRoot({ env: {} })).toBe(join(process.cwd(), '.saip', 'extensions'))
   })
 })

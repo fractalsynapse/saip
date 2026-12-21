@@ -309,6 +309,33 @@ profiles:
     promotion: { gate: profile-benchmark, margin: 0.02 }
 ```
 
+## extensions
+
+NPM package names to load as extensions. Extensions contribute shared definitions
+(`collections`, `strategies`, `profiles`, `reviews`, `suites`) and target-specific implementation
+entries; the loader runs in both gateways and merges package definitions with the config before
+composition. Missing, incompatible or conflicting packages refuse startup instead of serving a
+partial extension graph.
+
+Packages must already be installed under the controlled extension root:
+1. `SAIP_EXTENSIONS_DIR`, when set, is the root directory;
+2. otherwise `<directory containing the active saip.yaml>/.saip/extensions`;
+3. otherwise `<cwd>/.saip/extensions`.
+
+Boot never installs packages and performs no network access. Only packages named under `extensions`
+are imported. Installing an extension package is an operator trust decision.
+
+An extension package declares a peer dependency on `@saip/extensions`, a
+`saip.apiVersion: 1` block in `package.json`, and optional module entries `saip.definitions`,
+`saip.inference` and `saip.training`. The inference gateway loads `inference` entries; the training
+gateway loads `training` entries; definitions are always merged. Definitions must not collide with
+config definitions or with another package's definitions.
+
+```yaml
+extensions:
+  - "@acme/saip-extension"
+```
+
 ## adapters
 
 Array of first-class adapter definitions — the **adapter registry**. Entries are independent of users and scoped (`global` / `domain` / `project` / `user`). Each entry is a leaf (declares `training:` linkage) or a composite (declares `composite:` weights). Full contract: [Adapter Definitions](/saip/reference/adapter-definitions/).

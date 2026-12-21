@@ -9,6 +9,7 @@
 import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
 import { compileComposition, defaultSecretsProvider, MetricsService, monitoringProviderFor, SecretAccessService, type SecretsProvider } from '@saip/shared'
+import { loadExtensions, resolveExtensionsRoot } from '@saip/extensions'
 import { AdapterCompilerService } from './plugins/adapter-compiler.js'
 import { GatewayStateService } from './plugins/gateway-state.js'
 import { UserResolverService } from './plugins/user-resolver.js'
@@ -178,15 +179,39 @@ export async function createApp(opts: CreateAppOptions = {}) {
   })
   const latestVersion = await makeLatestVersion(storage, opts.latestVersion)
 
+  // Load configured extension packages first: their shared definitions merge with config and their
+  // inference target entries are validated, all before composition compilation. Boot never installs
+  // anything and resolves packages only under the controlled extension root.
+  const extensionEnv = opts.env ?? process.env
+  const extensionConfigPath = opts.configPath ?? (opts.config ? undefined : extensionEnv.SAIP_CONFIG ?? 'saip.yaml')
+  const extensionResult = await loadExtensions({
+    rootDir: resolveExtensionsRoot({ configPath: extensionConfigPath, env: extensionEnv }),
+    packages: config.extensions ?? [],
+    targets: ['inference'],
+    existingDefinitions: {
+      collections: config.collections ?? [],
+      strategies: config.strategies ?? [],
+      profiles: config.profiles ?? [],
+      reviews: config.reviews ?? [],
+      suites: config.suites ?? [],
+    },
+    existingSource: 'configuration',
+  })
+  if (!extensionResult.valid) {
+    const detail = extensionResult.errors.map((e) => `${e.code}@${e.path}: ${e.message}`).join('; ')
+    throw new Error(`invalid extensions: ${detail}`)
+  }
+  const definitions = extensionResult.definitions
+
   // Validate the whole composition before any dependent plugin boots: legacy adapters, compiled
   // strategy legs, model profiles, collections, reviews, suites and users. The same compiler the
   // extension packages and training gateway use owns the linkage rules.
   const composition = compileComposition({
-    collections: config.collections ?? [],
-    strategies: config.strategies ?? [],
-    profiles: config.profiles ?? [],
-    reviews: config.reviews ?? [],
-    suites: config.suites ?? [],
+    collections: definitions.collections,
+    strategies: definitions.strategies,
+    profiles: definitions.profiles,
+    reviews: definitions.reviews,
+    suites: definitions.suites,
     adapters: config.adapters ?? [],
     users: config.users ?? [],
   })
