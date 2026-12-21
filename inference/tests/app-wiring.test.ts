@@ -9,6 +9,7 @@ import { tokenConfigPath, TEST_TOKEN_VALUE } from './helpers/authed.js'
 import type { SaipRuntimeConfig } from '../src/lib/config.js'
 
 const repoConfig = fileURLToPath(new URL('../../saip.yaml', import.meta.url))
+const repoExtensions = fileURLToPath(new URL('../../.saip/extensions', import.meta.url))
 
 describe('createApp wiring', () => {
   it('boots with injected config + storage and exposes gateway state', async () => {
@@ -19,7 +20,7 @@ describe('createApp wiring', () => {
     // Asserted as the SET, not a count: a numeric assert breaks on every legitimate new profile and
     // tells an reader nothing about which adapters the gateway actually loaded (#331 added `preference`).
     expect(ctx.gatewayState.config.adapters.map((a: { name: string }) => a.name).sort())
-      .toEqual(['coding', 'default-agent', 'general', 'ml-engineer', 'ml-engineer-behavior', 'ml-engineer-hybrid', 'ml-engineer-preference', 'preference'])
+      .toEqual(['engineer', 'engineer-behavior', 'engineer-knowledge', 'engineer-preference'])
     // same storage instance is shared across plugins
     await ctx.gatewayState.storage.put('x', 'y')
     expect(await storage.get('x')).toBe('y')
@@ -111,7 +112,7 @@ describe('POST /v1/adapters/reset (#324)', () => {
     return await createApp({
       configPath: tokenConfigPath(),
       storage: new MemoryStorage(),
-      env: { SAIP_STORAGE: 'memory', SAIP_SUITE_TOKEN: TEST_TOKEN_VALUE },
+      env: { SAIP_STORAGE: 'memory', SAIP_SUITE_TOKEN: TEST_TOKEN_VALUE, SAIP_EXTENSIONS_DIR: repoExtensions },
       ...(vllm ? { vllm, adapterCache: { dir, engineDir: '/adapters' } } : {}),
     } as never) as any
   }
@@ -126,7 +127,7 @@ describe('POST /v1/adapters/reset (#324)', () => {
     const backend = stubBackend()
     const ctx = await bootWithLoader(backend)
     expect(ctx.adapterLoader, 'the loader was not installed with a vllm backend').toBeTruthy()
-    ctx.adapterLoader.loaded.set('coding@000001', { name: 'coding@000001', adapter: 'coding', version: 1, enginePath: '/adapters/coding/v000001', files: [] })
+    ctx.adapterLoader.loaded.set('engineer-behavior@000001', { name: 'engineer-behavior@000001', adapter: 'engineer-behavior', version: 1, enginePath: '/adapters/engineer-behavior/v000001', files: [] })
     const headers = { authorization: `Bearer ${TEST_TOKEN_VALUE}` }
     const first = await ctx.server.app.request('/v1/adapters/reset', { method: 'POST', headers })
     const firstBody = await first.json()

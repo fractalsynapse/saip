@@ -161,6 +161,12 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
   const deprecations: string[] = []
   const serviceProfiles = readServiceProfileConfig(raw as Record<string, unknown>)
   deprecations.push(...serviceProfiles.deprecations)
+  if (Array.isArray(raw.libraries) && raw.libraries.length > 0) {
+    deprecations.push(
+      'libraries: is legacy (#422): declare first-class collections (knowledge, sessions or feedback) ' +
+      'and attach their sources or selectors instead. Existing libraries still load and materialize.',
+    )
+  }
   const legacyAdmin = raw.security?.ui?.admin_secret
   if (legacyAdmin) {
     deprecations.push(

@@ -170,7 +170,7 @@ export function createBridgePlugin(deps: BridgeDeps = {}) {
           process.exitCode = 2
           return
         }
-        const adapter = String((input === 'dsh' ? positional?.[2] : positional?.[1]) ?? env.SAIP_ADAPTER ?? 'default-agent')
+        const adapter = String((input === 'dsh' ? positional?.[2] : positional?.[1]) ?? env.SAIP_ADAPTER ?? 'engineer')
         const caller = String(options.caller ?? env.SAIP_CALLER ?? 'local')
 
         // One content path for human and machine (#156): the facts are built once as a block whose

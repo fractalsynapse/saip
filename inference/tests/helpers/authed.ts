@@ -22,6 +22,7 @@ export const TEST_TOKEN_CALLER = 'adrian'
 export const TEST_TOKEN_VALUE = 'inference-suite-bearer-token'
 
 const repoConfig = fileURLToPath(new URL('../../../saip.yaml', import.meta.url))
+const repoExtensions = fileURLToPath(new URL('../../../.saip/extensions', import.meta.url))
 
 /** A copy of the committed config that names one API caller, so bearer auth is exercised for real. */
 export function tokenConfigPath(): string {
@@ -59,7 +60,12 @@ export async function bootAuthed(options: {
   const ctx = (await createApp({
     configPath: options.configPath ?? tokenConfigPath(),
     storage,
-    env: { SAIP_STORAGE: 'memory', SAIP_SUITE_TOKEN: TEST_TOKEN_VALUE, ...options.env },
+    env: {
+      SAIP_STORAGE: 'memory',
+      SAIP_SUITE_TOKEN: TEST_TOKEN_VALUE,
+      SAIP_EXTENSIONS_DIR: repoExtensions,
+      ...options.env,
+    },
     ...(options.vllm ? { vllm: options.vllm } : {}),
     ...(options.latestVersion ? { latestVersion: options.latestVersion } : {}),
   })) as any

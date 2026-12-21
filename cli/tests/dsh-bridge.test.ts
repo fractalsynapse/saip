@@ -7,6 +7,7 @@ import { MemoryStorage } from '@saip/shared'
 import { bridgeDshSession, type DshEvent } from '../src/lib/dsh-bridge.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
+const repoConfig = fileURLToPath(new URL('../../saip.yaml', import.meta.url))
 const fixture = readFileSync(join(here, '..', 'fixtures', 'dsh-session.jsonl'), 'utf8')
 
 describe('the bridge exports raw experience, unchanged (#252)', () => {
@@ -18,17 +19,17 @@ describe('the bridge exports raw experience, unchanged (#252)', () => {
       posted.push({ path, body })
       return { status: path.includes('sessions') ? 201 : 201, body: { id: 'sess-20261128-001' } }
     }
-    const res = await bridgeDshSession({ source: fixture, adapter: 'coding', caller: 'adrian', transport })
+    const res = await bridgeDshSession({ source: fixture, adapter: 'engineer', caller: 'adrian', transport })
     expect(res.sessionId).toBe('sess-20261128-001')
     expect(posted[0].path).toBe('/v1/data/sessions')
-    expect(posted[0].body.adapter_id).toBe('coding')
+    expect(posted[0].body.adapter_id).toBe('engineer')
     expect(posted[0].body.caller).toBe('adrian')
   })
 
   it('preserves tool activity structurally — not flattened into prose', async () => {
     let messages: any[] = []
     await bridgeDshSession({
-      source: fixture, adapter: 'coding', caller: 'adrian',
+      source: fixture, adapter: 'engineer', caller: 'adrian',
       transport: async (_p, body: any) => { messages = body.messages; return { status: 201, body: { id: 's1' } } },
     })
     const roles = messages.map((m) => m.role)
@@ -47,7 +48,7 @@ describe('the bridge exports raw experience, unchanged (#252)', () => {
   it('keeps reasoning distinguishable from answer text, deciding nothing itself', async () => {
     let messages: any[] = []
     await bridgeDshSession({
-      source: fixture, adapter: 'coding', caller: 'adrian',
+      source: fixture, adapter: 'engineer', caller: 'adrian',
       transport: async (_p, body: any) => { messages = body.messages; return { status: 201, body: { id: 's1' } } },
     })
     const first = messages.find((m) => m.role === 'assistant' && m.content.includes('build gate'))
@@ -60,7 +61,7 @@ describe('the bridge exports raw experience, unchanged (#252)', () => {
     const ids = async () => {
       let msgs: any[] = []
       await bridgeDshSession({
-        source: fixture, adapter: 'coding', caller: 'adrian',
+        source: fixture, adapter: 'engineer', caller: 'adrian',
         transport: async (_p, b: any) => { msgs = b.messages; return { status: 201, body: { id: 's1' } } },
       })
       return msgs.map((m) => m.id)
@@ -76,13 +77,13 @@ describe('the bridge exports raw experience, unchanged (#252)', () => {
   it('a reversed archive changes the ids it derives, so the check can fail', async () => {
     const forward: string[] = []
     await bridgeDshSession({
-      source: fixture, adapter: 'coding', caller: 'adrian',
+      source: fixture, adapter: 'engineer', caller: 'adrian',
       transport: async (_p, b: any) => { forward.push(...b.messages.map((m: any) => m.id)); return { status: 201, body: { id: 's1' } } },
     })
     const reversed = fixture.trim().split('\n').reverse().join('\n')
     const back: string[] = []
     await bridgeDshSession({
-      source: reversed, adapter: 'coding', caller: 'adrian',
+      source: reversed, adapter: 'engineer', caller: 'adrian',
       transport: async (_p, b: any) => { back.push(...b.messages.map((m: any) => m.id)); return { status: 201, body: { id: 's2' } } },
     })
     expect(back).not.toEqual(forward)
@@ -93,7 +94,7 @@ describe('the bridge never invents a reward (#252)', () => {
   it('exports zero feedback records when no corrections are supplied', async () => {
     const posted: string[] = []
     const res = await bridgeDshSession({
-      source: fixture, adapter: 'coding', caller: 'adrian',
+      source: fixture, adapter: 'engineer', caller: 'adrian',
       transport: async (p: string) => { posted.push(p); return { status: 201, body: { id: 's1' } } },
     })
     expect(posted).toEqual(['/v1/data/sessions'])
@@ -108,7 +109,7 @@ describe('the bridge never invents a reward (#252)', () => {
       { message_id: 'msg_u2', reward: -3, confidence: 1, feedback_text: 'wrong workspace root' },
     ]
     const res = await bridgeDshSession({
-      source: fixture, adapter: 'coding', caller: 'adrian', corrections,
+      source: fixture, adapter: 'engineer', caller: 'adrian', corrections,
       transport: async (p: string, body: any) => {
         calls.push({ path: p, body })
         return { status: 201, body: p.includes('sessions') ? { id: 'sess-x' } : { id: 'fb-1' } }
@@ -126,7 +127,7 @@ describe('the bridge never invents a reward (#252)', () => {
   it('refuses to post a correction that references a message it never exported', async () => {
     const calls: string[] = []
     const res = await bridgeDshSession({
-      source: fixture, adapter: 'coding', caller: 'adrian',
+      source: fixture, adapter: 'engineer', caller: 'adrian',
       corrections: [{ message_id: 'msg_does_not_exist', reward: 2 }],
       transport: async (p: string) => { calls.push(p); return { status: 201, body: { id: 's1' } } },
     })
@@ -139,7 +140,7 @@ describe('the bridge never invents a reward (#252)', () => {
 describe('the bridge reports transport truth (#252)', () => {
   it('surfaces a 401 as an authentication failure, not a generic export error', async () => {
     const res = await bridgeDshSession({
-      source: fixture, adapter: 'coding', caller: 'adrian',
+      source: fixture, adapter: 'engineer', caller: 'adrian',
       transport: async () => ({ status: 401, body: { error: { code: 'unauthorized', message: 'authentication required' } } }),
     })
     expect(res.ok).toBe(false)
@@ -151,7 +152,7 @@ describe('the bridge reports transport truth (#252)', () => {
 
   it('an empty or unreadable archive is an error naming the input', async () => {
     const res = await bridgeDshSession({
-      source: '', adapter: 'coding', caller: 'adrian',
+      source: '', adapter: 'engineer', caller: 'adrian',
       transport: async () => ({ status: 201, body: {} }),
     })
     expect(res.ok).toBe(false)
@@ -178,7 +179,7 @@ describe('the bridge reports what it mapped, for an operator to verify (#255)', 
      */
     let counts: any
     const res = await bridgeDshSession({
-      source: fixture, adapter: 'coding', caller: 'adrian',
+      source: fixture, adapter: 'engineer', caller: 'adrian',
       transport: async (_p, body: any) => { counts = body; return { status: 201, body: { id: 's1' } } },
     })
     expect(res.ok).toBe(true)
@@ -196,6 +197,7 @@ describe('the real gateway accepts what the bridge produces (#252)', () => {
     const ctx = (await createApp({
       storage,
       config: { ...cfg, security: { dev_mode: true, api_tokens: [] } },
+      configPath: repoConfig,
     })) as any
     const app = ctx.dataSessions.app as any
     return { storage, ctx, app }
@@ -218,7 +220,7 @@ describe('the real gateway accepts what the bridge produces (#252)', () => {
   it('posts a session that the Data API validates and stores verbatim', async () => {
     const { storage, ctx } = await realGateway()
     const res = await bridgeDshSession({
-      source: fixture, adapter: 'coding', caller: 'adrian', transport: gatewayTransport(ctx),
+      source: fixture, adapter: 'engineer', caller: 'adrian', transport: gatewayTransport(ctx),
     })
     expect(res.ok, JSON.stringify(res.error)).toBe(true)
     expect(res.messageCount).toBeGreaterThan(0)
@@ -244,7 +246,7 @@ describe('the real gateway accepts what the bridge produces (#252)', () => {
   it('posts human corrections that the feedback service accepts and joins', async () => {
     const { storage, ctx } = await realGateway()
     const res = await bridgeDshSession({
-      source: fixture, adapter: 'coding', caller: 'adrian',
+      source: fixture, adapter: 'engineer', caller: 'adrian',
       corrections: [{ message_id: 'msg_u2', reward: -3, confidence: 1, feedback_text: 'wrong workspace root' }],
       transport: gatewayTransport(ctx),
     })
@@ -261,7 +263,7 @@ describe('the real gateway accepts what the bridge produces (#252)', () => {
   it('a reward outside the configured range is the gateway error, not a bridge success', async () => {
     const { ctx } = await realGateway()
     const res = await bridgeDshSession({
-      source: fixture, adapter: 'coding', caller: 'adrian',
+      source: fixture, adapter: 'engineer', caller: 'adrian',
       corrections: [{ message_id: 'msg_u2', reward: 99 }],
       transport: gatewayTransport(ctx),
     })
@@ -280,9 +282,10 @@ describe('the real gateway accepts what the bridge produces (#252)', () => {
     const ctx = (await createApp({
       storage: new MemoryStorage(),
       config: { ...cfg, security: { dev_mode: false, api_tokens: [{ caller: 'adrian', token_secret: 'SAIP_BRIDGE_TOKEN' }] } },
+      configPath: repoConfig,
     })) as any
     const res = await bridgeDshSession({
-      source: fixture, adapter: 'coding', caller: 'adrian',
+      source: fixture, adapter: 'engineer', caller: 'adrian',
       transport: async (path, body) => {
         const svc = path === '/v1/data/sessions' ? ctx.dataSessions : ctx.dataFeedback
         const r = await svc.app.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -335,7 +338,7 @@ describe('a real archive is concatenated zstd frames (#255)', () => {
     const decoded = decodeZstdFrames(Buffer.concat(parts.map(frame)))
     let posted: any[] = []
     const res = await bridgeDshSession({
-      source: (decoded as { text: string }).text, adapter: 'coding', caller: 'adrian',
+      source: (decoded as { text: string }).text, adapter: 'engineer', caller: 'adrian',
       transport: async (_p, body: any) => { posted = body.messages; return { status: 201, body: { id: 's' } } },
     })
     expect(res.ok).toBe(true)
@@ -383,7 +386,7 @@ describe('a retried session still exports the model output (#271)', () => {
   it('assistant/attempt content survives the mapping', async () => {
     let msgs: any[] = []
     const res = await bridgeDshSession({
-      source: retried, adapter: 'coding', caller: 'adrian',
+      source: retried, adapter: 'engineer', caller: 'adrian',
       transport: async (_p, body: any) => { msgs = body.messages; return { status: 201, body: { id: 's' } } },
     })
     expect(res.ok).toBe(true)
@@ -397,7 +400,7 @@ describe('a retried session still exports the model output (#271)', () => {
   it('retry history rides on the attempt it explains', async () => {
     let msgs: any[] = []
     await bridgeDshSession({
-      source: retried, adapter: 'coding', caller: 'adrian',
+      source: retried, adapter: 'engineer', caller: 'adrian',
       transport: async (_p, body: any) => { msgs = body.messages; return { status: 201, body: { id: 's' } } },
     })
     const retriedMsg = msgs.find((m: any) => m.role === 'assistant' && m.meta?.retries?.length)
@@ -407,7 +410,7 @@ describe('a retried session still exports the model output (#271)', () => {
 
   it('skipped event types are counted and reported, never silently dropped (#271)', async () => {
     const res = await bridgeDshSession({
-      source: retried, adapter: 'coding', caller: 'adrian',
+      source: retried, adapter: 'engineer', caller: 'adrian',
       transport: async () => ({ status: 201, body: { id: 's' } }),
     })
     // system/message and turn/end are legitimately not conversation, but they must be *named* —
@@ -422,7 +425,7 @@ describe('a retried session still exports the model output (#271)', () => {
     // #255's loop died with "no user or assistant ids to attach a preference pair to" on exactly this
     // shape. The ids are derived from turn/step, so they exist whether or not a settled message does.
     const res = await bridgeDshSession({
-      source: retried, adapter: 'coding', caller: 'adrian',
+      source: retried, adapter: 'engineer', caller: 'adrian',
       transport: async () => ({ status: 201, body: { id: 's' } }),
     })
     expect(res.assistantIds.length).toBe(2)
@@ -446,7 +449,7 @@ describe.skipIf(!existsSync(realArchive))('the captured retried session exports 
     expect(dec.ok).toBe(true)
     let msgs: any[] = []
     const res = await bridgeDshSession({
-      source: (dec as { text: string }).text, adapter: 'coding', caller: 'adrian',
+      source: (dec as { text: string }).text, adapter: 'engineer', caller: 'adrian',
       transport: async (_p, body: any) => { msgs = body.messages; return { status: 201, body: { id: 'live' } } },
     })
     expect(res.ok).toBe(true)
@@ -563,7 +566,7 @@ describe('a recorded verdict is posted on export (#305)', () => {
     const { bridgeDshSession } = await import('../src/lib/dsh-bridge.js')
     const posts: Array<{ path: string; body: any }> = []
     await bridgeDshSession({
-      source: archiveWithVerdict(), adapter: 'coding', caller: 'adrian',
+      source: archiveWithVerdict(), adapter: 'engineer', caller: 'adrian',
       transport: async (path: string, body: any) => { posts.push({ path, body }); return { status: 201, body: { id: 'sess-1' } } },
     } as never)
     const fb = posts.filter((p) => p.path === '/v1/data/feedback')
@@ -578,7 +581,7 @@ describe('a recorded verdict is posted on export (#305)', () => {
     const { bridgeDshSession } = await import('../src/lib/dsh-bridge.js')
     const seen: any[] = []
     await bridgeDshSession({
-      source: archiveWithVerdict(), adapter: 'coding', caller: 'adrian', sessionId: 'sess-dsh-9',
+      source: archiveWithVerdict(), adapter: 'engineer', caller: 'adrian', sessionId: 'sess-dsh-9',
       transport: async (path: string, body: any) => { seen.push({ path, body }); return { status: 201, body: { id: 'sess-dsh-9' } } },
     } as never)
     const sessionPost = seen.find((s) => s.path === '/v1/data/sessions')
@@ -602,7 +605,7 @@ describe('the terminal state of a session is captured (#329)', () => {
 
   it('reports the error reason instead of calling the session complete', async () => {
     const res = await bridgeDshSession({
-      source: errored, adapter: 'coding', caller: 'adrian',
+      source: errored, adapter: 'engineer', caller: 'adrian',
       transport: async () => ({ status: 201, body: { id: 's' } }),
     })
     expect(res.terminal?.kind, `terminal was ${JSON.stringify(res.terminal)}`).toBe('error')
@@ -613,7 +616,7 @@ describe('the terminal state of a session is captured (#329)', () => {
   it('sends the terminal state to the data API so the stored record carries it', async () => {
     let sent: any = null
     await bridgeDshSession({
-      source: errored, adapter: 'coding', caller: 'adrian',
+      source: errored, adapter: 'engineer', caller: 'adrian',
       transport: async (path: string, body: any) => { if (path === '/v1/data/sessions') sent = body; return { status: 201, body: { id: 's-err' } } },
     })
     expect(sent, 'no session POST was made').toBeTruthy()
@@ -624,7 +627,7 @@ describe('the terminal state of a session is captured (#329)', () => {
     let sent: any = null
     const res = await bridgeDshSession({
       source: readFileSync(join(here, '..', 'fixtures', 'dsh-session-retried.jsonl'), 'utf8'),
-      adapter: 'coding', caller: 'adrian',
+      adapter: 'engineer', caller: 'adrian',
       transport: async (path: string, body: any) => { if (path === '/v1/data/sessions') sent = body; return { status: 201, body: { id: 's2' } } },
     })
     expect(res.incomplete, 'a normally finished session must not be flagged').toBe(false)
@@ -634,7 +637,7 @@ describe('the terminal state of a session is captured (#329)', () => {
   it('exports the messages anyway — the transcript is evidence even when the turn failed', async () => {
     let msgs: any[] = []
     const res = await bridgeDshSession({
-      source: errored, adapter: 'coding', caller: 'adrian',
+      source: errored, adapter: 'engineer', caller: 'adrian',
       transport: async (_p: string, body: any) => { msgs = body.messages ?? msgs; return { status: 201, body: { id: 's3' } } },
     })
     expect(res.ok, 'an errored session must still be exportable and reported, not dropped').toBe(true)

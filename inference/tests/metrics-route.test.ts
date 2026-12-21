@@ -15,6 +15,7 @@ import { MemoryStorage, withApiToken } from '@saip/shared'
 import { createApp } from '../src/index.js'
 
 const repoConfig = new URL('../../saip.yaml', import.meta.url).pathname
+const repoExtensions = new URL('../../.saip/extensions', import.meta.url).pathname
 const TOKEN = 'inference-metrics-token'
 
 function securedConfig(): string {
@@ -28,7 +29,7 @@ async function app(env: Record<string, string>) {
   const ctx = (await createApp({
     configPath: securedConfig(),
     storage: new MemoryStorage(),
-    env: { SAIP_STORAGE: 'memory', SAIP_TEST_TOKEN: TOKEN, ...env },
+    env: { SAIP_STORAGE: 'memory', SAIP_TEST_TOKEN: TOKEN, SAIP_EXTENSIONS_DIR: repoExtensions, ...env },
     vllm: { async chat() { return { role: 'assistant', content: 'x' } }, async stream() { return [] } } as any,
   })) as any
   return ctx

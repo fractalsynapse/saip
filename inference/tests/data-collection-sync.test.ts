@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { parse, stringify } from 'yaml'
 import { MemoryStorage } from '../src/lib/backends.js'
 import { bootAuthed, tokenConfigPath } from './helpers/authed.js'
 
@@ -50,7 +51,12 @@ afterEach(() => {
 function configWithGitCollection(): string {
   const dir = mkdtempSync(join(tmpdir(), 'saip-git-sync-'))
   const path = join(dir, 'saip.yaml')
-  writeFileSync(path, `${readFileSync(tokenConfigPath(), 'utf8')}\n${GIT_COLLECTION_YAML}`)
+  const base = parse(readFileSync(tokenConfigPath(), 'utf8')) as Record<string, any>
+  const extra = parse(GIT_COLLECTION_YAML) as Record<string, any>
+  writeFileSync(path, stringify({
+    ...base,
+    collections: [...(base.collections ?? []), ...(extra.collections ?? [])],
+  }))
   return path
 }
 
@@ -124,7 +130,11 @@ describe('Git collection sync', () => {
       configPath: (() => {
         const dir = mkdtempSync(join(tmpdir(), 'saip-uploads-only-'))
         const path = join(dir, 'saip.yaml')
-        writeFileSync(path, `${readFileSync(tokenConfigPath(), 'utf8')}\ncollections:\n  - name: push-only\n    kind: knowledge\n    sources:\n      - type: uploads\n`)
+        const base = parse(readFileSync(tokenConfigPath(), 'utf8')) as Record<string, any>
+        writeFileSync(path, stringify({
+          ...base,
+          collections: [...(base.collections ?? []), { name: 'push-only', kind: 'knowledge', sources: [{ type: 'uploads' }] }],
+        }))
         return path
       })(),
       storage: new MemoryStorage(),

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { parse, stringify } from 'yaml'
 import { MemoryStorage } from '../src/lib/backends.js'
 import { bootAuthed, tokenConfigPath } from './helpers/authed.js'
 
@@ -68,7 +69,12 @@ collections:
 function configWithArxivCollection(yaml = ARXIV_COLLECTION_YAML): string {
   const dir = mkdtempSync(join(tmpdir(), 'saip-arxiv-sync-'))
   const path = join(dir, 'saip.yaml')
-  writeFileSync(path, `${readFileSync(tokenConfigPath(), 'utf8')}\n${yaml}`)
+  const base = parse(readFileSync(tokenConfigPath(), 'utf8')) as Record<string, any>
+  const extra = parse(yaml) as Record<string, any>
+  writeFileSync(path, stringify({
+    ...base,
+    collections: [...(base.collections ?? []), ...(extra.collections ?? [])],
+  }))
   return path
 }
 

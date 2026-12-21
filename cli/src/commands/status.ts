@@ -2,9 +2,11 @@ import type { Context } from 'cordis'
 import { existsSync } from 'node:fs'
 import { resolveConfigFile } from '@saip/shared'
 import { loadYamlConfig } from '@saip/shared'
+import { compileComposition } from '@saip/shared'
 import type { CommandSpec } from '../lib/command-registry.js'
 import { probeHost } from '../lib/host-command.js'
 import { resolveForHost } from './profiles.js'
+import { inspectExtensions } from '../lib/extension-manager.js'
 
 /**
  * Read saip.yaml through the shared loader so `${VAR}` tokens interpolate here exactly as they
@@ -20,6 +22,36 @@ function loadConfig(path?: string): any | undefined {
     return loadYamlConfig(path)
   } catch {
     return undefined
+  }
+}
+
+/**
+ * The adapters a deployment actually serves: legacy `adapters:` plus profiles/strategies compiled
+ * from configured extension packages. Falls back to the raw legacy list when extensions are not
+ * installed or cannot be inspected, because status is read-only and must still report what it can.
+ */
+async function effectiveAdapters(cfg: any): Promise<any[]> {
+  const legacy = Array.isArray(cfg?.adapters) ? cfg.adapters : []
+  const extensions = Array.isArray(cfg?.extensions) ? cfg.extensions : []
+  if (legacy.length > 0 || extensions.length === 0) return legacy
+  try {
+    const resolved = resolveConfigFile('saip.yaml', { envVar: 'SAIP_CONFIG' })
+    if (!resolved.path) return legacy
+    const inspection = await inspectExtensions({ configPath: resolved.path })
+    if (!inspection.result.valid) return legacy
+    const compiled = compileComposition({
+      collections: inspection.result.definitions.collections,
+      strategies: inspection.result.definitions.strategies,
+      profiles: inspection.result.definitions.profiles,
+      reviews: inspection.result.definitions.reviews,
+      suites: inspection.result.definitions.suites,
+      strategyPlugins: inspection.result.definitions.strategyPlugins,
+      adapters: legacy,
+      users: Array.isArray(cfg?.users) ? cfg.users : [],
+    })
+    return compiled.valid ? compiled.adapters : legacy
+  } catch {
+    return legacy
   }
 }
 
@@ -90,7 +122,7 @@ const spec: CommandSpec = {
 
     // Adapter summary via the SHARED registry service — identical semantics to
     // inference/training; no duplicated resolution in the CLI.
-    const adapters: any[] = cfg?.adapters ?? []
+    const adapters: any[] = await effectiveAdapters(cfg)
     const registry = (ctx as any).adapterRegistry
     if (registry && adapters.length) {
       const validation = registry.validate({ adapters, users: cfg?.users ?? [] })

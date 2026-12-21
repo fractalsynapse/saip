@@ -28,9 +28,9 @@ async function boot(vllm: VllmBackend, _opts: Record<string, unknown> = {}) {
   const base = (await import('../src/lib/config.js')).loadConfig(repoConfig)
   const ctx = (await createApp({
     storage: new MemoryStorage(),
-    config: { ...base, security: { dev_mode: true, api_tokens: [] } },
+    config: { ...base, security: { dev_mode: true, api_tokens: [] } }, configPath: repoConfig,
     vllm,
-    latestVersion: (n) => ({ general: 42, coding: 18, 'default-agent': 3 }[n]),
+    latestVersion: (n) => ({ engineer: 3, 'engineer-knowledge': 42, 'engineer-behavior': 18 }[n]),
   })) as any
   return ctx.apiChat.app
 }
@@ -46,14 +46,14 @@ describe('tool calling is carried through the gateway (#239)', () => {
     const tools = [{ type: 'function', function: { name: 'get_time', description: 'now', parameters: { type: 'object', properties: {} } } }]
     const vllm = new FakeVllm()
     vllm.response = {
-      id: 'c1', created: 1, model: 'coding@000018',
+      id: 'c1', created: 1, model: 'engineer-behavior@000018',
       choices: [{ index: 0, message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_time', arguments: '{}' } }] }, finish_reason: 'tool_calls' }],
       usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7 },
     } as any
     const app = await boot(vllm, { tools, tool_choice: 'required' })
     const res = await app.request('/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'time?' }], tools, tool_choice: 'required' }),
+      body: JSON.stringify({ model: 'engineer-behavior', messages: [{ role: 'user', content: 'time?' }], tools, tool_choice: 'required' }),
     })
     expect(vllm.last?.tools, 'tools never reached the backend').toEqual(tools)
     expect((vllm.last as any)?.tool_choice).toBe('required')
@@ -72,7 +72,7 @@ describe('tool calling is carried through the gateway (#239)', () => {
     const app = await boot(vllm)
     await app.request('/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'coding', messages }),
+      body: JSON.stringify({ model: 'engineer-behavior', messages }),
     })
     // Nothing may be stripped: an agent that cannot replay its own tool history cannot continue a task.
     expect(vllm.last?.messages).toEqual(messages)
@@ -86,7 +86,7 @@ describe('tool calling is carried through the gateway (#239)', () => {
     const app = await boot(vllm)
     const res = await app.request('/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'x' }], tool_choice: 'required' }),
+      body: JSON.stringify({ model: 'engineer-behavior', messages: [{ role: 'user', content: 'x' }], tool_choice: 'required' }),
     })
     expect(res.status).toBe(400)
     const body = await res.json()
@@ -109,7 +109,7 @@ describe('tool calling is carried through the gateway (#239)', () => {
     })
     const res = await app.request('/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'x' }], stream: true, tools }),
+      body: JSON.stringify({ model: 'engineer-behavior', messages: [{ role: 'user', content: 'x' }], stream: true, tools }),
     })
     const text = await res.text()
     expect(text).toContain('call_1')
@@ -129,7 +129,7 @@ describe('a streamed response carries the engine\'s real outcome (#238)', () => 
     const app = await boot({
       async chat() {
         return {
-          id: 'cmpl-1', object: 'chat.completion', created: 1, model: 'coding@000018',
+          id: 'cmpl-1', object: 'chat.completion', created: 1, model: 'engineer-behavior@000018',
           choices: [{ index: 0, message: { role: 'assistant', content: 'cut off' }, finish_reason: 'length' }],
           usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
         } as any
@@ -137,7 +137,7 @@ describe('a streamed response carries the engine\'s real outcome (#238)', () => 
     })
     const res = await app.request('/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'x' }], stream: true, max_tokens: 3 }),
+      body: JSON.stringify({ model: 'engineer-behavior', messages: [{ role: 'user', content: 'x' }], stream: true, max_tokens: 3 }),
     })
     expect(res.status).toBe(200)
     const text = await res.text()
@@ -150,7 +150,7 @@ describe('a streamed response carries the engine\'s real outcome (#238)', () => 
     const app = await boot({
       async chat() {
         return {
-          id: 'cmpl-2', object: 'chat.completion', created: 1, model: 'coding@000018',
+          id: 'cmpl-2', object: 'chat.completion', created: 1, model: 'engineer-behavior@000018',
           choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
           usage: { prompt_tokens: 7, completion_tokens: 9, total_tokens: 16 },
         } as any
@@ -158,7 +158,7 @@ describe('a streamed response carries the engine\'s real outcome (#238)', () => 
     })
     const res = await app.request('/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'x' }], stream: true }),
+      body: JSON.stringify({ model: 'engineer-behavior', messages: [{ role: 'user', content: 'x' }], stream: true }),
     })
     const text = await res.text()
     expect(text, 'the synthesized stream dropped usage; a streaming consumer sees zero cost').toContain('total_tokens')
@@ -179,9 +179,9 @@ describe('POST /v1/chat/completions', () => {
     expect(body.object).toBe('chat.completion')
     expect(body.choices[0].message.content).toBe('hello there')
     expect(body.usage.total_tokens).toBe(170)
-    // default user → default-agent composite; served id is the compiled artifact version
-    expect(body.model).toMatch(/^default-agent@/)
-    expect(vllm.last?.model).toMatch(/^default-agent@/)
+    // default user → engineer composite; served id is the compiled artifact version
+    expect(body.model).toMatch(/^engineer@/)
+    expect(vllm.last?.model).toMatch(/^engineer@/)
   })
 
   it('resolves to the default user when no Authorization header is present (never 401)', async () => {
@@ -202,9 +202,9 @@ describe('POST /v1/chat/completions', () => {
     await app.request('/v1/chat/completions', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'coding@latest', messages: [{ role: 'user', content: 'hi' }] }),
+      body: JSON.stringify({ model: 'engineer-behavior@latest', messages: [{ role: 'user', content: 'hi' }] }),
     })
-    expect(vllm.last?.model).toBe('coding@000018')
+    expect(vllm.last?.model).toBe('engineer-behavior@000018')
   })
 
   it('streams SSE chunks ending with [DONE]', async () => {
@@ -238,7 +238,7 @@ describe('chat_template_kwargs passthrough (#342)', () => {
     const app = await boot(backend)
     const res = await app.request('/v1/chat/completions', {
       method: 'POST', headers,
-      body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'PONG' }],
+      body: JSON.stringify({ model: 'engineer-behavior', messages: [{ role: 'user', content: 'PONG' }],
         chat_template_kwargs: { enable_thinking: false } }),
     })
     expect(res.status).toBe(200)
@@ -251,7 +251,7 @@ describe('chat_template_kwargs passthrough (#342)', () => {
     const app = await boot(backend)
     await app.request('/v1/chat/completions', {
       method: 'POST', headers,
-      body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'PONG' }] }),
+      body: JSON.stringify({ model: 'engineer-behavior', messages: [{ role: 'user', content: 'PONG' }] }),
     })
     expect(backend.last?.chat_template_kwargs, 'chat must not suppress reasoning by default').toBeUndefined()
   })

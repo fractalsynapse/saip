@@ -69,6 +69,7 @@ function baseEnv(over: Record<string, string> = {}): Record<string, string> {
     SAIP_ENV_FILE: join(tmp(), 'missing.env'),
     SAIP_SECRETS_FILE: join(tmp(), 'secrets.enc.json'),
     SAIP_TRAINING_PORT: String(nextPort()),
+    SAIP_EXTENSIONS_DIR: join(repoRoot, '.saip', 'extensions'),
     ...over,
   }
 }
@@ -160,7 +161,7 @@ describe('saip training: serves the Learning API as a program', () => {
 
     // Queueing over a real socket against an empty store: the scope gate refuses, with a record.
     const created = await fetch(`http://127.0.0.1:${port}/v1/learning/jobs`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'coding' }),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'engineer-behavior' }),
     })
     expect(created.status).toBe(422)
     const refusal = await created.json()

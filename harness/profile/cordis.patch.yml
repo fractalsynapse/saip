@@ -43,10 +43,10 @@
 - id: agent-default-model
   name: '@deepseek-ai/dsh-agent-default-model'
   config:
-    # `coding` is chosen because it is the adapter §A's loop promotes into, so a fresh harness session
-    # consumes the learning loop's output by default instead of the un-adapted base.
+    # `engineer` is the single public profile; a fresh harness session consumes the profile
+    # published by the engineer composition and its composite gate.
     provider: saip
-    model: coding
+    model: engineer
 
 - id: llm-pi-ai
   config:
@@ -59,15 +59,14 @@
     # is indistinguishable from a provider that does not exist, and the failure was silent, which is the
     # class of defect #244 ("installed inert") and #233 ("never registered") were both about.
     #
-    # `coding` is chosen because it is the adapter the loop promotes into (§A), so a fresh harness session
-    # consumes the learning loop's output by default instead of the un-adapted base.
+    # `engineer` is the profile the engine serves; a fresh harness session consumes it by default.
     #
     # Verified behaviourally rather than by reading a schema: with this key present the gateway received a
     # chat request and vLLM answered 200; without it, nothing reached the gateway at all. Note that the
     # package's own profile schema types this plugin's config as free-form (`unknownConfig`), so no
     # documented field guarantees the name — hence the behavioural check below, which fails the build if
     # the composed config ever stops selecting the gateway.
-    defaultModel: coding
+    defaultModel: engineer
     providers:
       saip:
         # Bearer token resolved from this environment variable name — the value is never written into a
@@ -88,7 +87,7 @@
           # as a 502 from the gateway, three hops from the missing number. The values match the 3080 profile's
           # `max_model_len: 65536` in saip.yaml; a profile that raised or lowered it must revisit these, and
           # §A's engine-args generator is where the authoritative number lives (#235).
-          - id: coding
+          - id: engineer
             contextWindow: 65536
             maxTokens: 8192
             compat:
@@ -98,22 +97,5 @@
               supportsUsageInStreaming: true
               supportsFinishReason: true
               maxTokensField: max_tokens
-          # Same limits, same reason: they are aliases onto one engine, so one engine's window applies to
-          # all three. Declaring them per model rather than once is what the plugin's config shape requires.
-          - id: general
-            contextWindow: 65536
-            maxTokens: 8192
-          # #376: the ML engineer specialist — SAIP codebase + arxiv ML training papers,
-          # improved iteratively by the benchmark-driven training loop.
-          - id: ml-engineer
-            contextWindow: 65536
-            maxTokens: 8192
-          # #331: the preference-tuning profile, selectable as a model so a dsh chat can be served by the
-          # adapter a weighted_kto run promoted. Same explicit window/limits as its siblings: omitting them
-          # makes the harness send its own 128k default and vLLM rejects the request outright.
-          - id: preference
-            contextWindow: 65536
-            maxTokens: 8192
-          - id: default-agent
-            contextWindow: 65536
-            maxTokens: 8192
+          # Leg adapters are internal components and are not advertised as public models by
+          # `/v1/models`; only the profile is declared here.

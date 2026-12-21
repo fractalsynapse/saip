@@ -20,13 +20,16 @@ describe('ApiCoreService routes', () => {
     expect(body.model).toBe('QuantTrio/Qwen3.5-4B-AWQ')
   })
 
-  it('GET /v1/models lists registry adapters', async () => {
+  it('GET /v1/models advertises only the engineer profile, not its leg adapters', async () => {
     const app = await boot()
     const res = await app.request('/v1/models')
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.object).toBe('list')
-    const ids = body.data.map((m: any) => m.id)
-    for (const name of ['general', 'coding', 'default-agent']) expect(ids).toContain(name)
+    expect(body.data.map((m: any) => m.id)).toEqual(['engineer'])
+    expect(body.data[0]).toMatchObject({ id: 'engineer', composite: true })
+    for (const leg of ['engineer-knowledge', 'engineer-behavior', 'engineer-preference']) {
+      expect(body.data.map((m: any) => m.id)).not.toContain(leg)
+    }
   })
 })

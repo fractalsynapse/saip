@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { parse, stringify } from 'yaml'
 import { resolveScopes, type CollectionDefinition } from '@saip/shared'
 import type { VllmBackend, VllmChatRequest, VllmChatResponse } from '../src/lib/backends.js'
 import { bootAuthed, tokenConfigPath } from './helpers/authed.js'
@@ -68,7 +69,21 @@ const SESSION_MESSAGES = [
 function configWithReviews(reviews = REVIEWS_YAML): string {
   const dir = mkdtempSync(join(tmpdir(), 'saip-reviews-'))
   const path = join(dir, 'saip.yaml')
-  writeFileSync(path, `${readFileSync(tokenConfigPath(), 'utf8')}\n${reviews}`)
+  // Review-service tests need arbitrary review task/collection shapes (including v1 and routed
+  // collections), so they use a small legacy adapter registry instead of the engineer package.
+  const base = parse(readFileSync(tokenConfigPath(), 'utf8')) as Record<string, any>
+  delete base.extensions
+  const extra = (parse(reviews) ?? {}) as Record<string, any>
+  writeFileSync(path, stringify({
+    ...base,
+    ...extra,
+    adapters: [
+      { name: 'general', scope: 'global', trainable: true, base: 'Qwen/Qwen3.5-4B', training: { strategy: 'knowledge_embedding', data_scopes: ['documents'] } },
+      { name: 'coding', scope: 'domain', trainable: true, base: 'Qwen/Qwen3.5-4B', training: { strategy: 'corrective_sft', data_scopes: ['sessions', 'feedback'] } },
+    ],
+    users: [{ id: 'adrian', adapters: { inference: 'coding@latest' } }],
+    collections: [...(base.collections ?? []), ...(extra.collections ?? [])],
+  }))
   return path
 }
 

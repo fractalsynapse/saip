@@ -69,6 +69,7 @@ async function bootWith(strategy: string | null) {
       SAIP_CONFIG: profileDisabling(strategy),
       SAIP_ENV_FILE: join(tmpdir(), 'saip-none.env'),
       SAIP_SECRETS_FILE: join(tmpdir(), 'saip-absent.json'),
+      SAIP_EXTENSIONS_DIR: join(import.meta.dirname, '..', '..', '.saip', 'extensions'),
     } as Record<string, string>,
     security: { dev_mode: true },
   }) as any
@@ -80,7 +81,7 @@ describe('the deployed profile gates the method (#230)', () => {
     const app = await bootWith('corrective_sft')
     const res = await app.request('/v1/learning/jobs', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ adapter: 'coding' }),
+      body: JSON.stringify({ adapter: 'engineer-behavior' }),
     })
     expect(res.status).toBe(422)
     const body = await res.json()
@@ -91,7 +92,7 @@ describe('the deployed profile gates the method (#230)', () => {
     const app = await bootWith(null)
     const res = await app.request('/v1/learning/jobs', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ adapter: 'coding' }),
+      body: JSON.stringify({ adapter: 'engineer-behavior' }),
     })
     // 202 (queued) or 422 with a scope error if the corpus is empty — either way, NOT method_disabled.
     const body = await res.json().catch(() => ({}))
