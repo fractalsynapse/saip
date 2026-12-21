@@ -47,6 +47,11 @@ export interface ReviewServiceConfig {
   authMiddleware?: MiddlewareHandler<any>
   /** Extension-provided prompt/schema/parser implementations keyed by review task name. */
   taskImplementations?: Record<string, ReviewTaskContribution>
+  /** Observe-only metrics sink for completed/failed/pending reviews. */
+  metrics?: {
+    counter(name: string, tags?: Record<string, string>, value?: number): void
+    gauge(name: string, tags?: Record<string, string>, value?: number): void
+  }
 }
 
 interface SessionManifest {
@@ -102,11 +107,31 @@ export class ReviewService extends Service {
     }
     if (this.cfg.authMiddleware) (this.app as any).use('/v1/data/reviews/*', this.cfg.authMiddleware)
     this.app.post('/v1/data/reviews/retry', (c) => this.manualRetry(c))
+    this.app.get('/v1/data/reviews/status', (c) => this.reviewStatus(c))
     if (cfg.reviews.length === 0) return
     this.ctx.on('data/stored', (payload: { kind: string; id: string }) => {
       if (payload.kind === 'session') this.enqueue(payload.id)
     })
     this.track(this.retryPending())
+    void this.emitPendingGauge().catch(() => undefined)
+  }
+
+  private async reviewStatus(c: any) {
+    const pending = (await this.cfg.storage.list('reviews/pending/')).filter((key) => key.endsWith('.json'))
+    const failed = (await this.cfg.storage.list('reviews/failed/')).filter((key) => key.endsWith('.json'))
+    return c.json({
+      pending: pending.length,
+      failed: failed.length,
+      retrying: this.retrying,
+      pending_sessions: pending.map((key) => key.slice('reviews/pending/'.length, -'.json'.length)).sort(),
+      failed_reviews: failed.map((key) => key.slice('reviews/failed/'.length, -'.json'.length)).sort(),
+    }, 200)
+  }
+
+  private async emitPendingGauge(): Promise<void> {
+    if (!this.cfg.metrics) return
+    const pending = (await this.cfg.storage.list('reviews/pending/')).filter((key) => key.endsWith('.json'))
+    this.cfg.metrics.gauge('saip_reviews_pending', {}, pending.length)
   }
 
   private warn(message: string): void {
@@ -370,6 +395,7 @@ export class ReviewService extends Service {
 
     try {
       await this.cfg.dataFeedback.storeModelReview(reviewInput)
+      this.cfg.metrics?.counter('saip_review_outcomes_total', { kind: task.kind, status: 'complete' })
     } catch (error) {
       await this.writeFailed(id, sessionId, task, target, provenance, (error as Error).message, raw)
     }
@@ -399,6 +425,7 @@ export class ReviewService extends Service {
       failed_at: new Date().toISOString(),
     }
     await this.cfg.storage.put(`reviews/failed/${id}.json`, JSON.stringify(artifact, null, 2))
+    this.cfg.metrics?.counter('saip_review_outcomes_total', { kind: task.kind, status: 'failed' })
   }
 
   private async writePending(sessionId: string, work: PendingWork[]): Promise<void> {
@@ -414,10 +441,12 @@ export class ReviewService extends Service {
       }, null, 2),
     )
     this.scheduleRetry()
+    void this.emitPendingGauge().catch(() => undefined)
   }
 
   private async removePending(sessionId: string): Promise<void> {
     await this.cfg.storage.delete(`reviews/pending/${sessionId}.json`)
+    void this.emitPendingGauge().catch(() => undefined)
   }
 
   private scheduleRetry(): void {

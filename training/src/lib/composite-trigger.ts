@@ -18,7 +18,7 @@
  *    must not be swallowed. The result carries `failed[]` with each reason, and the caller logs it.
  */
 import type { AdapterDefinition, CompilePlan, StorageProvider } from '@saip/shared'
-import type { CompositeMergeService, CompositeEvaluation } from '../plugins/composite-merge.js'
+import type { CompositeMergeService, CompositeEvaluation, ProfileGateDecision } from '../plugins/composite-merge.js'
 import type { ProfileEvaluation } from './profile-benchmark.js'
 
 export interface TriggerResult {
@@ -60,6 +60,8 @@ export interface TriggerOptions {
     candidateVersion: number,
     incumbentVersion: number | null,
   ) => Promise<{ candidate: ProfileEvaluation; incumbent: ProfileEvaluation | null }>
+  /** Observe-only notification of every profile gate verdict, including unpublished ones. */
+  onProfileDecision?: (info: { profile: string; version: number; decision: ProfileGateDecision }) => void
 }
 
 /**
@@ -136,6 +138,9 @@ export async function triggerCompositeRecompile(opts: TriggerOptions): Promise<T
           opts.evaluateProfile!(plan, candidateVersion, incumbentVersion))
         const d = out.decision.decision
         result.gated.push({ name: plan.name, version: out.version, decision: d })
+        try {
+          opts.onProfileDecision?.({ profile: plan.name, version: out.version, decision: out.decision })
+        } catch { /* observation must never block the compile it observes */ }
         if (d === 'committed' || d === 'first_version') {
           result.succeeded.push(out.artifactId)
           const aggregate = out.decision.candidate.aggregate

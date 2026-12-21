@@ -7,10 +7,17 @@ import { describe, it, expect } from 'vitest'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MemoryStorage } from '@saip/shared'
+import { markCollectionDirty, MemoryStorage, type MonitoringProvider } from '@saip/shared'
 import { createApp } from '../src/index.js'
 
 const BASE = 'Qwen/Qwen3.5-4B'
+
+class Sink implements MonitoringProvider {
+  counters: Array<{ name: string; tags: Record<string, string> }> = []
+  counter(name: string, tags: Record<string, string> = {}) { this.counters.push({ name, tags }) }
+  gauge() {}
+  histogram() {}
+}
 
 function config() {
   return {
@@ -55,7 +62,7 @@ async function seededStorage(withKnowledge = true): Promise<MemoryStorage> {
   return storage
 }
 
-async function app(withKnowledge = true) {
+async function app(withKnowledge = true, monitoring?: MonitoringProvider, extraEnv: NodeJS.ProcessEnv = {}) {
   const storage = await seededStorage(withKnowledge)
   const dataDir = mkdtempSync(join(tmpdir(), 'saip-po-data-'))
   const ctx = (await createApp({
@@ -65,7 +72,9 @@ async function app(withKnowledge = true) {
       SAIP_STORAGE: 'memory',
       SAIP_TRAINING_DATA_DIR: dataDir,
       SAIP_ADAPTER_OUTPUT_DIR: dataDir,
+      ...extraEnv,
     },
+    ...(monitoring ? { monitoring } : {}),
   })) as any
   const post = (body: Record<string, unknown> = {}) => ctx.learningApi.app.request('/v1/learning/profiles/engineer/run', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -174,5 +183,46 @@ describe('profile orchestration', () => {
     const listed = await (await a.ctx.learningApi.app.request('/v1/learning/profiles/engineer/runs')).json()
     expect(listed.total).toBe(1)
     expect(listed.entries[0].id).toBe(run.id)
+  })
+
+  it('consumes durable dirty markers, reports automation status, and emits profile metrics', async () => {
+    const sink = new Sink()
+    const a = await app(true, sink)
+    const first = await (await a.post()).json()
+    expect(first.status).toBe('queued')
+    for (const leg of first.legs) await a.ctx.learningApi.store.transition(leg.job_id, 'succeeded')
+
+    const manifest = JSON.parse((await a.storage.get('collections/knowledge/manifest.json'))!)
+    manifest.updated_at = '2026-02-01T00:00:00Z'
+    await a.storage.put('collections/knowledge/manifest.json', JSON.stringify(manifest))
+    await markCollectionDirty(a.storage, { collection: 'knowledge', kind: 'knowledge', reason: 'collection_sync' })
+    const response = await a.ctx.learningApi.app.request('/v1/learning/profiles/run-dirty', { method: 'POST' })
+    expect(response.status).toBe(200)
+    const report = await response.json()
+    expect(report).toMatchObject({ profiles: ['engineer'], cleared: true })
+    expect(report.runs[0].legs.map((leg: any) => [leg.adapter, leg.action])).toEqual([
+      ['leg-a', 'skipped'],
+      ['leg-b', 'queued'],
+    ])
+    expect(await a.storage.get('dirty/collections/knowledge.json')).toBeUndefined()
+
+    const status = await (await a.ctx.learningApi.app.request('/v1/learning/profiles/status')).json()
+    expect(status.entries.find((entry: any) => entry.profile === 'engineer')).toMatchObject({ dirty_collections: [] })
+    expect(status.entries.find((entry: any) => entry.profile === 'engineer').latest_run.profile).toBe('engineer')
+    expect(sink.counters.some((entry) => entry.name === 'saip_profile_runs_total'
+      && entry.tags.profile === 'engineer')).toBe(true)
+    expect(sink.counters.some((entry) => entry.name === 'saip_profile_leg_outcomes_total'
+      && entry.tags.profile === 'engineer' && entry.tags.leg === 'leg-a' && entry.tags.state === 'succeeded')).toBe(true)
+  })
+
+  it('runs dirty profiles on the configured automation interval', async () => {
+    const a = await app(true, undefined, { SAIP_PROFILE_AUTOMATION_INTERVAL_MS: '10' })
+    await markCollectionDirty(a.storage, { collection: 'knowledge', kind: 'knowledge', reason: 'collection_sync' })
+    const deadline = Date.now() + 2000
+    while (Date.now() < deadline && await a.storage.get('dirty/collections/knowledge.json')) {
+      await new Promise((resolve) => setTimeout(resolve, 15))
+    }
+    expect(await a.storage.get('dirty/collections/knowledge.json')).toBeUndefined()
+    expect(await a.jobs()).toHaveLength(2)
   })
 })

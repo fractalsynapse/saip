@@ -43,6 +43,13 @@ export function observeJobTransition(
   // job is waiting; it is not another queueing event and must not inflate the queue counter.
   if (event.from === event.to) return
   metrics.counter('saip_learning_jobs_total', { state: event.to })
+  if (event.record.profile && (event.to === 'succeeded' || event.to === 'failed' || event.to === 'cancelled')) {
+    metrics.counter('saip_profile_leg_outcomes_total', {
+      profile: event.record.profile,
+      leg: event.record.adapter,
+      state: event.to,
+    })
+  }
   if (event.to !== 'succeeded' && event.to !== 'failed' && event.to !== 'cancelled') return
   const seconds = durationSeconds(event.record.created_at, event.at)
   if (seconds !== undefined) metrics.histogram('saip_learning_job_duration_seconds', { state: event.to }, seconds, JOB_DURATION_BUCKETS)
@@ -76,4 +83,31 @@ export function observeUnmeasured(
 export function observeBenchmarkFidelity(metrics: MetricsLike | undefined, adapterId: string, fidelity: number): void {
   if (!metrics || !Number.isFinite(fidelity)) return
   metrics.gauge('saip_learning_fidelity', { adapter: adapterId }, fidelity)
+}
+
+/** A profile gate verdict always counts; scores/promotion time are recorded when measured. */
+export function observeProfileDecision(
+  metrics: MetricsLike | undefined,
+  info: {
+    profile: string
+    decision: {
+      decision: string
+      candidate?: { aggregate?: number }
+      incumbent?: { aggregate?: number } | null
+    }
+  },
+): void {
+  if (!metrics) return
+  metrics.counter('saip_profile_decisions_total', { profile: info.profile, verdict: info.decision.decision })
+  const candidate = info.decision.candidate?.aggregate
+  if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+    metrics.gauge('saip_profile_aggregate_score', { profile: info.profile, side: 'candidate' }, candidate)
+  }
+  const incumbent = info.decision.incumbent?.aggregate
+  if (typeof incumbent === 'number' && Number.isFinite(incumbent)) {
+    metrics.gauge('saip_profile_aggregate_score', { profile: info.profile, side: 'incumbent' }, incumbent)
+  }
+  if (info.decision.decision === 'committed' || info.decision.decision === 'first_version') {
+    metrics.gauge('saip_profile_last_promotion_timestamp_seconds', { profile: info.profile }, Date.now() / 1000)
+  }
 }

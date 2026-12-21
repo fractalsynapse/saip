@@ -15,7 +15,7 @@ import type { AdapterDefinition, CollectionDefinition, CollectionKind, LearningJ
 import { resolveJobLinkage, type JobRequest } from '../lib/job-linkage.js'
 import { JobStore, findSecretParam, newJobId } from '../lib/job-store.js'
 import { jobTransitionHook, type MetricsLike } from '../lib/lifecycle-metrics.js'
-import { resolveScopes } from '@saip/shared'
+import { clearDirtyCollection, listDirtyCollections, resolveScopes } from '@saip/shared'
 import type { TrainingStrategyPlugin } from '../lib/strategy.js'
 import {
   strategyInputFingerprint,
@@ -115,6 +115,14 @@ export interface EnqueueJobResult {
   body: any
 }
 
+export interface DirtyProfilesReport {
+  dirty_collections: string[]
+  profiles: string[]
+  runs: ProfileRunRecord[]
+  errors: Array<{ profile: string; message: string }>
+  cleared: boolean
+}
+
 export class ProfileRunError extends Error {
   constructor(message: string, readonly code: string) {
     super(message)
@@ -155,6 +163,7 @@ export class LearningApiService extends Service {
   private indexStorage?: import('@saip/shared').StorageProvider
   private plugins: TrainingStrategyPlugin[]
   private profileRunQueues = new Map<string, Promise<unknown>>()
+  private dirtyRun?: Promise<DirtyProfilesReport>
   readonly store: JobStore
   /**
    * Resolves when the boot-time interruption sweep finishes. Every route awaits it, so a request
@@ -465,6 +474,40 @@ export class LearningApiService extends Service {
       }
     })
 
+    /** Run every profile whose declared collections have a durable dirty marker (#422). */
+    app.post('/v1/learning/profiles/run-dirty', async (c) => {
+      await this.ready
+      const report = await this.runDirtyProfiles()
+      return c.json(report, 200)
+    })
+
+    /** Automation status: dirty markers, latest run and latest gate decision per profile (#422). */
+    app.get('/v1/learning/profiles/status', async (c) => {
+      await this.ready
+      const storage = this.storeStorage()
+      const markers = await listDirtyCollections(storage)
+      const entries = []
+      for (const profile of this.adapters.filter((adapter) => adapter.profile && adapter.composite)) {
+        const used = new Set(this.profileCollectionNames(profile))
+        const runs = await this.listProfileRuns(profile.name)
+        const decisionKeys = (await storage.list(`adapters/${profile.name}/decisions/`)).filter((key) => key.endsWith('.json')).sort()
+        let latestDecision: unknown
+        if (decisionKeys.length > 0) {
+          try {
+            const raw = await storage.get(decisionKeys[decisionKeys.length - 1])
+            if (raw) latestDecision = JSON.parse(raw)
+          } catch { /* an unreadable decision is reported as absent, never fabricated */ }
+        }
+        entries.push({
+          profile: profile.name,
+          dirty_collections: markers.filter((marker) => used.has(marker.collection)).map((marker) => marker.collection),
+          latest_run: runs[0] ?? null,
+          latest_decision: latestDecision ?? null,
+        })
+      }
+      return c.json({ entries, dirty_collections: markers }, 200)
+    })
+
     /** Queue only the changed strategy legs of a declared profile (#422). */
     app.post('/v1/learning/profiles/:name/run', async (c) => {
       await this.ready
@@ -620,6 +663,59 @@ export class LearningApiService extends Service {
     return next
   }
 
+  /** Collection names consumed by a profile's strategy legs (used to map dirty markers). */
+  private profileCollectionNames(profile: AdapterDefinition): string[] {
+    const names = new Set<string>()
+    for (const component of profile.composite?.components ?? []) {
+      const leg = this.adapters.find((candidate) => candidate.name === component.adapter)
+      for (const name of leg?.training?.collections ?? []) names.add(name)
+    }
+    return [...names]
+  }
+
+  /**
+   * Consume durable collection dirty markers (#422). Only profiles whose leg collections are
+   * among the marked names run; fingerprints still decide which legs change. Markers stay in
+   * place when a profile run errors, so the next tick retries instead of silently dropping work.
+   */
+  runDirtyProfiles(): Promise<DirtyProfilesReport> {
+    if (this.dirtyRun) return this.dirtyRun
+    const run = this.doRunDirtyProfiles().finally(() => { this.dirtyRun = undefined })
+    this.dirtyRun = run
+    return run
+  }
+
+  private async doRunDirtyProfiles(): Promise<DirtyProfilesReport> {
+    await this.ready
+    const storage = this.storeStorage()
+    const markers = await listDirtyCollections(storage)
+    if (markers.length === 0) return { dirty_collections: [], profiles: [], runs: [], errors: [], cleared: true }
+    const dirtyNames = new Set(markers.map((marker) => marker.collection))
+    const affected = this.adapters.filter((adapter) =>
+      adapter.profile && adapter.composite && this.profileCollectionNames(adapter).some((name) => dirtyNames.has(name)))
+    const runs: ProfileRunRecord[] = []
+    const errors: Array<{ profile: string; message: string }> = []
+    for (const profile of affected) {
+      try {
+        runs.push(await this.runProfile(profile.name))
+      } catch (error) {
+        errors.push({ profile: profile.name, message: (error as Error).message })
+      }
+    }
+    let cleared = false
+    if (errors.length === 0) {
+      for (const marker of markers) await clearDirtyCollection(storage, marker.collection)
+      cleared = true
+    }
+    return {
+      dirty_collections: markers.map((marker) => marker.collection),
+      profiles: affected.map((profile) => profile.name),
+      runs,
+      errors,
+      cleared,
+    }
+  }
+
   private async hydrateProfileRun(record: ProfileRunRecord): Promise<ProfileRunRecord> {
     const legs = await Promise.all(record.legs.map(async (leg) => {
       if (!leg.job_id) return leg
@@ -750,7 +846,9 @@ export class LearningApiService extends Service {
         legs,
       }
       await storage.put(`profile-runs/${runId}.json`, JSON.stringify(record, null, 2))
-      return this.hydrateProfileRun(record)
+      const hydrated = await this.hydrateProfileRun(record)
+      this.metricsSink?.counter('saip_profile_runs_total', { profile: profileName, status: hydrated.status })
+      return hydrated
     })
   }
 

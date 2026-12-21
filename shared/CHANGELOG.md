@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Durable collection dirty markers (#422).** `markCollectionDirty`, `listDirtyCollections`, `clearDirtyCollection` and `dirtyCollectionKey` store one marker per collection under `dirty/collections/`, letting inference report changed inputs and training react without scanning histories.
 - **Extension collection source types (#422).** `compileComposition` accepts a generic non-built-in source `type` for knowledge collections so extension-contributed knowledge sources can be declared; built-in git/arxiv/uploads shapes are still validated, and the inference gateway checks that configured custom types are registered.
 - **Evaluation-only resolution and held-out exclusion (#422).** `resolveEvaluationScopes` resolves evaluation collections for benchmark providers, while training job resolution refuses them and subtracts evaluation-collection members of the same kind from every non-evaluation training collection (including knowledge manifests and wide session/feedback selectors).
 - **Profile-orchestration job metadata (#422).** `LearningJobRecord` gains optional `profile`, `profile_run_id` and `input_fingerprint` fields used to deduplicate active profile legs and skip unchanged work.

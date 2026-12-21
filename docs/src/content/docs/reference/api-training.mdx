@@ -54,6 +54,7 @@ window where the card belongs to training.
 | `SAIP_TRAINING_PORT` | `training.port` from `saip.yaml` (8001) | Listen port |
 | `SAIP_TRAINING_RUN` | unset | When `1`, poll for `queued` jobs and execute them one at a time |
 | `SAIP_TRAINING_POLL_SECONDS` | `5` | Interval between claims while running |
+| `SAIP_PROFILE_AUTOMATION_INTERVAL_MS` | `60000` in the training binary; off for library/test construction unless set | Recurring tick that consumes durable dirty collection markers and runs affected profiles; `0` disables it |
 | `SAIP_TRAINING_DATA_DIR` | — | Host directory mirrored to the worker's `/app/data`; unset means no mirror |
 | `SAIP_ADAPTER_OUTPUT_DIR` | — | Host directory for `/app/output`; unset means no artifact is found |
 
@@ -731,8 +732,45 @@ Lists recent runs for one profile, newest first, each hydrated with current leg 
 
 Errors for `POST .../run`: `404 profile_unknown`, `409 profile_run_in_progress`.
 
-Profile runs are currently operator-triggered; automatic dirty-input detection and recurring scheduling
-are not part of this route.
+### POST /v1/learning/profiles/run-dirty
+
+Consumes the durable dirty-input markers under `dirty/collections/` and runs every declared profile whose
+strategy legs reference a marked collection. Only changed legs are queued (fingerprints still decide), and
+markers are cleared once all affected profile runs finish without error. The response reports the marked
+collections, affected profiles, run records, errors and whether markers were cleared:
+
+```json
+{ "dirty_collections": ["engineer-knowledge"], "profiles": ["engineer"], "runs": [ /* ProfileRunRecord */ ],
+  "errors": [], "cleared": true }
+```
+
+The inference gateway writes one marker per non-evaluation collection on a successful collection sync,
+on a stored session, on stored feedback and on a stored document. The training gateway never scans whole
+histories on a tick: it reads only `dirty/collections/*.json`, and a failed profile run leaves the markers
+in place for the next tick.
+
+### GET /v1/learning/profiles/status
+
+Returns each profile's pending dirty collections, latest hydrated run and latest persisted promotion
+decision alongside the raw dirty-marker list. The same decisions and paired scores are also exposed at
+`GET /v1/learning/adapters/:name/decisions` and as Prometheus metrics.
+
+### Automation and metrics
+
+The training binary runs `run-dirty` on `SAIP_PROFILE_AUTOMATION_INTERVAL_MS` (default 60 s), while
+library/test construction stays timer-free unless the variable is explicitly set or
+`profileAutomationIntervalMs` is passed. The tick is serialised per gateway so overlapping ticks cannot
+duplicate profile runs. The gateway emits:
+
+- `saip_profile_runs_total{profile,status}` — durable profile runs by computed status;
+- `saip_profile_leg_outcomes_total{profile,leg,state}` — terminal leg-job outcomes for profile-requested jobs;
+- `saip_profile_decisions_total{profile,verdict}` — every profile gate verdict (`committed`, `deferred`,
+  `first_version`, `unmeasured`);
+- `saip_profile_aggregate_score{profile,side}` — latest paired candidate/incumbent leg-suite aggregate;
+- `saip_profile_last_promotion_timestamp_seconds{profile}` — timestamp of the latest published profile
+  candidate, for promotion cadence.
+
+No secret values are recorded in these metrics; Trackio remains the training-run reporting surface.
 
 ## Error Responses
 

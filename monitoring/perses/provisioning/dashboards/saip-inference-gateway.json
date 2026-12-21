@@ -619,6 +619,137 @@
             }
           ]
         }
+      },
+      "CollectionSyncs": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Collection sync attempts",
+            "description": "saip_collection_syncs_total{collection,status} \u2014 cumulative sync attempts by outcome."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (status) (saip_collection_syncs_total)",
+                    "seriesNameFormat": "{{status}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "CollectionFreshness": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Seconds since collection sync",
+            "description": "time() - saip_collection_last_sync_timestamp_seconds{collection} \u2014 age of the last sync attempt."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "time() - saip_collection_last_sync_timestamp_seconds",
+                    "seriesNameFormat": "{{collection}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ReviewOutcomes": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Review outcomes",
+            "description": "saip_review_outcomes_total{kind,status} \u2014 completed and failed reviewer outputs."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (kind, status) (saip_review_outcomes_total)",
+                    "seriesNameFormat": "{{kind}} {{status}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ReviewsPending": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Pending review sessions",
+            "description": "saip_reviews_pending \u2014 review sessions waiting for a reviewer model or retry."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "saip_reviews_pending"
+                  }
+                }
+              }
+            }
+          ]
+        }
       }
     },
     "layouts": [
@@ -831,6 +962,55 @@
               "height": 7,
               "content": {
                 "$ref": "#/spec/panels/GatewayScrapeSeriesAdded"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Knowledge and review health",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/CollectionSyncs"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/CollectionFreshness"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ReviewOutcomes"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ReviewsPending"
               }
             }
           ]

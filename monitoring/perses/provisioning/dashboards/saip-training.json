@@ -524,6 +524,171 @@
             }
           ]
         }
+      },
+      "ProfileRuns": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Profile runs",
+            "description": "saip_profile_runs_total{profile,status} \u2014 durable profile orchestration runs by status."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (profile, status) (saip_profile_runs_total)",
+                    "seriesNameFormat": "{{profile}} {{status}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ProfileLegOutcomes": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Profile leg job outcomes",
+            "description": "saip_profile_leg_outcomes_total{profile,leg,state} \u2014 terminal outcomes of profile-requested leg jobs."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (profile, leg, state) (saip_profile_leg_outcomes_total)",
+                    "seriesNameFormat": "{{profile}} {{leg}} {{state}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ProfileDecisions": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Profile gate decisions",
+            "description": "saip_profile_decisions_total{profile,verdict} \u2014 committed, deferred, first_version and unmeasured verdicts."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (profile, verdict) (saip_profile_decisions_total)",
+                    "seriesNameFormat": "{{profile}} {{verdict}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ProfileAggregateScore": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Profile aggregate score",
+            "description": "saip_profile_aggregate_score{profile,side} \u2014 paired candidate and incumbent leg-suite aggregates."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "saip_profile_aggregate_score",
+                    "seriesNameFormat": "{{profile}} {{side}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ProfileLastPromotion": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Seconds since last profile promotion",
+            "description": "time() - saip_profile_last_promotion_timestamp_seconds{profile} \u2014 promotion cadence from the gate."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "time() - saip_profile_last_promotion_timestamp_seconds",
+                    "seriesNameFormat": "{{profile}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
       }
     },
     "layouts": [
@@ -709,6 +874,64 @@
               "height": 7,
               "content": {
                 "$ref": "#/spec/panels/TrainingScrapeSeriesAdded"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Profile automation and gates",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ProfileRuns"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ProfileLegOutcomes"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ProfileDecisions"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ProfileAggregateScore"
+              }
+            },
+            {
+              "x": 8,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ProfileLastPromotion"
               }
             }
           ]
