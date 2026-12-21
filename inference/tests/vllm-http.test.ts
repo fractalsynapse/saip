@@ -6,7 +6,7 @@
  * mid-frame, timeout aborts, and which errors are safe to retry. A stubbed fetch would
  * test our reading of the OpenAI SDK docs rather than our client.
  */
-import { describe, it, expect, afterAll, beforeEach } from 'vitest'
+import { describe, it, expect, afterAll, afterEach, beforeEach } from 'vitest'
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { HttpVllmBackend, VllmBackendError } from '../src/lib/vllm-http.js'
@@ -22,18 +22,25 @@ let requests: Array<{ path: string; body: any; headers: Record<string, unknown> 
 function start(h: Handler): Promise<string> {
   handler = h
   return new Promise((resolve) => {
-    server = createServer((req, res) => {
-      let raw = ''
-      req.on('data', (c) => { raw += c })
-      req.on('end', () => {
-        requests.push({ path: req.url ?? '', body: raw ? JSON.parse(raw) : undefined, headers: req.headers })
-        handler(req, raw, res)
+    const create = () => {
+      server = createServer((req, res) => {
+        let raw = ''
+        req.on('data', (c) => { raw += c })
+        req.on('end', () => {
+          requests.push({ path: req.url ?? '', body: raw ? JSON.parse(raw) : undefined, headers: req.headers })
+          handler(req, raw, res)
+        })
       })
-    })
-    server!.listen(0, '127.0.0.1', () => {
-      port = (server!.address() as AddressInfo).port
-      resolve(`http://127.0.0.1:${port}/v1`)
-    })
+      server!.listen(0, '127.0.0.1', () => {
+        port = (server!.address() as AddressInfo).port
+        resolve(`http://127.0.0.1:${port}/v1`)
+      })
+    }
+    // #413: close the previous listener before binding a new one. start() used to reassign `server`
+    // without closing the old one, leaking a listening socket per test; afterAll closed only the
+    // last. Under shuffled order a leaked SSE handler answered a later JSON test → text/event-stream.
+    if (server) server.close(() => create())
+    else create()
   })
 }
 
@@ -53,7 +60,13 @@ const reqOf = (over: Partial<VllmChatRequest> = {}): VllmChatRequest => ({
   model: 'general@42', messages: [{ role: 'user', content: 'hello' }], ...over,
 })
 
-afterAll(async () => { await new Promise<void>((r) => server?.close(() => r())) })
+// #413: guarantee teardown of EVERY listener after each test, not just the last at afterAll.
+afterEach(async () => {
+  await new Promise<void>((r) => { if (server) server.close(() => r()); else r() })
+  server = undefined
+  port = 0
+})
+afterAll(async () => { await new Promise<void>((r) => { if (server) server.close(() => r()); else r() }) })
 beforeEach(() => { requests = [] })
 
 describe('HttpVllmBackend.chat', () => {
@@ -80,6 +93,10 @@ describe('HttpVllmBackend.chat', () => {
   })
 
   it('accepts a base URL with or without a trailing slash and with or without /v1', async () => {
+    // #413: set up THIS test's own JSON server. It used to reuse the module-level port/handler left
+    // by whichever test ran before it — under shuffle that was an SSE handler, so the chat call got
+    // text/event-stream and failed. Order-independent now.
+    await start(json(CHAT_OK))
     for (const form of [`http://127.0.0.1:${port}/v1/`, `http://127.0.0.1:${port}/v1`, `http://127.0.0.1:${port}`]) {
       requests = []
       const backend = new HttpVllmBackend({ baseUrl: form })

@@ -90,7 +90,13 @@ describe('nextQueued finds work without reading the whole history (#335)', () =>
     let calls = 0
     ;(storage as any).get = async (k: string) => { calls += 1; return get(k) }
 
-    // Nothing queued at all — the steady state of an idle platform, polled every few seconds all night.
+    // Nothing queued at all — the steady state of an idle platform, polled every few seconds all
+    // night. Establish the cooldown with ONE unmeasured tick first (#413): the recovery scan is
+    // rate-limited to once per 60 s, so the steady-state idle tick is index-only. Measuring the
+    // very first tick instead would conflate the once-a-minute reconciliation with the every-5-s
+    // idle cost, and (when the cooldown state was a module global) made the result depend on which
+    // test ran before this one. The scan's own bounded cost is pinned by the populated-bucket test.
+    await store.nextQueued({ now: 950_000, scanLimit: 12 })
     calls = 0
     const first = await store.nextQueued({ now: 1_000_000, scanLimit: 12 })
     expect(first).toBeUndefined()

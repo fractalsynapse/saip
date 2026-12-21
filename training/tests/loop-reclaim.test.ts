@@ -11,18 +11,38 @@
  * scripts `ps`/`inspect`/`logs`, records every `rm` invocation, and fails everything else so the run
  * exits fast at `image_missing` — which is itself the proof that the sweep stage was passed.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { transpileModule, ModuleKind, ScriptTarget } from 'typescript'
+import { takeEphemeralPort } from './helpers/ephemeral-port.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const pkg = join(here, '..')
 const repo = join(pkg, '..')
 const script = join(pkg, 'scripts', 'harness-loop.ts')
-const tsx = join(pkg, 'node_modules', '.bin', 'tsx')
+// #413: transpile the REAL script ONCE (beforeAll) and run it as a plain node program per test.
+// Spawning tsx per test put compiler startup inside the 5 s timed path; under parallel-worker CPU
+// contention two tsx spawns blew the timeout (the captured full-suite flake). node startup is
+// ~40 ms and the script's own work is unchanged — same source, transpiled not rewritten, run from
+// training/scripts so import.meta.dirname still resolves the repo. The temp file is removed in
+// afterAll. This is the same "test the built program" stance boot/serve-program take.
+const compiled = join(pkg, 'scripts', '.reclaim-under-test.mjs')
+
+beforeAll(() => {
+  const out = transpileModule(readFileSync(script, 'utf8'), {
+    compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022 },
+  }).outputText
+  writeFileSync(compiled, out)
+})
+afterAll(() => {
+  try { rmSync(compiled, { force: true }) } catch { /* absent is fine */ }
+})
+
+
 
 const SHIM = `#!/usr/bin/env bash
 case "$1" in
@@ -63,7 +83,7 @@ function inspectFixture(id: string, f: { running: boolean; startedAgoMs: number;
   }]))
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'saip-reclaim-'))
   mkdirSync(join(dir, 'inspect'), { recursive: true })
   mkdirSync(join(dir, 'bin'), { recursive: true })
@@ -71,21 +91,22 @@ beforeEach(() => {
   chmodSync(join(dir, 'bin', 'docker'), 0o755)
   writeFileSync(join(dir, 'ps'), '')
   writeFileSync(join(dir, 'rm.log'), '')
-  // Private profile copy carrying the same private web port the env below declares.
-  writeFileSync(join(dir, 'profile.yml'), `baseURL: http://host.docker.internal:${22000 + (process.pid % 500)}/v1\n`)
+  // Ephemeral ports per test (#413): the kernel assigns free ports, so parallel workers cannot
+  // collide (the pid-derived ranges overlapped loop-script's). A private profile copy carries the
+  // SAME web port so the consistency check passes; the repo profile bakes 8711 where a live stack
+  // gateway would make preflight abort on port_conflict before reaching the sweep this suite pins.
+  const webPort = await takeEphemeralPort()
+  const enginePort = await takeEphemeralPort()
+  const trainPort = await takeEphemeralPort()
+  writeFileSync(join(dir, 'profile.yml'), `baseURL: http://host.docker.internal:${webPort}/v1\n`)
   env = {
     ...process.env as Record<string, string>,
     PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
     SAIP_LOOP_LOCK: join(dir, 'loop.lock'),
-    // Private WEB port + a matching private profile copy: the repo profile bakes 8711, and a machine
-    // with the SAIP integration stack running has a LIVE gateway there — preflight would abort on
-    // port_conflict before reaching the sweep this suite pins. SAIP_LOOP_PROFILE_PATH (added with the
-    // same hermeticity fix in loop-script.test.ts) lets the consistency check pass on the private pair.
-    // Below 32768: outside the Linux ephemeral range (see loop-script.test.ts — same flake class).
-    SAIP_LOOP_WEB_PORT: String(22000 + (process.pid % 500)),
+    SAIP_LOOP_WEB_PORT: String(webPort),
     SAIP_LOOP_PROFILE_PATH: join(dir, 'profile.yml'),
-    SAIP_LOOP_ENGINE_PORT: String(21500 + (process.pid % 400)),
-    SAIP_LOOP_TRAIN_PORT: String(23500 + (process.pid % 400)),
+    SAIP_LOOP_ENGINE_PORT: String(enginePort),
+    SAIP_LOOP_TRAIN_PORT: String(trainPort),
     SAIP_LOOP_STORAGE_URL: '',
     SHIM_PS: join(dir, 'ps'),
     SHIM_INSPECT_DIR: join(dir, 'inspect'),
@@ -104,7 +125,7 @@ afterEach(() => {
 })
 
 function run(extra: Record<string, string> = {}) {
-  const r = spawnSync(tsx, [script], { encoding: 'utf8', timeout: 240_000, env: { ...env, ...extra }, cwd: repo })
+  const r = spawnSync(process.execPath, [compiled], { encoding: 'utf8', timeout: 240_000, env: { ...env, ...extra }, cwd: repo })
   return { out: r.stderr + r.stdout, status: r.status, rmLog: readFileSync(join(dir, 'rm.log'), 'utf8') }
 }
 

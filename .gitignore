@@ -82,3 +82,6 @@ cli/.build-provenance/
 /.pr[0-9]*.md
 /.i[0-9]*.md
 /.c[0-9]*.md
+
+# Transpiled program-under-test temp files (#413): built in beforeAll, removed in afterAll
+training/scripts/.*-under-test.mjs
