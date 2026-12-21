@@ -70,7 +70,7 @@ A failed measurement neither commits nor rejects: the `unmeasured` verdict keeps
 
 ```yaml
 adapters:
-  - name: ml-engineer
+  - name: engineer-knowledge
     trainable: true
     training: { strategy: knowledge_embedding, data_scopes: [documents] }
     promotion: { gate: recall-benchmark, margin: 0.01 }
@@ -86,15 +86,15 @@ On a **composite** entry the same `promotion` block means something stronger (#3
 Verdicts (`committed` / `blocked` / `unmeasured`, with every component score) are written to `adapters/<composite>/decisions/` and listed by `GET /v1/learning/adapters/:name/decisions`. `unmeasured` — an engine that cannot be reached even after retries — neither publishes nor rejects.
 
 ```yaml
-  - name: ml-engineer-hybrid
+  - name: engineer-merge
     trainable: false
     composite:
       gain: 1.0
       merge: weighted_linear
       components:
-        - { adapter: ml-engineer, weight: 1.0 }            # knowledge_embedding leaf
-        - { adapter: ml-engineer-behavior, weight: 0.5 }   # corrective_sft leaf
-        - { adapter: ml-engineer-preference, weight: 0.5 } # weighted_kto leaf
+        - { adapter: engineer-knowledge, weight: 1.0 }            # knowledge_embedding leaf
+        - { adapter: engineer-behavior, weight: 0.5 }   # corrective_sft leaf
+        - { adapter: engineer-preference, weight: 0.5 } # weighted_kto leaf
     promotion: { gate: recall-benchmark }   # margin 0: ties publish, strictly-below blocks
 ```
 
@@ -116,7 +116,7 @@ Top-level suite declarations; each names weighted benchmark providers and a repe
 
 ```yaml
 suites:
-  - id: ml-engineer-core
+  - id: engineer-merge-suite
     repeats: 2
     benchmarks:
       - provider: recall

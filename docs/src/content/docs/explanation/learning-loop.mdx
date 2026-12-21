@@ -167,9 +167,9 @@ The harness reaches SAIP through a provider route in its profile
 (`harness/profile/cordis.patch.yml`), and two separate things must line up for a chat turn to be answered by
 a **trained** adapter rather than the base checkpoint:
 
-1. **The model must exist as an alias.** The `saip` provider declares one entry per adapter
-   (`coding`, `general`, `default-agent`), each repeating the engine's window and output limits, because an
-   omitted limit makes the harness send its own default and vLLM rejects the request.
+1. **The model must exist as an alias.** The `saip` provider declares the single public `engineer`
+   model, repeating the engine's window and output limits, because an omitted limit makes the harness
+   send its own default and vLLM rejects the request. The profile's leg adapters remain internal.
 2. **A session must be started with one selected.** `dsh headless` has **no `--model` flag** (its options
    are `--json`, `--session-id`, `--permission-mode`, `--approval-policy`, `--add-dir`), so a headless
    session inherits the profile's `agent-default-model` entry. The interactive UI offers the declared ids in
