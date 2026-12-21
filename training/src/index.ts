@@ -9,7 +9,7 @@
 import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
 import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider,
-  type AuthProvider, type AdapterDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider , monitoringProviderFor} from '@saip/shared'
+  type AuthProvider, type AdapterDefinition, type CollectionDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider , monitoringProviderFor} from '@saip/shared'
 import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
 import { traceStorage } from './lib/storage-trace.js'
 import { observeJobQueued, observeBenchmarkFidelity, observeUnmeasured } from './lib/lifecycle-metrics.js'
@@ -109,6 +109,8 @@ export interface TrainingConfig {
   adapters?: AdapterDefinition[]
   /** Caller → adapter assignment, the source of the inherited default training adapter. */
   users?: Array<{ id: string; adapters: { inference?: string; training?: string } }>
+  /** Declared collections, used to resolve job selectors and snapshots. */
+  collections?: CollectionDefinition[]
 }
 
 export interface CreateAppOptions {
@@ -317,6 +319,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     storage,
     adapters: registryAdapters,
     strategies: plugins,
+    collections: fileConfig?.collections ?? [],
     compositeMerge: (ctx as any).compositeMerge,
     // #376: injected like compositeMerge — the benchmark routes refuse an undeclared ctx read.
     benchmark: (ctx as any).benchmarkService,

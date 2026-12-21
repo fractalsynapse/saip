@@ -11,7 +11,7 @@ import { Service } from 'cordis'
 import { checkCapacity } from '../lib/capacity-preflight.js'
 import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
-import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
+import type { AdapterDefinition, CollectionDefinition, CollectionKind, LearningJobRecord, StorageProvider } from '@saip/shared'
 import { resolveJobLinkage, type JobRequest } from '../lib/job-linkage.js'
 import { JobStore, findSecretParam, newJobId } from '../lib/job-store.js'
 import { jobTransitionHook, type MetricsLike } from '../lib/lifecycle-metrics.js'
@@ -44,6 +44,8 @@ export interface LearningApiConfig {
   trainingConfig?: Record<string, unknown>
   /** Installed strategy plugins, used by the export path and by the default name list. */
   strategies?: TrainingStrategyPlugin[]
+  /** Declared collections from the deployment config, used to resolve job collection selectors. */
+  collections?: CollectionDefinition[]
   /** Resolve a caller id to their default training adapter (users[].adapters.training). */
   defaultAdapterFor?: (callerId?: string) => string | undefined
   /** Optional auth middleware applied to the whole jobs subtree (fail-closed enforcement). */
@@ -122,6 +124,7 @@ export class LearningApiService extends Service {
   private suiteRunner?: LearningApiConfig['suiteRunner']
   private suites?: LearningApiConfig['suites']
   private capacity?: LearningApiConfig['capacity']
+  private collections: CollectionDefinition[]
   private registryAdapters?: import('@saip/shared').AdapterDefinition[]
   private indexStorage?: import('@saip/shared').StorageProvider
   private plugins: TrainingStrategyPlugin[]
@@ -137,6 +140,7 @@ export class LearningApiService extends Service {
     super(ctx, 'learningApi')
     this.adapters = config.adapters ?? []
     this.plugins = config.strategies ?? []
+    this.collections = config.collections ?? []
     this.strategies = config.registeredStrategies ?? this.plugins.map((p) => p.name)
     this.methods = config.methods
     this.trainingConfig = config.trainingConfig
@@ -306,6 +310,7 @@ export class LearningApiService extends Service {
         adapter: job.adapter,
         strategy: job.strategy,
         data_scopes: job.data_scopes,
+        ...(job.collections ? { collections: job.collections } : {}),
         ...(job.data_ids ? { data_ids: job.data_ids } : {}),
         params: job.params ?? {},
         inherited: job.inherited,
@@ -323,14 +328,30 @@ export class LearningApiService extends Service {
       // instead of after a runner exists. A refusal is still a job: the record is transitioned to
       // failed with the structured code, because an untraceable 422 leaves the operator asking why
       // nothing happened, and "nothing happened" is exactly the silence this whole slice is against.
-      const resolution = await resolveScopes(record, this.storeStorage())
+      const resolution = await resolveScopes(record, this.storeStorage(), this.collections)
       if (!resolution.ok) {
         const failed = await this.store.transition(record.id, 'failed', { error: resolution.error })
         return c.json({ error: resolution.error, job: failed ?? { ...record, status: 'failed', error: resolution.error } }, 422)
       }
 
+      const resolvedCollections = resolution.scopes
+        .filter((scope) => scope.collection)
+        .map((scope) => ({
+          name: scope.collection!,
+          kind: (scope.kind === 'documents' ? 'knowledge' : scope.kind) as CollectionKind,
+          keys: scope.keys,
+        }))
+      let accepted = record
+      if (resolvedCollections.length > 0) {
+        const annotated = await this.store.annotate(record.id, { resolved_collections: resolvedCollections })
+        if (!annotated) {
+          return c.json({ error: { code: 'job_record_lost', message: 'the job record disappeared before its collection snapshot could be recorded' } }, 500)
+        }
+        accepted = annotated
+      }
+
       this.ctx.emit('learning/job-queued', { jobId: record.id, adapter: record.adapter, strategy: record.strategy })
-      return c.json(record, 202)
+      return c.json(accepted, 202)
     })
 
     app.get('/v1/learning/jobs/:id', async (c) => {

@@ -208,3 +208,47 @@ describe('resolveJobLinkage — chunk_chars vs sequence_len guard (#376 Phase 0d
   })
 })
 
+describe('resolveJobLinkage — named collections (#422)', () => {
+  const collectionAdapter = leaf('engineer-behavior', {
+    training: {
+      strategy: 'corrective_sft',
+      data_scopes: ['sessions', 'feedback'],
+      collections: ['engineer-sessions', 'engineer-human-feedback', 'engineer-model-reviews'],
+    },
+  } as Partial<AdapterDefinition>)
+  const ctx = {
+    adapters: [collectionAdapter, leaf('legacy')],
+    registeredStrategies: ['corrective_sft'],
+  }
+
+  it('inherits attached collections when the request selects none', () => {
+    const r = resolveJobLinkage({ adapter: 'engineer-behavior' }, ctx)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.job.collections).toEqual(['engineer-sessions', 'engineer-human-feedback', 'engineer-model-reviews'])
+    expect(r.job.inherited.collections).toBe(true)
+  })
+
+  it('lets a job select a non-empty subset of attached collections', () => {
+    const r = resolveJobLinkage({
+      adapter: 'engineer-behavior',
+      collections: ['engineer-sessions', 'engineer-model-reviews'],
+    }, ctx)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.job.collections).toEqual(['engineer-sessions', 'engineer-model-reviews'])
+    expect(r.job.inherited.collections).toBe(false)
+    expect(r.job.data_scopes).toEqual(['sessions', 'feedback'])
+  })
+
+  it('refuses collections the adapter does not attach, invalid lists, and undeclared adapter collections', () => {
+    const unknown = resolveJobLinkage({ adapter: 'engineer-behavior', collections: ['other'] }, ctx)
+    expect(unknown.ok || unknown.error.code).toBe('collection_not_attached')
+    const empty = resolveJobLinkage({ adapter: 'engineer-behavior', collections: [] }, ctx)
+    expect(empty.ok || empty.error.code).toBe('invalid_collections')
+    const duplicate = resolveJobLinkage({ adapter: 'engineer-behavior', collections: ['engineer-sessions', 'engineer-sessions'] }, ctx)
+    expect(duplicate.ok || duplicate.error.code).toBe('invalid_collections')
+    const legacy = resolveJobLinkage({ adapter: 'legacy', collections: ['engineer-sessions'] }, ctx)
+    expect(legacy.ok || legacy.error.code).toBe('collection_not_attached')
+  })
+})

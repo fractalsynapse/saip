@@ -10,9 +10,9 @@
  */
 
 import { validateRegistry } from './adapter-registry.js'
-import type { AdapterDefinition, AdapterScope, CompositeSpec, PromotionGate, ReviewKind } from './types.js'
-
-export type CollectionKind = 'knowledge' | 'sessions' | 'feedback'
+import type {
+  AdapterDefinition, AdapterScope, CollectionKind, CompositeSpec, FeedbackSource, PromotionGate, ReviewKind,
+} from './types.js'
 
 export interface GitCollectionSource {
   type: 'git'
@@ -46,6 +46,10 @@ export interface CollectionSelector {
   session_ids?: string[]
   since?: string
   until?: string
+  /** Feedback provenance filter (#422); absent source on legacy records counts as human. */
+  sources?: FeedbackSource[]
+  /** Feedback review-kind filter (#422). */
+  review_kinds?: ReviewKind[]
 }
 
 export interface CollectionDefinition {
@@ -182,6 +186,10 @@ const COLLECTION_KINDS: readonly string[] = ['knowledge', 'sessions', 'feedback'
 const SCOPES: readonly string[] = ['global', 'domain', 'project', 'user']
 const MERGE_ALGORITHMS: readonly string[] = ['weighted_linear', 'ties', 'dare']
 const REVIEW_KINDS: readonly string[] = ['success', 'reaction']
+const FEEDBACK_SOURCES: readonly string[] = ['human', 'systemone', 'model-review']
+const COLLECTION_SELECTOR_FIELDS: readonly string[] = [
+  'tags', 'session_ids', 'since', 'until', 'sources', 'review_kinds',
+]
 const COLLECTION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const GIT_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 
@@ -264,8 +272,52 @@ function validateSource(source: unknown, path: string, errors: CompositionError[
   errors.push({ path: `${path}.type`, code: 'invalid_source', message: `unknown collection source type: ${String(source.type)}` })
 }
 
+function validateCollectionSelector(selector: unknown, kind: CollectionKind, path: string, errors: CompositionError[]): void {
+  if (!isRecord(selector)) {
+    errors.push({ path, code: 'invalid_selector', message: 'selector must be an object' })
+    return
+  }
+  for (const key of Object.keys(selector)) {
+    if (!COLLECTION_SELECTOR_FIELDS.includes(key)) {
+      errors.push({ path: `${path}.${key}`, code: 'invalid_selector', message: `unknown selector field: ${key}` })
+    }
+  }
+  if (selector.session_ids !== undefined
+    && (!Array.isArray(selector.session_ids) || selector.session_ids.some((id) => !isNonEmptyString(id)))) {
+    errors.push({ path: `${path}.session_ids`, code: 'invalid_selector', message: 'session_ids must be a list of non-empty strings' })
+  }
+  for (const field of ['since', 'until'] as const) {
+    if (selector[field] !== undefined
+      && (!isNonEmptyString(selector[field]) || Number.isNaN(Date.parse(selector[field] as string)))) {
+      errors.push({ path: `${path}.${field}`, code: 'invalid_selector', message: `${field} must be an ISO 8601 date/time` })
+    }
+  }
+  if (selector.tags !== undefined) {
+    errors.push({ path: `${path}.tags`, code: 'invalid_selector', message: 'tags are reserved and are not supported for session or feedback selectors' })
+  }
+  if (kind === 'sessions') {
+    for (const field of ['sources', 'review_kinds'] as const) {
+      if (selector[field] !== undefined) {
+        errors.push({ path: `${path}.${field}`, code: 'invalid_selector', message: `${field} only applies to feedback collections` })
+      }
+    }
+    return
+  }
+  if (selector.sources !== undefined
+    && (!Array.isArray(selector.sources) || selector.sources.some((source) => !FEEDBACK_SOURCES.includes(String(source))))) {
+    errors.push({ path: `${path}.sources`, code: 'invalid_selector', message: `sources must be a list drawn from ${FEEDBACK_SOURCES.join(', ')}` })
+  }
+  if (selector.review_kinds !== undefined
+    && (!Array.isArray(selector.review_kinds) || selector.review_kinds.some((kind) => !REVIEW_KINDS.includes(String(kind))))) {
+    errors.push({ path: `${path}.review_kinds`, code: 'invalid_selector', message: `review_kinds must be a list drawn from ${REVIEW_KINDS.join(', ')}` })
+  }
+}
+
 function validateCollectionSourceList(collection: CollectionDefinition, path: string, errors: CompositionError[]): void {
   if (collection.kind === 'knowledge') {
+    if (collection.selector !== undefined) {
+      errors.push({ path: `${path}.selector`, code: 'invalid_selector', message: 'knowledge collections use sources, not a selector' })
+    }
     if (!Array.isArray(collection.sources) || collection.sources.length === 0) {
       errors.push({ path: `${path}.sources`, code: 'missing_sources', message: 'a knowledge collection requires at least one source' })
       return
@@ -276,8 +328,8 @@ function validateCollectionSourceList(collection: CollectionDefinition, path: st
   if (collection.sources && collection.sources.length > 0) {
     errors.push({ path: `${path}.sources`, code: 'sources_not_supported', message: `${collection.kind} collections are saved selectors, not source sets` })
   }
-  if (collection.selector !== undefined && !isRecord(collection.selector)) {
-    errors.push({ path: `${path}.selector`, code: 'invalid_selector', message: 'selector must be an object' })
+  if (collection.selector !== undefined) {
+    validateCollectionSelector(collection.selector, collection.kind, `${path}.selector`, errors)
   }
 }
 

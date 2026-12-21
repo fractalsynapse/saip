@@ -18,7 +18,8 @@
  * green job record as the only trace.
  */
 import type { StorageProvider } from './storage.js'
-import type { LearningJobRecord } from './types.js'
+import type { CollectionDefinition, CollectionSelector } from './composition.js'
+import type { CollectionKind, LearningJobRecord, ResolvedCollection } from './types.js'
 
 export type ScopeKind = 'sessions' | 'feedback' | 'documents' | 'library'
 
@@ -26,16 +27,20 @@ export interface ResolvedScope {
   /** The scope string exactly as the adapter or request declared it. */
   scope: string
   kind: ScopeKind
+  /** Name of the resolved collection, when this scope came from named collections. */
+  collection?: string
   /** Member keys, sorted, all confirmed present at resolution time. */
   keys: string[]
 }
 
-export type ScopeError = { code: 'no_scopes' | 'unknown_scope' | 'library_not_found' | 'library_empty' | 'empty_scope'; message: string }
+export type ScopeError = { code: 'no_scopes' | 'unknown_scope' | 'library_not_found' | 'library_empty' | 'empty_scope'
+  | 'collection_not_found' | 'collection_not_materialized' | 'evaluation_collection' | 'invalid_collection_selector'; message: string }
 
 export type ScopeResolution = { ok: true; scopes: ResolvedScope[] } | { ok: false; error: ScopeError }
 
 /** Minimal job shape: resolution needs the scopes and an optional id narrowing, nothing else. */
-type ScopeInput = Pick<LearningJobRecord, 'data_scopes'> & Partial<Pick<LearningJobRecord, 'data_ids'>>
+type ScopeInput = Pick<LearningJobRecord, 'data_scopes'>
+  & Partial<Pick<LearningJobRecord, 'data_ids' | 'collections' | 'resolved_collections'>>
 
 const LIBRARY_PREFIX = 'library:'
 
@@ -96,7 +101,30 @@ type ScopeOutcome = { ok: true; resolved: ResolvedScope } | { ok: false; error: 
  * three-scope job waits one slow read instead of three. Measured live before this change: 24 s and
  * 434 R2 round-trips per acceptance, ~428 of them serial per-document LISTs.
  */
-export async function resolveScopes(job: ScopeInput, storage: StorageProvider): Promise<ScopeResolution> {
+export async function resolveScopes(
+  job: ScopeInput,
+  storage: StorageProvider,
+  collectionDefinitions: CollectionDefinition[] = [],
+): Promise<ScopeResolution> {
+  // A queued job's collection snapshot is the authority once it exists: membership was resolved at
+  // queue time, and re-reading storage here would let later ingestion change a claimed dataset.
+  if (job.resolved_collections && job.resolved_collections.length > 0) {
+    return { ok: true, scopes: job.resolved_collections.map(scopeFromSnapshot) }
+  }
+  if (job.collections && job.collections.length > 0) {
+    const resolution = await resolveCollections(job.collections, storage, collectionDefinitions)
+    if (!resolution.ok) return resolution
+    const ids = job.data_ids?.length ? job.data_ids : undefined
+    if (!ids) return resolution
+    const scopes = resolution.scopes.map((scope) => ({
+      ...scope,
+      keys: scope.keys.filter((key) => matchesId(key, ids)),
+    }))
+    const emptyScope = scopes.find((scope) => scope.keys.length === 0)
+    if (emptyScope) return empty(emptyScope.scope, `collection "${emptyScope.collection}" had no members matching data_ids.`)
+    return { ok: true, scopes }
+  }
+
   const scopes = job.data_scopes ?? []
   if (scopes.length === 0) {
     return {
@@ -174,6 +202,199 @@ export async function resolveScopes(job: ScopeInput, storage: StorageProvider): 
     resolved.push(outcome.resolved)
   }
   return { ok: true, scopes: resolved }
+}
+
+function scopeFromSnapshot(snapshot: ResolvedCollection): ResolvedScope {
+  const kind: ScopeKind = snapshot.kind === 'knowledge' ? 'documents' : snapshot.kind
+  return {
+    scope: `collection:${snapshot.name}`,
+    collection: snapshot.name,
+    kind,
+    keys: [...snapshot.keys].sort(),
+  }
+}
+
+async function resolveCollections(
+  names: string[],
+  storage: StorageProvider,
+  definitions: CollectionDefinition[],
+): Promise<ScopeResolution> {
+  const byName = new Map(definitions.map((definition) => [definition.name, definition]))
+  const outcomes = await Promise.all(names.map((name) => resolveCollection(name, byName.get(name), storage)))
+  const scopes: ResolvedScope[] = []
+  for (const outcome of outcomes) {
+    if (!outcome.ok) return { ok: false, error: outcome.error }
+    scopes.push(outcome.resolved)
+  }
+  return { ok: true, scopes }
+}
+
+function collectionError(code: ScopeError['code'], message: string): { ok: false; error: ScopeError } {
+  return { ok: false, error: { code, message } }
+}
+
+function checkSelector(definition: CollectionDefinition): string | undefined {
+  if (definition.kind === 'knowledge') {
+    return definition.selector !== undefined ? 'knowledge collections use sources, not a selector' : undefined
+  }
+  const selector = definition.selector
+  if (selector === undefined) return undefined
+  if (!selector || typeof selector !== 'object' || Array.isArray(selector)) return 'selector must be an object'
+  const allowed = definition.kind === 'feedback'
+    ? new Set(['session_ids', 'since', 'until', 'sources', 'review_kinds'])
+    : new Set(['session_ids', 'since', 'until'])
+  for (const key of Object.keys(selector)) {
+    if (!allowed.has(key)) return `selector field "${key}" is not supported for ${definition.kind} collections`
+  }
+  for (const value of [selector.since, selector.until]) {
+    if (value !== undefined && (typeof value !== 'string' || Number.isNaN(Date.parse(value)))) {
+      return 'selector since/until must be ISO 8601 date/time strings'
+    }
+  }
+  if (selector.session_ids !== undefined
+    && (!Array.isArray(selector.session_ids) || selector.session_ids.some((id) => typeof id !== 'string' || !id.trim()))) {
+    return 'selector session_ids must be a list of non-empty strings'
+  }
+  if (definition.kind === 'feedback') {
+    const validSources = ['human', 'systemone', 'model-review']
+    if (selector.sources !== undefined
+      && (!Array.isArray(selector.sources) || selector.sources.some((source) => !validSources.includes(String(source))))) {
+      return 'selector sources must be drawn from human, systemone and model-review'
+    }
+    const validKinds = ['success', 'reaction']
+    if (selector.review_kinds !== undefined
+      && (!Array.isArray(selector.review_kinds) || selector.review_kinds.some((kind) => !validKinds.includes(String(kind))))) {
+      return 'selector review_kinds must be drawn from success and reaction'
+    }
+  }
+  return undefined
+}
+
+async function resolveCollection(
+  name: string,
+  definition: CollectionDefinition | undefined,
+  storage: StorageProvider,
+): Promise<ScopeOutcome> {
+  if (!definition) {
+    return collectionError('collection_not_found', `no collection named "${name}" is declared in collections:.`)
+  }
+  if (definition.evaluation) {
+    return collectionError('evaluation_collection', `collection "${name}" is marked evaluation and cannot feed a training job.`)
+  }
+  const badSelector = checkSelector(definition)
+  if (badSelector) {
+    return collectionError('invalid_collection_selector', `collection "${name}": ${badSelector}`)
+  }
+  if (definition.kind === 'knowledge') return resolveKnowledgeCollection(definition, storage)
+  if (definition.kind === 'sessions') return resolveSessionsCollection(definition, storage)
+  if (definition.kind === 'feedback') return resolveFeedbackCollection(definition, storage)
+  return collectionError('unknown_scope', `collection "${name}" has unsupported kind "${String(definition.kind)}".`)
+}
+
+async function resolveKnowledgeCollection(definition: CollectionDefinition, storage: StorageProvider): Promise<ScopeOutcome> {
+  const scope = `collection:${definition.name}`
+  const raw = await storage.get(`collections/${definition.name}/manifest.json`)
+  if (!raw) {
+    return collectionError(
+      'collection_not_materialized',
+      `collection "${definition.name}" has no materialized manifest at collections/${definition.name}/manifest.json; run its ingestion/sync first.`,
+    )
+  }
+  let manifest: { kind?: string; evaluation?: boolean; members?: unknown }
+  try { manifest = JSON.parse(raw) as { kind?: string; evaluation?: boolean; members?: unknown } } catch {
+    return collectionError('collection_not_materialized', `collections/${definition.name}/manifest.json is not readable JSON.`)
+  }
+  if (manifest.kind !== 'knowledge' || !Array.isArray(manifest.members)) {
+    return collectionError('collection_not_materialized', `collections/${definition.name}/manifest.json is not a knowledge collection manifest.`)
+  }
+  if (manifest.evaluation) {
+    return collectionError('evaluation_collection', `collection "${definition.name}" is marked evaluation and cannot feed a training job.`)
+  }
+  const members = manifest.members.filter((id): id is string => typeof id === 'string' && id.length > 0)
+  if (members.length === 0) {
+    return empty(scope, `collection "${definition.name}" has no materialized members.`)
+  }
+  const keys = await documentKeys(storage, members)
+  if (keys.length === 0) {
+    return empty(scope, `collection "${definition.name}" has no present knowledge objects for its ${members.length} recorded members.`)
+  }
+  return { ok: true, resolved: { scope, collection: definition.name, kind: 'documents', keys } }
+}
+
+function withinBounds(value: string | undefined, selector: CollectionSelector): boolean {
+  if (selector.since === undefined && selector.until === undefined) return true
+  if (!value) return false
+  const time = Date.parse(value)
+  if (Number.isNaN(time)) return false
+  if (selector.since !== undefined && time < Date.parse(selector.since)) return false
+  if (selector.until !== undefined && time > Date.parse(selector.until)) return false
+  return true
+}
+
+async function resolveSessionsCollection(definition: CollectionDefinition, storage: StorageProvider): Promise<ScopeOutcome> {
+  const scope = `collection:${definition.name}`
+  const selector = definition.selector ?? {}
+  const keys = (await storage.list('sessions/')).filter((key) => key.endsWith('/conversation.jsonl'))
+  const byId = new Map<string, string>()
+  for (const key of keys) {
+    const id = key.split('/')[1]
+    if (id) byId.set(id, key)
+  }
+  let ids = selector.session_ids ? selector.session_ids.filter((id) => byId.has(id)) : [...byId.keys()]
+  if (selector.since !== undefined || selector.until !== undefined) {
+    const started = await mapLimit(ids, 8, async (id) => {
+      try {
+        const raw = await storage.get(`sessions/${id}/manifest.json`)
+        const manifest = raw ? JSON.parse(raw) : undefined
+        return { id, started_at: typeof manifest?.started_at === 'string' ? manifest.started_at : undefined }
+      } catch { return { id, started_at: undefined } }
+    })
+    ids = started.filter((entry) => withinBounds(entry.started_at, selector)).map((entry) => entry.id)
+  }
+  if (ids.length === 0) {
+    return empty(scope, `collection "${definition.name}" resolved to no sessions matching its selector.`)
+  }
+  return {
+    ok: true,
+    resolved: {
+      scope,
+      collection: definition.name,
+      kind: 'sessions',
+      keys: ids.map((id) => byId.get(id)!).filter(Boolean).sort(),
+    },
+  }
+}
+
+async function resolveFeedbackCollection(definition: CollectionDefinition, storage: StorageProvider): Promise<ScopeOutcome> {
+  const scope = `collection:${definition.name}`
+  const selector = definition.selector ?? {}
+  const all = (await storage.list('feedback/')).filter((key) => key.endsWith('.json') && !key.endsWith('_index.json'))
+  let keys = all
+  if (selector.session_ids !== undefined || selector.since !== undefined || selector.until !== undefined
+    || selector.sources !== undefined || selector.review_kinds !== undefined) {
+    const records = await mapLimit(all, 8, async (key) => {
+      try {
+        const raw = await storage.get(key)
+        return { key, record: raw ? JSON.parse(raw) as any : undefined }
+      } catch { return { key, record: undefined } }
+    })
+    keys = records
+      .filter(({ record }) => {
+        if (!record || typeof record !== 'object') return false
+        if (selector.session_ids !== undefined && !selector.session_ids.includes(String(record.session_id))) return false
+        if (selector.sources !== undefined && !selector.sources.includes((record.source ?? 'human') as any)) return false
+        if (selector.review_kinds !== undefined && !selector.review_kinds.includes(record.review_kind)) return false
+        return withinBounds(typeof record.created_at === 'string' ? record.created_at : undefined, selector)
+      })
+      .map(({ key }) => key)
+  }
+  if (keys.length === 0) {
+    return empty(scope, `collection "${definition.name}" resolved to no feedback records matching its selector.`)
+  }
+  return {
+    ok: true,
+    resolved: { scope, collection: definition.name, kind: 'feedback', keys: keys.sort() },
+  }
 }
 
 function empty(scope: string, detail: string): { ok: false; error: ScopeError } {

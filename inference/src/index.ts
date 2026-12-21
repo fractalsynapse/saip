@@ -188,8 +188,8 @@ export async function createApp(opts: CreateAppOptions = {}) {
 
   // Collection and review declarations are validated by the same composition compiler the
   // extension packages use. This build materializes knowledge collections populated by uploads,
-  // git and arxiv sources; refusing the rest at boot keeps a declared source from being silently
-  // unread until its ingestion/training consumer lands (#422).
+  // git and arxiv sources; session/feedback collections are declarations training resolves as
+  // selectors, so the inference gateway accepts them without creating a manifest.
   const composition = compileComposition({
     collections: config.collections ?? [],
     reviews: config.reviews ?? [],
@@ -198,15 +198,6 @@ export async function createApp(opts: CreateAppOptions = {}) {
     const detail = composition.errors.map((e) => `${e.code}@${e.path}: ${e.message}`).join('; ')
     throw new Error(`invalid collections config: ${detail}`)
   }
-  for (const collection of composition.collections) {
-    if (collection.kind !== 'knowledge') {
-      throw new Error(
-        `invalid collections config: collection "${collection.name}" has kind "${collection.kind}"; `
-        + 'only knowledge collections are supported by the inference gateway yet',
-      )
-    }
-  }
-
   await ctx.plugin(MetricsService, { provider: opts.monitoring ?? monitoringProviderFor(opts.env ?? process.env) })
   // The compiler was previously installed with no arguments at all, which made it inert: its defaults are
   // an empty adapter list and a version source that answers `undefined`, so `plan()` returned

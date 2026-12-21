@@ -178,9 +178,13 @@ export interface LearningJobRecord {
   adapter: string
   strategy: string
   data_scopes: string[]
+  /** Named collections selected for this job, when the adapter declares training.collections. */
+  collections?: string[]
+  /** Member keys resolved for each selected collection at queue time. */
+  resolved_collections?: ResolvedCollection[]
   data_ids?: string[]
   params: Record<string, unknown>
-  inherited: { strategy: boolean; data_scopes: boolean }
+  inherited: { strategy: boolean; data_scopes: boolean; collections?: boolean }
   status: LearningJobStatus
   error?: { code: string; message: string }
   /**
@@ -286,6 +290,17 @@ export interface SessionManifest {
 /** Review task kind (#422). Success reviews judge whether a turn achieved its objective; reactions
  * rate a turn using the human's next message as evidence. */
 export type ReviewKind = 'success' | 'reaction'
+
+/** Collection kind (#422). Knowledge collections own documents; session and feedback collections
+ * are saved selectors resolved by the training gateway. */
+export type CollectionKind = 'knowledge' | 'sessions' | 'feedback'
+
+/** Resolved membership snapshot for one named collection, recorded on a learning job (#422). */
+export interface ResolvedCollection {
+  name: string
+  kind: CollectionKind
+  keys: string[]
+}
 
 /** Provenance for a feedback record produced by a model review rather than a human click. */
 export interface ReviewerProvenance {
