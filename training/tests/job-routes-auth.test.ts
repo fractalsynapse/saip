@@ -77,6 +77,15 @@ describe('Learning API auth covers the whole jobs subtree', () => {
     expect(res.status).toBe(401)
   })
 
+  it('profile run, status and list routes are fail-closed', async () => {
+    const run = await anon('/v1/learning/profiles/engineer/run', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    })
+    expect(run.status).toBe(401)
+    expect((await anon('/v1/learning/profile-runs/prun-unknown')).status).toBe(401)
+    expect((await anon('/v1/learning/profiles/engineer/runs')).status).toBe(401)
+  })
+
   it('the record is not disclosed in the refusal body', async () => {
     const created = await authed('/v1/learning/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'coding' }) })
     const { id } = await created.json()
