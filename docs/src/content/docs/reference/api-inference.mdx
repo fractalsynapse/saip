@@ -217,7 +217,9 @@ another.
 
 ## GET /v1/models
 
-Lists available adapters for the authenticated caller.
+Lists available **model profiles** for the authenticated caller. The shipped deployment advertises
+only `engineer`; its strategy legs are implementation components and are not advertised as public
+models. An explicit request naming a retired adapter or unknown name resolves to a 404.
 
 ### Response
 
@@ -226,11 +228,10 @@ Lists available adapters for the authenticated caller.
   "object": "list",
   "data": [
     {
-      "id": "general@000042",
+      "id": "engineer",
       "object": "model",
-      "owned_by": "saip",
-      "base_model": "Qwen/Qwen3.5-4B",
-      "training_method": "corrective_sft"
+      "scope": "global",
+      "composite": true
     }
   ]
 }
