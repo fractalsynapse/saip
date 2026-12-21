@@ -81,6 +81,49 @@ Two controls close the recurrence path:
   `SAIP_RETENTION_ENABLED=0` disables the sweep. Retention is maintenance, not a verdict: a failure
   there is logged and never fails the job.
 
+#### Operator runbook: manual sweep
+
+The automatic sweep runs on job completion; to reclaim space NOW (or inspect a plan first), run the
+committed script inside the training gateway container, where both roots and the R2 credentials are
+visible. The bucket is passed explicitly to the storage factory from the container environment —
+`storageProviderFor` reads it from config, not from env directly:
+
+```sh
+# from the repo root
+docker cp training/scripts/retention-sweep.mjs training-training-api-1:/tmp/retention-sweep.mjs
+
+# dry-run (default): print the exact plan, touch nothing
+docker exec training-training-api-1 node /tmp/retention-sweep.mjs
+
+# apply: delete exactly the planned paths (checkpoint-* dirs and merged model.safetensors only)
+docker exec training-training-api-1 node /tmp/retention-sweep.mjs --apply
+
+# options: --keep-last N (default 3), --roots /app/output:/app/legacy-output
+```
+
+Promotion evidence is the live registry: a job is prunable only when a published version's manifest
+names it as `training_run`. Before an apply, capture a safety inventory (sha256 of every file outside
+`checkpoint-*` dirs and not named `model.safetensors`, plus a full listing and `df`/`df -i`); after,
+re-hash and diff — the protected diff must be empty and the deleted set must equal the plan.
+
+#### Operator runbook: reading a preflight refusal
+
+A 503 `capacity_preflight_failed` from `POST /v1/learning/jobs` means the deployment cannot hold the
+run right now — nothing was queued, no record or object was written. The message has three parts:
+
+1. **Which filesystem** — the adapter-output mount (`/app/output`) for the bytes arm, or the
+   monitored tmp dir (`/host-tmp` in the dev compose — the HOST's `/tmp`, where the docker daemon
+   writes metadata) for the inode arm.
+2. **Free vs required** — e.g. `268.3 GiB free, 931322.6 GiB required` (bytes) or `4189793 free,
+   5000000 required` (inodes). The free number is measured through the mount at refusal time.
+3. **The remedy** — run the retention dry-run to see the reclaimable plan, remove dead artifacts, or
+   adjust `SAIP_TRAINING_MIN_FREE_BYTES` / `SAIP_TRAINING_MIN_FREE_INODES` if this deployment's jobs
+   are genuinely smaller than the defaults.
+
+A refusal naming a probe error (`cannot read the filesystem`) is the fail-closed arm: the mount is
+missing or unreadable, and an unmeasurable capacity is not a capacity. Fix the mount, not the
+threshold.
+
 **Queue hygiene (#355).** A deferred job stays queued until some gateway claims it — which is correct for
 overnight sleep cycles and wrong for a job queued by accident. `POST /v1/learning/jobs/<id>/cancel` (or
 `saip jobs cancel <id>`) makes cancellation explicit: queued → `cancelled`, terminal, respected by every
