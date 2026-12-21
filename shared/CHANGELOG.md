@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Review feedback-collection routing validation (#422).** `compileComposition` now rejects a review whose named `feedback_collection` is not a feedback collection or whose selector excludes `model-review` or that review's kind.
 - **Arxiv full-text search option (#422).** `ArxivCollectionSource` and `ArxivSearchDefinition` gain optional `full_text` for sources/searches that should ingest the paper PDF rather than only the abstract.
 - **Knowledge provenance fields (#422).** `KnowledgeManifest` gains optional `origin` and `source_revision` fields for upload/source provenance.
 - **KTO weight semantics in job dataset summaries (#422).** `LearningJobRecord.dataset` gains optional `kto_weights` and `kto_weight_semantics` fields for per-example-weighted KTO exports.
