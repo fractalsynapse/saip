@@ -1,0 +1,2213 @@
+{
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "saip-inference-engine",
+    "project": "saip"
+  },
+  "spec": {
+    "display": {
+      "name": "SAIP Inference \u2014 vLLM Engine",
+      "description": "Every vLLM 0.31.0 engine metric: capacity, tokens, caches, latency, request shape, HTTP server and process/Python runtime."
+    },
+    "duration": "1h",
+    "refreshInterval": "30s",
+    "links": [
+      {
+        "name": "SAIP Platform \u2014 Overview",
+        "url": "/projects/saip/dashboards/saip-platform",
+        "tooltip": "Health, top-line metrics and the map of the specialized dashboards.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Inference \u2014 Gateway",
+        "url": "/projects/saip/dashboards/saip-inference-gateway",
+        "tooltip": "Gateway business counters and HTTP traffic by matched route (rate, latency, errors).",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Training \u2014 Learning & Jobs",
+        "url": "/projects/saip/dashboards/saip-training",
+        "tooltip": "Learning-job lifecycle, durations by outcome, queue activity and benchmark fidelity.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Telemetry \u2014 Scrape & Metrics Catalog",
+        "url": "/projects/saip/dashboards/saip-telemetry",
+        "tooltip": "Scrape health across jobs, Prometheus runtime health and a live, filterable catalog of every metric in Prometheus.",
+        "targetBlank": false
+      }
+    ],
+    "panels": {
+      "About": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "How to read the engine dashboard"
+          },
+          "plugin": {
+            "kind": "Markdown",
+            "spec": {
+              "text": "All metric families the vLLM 0.31.0 engine exposes are on this page: the `vllm:*` counters, gauges and histograms, plus the engine's own HTTP-server, process and Python runtime metrics and its scrape health.\n\n- **Counters** are shown as rates (per second) over 5 minutes.\n- **Histograms** are shown as percentiles via `histogram_quantile`.\n- **Info-style metrics** (cache configuration, LoRA info, Python version) are shown as tables so every label is visible.\n- `engine_sleep_state` is a gauge where 1 marks the current sleep state; the legend names each state."
+            }
+          }
+        }
+      },
+      "EngineUp": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine scrape target up",
+            "description": "up{job=\"vllm-engine\"} \u2014 1 while Prometheus can scrape the engine."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "up{job=\"vllm-engine\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineSleepState": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine sleep state",
+            "description": "vllm:engine_sleep_state \u2014 1 marks the current state (awake / sleeping), labelled by sleep_state."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "vllm:engine_sleep_state",
+                    "seriesNameFormat": "{{sleep_state}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineKVCache": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "KV cache utilization (0\u20131)",
+            "description": "vllm:kv_cache_usage_perc \u2014 fraction of the KV cache in use; high means near capacity."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "vllm:kv_cache_usage_perc"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineRunning": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Running requests",
+            "description": "vllm:num_requests_running by model."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (model_name) (vllm:num_requests_running)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineWaiting": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Waiting requests",
+            "description": "vllm:num_requests_waiting by model."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (model_name) (vllm:num_requests_waiting)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineWaitingByReason": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Waiting requests by reason",
+            "description": "vllm:num_requests_waiting_by_reason \u2014 why requests are queued (capacity, \u2026)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (reason) (vllm:num_requests_waiting_by_reason)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EnginePreemptions": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Preemptions (per s)",
+            "description": "rate(vllm:num_preemptions_total[5m]) \u2014 batch preemptions due to memory pressure."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (model_name) (rate(vllm:num_preemptions_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineToolCalls": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Tool-call parser invocations (per s)",
+            "description": "rate(vllm:tool_call_parser_invocations_total[5m]) \u2014 tool-call parser activity."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (model_name) (rate(vllm:tool_call_parser_invocations_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineEstimatedFlops": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Estimated FLOPs (per s, per GPU)",
+            "description": "rate(vllm:estimated_flops_per_gpu_total[5m]) \u2014 the engine's own work estimate."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (model_name) (rate(vllm:estimated_flops_per_gpu_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineEstimatedKVBytes": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Estimated KV read/write bytes (per s)",
+            "description": "rate(vllm:estimated_read_bytes_per_gpu_total[5m]) and the write counterpart \u2014 the engine's KV traffic estimate."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (model_name) (rate(vllm:estimated_read_bytes_per_gpu_total[5m]))",
+                    "seriesNameFormat": "read bytes/s {{model_name}}"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (model_name) (rate(vllm:estimated_write_bytes_per_gpu_total[5m]))",
+                    "seriesNameFormat": "write bytes/s {{model_name}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineCacheConfig": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Cache configuration (all labels)",
+            "description": "vllm:cache_config_info \u2014 a one-row-per-engine table of every cache configuration label (block size, KV dtype, GPU blocks, prefix-caching settings, \u2026)."
+          },
+          "plugin": {
+            "kind": "Table",
+            "spec": {
+              "enableFiltering": true,
+              "enableSorting": true,
+              "pagination": true
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "vllm:cache_config_info",
+                    "instant": true
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineLoraInfo": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "LoRA requests info",
+            "description": "vllm:lora_requests_info \u2014 adapter/LoRA registration labels from the engine."
+          },
+          "plugin": {
+            "kind": "Table",
+            "spec": {
+              "enableFiltering": true,
+              "enableSorting": true,
+              "pagination": true
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "vllm:lora_requests_info",
+                    "instant": true
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineGenerationTokens": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Generation tokens (per s)",
+            "description": "rate(vllm:generation_tokens_total[5m]) by model."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (model_name) (rate(vllm:generation_tokens_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EnginePromptTokens": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prompt tokens (per s)",
+            "description": "rate(vllm:prompt_tokens_total[5m]) by model."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (model_name) (rate(vllm:prompt_tokens_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EnginePromptTokensBySource": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prompt tokens by source (per s)",
+            "description": "rate(vllm:prompt_tokens_by_source_total[5m]) by source."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (source) (rate(vllm:prompt_tokens_by_source_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EnginePromptCacheHitRatio": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prompt-token cache share (0\u20131)",
+            "description": "rate(vllm:prompt_tokens_cached_total[5m]) / rate(vllm:prompt_tokens_total[5m])."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(vllm:prompt_tokens_cached_total[5m])) / clamp_min(sum(rate(vllm:prompt_tokens_total[5m])), 1e-9)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineRequestSuccess": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Requests successful (per s) by finish reason",
+            "description": "rate(vllm:request_success_total[5m]) by finished_reason."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (finished_reason) (rate(vllm:request_success_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EnginePrefixCacheHitRatio": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prefix-cache hit ratio",
+            "description": "rate(vllm:prefix_cache_hits_total[5m]) / rate(vllm:prefix_cache_queries_total[5m])."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(vllm:prefix_cache_hits_total[5m])) / clamp_min(sum(rate(vllm:prefix_cache_queries_total[5m])), 1e-9)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineExternalPrefixCacheHitRatio": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "External prefix-cache hit ratio",
+            "description": "rate(vllm:external_prefix_cache_hits_total[5m]) / rate(vllm:external_prefix_cache_queries_total[5m])."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(vllm:external_prefix_cache_hits_total[5m])) / clamp_min(sum(rate(vllm:external_prefix_cache_queries_total[5m])), 1e-9)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineMMCacheHitRatio": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Multimodal-cache hit ratio",
+            "description": "rate(vllm:mm_cache_hits_total[5m]) / rate(vllm:mm_cache_queries_total[5m])."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(vllm:mm_cache_hits_total[5m])) / clamp_min(sum(rate(vllm:mm_cache_queries_total[5m])), 1e-9)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineCacheRates": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Cache hits & queries (per s)",
+            "description": "Rates of the prefix, external-prefix and multimodal cache hit/query counters."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(vllm:prefix_cache_hits_total[5m]))",
+                    "seriesNameFormat": "prefix hits/s"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(vllm:prefix_cache_queries_total[5m]))",
+                    "seriesNameFormat": "prefix queries/s"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(vllm:external_prefix_cache_hits_total[5m]))",
+                    "seriesNameFormat": "external hits/s"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(vllm:external_prefix_cache_queries_total[5m]))",
+                    "seriesNameFormat": "external queries/s"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(vllm:mm_cache_hits_total[5m]))",
+                    "seriesNameFormat": "multimodal hits/s"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(vllm:mm_cache_queries_total[5m]))",
+                    "seriesNameFormat": "multimodal queries/s"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineLatencyP50": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Request latency p50 (s)",
+            "description": "p50 of each request-latency histogram (end-to-end, TTFT, inference, queue, prefill, decode, inter-token, per-output-token)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.5, sum by (le) (rate({__name__=~\"vllm:e2[a-z]_request_latency_seconds_bucket\"}[5m])))",
+                    "seriesNameFormat": "End-to-end p50"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.5, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[5m])))",
+                    "seriesNameFormat": "TTFT p50"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.5, sum by (le) (rate(vllm:request_inference_time_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Inference p50"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.5, sum by (le) (rate(vllm:request_queue_time_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Queue p50"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.5, sum by (le) (rate(vllm:request_prefill_time_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Prefill p50"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.5, sum by (le) (rate(vllm:request_decode_time_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Decode p50"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.5, sum by (le) (rate(vllm:inter_token_latency_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Inter-token p50"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.5, sum by (le) (rate(vllm:request_time_per_output_token_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Per-output-token p50"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineLatencyP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Request latency p95 (s)",
+            "description": "p95 of each request-latency histogram."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate({__name__=~\"vllm:e2[a-z]_request_latency_seconds_bucket\"}[5m])))",
+                    "seriesNameFormat": "End-to-end p95"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[5m])))",
+                    "seriesNameFormat": "TTFT p95"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_inference_time_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Inference p95"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_queue_time_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Queue p95"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_prefill_time_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Prefill p95"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_decode_time_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Decode p95"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:inter_token_latency_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Inter-token p95"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_time_per_output_token_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Per-output-token p95"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineLatencyP99": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Request latency p99 (s)",
+            "description": "p99 of each request-latency histogram."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.99, sum by (le) (rate({__name__=~\"vllm:e2[a-z]_request_latency_seconds_bucket\"}[5m])))",
+                    "seriesNameFormat": "End-to-end p99"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.99, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[5m])))",
+                    "seriesNameFormat": "TTFT p99"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.99, sum by (le) (rate(vllm:request_inference_time_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Inference p99"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.99, sum by (le) (rate(vllm:request_queue_time_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Queue p99"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.99, sum by (le) (rate(vllm:request_prefill_time_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Prefill p99"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.99, sum by (le) (rate(vllm:request_decode_time_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Decode p99"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.99, sum by (le) (rate(vllm:inter_token_latency_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Inter-token p99"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.99, sum by (le) (rate(vllm:request_time_per_output_token_seconds_bucket[5m])))",
+                    "seriesNameFormat": "Per-output-token p99"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineRequestTokensP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Token & parameter histograms p95",
+            "description": "p95 of the request-shape histograms: prompt tokens, generation tokens, max generation tokens, max_tokens param, n param and prefill KV computed tokens."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_prompt_tokens_bucket[5m])))",
+                    "seriesNameFormat": "prompt tokens p95"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_generation_tokens_bucket[5m])))",
+                    "seriesNameFormat": "generation tokens p95"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_max_num_generation_tokens_bucket[5m])))",
+                    "seriesNameFormat": "max generation tokens p95"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_params_max_tokens_bucket[5m])))",
+                    "seriesNameFormat": "max_tokens param p95"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_params_n_bucket[5m])))",
+                    "seriesNameFormat": "n param p95"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_prefill_kv_computed_tokens_bucket[5m])))",
+                    "seriesNameFormat": "prefill KV tokens p95"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineIterationP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Iteration & preemption histograms p95",
+            "description": "p95 of vllm:iteration_tokens_total and vllm:request_num_preemptions (histograms)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:iteration_tokens_total_bucket[5m])))",
+                    "seriesNameFormat": "iteration tokens p95"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_num_preemptions_bucket[5m])))",
+                    "seriesNameFormat": "preemptions/request p95"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineHttpRequests": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine HTTP requests (per s)",
+            "description": "rate(http_requests_total{job=\"vllm-engine\"}[5m]) by handler, method and status class."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (handler, method, status) (rate(http_requests_total{job=\"vllm-engine\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineHttpLatencyP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine HTTP latency p95 (s)",
+            "description": "histogram_quantile(0.95, ... http_request_duration_seconds_bucket) by handler and method."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, handler, method) (rate(http_request_duration_seconds_bucket{job=\"vllm-engine\"}[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineHttpHighResP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine HTTP latency p95, high-resolution (s)",
+            "description": "histogram_quantile(0.95, ... http_request_duration_highr_seconds_bucket)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, handler, method) (rate(http_request_duration_highr_seconds_bucket{job=\"vllm-engine\"}[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineHttpRequestSize": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine HTTP request size, average (bytes)",
+            "description": "rate(http_request_size_bytes_sum[5m]) / rate(http_request_size_bytes_count[5m])."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(http_request_size_bytes_sum{job=\"vllm-engine\"}[5m])) / clamp_min(sum(rate(http_request_size_bytes_count{job=\"vllm-engine\"}[5m])), 1e-9)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineHttpResponseSize": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine HTTP response size, average (bytes)",
+            "description": "rate(http_response_size_bytes_sum[5m]) / rate(http_response_size_bytes_count[5m])."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(http_response_size_bytes_sum{job=\"vllm-engine\"}[5m])) / clamp_min(sum(rate(http_response_size_bytes_count{job=\"vllm-engine\"}[5m])), 1e-9)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineProcessCPU": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine process CPU (cores)",
+            "description": "rate(process_cpu_seconds_total{job=\"vllm-engine\"}[5m])."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "rate(process_cpu_seconds_total{job=\"vllm-engine\"}[5m])"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineProcessMemory": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine process memory (bytes)",
+            "description": "process_resident_memory_bytes and process_virtual_memory_bytes for the engine process."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "process_resident_memory_bytes{job=\"vllm-engine\"}",
+                    "seriesNameFormat": "RSS"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "process_virtual_memory_bytes{job=\"vllm-engine\"}",
+                    "seriesNameFormat": "Virtual"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineProcessFDs": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine process file descriptors",
+            "description": "process_open_fds and process_max_fds for the engine process."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "process_open_fds{job=\"vllm-engine\"}",
+                    "seriesNameFormat": "Open"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "process_max_fds{job=\"vllm-engine\"}",
+                    "seriesNameFormat": "Max"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineUptime": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine uptime (s)",
+            "description": "time() - process_start_time_seconds{job=\"vllm-engine\"}."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "time() - process_start_time_seconds{job=\"vllm-engine\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EnginePythonGC": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Python garbage collection",
+            "description": "Rates of python_gc_collections_total, python_gc_objects_collected_total and python_gc_objects_uncollectable_total by generation."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (generation) (rate(python_gc_collections_total{job=\"vllm-engine\"}[5m]))",
+                    "seriesNameFormat": "gen {{generation}} collections/s"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (generation) (rate(python_gc_objects_collected_total{job=\"vllm-engine\"}[5m]))",
+                    "seriesNameFormat": "gen {{generation}} objects collected/s"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (generation) (rate(python_gc_objects_uncollectable_total{job=\"vllm-engine\"}[5m]))",
+                    "seriesNameFormat": "gen {{generation}} uncollectable/s"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EnginePythonInfo": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Python runtime info",
+            "description": "python_info \u2014 interpreter version labels from the engine process."
+          },
+          "plugin": {
+            "kind": "Table",
+            "spec": {
+              "enableFiltering": true,
+              "enableSorting": true,
+              "pagination": true
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "python_info",
+                    "instant": true
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineScrapeDuration": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine scrape duration (s)",
+            "description": "scrape_duration_seconds{job=\"vllm-engine\"}."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_duration_seconds{job=\"vllm-engine\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineScrapeSamples": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine scrape samples",
+            "description": "scrape_samples_scraped and scrape_samples_post_metric_relabeling for the engine job."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_samples_scraped{job=\"vllm-engine\"}",
+                    "seriesNameFormat": "scraped"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_samples_post_metric_relabeling{job=\"vllm-engine\"}",
+                    "seriesNameFormat": "after relabeling"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineScrapeSeriesAdded": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine scrape series added",
+            "description": "scrape_series_added{job=\"vllm-engine\"}."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_series_added{job=\"vllm-engine\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Capacity & load",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/EngineUp"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/EngineSleepState"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineKVCache"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineRunning"
+              }
+            },
+            {
+              "x": 8,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineWaiting"
+              }
+            },
+            {
+              "x": 16,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineWaitingByReason"
+              }
+            },
+            {
+              "x": 0,
+              "y": 14,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EnginePreemptions"
+              }
+            },
+            {
+              "x": 8,
+              "y": 14,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineToolCalls"
+              }
+            },
+            {
+              "x": 16,
+              "y": 14,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineEstimatedFlops"
+              }
+            },
+            {
+              "x": 0,
+              "y": 21,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineEstimatedKVBytes"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Configuration (live labels)",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 11,
+              "content": {
+                "$ref": "#/spec/panels/EngineCacheConfig"
+              }
+            },
+            {
+              "x": 12,
+              "y": 0,
+              "width": 12,
+              "height": 11,
+              "content": {
+                "$ref": "#/spec/panels/EngineLoraInfo"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Throughput & tokens",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineGenerationTokens"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EnginePromptTokens"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EnginePromptTokensBySource"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EnginePromptCacheHitRatio"
+              }
+            },
+            {
+              "x": 8,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineRequestSuccess"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Cache effectiveness",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EnginePrefixCacheHitRatio"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineExternalPrefixCacheHitRatio"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineMMCacheHitRatio"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 24,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineCacheRates"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Request latency (seconds)",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 9,
+              "content": {
+                "$ref": "#/spec/panels/EngineLatencyP50"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 9,
+              "content": {
+                "$ref": "#/spec/panels/EngineLatencyP95"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 9,
+              "content": {
+                "$ref": "#/spec/panels/EngineLatencyP99"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Request shape (p95)",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/EngineRequestTokensP95"
+              }
+            },
+            {
+              "x": 12,
+              "y": 0,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/EngineIterationP95"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Engine HTTP server (vLLM OpenAI API)",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineHttpRequests"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineHttpLatencyP95"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineHttpHighResP95"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineHttpRequestSize"
+              }
+            },
+            {
+              "x": 8,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineHttpResponseSize"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Process & Python runtime",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineProcessCPU"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineProcessMemory"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineProcessFDs"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/EngineUptime"
+              }
+            },
+            {
+              "x": 8,
+              "y": 7,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/EnginePythonGC"
+              }
+            },
+            {
+              "x": 16,
+              "y": 7,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/EnginePythonInfo"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Scrape health (engine)",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineScrapeDuration"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineScrapeSamples"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineScrapeSeriesAdded"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

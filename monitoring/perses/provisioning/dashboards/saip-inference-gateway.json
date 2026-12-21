@@ -1,0 +1,841 @@
+{
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "saip-inference-gateway",
+    "project": "saip"
+  },
+  "spec": {
+    "display": {
+      "name": "SAIP Inference \u2014 Gateway",
+      "description": "Gateway business counters and HTTP traffic by matched route (rate, latency, errors)."
+    },
+    "duration": "1h",
+    "refreshInterval": "30s",
+    "links": [
+      {
+        "name": "SAIP Platform \u2014 Overview",
+        "url": "/projects/saip/dashboards/saip-platform",
+        "tooltip": "Health, top-line metrics and the map of the specialized dashboards.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Inference \u2014 vLLM Engine",
+        "url": "/projects/saip/dashboards/saip-inference-engine",
+        "tooltip": "Every vLLM 0.31.0 engine metric: capacity, tokens, caches, latency, request shape, HTTP server and process/Python runtime.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Training \u2014 Learning & Jobs",
+        "url": "/projects/saip/dashboards/saip-training",
+        "tooltip": "Learning-job lifecycle, durations by outcome, queue activity and benchmark fidelity.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Telemetry \u2014 Scrape & Metrics Catalog",
+        "url": "/projects/saip/dashboards/saip-telemetry",
+        "tooltip": "Scrape health across jobs, Prometheus runtime health and a live, filterable catalog of every metric in Prometheus.",
+        "targetBlank": false
+      }
+    ],
+    "panels": {
+      "About": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "How to read the gateway dashboard"
+          },
+          "plugin": {
+            "kind": "Markdown",
+            "spec": {
+              "text": "The inference gateway exposes business counters and an HTTP histogram/counter labelled with the **matched route pattern** (never a raw path). Scrapes of `/metrics` and `/health` are excluded from the HTTP panels by design.\n\nThe cumulative stat panels since gateway start make the very first event visible; the rate panels over 5 minutes show current activity."
+            }
+          }
+        }
+      },
+      "ChatRequests": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Chat requests (since gateway start)",
+            "description": "sum(saip_chat_requests_total)."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(saip_chat_requests_total)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "SessionsCollected": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Sessions collected (since gateway start)",
+            "description": "sum(saip_sessions_collected_total)."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(saip_sessions_collected_total)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DataStored": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Stored data by kind (since gateway start)",
+            "description": "saip_data_stored_total{kind} \u2014 feedback, documents, sessions, \u2026 (the series appears after the first stored record of each kind)."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (kind) (saip_data_stored_total)",
+                    "seriesNameFormat": "{{kind}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "HttpRequestsTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "HTTP requests by route (since gateway start)",
+            "description": "sum by (route, status) (saip_http_request_duration_seconds_count)."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (route, status) (saip_http_request_duration_seconds_count)",
+                    "seriesNameFormat": "{{route}} {{status}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "HttpErrorsTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "HTTP errors by route (since gateway start)",
+            "description": "sum by (route, status) (saip_http_errors_total) for responses >= 400."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (route, status) (saip_http_errors_total)",
+                    "seriesNameFormat": "{{route}} {{status}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ChatRequestRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Chat requests (per s)",
+            "description": "sum(rate(saip_chat_requests_total[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(saip_chat_requests_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "SessionsRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Sessions collected (per s)",
+            "description": "sum(rate(saip_sessions_collected_total[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(saip_sessions_collected_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DataStoredRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Stored data (per s) by kind",
+            "description": "sum by (kind) (rate(saip_data_stored_total[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (kind) (rate(saip_data_stored_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "HttpRequestRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "HTTP requests (per s) by route/status",
+            "description": "sum by (route, method, status) (rate(saip_http_request_duration_seconds_count[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (route, method, status) (rate(saip_http_request_duration_seconds_count[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "HttpErrorsRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "HTTP errors (per s) by route/status",
+            "description": "sum by (route, status) (rate(saip_http_errors_total[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (route, status) (rate(saip_http_errors_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "HttpLatencyP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "HTTP latency p95 (s) by route",
+            "description": "histogram_quantile(0.95, ... saip_http_request_duration_seconds_bucket) by matched route."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, route) (rate(saip_http_request_duration_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "HttpLatencyP99": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "HTTP latency p99 (s) by route",
+            "description": "histogram_quantile(0.99, ... saip_http_request_duration_seconds_bucket) by matched route."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.99, sum by (le, route) (rate(saip_http_request_duration_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "HttpLatencyAvg": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "HTTP latency average (s) by route",
+            "description": "rate(saip_http_request_duration_seconds_sum[5m]) / rate(saip_http_request_duration_seconds_count[5m])."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (route) (rate(saip_http_request_duration_seconds_sum[5m])) / clamp_min(sum by (route) (rate(saip_http_request_duration_seconds_count[5m])), 1e-9)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "HttpLatencyCumulativeP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "HTTP latency p95 (s) by route, cumulative since gateway start",
+            "description": "histogram_quantile(0.95, ... saip_http_request_duration_seconds_bucket) \u2014 cumulative buckets, so the first requests are visible immediately."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, route) (saip_http_request_duration_seconds_bucket))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "GatewayUp": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway scrape target up",
+            "description": "up{job=\"saip-inference\"} \u2014 1 while Prometheus can scrape the inference gateway."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "up{job=\"saip-inference\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "GatewayScrapeDuration": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway scrape duration (s)",
+            "description": "scrape_duration_seconds{job=\"saip-inference\"}."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_duration_seconds{job=\"saip-inference\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "GatewayScrapeSamples": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway scrape samples",
+            "description": "scrape_samples_scraped and scrape_samples_post_metric_relabeling for the inference gateway job."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_samples_scraped{job=\"saip-inference\"}",
+                    "seriesNameFormat": "scraped"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_samples_post_metric_relabeling{job=\"saip-inference\"}",
+                    "seriesNameFormat": "after relabeling"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "GatewayScrapeSeriesAdded": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway scrape series added",
+            "description": "scrape_series_added{job=\"saip-inference\"}."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_series_added{job=\"saip-inference\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Business counters",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ChatRequests"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/SessionsCollected"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DataStored"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/HttpRequestsTotal"
+              }
+            },
+            {
+              "x": 8,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/HttpErrorsTotal"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Activity rates (5m)",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/ChatRequestRate"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/SessionsRate"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/DataStoredRate"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/HttpRequestRate"
+              }
+            },
+            {
+              "x": 8,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/HttpErrorsRate"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "HTTP latency by matched route",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/HttpLatencyP95"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/HttpLatencyP99"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/HttpLatencyAvg"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 24,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/HttpLatencyCumulativeP95"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Scrape health (inference gateway)",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/GatewayUp"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/GatewayScrapeDuration"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/GatewayScrapeSamples"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/GatewayScrapeSeriesAdded"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

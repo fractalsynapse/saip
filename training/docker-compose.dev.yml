@@ -159,6 +159,14 @@ services:
             metrics_path: /metrics
             static_configs:
               - targets: ['host.docker.internal:8733']
+
+          # Prometheus monitors itself (#420): the runtime dashboard graphs its Go/process/TSDB
+          # health, and the telemetry catalog lists every series it holds. Loopback inside its
+          # own container; the server is already bound to the host's loopback only.
+          - job_name: prometheus
+            metrics_path: /metrics
+            static_configs:
+              - targets: ['localhost:9090']
         PROMCFG
         exec /bin/prometheus --config.file=/tmp/prometheus.yml --storage.tsdb.path=/prometheus --web.listen-address=:9090
     extra_hosts:
