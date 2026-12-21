@@ -81,8 +81,9 @@ The SAIP platform separates concerns across two gateways with **R2 as the handof
 │  Document Processors        │          │  Training Strategy Plugins  │
 │  ├─ markdown-processor      │          │  ├─ knowledge_embedding     │
 │  ├─ code-processor          │          │  ├─ corrective_sft          │
-│  ├─ pdf-processor (stub)    │          │  ├─ weighted_kto            │
-│  └─ jsonl-processor         │          │  └─ (future strategies...) │
+│  ├─ pdf-processor           │          │  ├─ weighted_kto            │
+│  ├─ docx-processor          │          │  └─ (future strategies...) │
+│  └─ jsonl-processor         │          │                             │
 │                             │          │                             │
 │  Writes processed data ──────────► R2 ◄──── Reads processed data    │
 │                             │          │                             │
