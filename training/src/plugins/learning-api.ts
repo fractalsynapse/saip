@@ -8,6 +8,7 @@
  */
 
 import { Service } from 'cordis'
+import { checkCapacity } from '../lib/capacity-preflight.js'
 import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
 import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
@@ -54,6 +55,13 @@ export interface LearningApiConfig {
   /** Suite runner + declared suites for POST /v1/benchmark/suite (#406). Absent = 503 by name. */
   suiteRunner?: { run(spec: import('../lib/benchmark-suite.js').SuiteSpec, target: { adapter: string; version: number }): Promise<import('../lib/benchmark-suite.js').SuiteResult> }
   suites?: import('../lib/benchmark-suite.js').SuiteSpec[]
+  /**
+   * Capacity preflight (#409): refuse to queue into a filesystem that cannot hold the run.
+   * Optional for direct-instantiation tests; the composition root always supplies it, because a
+   * guard that reads as enforced while absent is the #225 shape. The probe is injectable so tests
+   * never depend on the developer's actual disk.
+   */
+  capacity?: import('../lib/capacity-preflight.js').CapacityOptions
   /**
    * The metrics sink for GET /metrics (#403), injected like every other collaborator rather than
    * reached through the context: Cordis refuses undeclared reads AND declared reads strand any
@@ -111,6 +119,7 @@ export class LearningApiService extends Service {
   private benchmark?: LearningApiConfig['benchmark']
   private suiteRunner?: LearningApiConfig['suiteRunner']
   private suites?: LearningApiConfig['suites']
+  private capacity?: LearningApiConfig['capacity']
   private registryAdapters?: import('@saip/shared').AdapterDefinition[]
   private indexStorage?: import('@saip/shared').StorageProvider
   private plugins: TrainingStrategyPlugin[]
@@ -134,6 +143,7 @@ export class LearningApiService extends Service {
     this.r2Sync = config.r2Sync
     this.suiteRunner = config.suiteRunner
     this.suites = config.suites
+    this.capacity = config.capacity
     this.metricsSink = config.metrics
     this.mergeSvc = config.compositeMerge
     this.benchmark = config.benchmark
@@ -276,6 +286,16 @@ export class LearningApiService extends Service {
           { error: { code: 'method_disabled', message: `training method "${job.strategy}" is disabled in this deployment's configuration (training.methods.${job.strategy}.enabled: false)` } },
           422,
         )
+      }
+      // Capacity preflight (#409): refuse BEFORE the record exists. The disk-full incident let a
+      // write die mid-flight and corrupted daemon state; a job queued into a full filesystem is
+      // that outage with a training job attached. 503 (not 422): nothing is wrong with the request,
+      // the deployment cannot hold it right now, and the message says what to free.
+      if (this.capacity) {
+        const verdict = checkCapacity(this.capacity)
+        if (!verdict.ok) {
+          return c.json({ error: { code: verdict.code, message: verdict.message } }, 503)
+        }
       }
       const at = new Date().toISOString()
       const record: LearningJobRecord = {

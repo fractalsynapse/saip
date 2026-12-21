@@ -54,6 +54,33 @@ roles; the **claim gate** (#345) makes the switch safe in both directions:
   one tick of the engine stopping; trained (~6–19 minutes depending on corpus and epochs); promoted; engine
   restarted; new version served.
 
+### Disk capacity preflight and artifact retention (#409)
+
+The 2026-12-20 incident: the root filesystem hit ENOSPC during an image pull; the docker daemon's name
+index afterwards held a ghost container entry that blocked engine recreation until a daemon restart.
+Two controls close the recurrence path:
+
+- **Capacity preflight** — `POST /v1/learning/jobs` refuses to queue (503 `capacity_preflight_failed`)
+  when free bytes on the adapter-output filesystem fall below `SAIP_TRAINING_MIN_FREE_BYTES`
+  (default **20 GiB** — a knowledge job writes a ~3.2 GiB merged model plus checkpoints and dataset)
+  or free inodes on the monitored tmp directory fall below `SAIP_TRAINING_MIN_FREE_INODES`
+  (default **100,000**). The error names the filesystem, the free-vs-required numbers, and the remedy.
+  A probe that cannot read the filesystem fails closed: an unmeasurable capacity is not a capacity.
+  The monitored tmp directory defaults to `/tmp`; the dev compose mounts the host `/tmp` at
+  `/host-tmp` and points `SAIP_CAPACITY_TMP_DIR` there, because the daemon whose state corrupts lives
+  on the host, not in the gateway container.
+- **Artifact retention** — on every job completion the runner prunes the derivable bulk of *older,
+  promoted* job outputs: `checkpoint-*` directories (optimizer state, only useful mid-run) and merged
+  `model.safetensors` full-model weights (reproducible from base + adapter; no code reads them).
+  **Every LoRA adapter file (`adapter_model.safetensors`, `adapter_config.json`), manifest, and
+  provenance record survives**, and a job whose adapter was never published is never pruned at any
+  age. The newest `SAIP_RETENTION_KEEP_LAST` job outputs (default **3**) keep everything.
+  Roots: the runner's output dir plus `SAIP_RETENTION_EXTRA_ROOTS` (path-separated; the dev compose
+  adds the legacy host tree `var/adapter-output` mounted at `/app/legacy-output`).
+  `SAIP_RETENTION_DRY_RUN=1` reports the exact deletion plan without touching disk;
+  `SAIP_RETENTION_ENABLED=0` disables the sweep. Retention is maintenance, not a verdict: a failure
+  there is logged and never fails the job.
+
 **Queue hygiene (#355).** A deferred job stays queued until some gateway claims it — which is correct for
 overnight sleep cycles and wrong for a job queued by accident. `POST /v1/learning/jobs/<id>/cancel` (or
 `saip jobs cancel <id>`) makes cancellation explicit: queued → `cancelled`, terminal, respected by every

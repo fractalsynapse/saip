@@ -318,6 +318,19 @@ export async function createApp(opts: CreateAppOptions = {}) {
     // #406: the suite plane, injected like everything else the routes consume.
     suiteRunner,
     suites: suiteSpecs,
+    // #409: capacity preflight at the queue boundary. Supplied when the deployment has declared
+    // where outputs live (SAIP_ADAPTER_OUTPUT_DIR) — without a declared filesystem there is nothing
+    // to measure, and the previous behaviour stands. The dev compose always sets it.
+    ...((opts.env ?? process.env).SAIP_ADAPTER_OUTPUT_DIR
+      ? {
+          capacity: {
+            outputDir: (opts.env ?? process.env).SAIP_ADAPTER_OUTPUT_DIR!,
+            tmpDir: (opts.env ?? process.env).SAIP_CAPACITY_TMP_DIR ?? '/tmp',
+            minFreeBytes: Number((opts.env ?? process.env).SAIP_TRAINING_MIN_FREE_BYTES) || undefined,
+            minFreeInodes: Number((opts.env ?? process.env).SAIP_TRAINING_MIN_FREE_INODES) || undefined,
+          },
+        }
+      : {}),
     registryAdapters,
     indexStorage: storage,
     // #385: rollback is promoted-path state, and r2Sync is installed AFTER this plugin — a direct
@@ -357,6 +370,13 @@ export async function createApp(opts: CreateAppOptions = {}) {
     config: fileConfig ?? {},
     dataDir: (opts.env ?? process.env).SAIP_TRAINING_DATA_DIR,
     outputDir: (opts.env ?? process.env).SAIP_ADAPTER_OUTPUT_DIR,
+    // #409: retention on every job completion — the disk-full incident's manual cleanup, automated.
+    retention: {
+      keepLastN: Number((opts.env ?? process.env).SAIP_RETENTION_KEEP_LAST ?? 3),
+      dryRun: (opts.env ?? process.env).SAIP_RETENTION_DRY_RUN === '1',
+      enabled: (opts.env ?? process.env).SAIP_RETENTION_ENABLED !== '0',
+      extraRoots: ((opts.env ?? process.env).SAIP_RETENTION_EXTRA_ROOTS ?? '').split(':').filter(Boolean),
+    },
     container: opts.container,
     strategies: plugins,
     // Credentials this deployment knows about, so every recorded worker log tail is scrubbed before it
