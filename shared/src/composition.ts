@@ -43,7 +43,13 @@ export interface UploadsCollectionSource {
   formats?: string[]
 }
 
-export type CollectionSource = GitCollectionSource | ArxivCollectionSource | UploadsCollectionSource
+/** A source contributed by an extension package; its shape is owned by that package. */
+export interface CustomCollectionSource {
+  type: string
+  [key: string]: unknown
+}
+
+export type CollectionSource = GitCollectionSource | ArxivCollectionSource | UploadsCollectionSource | CustomCollectionSource
 
 export interface CollectionSelector {
   tags?: string[]
@@ -279,6 +285,10 @@ function validateSource(source: unknown, path: string, errors: CompositionError[
     }
     return
   }
+  // Extension-contributed source types are contributed as inference-target implementations; the
+  // composition compiler accepts the generic declaration and the inference gateway verifies that
+  // every configured custom type is actually registered by the gateway or a loaded package.
+  if (isNonEmptyString(source.type) && /^[a-z][a-z0-9_-]*$/.test(source.type)) return
   errors.push({ path: `${path}.type`, code: 'invalid_source', message: `unknown collection source type: ${String(source.type)}` })
 }
 

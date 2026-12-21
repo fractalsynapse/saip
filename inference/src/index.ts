@@ -10,6 +10,10 @@ import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
 import { compileComposition, defaultSecretsProvider, MetricsService, monitoringProviderFor, SecretAccessService, type SecretsProvider } from '@saip/shared'
 import { loadExtensions, resolveExtensionsRoot } from '@saip/extensions'
+import {
+  assertKnowledgeSourcesRegistered,
+  validateInferenceContributions,
+} from './lib/extension-contributions.js'
 import { AdapterCompilerService } from './plugins/adapter-compiler.js'
 import { GatewayStateService } from './plugins/gateway-state.js'
 import { UserResolverService } from './plugins/user-resolver.js'
@@ -202,6 +206,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     throw new Error(`invalid extensions: ${detail}`)
   }
   const definitions = extensionResult.definitions
+  const inferenceContributions = validateInferenceContributions(extensionResult.inferenceContributions)
 
   // Validate the whole composition before any dependent plugin boots: legacy adapters, compiled
   // strategy legs, model profiles, collections, reviews, suites and users. The same compiler the
@@ -223,6 +228,14 @@ export async function createApp(opts: CreateAppOptions = {}) {
   const adapters = composition.adapters
   const collections = composition.collections
   const reviews = composition.reviews
+  assertKnowledgeSourcesRegistered(collections, inferenceContributions)
+  for (const [name, implementation] of Object.entries(inferenceContributions.reviewTasks)) {
+    const task = reviews.find((review) => review.name === name)
+    if (!task) throw new Error(`invalid extension contribution: review-task "${name}" has no matching reviews entry`)
+    if (task.kind !== implementation.kind) {
+      throw new Error(`invalid extension contribution: review-task "${name}" has kind ${implementation.kind}, but the reviews entry is ${task.kind}`)
+    }
+  }
   await ctx.plugin(MetricsService, { provider: opts.monitoring ?? monitoringProviderFor(opts.env ?? process.env) })
   // The compiler was previously installed with no arguments at all, which made it inert: its defaults are
   // an empty adapter list and a version source that answers `undefined`, so `plan()` returned
@@ -275,7 +288,15 @@ export async function createApp(opts: CreateAppOptions = {}) {
   await ctx.plugin(ApiChatService, { users: config.users, adapters, vllm: servedBackend, latestVersion, authMiddleware })
   await ctx.plugin(ApiSystemOneService, { enabled: config.inference.systemone.enabled, users: config.users, adapters, vllm: servedBackend, latestVersion, authMiddleware })
   await ctx.plugin(SessionCollectorService, { storage })
-  await ctx.plugin(DataDocumentsService, { storage, libraries: config.libraries, collections, authMiddleware })
+  await ctx.plugin(DataDocumentsService, {
+    storage,
+    libraries: config.libraries,
+    collections,
+    authMiddleware,
+    processors: inferenceContributions.documentProcessors,
+    knowledgeSources: inferenceContributions.knowledgeSources,
+    chunkers: Object.values(inferenceContributions.chunkers),
+  })
   // Library manifests are materialized during construction; serving a chat before they exist would
   // let a job queue against stale membership (#196).
   await (ctx as any).dataDocuments.ready
@@ -289,6 +310,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     reviews,
     dataFeedback: (ctx as any).dataFeedback,
     authMiddleware,
+    taskImplementations: inferenceContributions.reviewTasks,
   })
 
   // Monitoring bridge: map domain events → metrics. Observe-only; never affects
