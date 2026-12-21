@@ -302,6 +302,13 @@ describe('compileComposition', () => {
     expect(result.errors.some((e) => e.code === 'name_collision')).toBe(true)
   })
 
+  it('rejects collection names that are unsafe as storage-key segments', () => {
+    const input = validInput()
+    input.collections![0].name = '../escape'
+    const result = compileComposition(input)
+    expect(result.errors.some((e) => e.code === 'invalid_collection_name')).toBe(true)
+  })
+
   it('reports a missing benchmark suite and a profile without explicit benchmark weights still compiles', () => {
     const missing = validInput()
     missing.suites = missing.suites!.filter((s) => s.id !== 'engineer-behavior-suite')

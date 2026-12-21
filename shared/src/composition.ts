@@ -62,6 +62,20 @@ export interface CollectionDefinition {
   evaluation?: boolean
 }
 
+/**
+ * Materialized collection view written by the inference gateway after config load and every
+ * upload/delete. Knowledge document manifests carry the same membership from the other side.
+ */
+export interface CollectionManifest {
+  name: string
+  kind: CollectionKind
+  evaluation: boolean
+  /** Knowledge document ids, sorted. */
+  members: string[]
+  count: number
+  updated_at: string
+}
+
 export interface StrategyDefinition {
   name: string
   description?: string
@@ -172,6 +186,7 @@ const COLLECTION_KINDS: readonly string[] = ['knowledge', 'sessions', 'feedback'
 const SCOPES: readonly string[] = ['global', 'domain', 'project', 'user']
 const MERGE_ALGORITHMS: readonly string[] = ['weighted_linear', 'ties', 'dare']
 const REVIEW_KINDS: readonly string[] = ['success', 'reaction']
+const COLLECTION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
@@ -273,6 +288,14 @@ export function compileComposition(input: CompositionInput = {}): CompositionRes
     const path = `collections[${i}]`
     if (!isRecord(collection) || !isNonEmptyString(collection.name)) {
       errors.push({ path: `${path}.name`, code: 'invalid_collection', message: 'a collection requires a name' })
+      return
+    }
+    if (!COLLECTION_NAME.test(collection.name)) {
+      errors.push({
+        path: `${path}.name`,
+        code: 'invalid_collection_name',
+        message: 'collection names must start with a letter or digit and contain only letters, digits, ".", "_" or "-"',
+      })
       return
     }
     if (collectionMap.has(collection.name)) {

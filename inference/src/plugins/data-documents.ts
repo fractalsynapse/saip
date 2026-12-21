@@ -1,7 +1,8 @@
 /**
  * data-documents — Data API document ingestion. Validates, dedups by sha256,
  * routes to the matching processor plugin, stores content + manifest under
- * knowledge/<id>/ in storage, and maintains knowledge/_index.json. Emits
+ * knowledge/<id>/ in storage, maintains knowledge/_index.json and the
+ * collections/<name>/manifest.json views for declared knowledge collections. Emits
  * document/uploaded, document/processed, data/stored for other plugins.
  */
 
@@ -10,7 +11,14 @@ import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
 import { createHash } from 'node:crypto'
 import type { StorageProvider } from '../lib/backends.js'
-import { selectKnowledgeObject, type LibraryDefinition, type LibraryIndex, type LibraryManifest } from '@saip/shared'
+import {
+  selectKnowledgeObject,
+  type CollectionDefinition,
+  type CollectionManifest,
+  type LibraryDefinition,
+  type LibraryIndex,
+  type LibraryManifest,
+} from '@saip/shared'
 import { processorFor, type ProcessMeta } from '../lib/doc-processors.js'
 import { extractStructure } from '../lib/structure-extractor.js'
 
@@ -36,6 +44,8 @@ export interface DataDocumentsConfig {
    * `knowledge/` — the single-writer rule for the prefix extends to the views over it.
    */
   libraries?: LibraryDefinition[]
+  /** Declared knowledge collections; the Data Documents plugin materializes their membership (#422). */
+  collections?: CollectionDefinition[]
 }
 
 /**
@@ -57,6 +67,8 @@ interface DocIndexEntry {
   created_at: string
   source_key?: string
   processed_key?: string
+  /** Knowledge collections this document belongs to (#422). */
+  collections?: string[]
   /** Parsed frontmatter metadata from the source document. (#376 Phase 1c) */
   frontmatter?: Record<string, unknown>
   /** Dotted extension from the source path ('.ts'). #376: strategies derive sampling weights
@@ -82,24 +94,36 @@ export class DataDocumentsService extends Service {
   readonly app = new Hono()
   private counter = 0
   private readonly libraries: LibraryDefinition[]
+  private readonly knowledgeCollections: Map<string, CollectionDefinition>
   /** Resolves after the first materialization; the composition root awaits it before serving. */
   readonly ready: Promise<void>
 
   constructor(ctx: any, private cfg: DataDocumentsConfig) {
     super(ctx, 'dataDocuments')
     this.libraries = cfg.libraries ?? []
+    this.knowledgeCollections = new Map(
+      (cfg.collections ?? [])
+        .filter((c) => c.kind === 'knowledge' && typeof c.name === 'string')
+        .map((c) => [c.name, c]),
+    )
     // A failed refresh is logged and retried on the next write, never a rejected promise: the
     // inference gateway serves chats, and a stale library view is not a reason to be down. The hard
     // failure belongs at job acceptance (#196), where training can say which scope was empty.
-    this.ready = this.materializeLibraries().catch((e: Error) => {
-      process.stderr.write(`[saip-inference] WARNING: libraries not materialized: ${e.message}\n`)
+    this.ready = (async () => {
+      await this.materializeLibraries()
+      await this.materializeCollections()
+    })().catch((e: Error) => {
+      process.stderr.write(`[saip-inference] WARNING: knowledge views not materialized: ${e.message}\n`)
     })
     // Guard the subtree, not the exact path (same lesson as #197a: Hono's exact-path `use()`
     // leaves deeper routes open). These records are what a training job reads.
     if (this.cfg.authMiddleware) (this.app as any).use('/v1/data/documents/*', this.cfg.authMiddleware)
+    if (this.cfg.authMiddleware) (this.app as any).use('/v1/data/collections/*', this.cfg.authMiddleware)
     this.app.post('/v1/data/documents', (c) => this.create(c))
     this.app.get('/v1/data/documents', (c) => this.list(c))
     this.app.delete('/v1/data/documents/:id', (c) => this.remove(c))
+    this.app.get('/v1/data/collections', (c) => this.listCollections(c))
+    this.app.get('/v1/data/collections/:name', (c) => this.getCollection(c))
   }
 
   /**
@@ -256,6 +280,85 @@ export class DataDocumentsService extends Service {
     await this.cfg.storage.delete('libraries/_index.json')
   }
 
+  /** Build one collection's manifest from the current index. */
+  private collectionManifest(
+    name: string,
+    index: { documents: Record<string, DocIndexEntry> },
+    at: string,
+  ): CollectionManifest | undefined {
+    const definition = this.knowledgeCollections.get(name)
+    if (!definition) return undefined
+    const members = Object.values(index.documents)
+      .filter((entry) => entry.collections?.includes(name))
+      .map((entry) => entry.id)
+      .sort()
+    return {
+      name,
+      kind: 'knowledge',
+      evaluation: definition.evaluation === true,
+      members,
+      count: members.length,
+      updated_at: at,
+    }
+  }
+
+  /**
+   * Write `collections/<name>/manifest.json` for a declared collection. Callers pass the index
+   * they already read or updated, so the manifest and the document index describe the same
+   * membership; the manifest is the view training will read.
+   */
+  private async writeCollectionManifest(
+    name: string,
+    index?: { documents: Record<string, DocIndexEntry> },
+    at = new Date().toISOString(),
+  ): Promise<CollectionManifest | undefined> {
+    const current = index ?? await this.readIndex()
+    const manifest = this.collectionManifest(name, current, at)
+    if (!manifest) return undefined
+    await this.cfg.storage.put(`collections/${name}/manifest.json`, JSON.stringify(manifest, null, 2))
+    return manifest
+  }
+
+  private async readCollectionManifest(name: string): Promise<CollectionManifest | undefined> {
+    const raw = await this.cfg.storage.get(`collections/${name}/manifest.json`)
+    if (!raw) return undefined
+    try {
+      const parsed = JSON.parse(raw)
+      return parsed && typeof parsed === 'object' ? parsed as CollectionManifest : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Materialize every declared knowledge collection from the knowledge index and prune manifests
+   * for collections no longer declared. Membership lives on the document index; this is the
+   * inference gateway's view for training readers and the Data API.
+   */
+  private async materializeCollections(): Promise<void> {
+    if (!this.knowledgeCollections.size) {
+      await this.pruneAllCollectionManifestsIfAny()
+      return
+    }
+    const index = await this.readIndex()
+    const at = new Date().toISOString()
+    for (const name of this.knowledgeCollections.keys()) {
+      await this.writeCollectionManifest(name, index, at)
+    }
+    const known = new Set(this.knowledgeCollections.keys())
+    const manifests = (await this.cfg.storage.list('collections/')).filter((k) => k.endsWith('/manifest.json'))
+    for (const key of manifests) {
+      const name = key.split('/')[1]
+      if (name && !known.has(name)) await this.cfg.storage.delete(key)
+    }
+  }
+
+  /** With no collections declared, any manifests left from an earlier config are orphans. */
+  private async pruneAllCollectionManifestsIfAny(): Promise<void> {
+    const manifests = (await this.cfg.storage.list('collections/')).filter((k) => k.endsWith('/manifest.json'))
+    for (const key of manifests) await this.cfg.storage.delete(key)
+  }
+
   private async writeIndex(idx: { documents: Record<string, DocIndexEntry> }) {
     await this.cfg.storage.put('knowledge/_index.json', JSON.stringify(idx, null, 2))
   }
@@ -267,7 +370,7 @@ export class DataDocumentsService extends Service {
    * reads the raw body and parses multipart boundaries directly since Hono's parseBody
    * requires a matching content-type header.
    */
-  private async parseUploadBody(c: any): Promise<{ source: string; source_type: string; content: string; license?: string; tags?: string[] } | { error: { message: string; code: string }; status: number }> {
+  private async parseUploadBody(c: any): Promise<{ source: string; source_type: string; content: string; license?: string; tags?: string[]; collection?: string } | { error: { message: string; code: string }; status: number }> {
     const ct = (c.req.header('content-type') ?? '').toLowerCase()
     const explicitMultipart = c.req.query('multipart') === '1'
     const isFormByHeader = ct.includes('multipart') || ct.includes('form-data') || ct.includes('urlencoded')
@@ -292,7 +395,8 @@ export class DataDocumentsService extends Service {
         return { error: { message: 'source, source_type, and content (or file) required', code: 'invalid_request' }, status: 400 }
       }
       const tags = fields.tags ? fields.tags.split(',').map((t) => t.trim()).filter(Boolean) : undefined
-      return { source, source_type, content, license: fields.license, tags }
+      const collection = fields.collection?.trim() || undefined
+      return { source, source_type, content, license: fields.license, tags, ...(collection ? { collection } : {}) }
     }
 
     if (isFormByHeader) {
@@ -302,6 +406,11 @@ export class DataDocumentsService extends Service {
       let content = formBody.content as string | undefined
       const license = formBody.license as string | undefined
       const tagsRaw = formBody.tags as string | string[] | undefined
+      const collectionRaw = formBody.collection
+      if (collectionRaw !== undefined && typeof collectionRaw !== 'string') {
+        return { error: { message: 'collection must be a string', code: 'invalid_request' }, status: 400 }
+      }
+      const collection = typeof collectionRaw === 'string' && collectionRaw.trim() ? collectionRaw.trim() : undefined
 
       if (!content && formBody.file) {
         const file = formBody.file as { text?: () => Promise<string> }
@@ -316,7 +425,7 @@ export class DataDocumentsService extends Service {
         return { error: { message: 'source, source_type, and content (or file) required', code: 'invalid_request' }, status: 400 }
       }
       const tags = tagsRaw ? (Array.isArray(tagsRaw) ? tagsRaw : [tagsRaw]).map((t: string) => String(t).trim()).filter(Boolean) : undefined
-      return { source, source_type, content, license, tags }
+      return { source, source_type, content, license, tags, ...(collection ? { collection } : {}) }
     }
 
     // JSON body path (existing behavior)
@@ -324,11 +433,15 @@ export class DataDocumentsService extends Service {
     try { jsonBody = await c.req.json() } catch {
       return { error: { message: 'invalid JSON', code: 'invalid_request' }, status: 400 }
     }
-    const { source, source_type, content, license, tags } = jsonBody ?? {}
+    const { source, source_type, content, license, tags, collection: collectionRaw } = jsonBody ?? {}
+    if (collectionRaw !== undefined && typeof collectionRaw !== 'string') {
+      return { error: { message: 'collection must be a string', code: 'invalid_request' }, status: 400 }
+    }
     if (!source || !source_type || typeof content !== 'string') {
       return { error: { message: 'source, source_type, content required', code: 'invalid_request' }, status: 400 }
     }
-    return { source, source_type, content, license, tags }
+    const collection = typeof collectionRaw === 'string' && collectionRaw.trim() ? collectionRaw.trim() : undefined
+    return { source, source_type, content, license, tags, ...(collection ? { collection } : {}) }
   }
 
   private async create(c: any) {
@@ -336,7 +449,16 @@ export class DataDocumentsService extends Service {
     if ('error' in parsed) {
       return c.json({ error: parsed.error }, parsed.status)
     }
-    const { source, source_type, content, tags } = parsed
+    const { source, source_type, content, tags, collection } = parsed
+    const collectionDefinition = collection ? this.knowledgeCollections.get(collection) : undefined
+    if (collection && !collectionDefinition) {
+      return c.json({ error: { message: `unknown knowledge collection: ${collection}`, code: 'unknown_collection' } }, 400)
+    }
+    const uploadSources = collectionDefinition
+      ? (collectionDefinition.sources ?? []).filter((s) => s.type === 'uploads')
+      : []
+    const hasFormatRestriction = uploadSources.some((s) => s.formats !== undefined)
+    const allowedFormats = new Set(uploadSources.flatMap((s) => s.formats ?? []).map((f) => f.trim().toLowerCase()))
     if (Buffer.byteLength(content, 'utf8') > MAX_BYTES) {
       return c.json({ error: { message: 'document exceeds size limit', code: 'too_large' } }, 413)
     }
@@ -345,6 +467,14 @@ export class DataDocumentsService extends Service {
     }
 
     const meta: ProcessMeta = { sourceType: source_type as ProcessMeta['sourceType'], ext: this.extOf(source) }
+    if (collection && hasFormatRestriction && (!meta.ext || !allowedFormats.has(meta.ext))) {
+      return c.json({
+        error: {
+          message: `collection "${collection}" does not accept document type ${meta.ext ?? source_type}`,
+          code: 'unsupported_type',
+        },
+      }, 422)
+    }
     const processor = processorFor(meta)
     if (!processor) return c.json({ error: { message: `unsupported document type: ${meta.ext ?? source_type}`, code: 'unsupported_type' } }, 422)
 
@@ -352,6 +482,15 @@ export class DataDocumentsService extends Service {
     const index = await this.readIndex()
     const existing = Object.values(index.documents).find((d) => d.hash === hash)
     if (existing) {
+      if (collection && !existing.collections?.includes(collection)) {
+        // Identical bytes are stored once; membership is additive so the same document can
+        // participate in a training collection and a held-out evaluation collection.
+        existing.collections = [...(existing.collections ?? []), collection]
+        index.documents[existing.id] = existing
+        await this.writeIndex(index)
+        await this.cfg.storage.put(`knowledge/${existing.id}/manifest.json`, JSON.stringify(existing, null, 2))
+        await this.writeCollectionManifest(collection, index)
+      }
       return c.json({ ...existing, duplicate: true }, 200)
     }
 
@@ -373,6 +512,7 @@ export class DataDocumentsService extends Service {
       processed_by: processed.processedBy, tags, created_at: new Date().toISOString(),
       ...(processed.frontmatter ? { frontmatter: processed.frontmatter } : {}),
       ...(meta.ext ? { ext: meta.ext } : {}),
+      ...(collection ? { collections: [collection] } : {}),
     }
 
     // `content<ext>` held the *processed* text and the upload itself was discarded, which made the
@@ -397,6 +537,7 @@ export class DataDocumentsService extends Service {
     // The library views follow the index in the same request: a manifest that lags an upload by a
     // boot cycle would make a queueing decision on stale membership.
     await this.materializeLibraries()
+    if (collection) await this.writeCollectionManifest(collection, index)
     this.ctx.emit('data/stored', { kind: 'document', id })
 
     return c.json(entry, 201)
@@ -417,11 +558,36 @@ export class DataDocumentsService extends Service {
     const id = c.req.param('id')
     const index = await this.readIndex()
     if (!index.documents[id]) return c.json({ error: { message: 'not found', code: 'not_found' } }, 404)
+    const memberships = index.documents[id].collections ?? []
     const extKeys = await this.cfg.storage.list(`knowledge/${id}/`)
     for (const k of extKeys) await this.cfg.storage.delete(k)
     delete index.documents[id]
     await this.writeIndex(index)
     await this.materializeLibraries()
+    for (const name of memberships) {
+      if (this.knowledgeCollections.has(name)) await this.writeCollectionManifest(name, index)
+    }
     return c.body(null, 204)
+  }
+
+  private async listCollections(c: any) {
+    const entries: CollectionManifest[] = []
+    for (const name of this.knowledgeCollections.keys()) {
+      const manifest = await this.readCollectionManifest(name)
+      if (manifest) entries.push(manifest)
+    }
+    return c.json({ entries, total: entries.length })
+  }
+
+  private async getCollection(c: any) {
+    const name = c.req.param('name')
+    if (!this.knowledgeCollections.has(name)) {
+      return c.json({ error: { message: `unknown collection: ${name}`, code: 'not_found' } }, 404)
+    }
+    const manifest = await this.readCollectionManifest(name)
+    if (!manifest) {
+      return c.json({ error: { message: `collection manifest not found: ${name}`, code: 'not_found' } }, 404)
+    }
+    return c.json(manifest)
   }
 }
