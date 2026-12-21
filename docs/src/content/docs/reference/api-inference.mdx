@@ -404,7 +404,8 @@ curl -X POST http://localhost:8000/v1/data/documents \
 
 When processing fails, the response is `422` with `error.code: "processing_failed"` and
 `error.rejection` naming the retained `manifest_key` and `source_key`. The document is not added to
-`knowledge/_index.json` or any collection.
+`knowledge/_index.json` or any collection. An upload above the 10 MB limit returns `413` with
+`error.code: "too_large"` and records a metadata-only rejection (`bytes_retained: false`).
 
 ## GET /v1/data/documents
 
