@@ -194,11 +194,11 @@ describe('the harness can be pointed at the adapter under test (#324)', () => {
     expect(src).toMatch(/function ensureProfilePatch\(\)/)
     // The override must fail loudly if the shipped profile stops declaring the line it rewrites,
     // rather than silently running with the baked adapter (the defect #244 records).
-    expect(src, 'a profile without `model: coding` must abort, not run the wrong model')
+    expect(src, 'a profile without `model: engineer` must abort, not run the wrong model')
       .toMatch(/profile_invalid/)
     expect(src).toMatch(/model: \$\{ADAPTER\}/)
     // And the mount must be conditional, so the documented default run is byte-identical.
-    expect(src).toMatch(/ADAPTER !== 'coding' \? \['-v'/)
+    expect(src).toMatch(/ADAPTER !== 'engineer' \? \['-v'/)
   })
 })
 
@@ -310,8 +310,8 @@ describe('the promotion wait is relative to a captured baseline (#324)', () => {
     const iQueue = src.indexOf('const q = await http(')
     expect(iQueue).toBeGreaterThan(iBase)
     // And no comparison to the literal 1 may survive anywhere in the promote stage.
-    expect(src.includes('coding.latest > 1'), 'the wait still compares against a hardcoded 1').toBe(false)
-    expect(src.includes('Number(coding.latest) <= baseline')).toBe(true)
+    expect(src.includes('current.latest > 1'), 'the wait still compares against a hardcoded 1').toBe(false)
+    expect(src.includes('Number(current.latest) <= baseline')).toBe(true)
   })
 })
 

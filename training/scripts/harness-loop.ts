@@ -43,7 +43,7 @@
  * useful observation §D has produced.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { R2StorageProvider, decodeZstdFrames, renderVllmArgs, withApiToken } from '@saip/shared'
+import { R2StorageProvider, decodeZstdFrames, readServiceProfileConfig, renderVllmArgs, withApiToken } from '@saip/shared'
 import { FAKE_ACCESS_KEY, FAKE_SECRET_KEY } from '@saip/shared/testing'
 import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, statSync, writeFileSync, rmSync } from 'node:fs'
@@ -55,20 +55,25 @@ const repo = join(import.meta.dirname, '..', '..')
 const stamp = new Date().toISOString().slice(0, 10)
 const reportPath = join(repo, 'docs', 'reports', `${stamp}-harness-loop.md`)
 
-const ADAPTER = process.env.SAIP_LOOP_ADAPTER ?? 'coding'
 /**
- * Adapters the run needs seeded (#322): the training target, plus `coding`, because the harness profile's
- * provider route dials that fixed model name (harness/profile/cordis.patch.yml) regardless of which adapter
- * is being trained. Selectable profiles in dsh is #317's item-4 work; until then a run must satisfy both or
- * the first chat turn fails with `no promoted version for "coding"`.
- */
-const SEEDED = [...new Set([ADAPTER, 'coding'])]
-/**
- * Which strategy this iteration trains (#307). Default stays `corrective_sft` so the documented §D run is
- * unchanged; the sleep-cycle objective needs all three strategies triggerable from one entry point, and a
- * loop that can only ever run one of them would make that a code change per cycle rather than a config one.
+ * Which strategy this iteration trains (#307). Default stays `corrective_sft`; the sleep-cycle
+ * objective needs all three strategies triggerable from one entry point.
  */
 const STRATEGY = process.env.SAIP_LOOP_STRATEGY ?? 'corrective_sft'
+/**
+ * The engineer leg under test. The default follows the strategy so a knowledge or preference run
+ * targets a leg that actually declares those data kinds; `SAIP_LOOP_ADAPTER` can still name any
+ * trainable adapter. The harness profile's public model stays `engineer`; the run patches its
+ * model id/default to this leg when needed.
+ */
+const DEFAULT_LOOP_ADAPTER = STRATEGY === 'knowledge_embedding'
+  ? 'engineer-knowledge'
+  : STRATEGY === 'weighted_kto'
+    ? 'engineer-preference'
+    : 'engineer-behavior'
+const ADAPTER = process.env.SAIP_LOOP_ADAPTER ?? DEFAULT_LOOP_ADAPTER
+/** Only the leg under test needs a seeded version; the generated profile patch dials it directly. */
+const SEEDED = [ADAPTER]
 const LOOP_BUCKET = process.env.SAIP_LOOP_BUCKET ?? 'saip-loop'
 /** The engine image. Named once: it appeared three times as an inline default, which is how a
  * fix to one site (e.g. the entrypoint probe) fails to reach the others (#247's second-definition pattern). */
@@ -293,14 +298,14 @@ const EVIDENCE_ROOT = join(repo, 'var', 'loop-evidence')
 function engineArgsFromProfile(): string[] {
   const doc = parse(readFileSync(join(repo, 'saip.yaml'), 'utf8')) as {
     model?: { base?: string }
-    profiles?: Record<string, any>
     serving?: { vllm?: { served_model_name?: string } }
   }
+  const profileConfig = readServiceProfileConfig(doc as Record<string, unknown>)
   const name = process.env.SAIP_LOOP_PROFILE ?? 'full-loop-12gb'
-  const profile = doc.profiles?.[name]
+  const profile = profileConfig.profiles[name]
   if (!profile) {
     throw new LoopError('profile_missing', `saip.yaml declares no profile "${name}"`, 'preflight',
-      `available: ${Object.keys(doc.profiles ?? {}).join(', ') || '(none)'}`)
+      `available: ${Object.keys(profileConfig.profiles ?? {}).join(', ') || '(none)'}`)
   }
   const served = doc.serving?.vllm?.served_model_name ?? 'saip-instruct'
   // 0.6875 is what this card's measured budget allows (16,384 MiB with ~3 GiB of desktop use); the
@@ -526,13 +531,12 @@ async function harnessRun(label: Stage, stage: Stage, outDir: string): Promise<{
     // volume copy (#256); replacing it with `sh` would run an empty volume's nonexistent profile and fail
     // as a silent no-request hang, which is the exact bug that cost #255 its first diagnosis.
     '-v', `${outDir}:/out`,
-    // #324 / objective item 4: make dsh dial the adapter this run actually trains.
-    // `harness/profile/cordis.patch.yml` pins `agent-default-model.model: coding` because that is the
-    // adapter the documented §D loop promotes; `harness/saip-dsh-boot.sh` copies /opt/saip/profile over
-    // the volume at every start, so binding a generated patch over that source is the supported way to
-    // change the default model without rebuilding the image (#256 is why the boot copy must stay in play).
-    // Only mounted when the adapter differs, so the documented run keeps byte-identical behaviour.
-    ...(ADAPTER !== 'coding' ? ['-v', `${profilePatchPath}:/opt/saip/profile/cordis.patch.yml:ro`] : []),
+    // #324 / objective item 4: make dsh dial the leg this run actually trains.
+    // `harness/profile/cordis.patch.yml` declares the public `engineer` profile; the generated patch
+    // swaps its default model and declared model id to the leg under test. `saip-dsh-boot.sh` copies
+    // /opt/saip/profile over the volume at every start, so binding the patch over that source is the
+    // supported override. Only mounted when the leg differs from `engineer`.
+    ...(ADAPTER !== 'engineer' ? ['-v', `${profilePatchPath}:/opt/saip/profile/cordis.patch.yml:ro`] : []),
     'saip-dsh:0.2.2-rc.5', 'sh', '-c',
     // The archive is copied to the bind-mounted /out IN THIS SAME container: a later `docker cp` from a
     // `--rm` run has nothing to copy from, and starting a second container to find the newest archive is
@@ -731,7 +735,7 @@ async function main(): Promise<void> {
   const gpu = await gpuProbe()
   for (const d of [join(repo, 'var/model-cache'), join(repo, 'var/adapter-cache'), join(repo, 'var/training-data'), join(repo, 'var/adapter-output')]) mkdirSync(d, { recursive: true })
   const seedSrc = newestAdapter()
-  if (!seedSrc) throw new LoopError('image_missing', 'no promoted adapter on disk to seed coding@1 (expected under var/adapter-output/*/adapter_model.safetensors)', 'preflight')
+  if (!seedSrc) throw new LoopError('image_missing', `no promoted adapter on disk to seed ${ADAPTER}@1 (expected under var/adapter-output/*/adapter_model.safetensors)`, 'preflight')
   log(`preflight ok · gpu ${gpu} · seed ${seedSrc.split('/').at(-2)}`)
 
   // ── storage ───────────────────────────────────────────────────────────────────────────────
@@ -849,6 +853,7 @@ async function main(): Promise<void> {
     SAIP_R2_SECRET_ACCESS_KEY: storageCreds().secretAccessKey,
     SAIP_CONFIG: cfgPath, SAIP_LOOP_TOKEN: TOKEN, SAIP_LOOP_SHA: LAUNCH_SHA,
     SAIP_ENV_FILE: '/nope/loop.env', SAIP_SECRETS_FILE: '/nope/loop.json',
+    SAIP_EXTENSIONS_DIR: join(repo, '.saip', 'extensions'),
   }
   const web = child('node', [join(repo, 'inference/dist/index.js')], {
     ...baseEnv, SAIP_INFERENCE_PORT: String(WEB_PORT), SAIP_VLLM_BASE_URL: `http://127.0.0.1:${ENGINE_PORT}/v1`,
@@ -941,9 +946,9 @@ async function main(): Promise<void> {
 
   // ── run 1 ─────────────────────────────────────────────────────────────────────────────────
   const sessionsDir = join(repo, 'var', 'loop-sessions')
-  if (ADAPTER !== 'coding') ensureProfilePatch()
+  if (ADAPTER !== 'engineer') ensureProfilePatch()
   const before1 = await harnessRun('run1', 'run1', sessionsDir)
-  log(`harness default model = ${ADAPTER}${ADAPTER !== 'coding' ? ' (profile patch generated)' : ''}`)
+  log(`harness default model = ${ADAPTER}${ADAPTER !== 'engineer' ? ' (profile patch generated)' : ''}`)
   log(`run1 session ${before1.session.slice(8, 16)} answered in ${before1.seconds}s`)
 
   // ── export ────────────────────────────────────────────────────────────────────────────────
@@ -1001,14 +1006,12 @@ async function main(): Promise<void> {
       + `(${String(up.body?.size_bytes ?? doc.length)} bytes, processed by ${String(up.body?.processed_by ?? 'unknown')})`)
   }
 
-  // #322: the API now refuses a strategy whose data the adapter cannot supply, so a knowledge run must
-  // target an adapter that declares the documents scope. `SAIP_LOOP_ADAPTER` is honoured end to end after
-  // this change; before it, the variable seeded one adapter and trained/promoted `coding`, which is a knob
-  // that changes half the pipeline — the same half-wiring #322 is about.
-  if (STRATEGY === 'knowledge_embedding' && ADAPTER === 'coding') {
+  // A knowledge run must target an adapter that declares the documents scope. The default already
+  // follows the strategy; an explicit behaviour leg with knowledge_embedding is refused up front.
+  if (STRATEGY === 'knowledge_embedding' && ADAPTER === 'engineer-behavior') {
     throw new LoopError('adapter_strategy_mismatch',
       `knowledge_embedding needs an adapter declaring the documents scope; ${ADAPTER} declares sessions/feedback. `
-      + 'Run with SAIP_LOOP_ADAPTER=general (saip.yaml:128-133).',
+      + 'Run with SAIP_LOOP_ADAPTER=engineer-knowledge.',
       'preflight', 'the API would reject this combination with 422 scope_mismatch (#322)')
   }
 
@@ -1068,23 +1071,23 @@ async function main(): Promise<void> {
   // objects and an index at 1. That self-inflicted race is what #289 recorded; driving the same real
   // 84,972,248-byte artifact through createApp() in a test reaches latest=2 with the job succeeded. So:
   // wait for the chain to settle, and say so in the failure.
-  let coding: any
+  let current: any
   const PROMOTE_SETTLE_MS = 240_000
   const deadline = Date.now() + PROMOTE_SETTLE_MS
   for (;;) {
     const idx0 = await pollHttp(`http://127.0.0.1:${WEB_PORT}/v1/adapters`, { headers: auth() }, 'adapters')
     if (!idx0) continue
-    coding = (idx0.body?.adapters ?? []).find((a: any) => a.name === ADAPTER)
-    if (coding?.latest && Number(coding.latest) > baseline) break
+    current = (idx0.body?.adapters ?? []).find((a: any) => a.name === ADAPTER)
+    if (current?.latest && Number(current.latest) > baseline) break
     if (Date.now() > deadline) break
     await new Promise((r) => setTimeout(r, 4000))
   }
-  if (!coding?.latest || Number(coding.latest) <= baseline) {
+  if (!current?.latest || Number(current.latest) <= baseline) {
     throw new LoopError('no_promotion',
-      `${ADAPTER}@latest did not advance past ${baseline} within ${PROMOTE_SETTLE_MS / 1000}s (reports ${coding?.latest ?? 'none'}) — the promotion chain is async, so this either timed out mid-upload or genuinely failed`,
+      `${ADAPTER}@latest did not advance past ${baseline} within ${PROMOTE_SETTLE_MS / 1000}s (reports ${current?.latest ?? 'none'}) — the promotion chain is async, so this either timed out mid-upload or genuinely failed`,
       'promote', 'read the training gateway stderr for promotion_failed / verify_failed before blaming the trainer')
 }
-  const promoted = coding.latest as number
+  const promoted = current.latest as number
   log(`promoted ${ADAPTER}@${promoted}`)
 
   // ── serve ─────────────────────────────────────────────────────────────────────────────────
@@ -1354,26 +1357,21 @@ async function seedBucket(src: string): Promise<void> {
   for (const name of ['adapter_model.safetensors', 'adapter_config.json']) {
     const buf = readFileSync(join(dir, name))
     files.push({ name, sha256: createHash('sha256').update(buf).digest('hex'), size: buf.length })
-    for (const adapterName of [...new Set([ADAPTER, 'coding'])]) {
+    for (const adapterName of SEEDED) {
       await s.put(`adapters/${adapterName}/v000001/${name}`, new Uint8Array(buf))
     }
   }
-  for (const adapterName of [...new Set([ADAPTER, 'coding'])]) {
+  for (const adapterName of SEEDED) {
     await s.put(`adapters/${adapterName}/v000001/manifest.json`, JSON.stringify({ adapter: adapterName, version: 1, base_model: 'Qwen/Qwen3.5-4B', files }))
   }
-  // #322: the harness profile's provider route dials a FIXED model name (`coding`) baked into
-  // harness/profile/cordis.patch.yml, so run1 asks for `coding` even when this run trains another adapter.
-  // Seeding only the training target therefore produced `404 no promoted version for "coding"` from the
-  // provider — a correct refusal, and a knob that still did not work. Both names get a version 1: the
-  // trained adapter (`ADAPTER`) and the one the harness dials. Making the dials configurable is #317-item-4
-  // work (selectable QLoRA profiles as models in dsh), which this deliberately does not half-implement here.
+  // The generated profile patch makes the harness dial `ADAPTER` (the leg under test), so only that
+  // name needs a seeded version 1. If the patch were absent the harness would dial the shipped
+  // `engineer` profile instead; keeping the generated patch in the run path is what avoids that.
   const entry = { latest: 1, versions: { 1: { job_id: 'loop-seed', base_model: 'Qwen/Qwen3.5-4B', trained_at: new Date().toISOString() } } }
   // #331: MERGE, never replace. This used to write `{ adapters: { …SEEDED } }` outright, which deleted
-  // every other adapter's index entry — measured on the durable bucket: after a `preference` run,
-  // `adapters/_index.json` listed only `preference@2 coding@1`, and `general@2` (whose manifest and
-  // weights were still present in the bucket) became unresolvable: `no promoted version for "general"`.
-  // A registry write that erases unrelated work is the #197b class — the bytes survived, the record did
-  // not, and nothing downstream could find them.
+  // every other adapter's index entry — measured on the durable bucket, unrelated lineages with manifests
+  // became unresolvable. A registry write that erases unrelated work is the #197b class — the bytes
+  // survived, the record did not, and nothing downstream could find them.
   const rawIdx = await s.get('adapters/_index.json')
   const idx = rawIdx ? JSON.parse(rawIdx) as { adapters?: Record<string, { latest?: number; versions?: Record<string, unknown> }> } : {}
   idx.adapters ??= {}
@@ -1394,13 +1392,17 @@ let profilePatchPath = ''
 function ensureProfilePatch(): string {
   if (profilePatchPath) return profilePatchPath
   const src = readFileSync(join(repo, 'harness', 'profile', 'cordis.patch.yml'), 'utf8')
-  if (!/^\s*model:\s*coding\s*$/m.test(src)) {
+  if (!/^\s*model:\s*engineer\s*$/m.test(src)) {
     throw new LoopError('profile_invalid',
-      'harness/profile/cordis.patch.yml has no `model: coding` line to override; the loop assumes it does',
-      'preflight', 'the agent-default-model entry must declare the adapter the loop promotes')
+      'harness/profile/cordis.patch.yml has no `model: engineer` line to override; the loop assumes it does',
+      'preflight', 'the agent-default-model entry must declare the engineer profile the loop patches')
   }
+  const patched = src
+    .replace(/^(\s*)model:\s*engineer\s*$/m, `$1model: ${ADAPTER}`)
+    .replace(/^(\s*)defaultModel:\s*engineer\s*$/m, `$1defaultModel: ${ADAPTER}`)
+    .replace(/^(\s*)- id:\s*engineer\s*$/m, `$1- id: ${ADAPTER}`)
   const out = join(repo, 'var', 'loop-profile-patch.yml')
-  writeFileSync(out, src.replace(/^(\s*)model:\s*coding\s*$/m, `$1model: ${ADAPTER}`))
+  writeFileSync(out, patched)
   profilePatchPath = out
   return out
 }
