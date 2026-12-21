@@ -159,6 +159,18 @@ fall back to it, and no re-ingestion migration is required. New writes use `sour
 | `updated_at` | `string` (ISO 8601)           | Last update timestamp.                           |
 | `tags`       | `string[]?`                   | Optional classification tags.                    |
 | `collections` | `string[]?`                  | Knowledge collections this document belongs to.  |
+| `origin`     | `'upload' \| 'source'?`       | Whether the bytes arrived through the Data API or a collection source. |
+| `source_revision` | `string?`                | Source revision for provenance: Git commit or versioned arxiv id. |
+
+### knowledge/_rejected/\<hash\>/
+
+A rejected ingestion attempt. Processor failures (malformed PDF/DOCX, missing OCR for a scanned PDF)
+retain the original bytes at `source.<ext>` and write a `manifest.json` with `hash`, `source`,
+`source_type`, `ext`, `size_bytes`, optional `tags`, `collection`, `license`, `origin`,
+`source_revision`, `processor`, the `error { code, message }`, `bytes_retained`, `source_key` and
+`rejected_at`. These entries are never added to `knowledge/_index.json`, a library or a collection.
+Oversized uploads record the same manifest with `bytes_retained: false` and no `source_key`, because
+retaining the bytes would defeat the size limit.
 
 ## sessions/
 

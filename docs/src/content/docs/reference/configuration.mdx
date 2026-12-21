@@ -451,26 +451,29 @@ members resolve to `sessions/<id>/conversation.jsonl`; feedback collection membe
 rule.
 
 Uploads name a collection with the `collection` request field on
-[`POST /v1/data/documents`](/saip/reference/api-inference/#post-v1datadocuments). An unknown or
-non-knowledge collection is refused with `400 unknown_collection`; an upload whose extension is not
-in the collection's declared `formats` is refused with `422 unsupported_type`. Identical content
-uploaded to another collection is not stored twice: the existing document gains the additional
-membership. Deleting a document removes it from every collection it belonged to.
+[`POST /v1/data/documents`](/saip/reference/api-inference/#post-v1datadocuments). When the config
+declares any knowledge collection, an upload without `collection` is refused with
+`400 collection_required`; deployments with no declared knowledge collections retain unscoped
+legacy uploads. An unknown or non-knowledge collection is refused with `400 unknown_collection`; an
+upload whose extension is not in the collection's declared `formats` is refused with
+`422 unsupported_type`. Identical content uploaded to another collection is not stored twice: the
+existing document gains the additional membership. Deleting a document removes it from every
+collection it belonged to.
 
 ### uploads sources
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `type` | `'uploads'` | Yes | Documents are pushed through `POST /v1/data/documents`. |
-| `formats` | `string[]` | No | Accepted extensions for uploads to this collection (for example `['.md', '.txt']`). Omit to accept every registered processor. |
+| `formats` | `string[]` | No | Accepted extensions for uploads to this collection (for example `['.md', '.txt', '.pdf', '.docx']`). Omit to accept every registered processor. |
 
 ### git sources
 
 Git sources are pull sources: nothing is fetched at boot or on a timer in this build. Trigger a sync
 with [`POST /v1/data/collections/:name/sync`](/saip/reference/api-inference/#post-v1datacollectionsnamesync),
-which clones the repository shallowly into a temporary directory, reads tracked text files, and feeds
-them through the same document processors as uploads. Only text extensions the registered processors
-handle are selected; binary formats such as PDF wait for their processors.
+which clones the repository shallowly into a temporary directory, reads tracked files, and feeds
+them through the same document processors as uploads. The default selection includes `.pdf` and
+`.docx` alongside text and code extensions; files above the size ceiling are recorded as skipped.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
