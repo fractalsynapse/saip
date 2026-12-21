@@ -178,26 +178,25 @@ export async function createApp(opts: CreateAppOptions = {}) {
   })
   const latestVersion = await makeLatestVersion(storage, opts.latestVersion)
 
-  // Validate the registry FIRST — an invalid registry must fail loudly before any
-  // dependent plugin boots (CLI/inference/training agree on validity).
-  const validation = (ctx as any).adapterRegistry.validate({ adapters: config.adapters, users: config.users })
-  if (!validation.valid) {
-    const codes = validation.errors.map((e: any) => `${e.code}@${e.path}`).join(', ')
-    throw new Error(`invalid adapter registry: ${codes}`)
-  }
-
-  // Collection and review declarations are validated by the same composition compiler the
-  // extension packages use. This build materializes knowledge collections populated by uploads,
-  // git and arxiv sources; session/feedback collections are declarations training resolves as
-  // selectors, so the inference gateway accepts them without creating a manifest.
+  // Validate the whole composition before any dependent plugin boots: legacy adapters, compiled
+  // strategy legs, model profiles, collections, reviews, suites and users. The same compiler the
+  // extension packages and training gateway use owns the linkage rules.
   const composition = compileComposition({
     collections: config.collections ?? [],
+    strategies: config.strategies ?? [],
+    profiles: config.profiles ?? [],
     reviews: config.reviews ?? [],
+    suites: config.suites ?? [],
+    adapters: config.adapters ?? [],
+    users: config.users ?? [],
   })
   if (!composition.valid) {
     const detail = composition.errors.map((e) => `${e.code}@${e.path}: ${e.message}`).join('; ')
-    throw new Error(`invalid collections config: ${detail}`)
+    throw new Error(`invalid composition config: ${detail}`)
   }
+  const adapters = composition.adapters
+  const collections = composition.collections
+  const reviews = composition.reviews
   await ctx.plugin(MetricsService, { provider: opts.monitoring ?? monitoringProviderFor(opts.env ?? process.env) })
   // The compiler was previously installed with no arguments at all, which made it inert: its defaults are
   // an empty adapter list and a version source that answers `undefined`, so `plan()` returned
@@ -205,7 +204,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // `makeLatestVersion`'s own docstring claims this slot is served — it is, now, with the same registry and
   // index the chat path uses (#244).
   await ctx.plugin(AdapterCompilerService, {
-    adapters: config.adapters,
+    adapters,
     // The refresh handle rides on the function itself, so the compiler can force a re-read for
     // staleness checks instead of seeing boot-time versions forever.
     versions: {
@@ -239,18 +238,18 @@ export async function createApp(opts: CreateAppOptions = {}) {
     servedBackend = (ctx as any).adapterLoader.guardedBackend
     ;(ctx as any).adapterLoaderBound = true
   }
-  await ctx.plugin(GatewayStateService, { config, storage, vllm })
+  await ctx.plugin(GatewayStateService, { config: { ...config, adapters, collections, reviews }, storage, vllm })
   await ctx.plugin(UserResolverService, { users: config.users })
   await ctx.plugin(AuthService, { security: config.security, secrets: (ctx as any).secrets })
   const authMiddleware = (ctx as any).auth.require()
   await ctx.plugin(ApiCoreService, {
-    metrics: (ctx as any).metrics, modelBase: config.model.base, adapters: config.adapters, latest: (name: string) => latestVersion(name), authMiddleware,
+    metrics: (ctx as any).metrics, modelBase: config.model.base, adapters, latest: (name: string) => latestVersion(name), authMiddleware,
     // #324: present only when an engine is attached; the route reports 503 when it is not.
     adapterLoader: (ctx as any).adapterLoader })
-  await ctx.plugin(ApiChatService, { users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })
-  await ctx.plugin(ApiSystemOneService, { enabled: config.inference.systemone.enabled, users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })
+  await ctx.plugin(ApiChatService, { users: config.users, adapters, vllm: servedBackend, latestVersion, authMiddleware })
+  await ctx.plugin(ApiSystemOneService, { enabled: config.inference.systemone.enabled, users: config.users, adapters, vllm: servedBackend, latestVersion, authMiddleware })
   await ctx.plugin(SessionCollectorService, { storage })
-  await ctx.plugin(DataDocumentsService, { storage, libraries: config.libraries, collections: config.collections, authMiddleware })
+  await ctx.plugin(DataDocumentsService, { storage, libraries: config.libraries, collections, authMiddleware })
   // Library manifests are materialized during construction; serving a chat before they exist would
   // let a job queue against stale membership (#196).
   await (ctx as any).dataDocuments.ready
@@ -259,9 +258,9 @@ export async function createApp(opts: CreateAppOptions = {}) {
   await ctx.plugin(ReviewService, {
     storage,
     vllm: servedBackend,
-    adapters: config.adapters,
+    adapters,
     latestVersion,
-    reviews: config.reviews ?? [],
+    reviews,
     dataFeedback: (ctx as any).dataFeedback,
     authMiddleware,
   })

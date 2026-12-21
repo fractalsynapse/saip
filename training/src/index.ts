@@ -8,8 +8,8 @@
 
 import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
-import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider,
-  type AuthProvider, type AdapterDefinition, type CollectionDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider , monitoringProviderFor} from '@saip/shared'
+import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider, compileComposition,
+  type AuthProvider, type AdapterDefinition, type CollectionDefinition, type ProfileDefinition, type ReviewDefinition, type StrategyDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider , monitoringProviderFor} from '@saip/shared'
 import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
 import { traceStorage } from './lib/storage-trace.js'
 import { observeJobQueued, observeBenchmarkFidelity, observeUnmeasured } from './lib/lifecycle-metrics.js'
@@ -111,6 +111,14 @@ export interface TrainingConfig {
   users?: Array<{ id: string; adapters: { inference?: string; training?: string } }>
   /** Declared collections, used to resolve job selectors and snapshots. */
   collections?: CollectionDefinition[]
+  /** Declarative training strategies compiled into leaf adapters (#422). */
+  strategies?: StrategyDefinition[]
+  /** Model profiles compiled into composite adapters; legacy hardware mappings are not model profiles. */
+  profiles?: ProfileDefinition[]
+  /** Model review declarations validated with the same composition compiler (#422). */
+  reviews?: ReviewDefinition[]
+  /** Declared benchmark suites; also validated by strategy benchmark references. */
+  suites?: SuiteSpec[]
 }
 
 export interface CreateAppOptions {
@@ -256,16 +264,27 @@ export async function createApp(opts: CreateAppOptions = {}) {
   if (methods.knowledge_assembled?.enabled !== false) plugins.push(asPlugin((ctx as any).knowledgeAssembled))
 
 
-  const registryAdapters = opts.adapters ?? fileConfig?.adapters ?? []
+  // Compile the whole composition before any registry consumer sees it: legacy adapters plus
+  // strategy legs, model profiles, collections, reviews, suites and users. The entry point passes
+  // none of these by default, so this is also where the shipped config's declarations reach the API.
   const registryUsers = opts.users ?? fileConfig?.users ?? []
-
-  // The entry point passed neither, so the shipped gateway booted with an empty registry:
-  // GET /v1/learning/strategies answered `[]` and every POST /v1/learning/jobs was
-  // `404 adapter_not_found`, whatever saip.yaml declared (#218).
-  const validation = (ctx as any).adapterRegistry.validate({ adapters: registryAdapters, users: registryUsers })
-  if (!validation.valid) {
-    throw new Error(`invalid adapter registry: ${validation.errors.map((e: any) => `${e.code}@${e.path}`).join(', ')}`)
+  const suiteSpecs = (opts.suites ?? fileConfig?.suites ?? []) as SuiteSpec[]
+  const composition = compileComposition({
+    collections: fileConfig?.collections ?? [],
+    strategies: fileConfig?.strategies ?? [],
+    // A mapping under `profiles` is the pre-#422 hardware-tier alias, not a model-profile list.
+    profiles: Array.isArray(fileConfig?.profiles) ? fileConfig.profiles : [],
+    reviews: fileConfig?.reviews ?? [],
+    suites: suiteSpecs,
+    adapters: opts.adapters ?? fileConfig?.adapters ?? [],
+    users: registryUsers,
+  })
+  if (!composition.valid) {
+    const detail = composition.errors.map((e) => `${e.code}@${e.path}: ${e.message}`).join('; ')
+    throw new Error(`invalid composition config: ${detail}`)
   }
+  const registryAdapters = composition.adapters
+  const collections = composition.collections
 
   // A caller with no explicit adapter trains the one their user entry names; requiring the request
   // body to repeat a mapping that already exists in config is how inheritance bugs get written down twice.
@@ -277,7 +296,6 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // external evaluators exec'd into the evals container. The runner is handed to the gates and
   // the suite route explicitly rather than parked on the context: Cordis refuses undeclared
   // reads, and both consumers are in this scope.
-  const suiteSpecs = (opts.suites ?? (fileConfig as any)?.suites ?? []) as SuiteSpec[]
   const suiteById = new Map(suiteSpecs.map((s) => [s.id, s]))
   const evalsEnv = opts.env ?? process.env
   const evalsExec: SuiteExecCommand = opts.suiteRun ?? dockerSuiteExec(evalsEnv)
@@ -319,7 +337,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     storage,
     adapters: registryAdapters,
     strategies: plugins,
-    collections: fileConfig?.collections ?? [],
+    collections,
     compositeMerge: (ctx as any).compositeMerge,
     // #376: injected like compositeMerge — the benchmark routes refuse an undeclared ctx read.
     benchmark: (ctx as any).benchmarkService,

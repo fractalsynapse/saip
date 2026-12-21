@@ -59,7 +59,22 @@ describe('loadConfig', () => {
     const old = loadConfig(legacy)
     expect(Object.keys(old.serviceProfiles)).toEqual(['tier-a'])
     expect(old.serviceProfile).toBe('tier-a')
+    expect(old.profiles).toEqual([])
     expect(old.deprecations.join(' ')).toMatch(/serviceProfiles/)
+  })
+
+  it('reads model profiles and strategies without confusing legacy hardware profiles', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'saip-model-profile-keys-'))
+    const path = join(dir, 'model-profiles.yaml')
+    writeFileSync(path, `model:\n  base: m\nprofiles:\n  - name: p\n    strategies:\n      - { strategy: s, weight: 1 }\nstrategies:\n  - { name: s, plugin: knowledge_embedding, base: m, collections: [c], benchmark: suite }\nsuites:\n  - { id: suite }\n`)
+    const cfg = loadConfig(path)
+    expect(cfg.profiles).toEqual([{ name: 'p', strategies: [{ strategy: 's', weight: 1 }] }])
+    expect(cfg.strategies).toEqual([{ name: 's', plugin: 'knowledge_embedding', base: 'm', collections: ['c'], benchmark: 'suite' }])
+    expect(cfg.suites).toEqual([{ id: 'suite' }])
+    expect(cfg.serviceProfiles).toEqual({})
   })
 
   it('exposes training method reward_range for feedback validation', () => {
