@@ -98,6 +98,18 @@ Verdicts (`committed` / `blocked` / `unmeasured`, with every component score) ar
     promotion: { gate: recall-benchmark }   # margin 0: ties publish, strictly-below blocks
 ```
 
+### Profiles: aggregate gate (`profile-benchmark`)
+
+A compiled model profile is staged when any leg publishes, then evaluated with the **profile aggregate
+gate** instead of the component-relative rule. Every strategy leg's declared benchmark suite runs
+against both the candidate and the incumbent profile using the same suites, test sets and provider
+versions; the `benchmarkWeights` weighted mean must exceed the incumbent aggregate by the margin.
+`committed` publishes the profile, while `deferred` and `unmeasured` keep the incumbent serving and
+leave the candidate staged. Decisions are written to `adapters/<profile>/decisions/<version>.json`
+with each leg's suite score, per-benchmark provider identity/test-set digest, weights, aggregates
+and the unmeasured reason. The first profile version commits with a recorded baseline when
+measurable.
+
 ### Suites (`suites:`)
 
 Top-level suite declarations; each names weighted benchmark providers and a repeat count:
@@ -117,7 +129,7 @@ suites:
         params: { eval: saip-mini }
 ```
 
-`recall` runs in-gateway; `lm-eval` and `inspect` exec in the dev stack's `evals` container against the pinned artifact through the serving gateway. The suite scalar is the weighted mean of per-benchmark repeat-means; any provider failure makes the whole suite `unmeasured` rather than partially scored.
+`recall` runs in-gateway; `lm-eval` and `inspect` exec in the dev stack's `evals` container against the pinned artifact through the serving gateway. Extension packages may register additional providers by name. The suite scalar is the weighted mean of per-benchmark repeat-means; any provider failure makes the whole suite `unmeasured` rather than partially scored. Each per-benchmark result records any provider-supplied identity (provider version, test-set digest and reviewer/instrument), which is carried into profile gate evidence.
 
 ## Composition Spec (`composite:`)
 

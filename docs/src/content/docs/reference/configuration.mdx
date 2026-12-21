@@ -290,7 +290,7 @@ section and from legacy hardware tier files written under the old `profiles:` al
 | `base` | `string` | Optional profile base; must agree with every leg. |
 | `merge` | `object` | Composite merge settings: `gain` (default `1`) and `merge` (`weighted_linear`, `ties` or `dare`). |
 | `benchmarkWeights` | `object` | Weight per strategy name for the profile's aggregate score; omitted means equal weights among the legs. |
-| `promotion` | `object` | Optional profile gate declaration: `gate` must be `profile-benchmark`; `margin` is a finite non-negative number. |
+| `promotion` | `object` | Optional profile gate declaration: `gate` must be `profile-benchmark`; `margin` is a finite non-negative number (default `0.01`). |
 | `scope` | enum | `global` (default), `domain`, `project` or `user`. |
 | `project` / `user` | `string` | Owner annotation. |
 | `description` | `string` | Human-readable purpose. |
@@ -308,6 +308,17 @@ profiles:
       engineer-behavior: 0.6
     promotion: { gate: profile-benchmark, margin: 0.02 }
 ```
+
+A profile publish is decided by the aggregate gate. When a leg publishes, the profile candidate is
+staged and every strategy leg's benchmark suite is evaluated against the candidate and the
+incumbent profile with the same suites, test sets and provider identities. The weighted mean using
+`benchmarkWeights` must exceed the incumbent aggregate by `margin`; otherwise the candidate stays
+staged and the incumbent keeps serving. A missing suite, provider failure or partial measurement
+records `unmeasured` and publishes nothing. Decisions under
+`adapters/<profile>/decisions/<version>.json` record the weighted aggregate, every leg's suite and
+per-benchmark scores, provider identity/test-set digests and the reason for a non-commit; the
+committed version's index entry records its aggregate `score`. The first profile version commits
+with whatever baseline measurement was possible.
 
 ## extensions
 
