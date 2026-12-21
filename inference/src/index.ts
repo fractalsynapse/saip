@@ -212,6 +212,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     profiles: definitions.profiles,
     reviews: definitions.reviews,
     suites: definitions.suites,
+    strategyPlugins: definitions.strategyPlugins,
     adapters: config.adapters ?? [],
     users: config.users ?? [],
   })

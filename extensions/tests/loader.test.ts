@@ -58,6 +58,7 @@ describe('extension package loader', () => {
     ])
     expect(definitionsOnly.definitions.strategies.map((s) => s.name)).toEqual(['fixture_knowledge', 'fixture_behavior'])
     expect(definitionsOnly.definitions.profiles.map((p) => p.name)).toEqual(['fixture-profile'])
+    expect(definitionsOnly.definitions.strategyPlugins).toEqual({ fixture_strategy: ['documents'] })
     expect(definitionsOnly.inferenceContributions).toEqual([])
     expect(definitionsOnly.trainingContributions).toEqual([])
 
@@ -112,6 +113,13 @@ describe('extension package loader', () => {
     expect(result.definitions.collections.map((c) => c.name)).toEqual([
       'config-only', 'fixture-knowledge', 'fixture-sessions', 'fixture-feedback',
     ])
+
+    const pluginDuplicate = await loadExtensions({
+      rootDir: root,
+      packages: ['@saip/extension-fixture'],
+      existingDefinitions: { strategyPlugins: { fixture_strategy: ['documents'] } },
+    })
+    expect(pluginDuplicate.errors.some((e) => e.code === 'duplicate_definition')).toBe(true)
   })
 
   it('rejects a duplicated package entry and an uninstalled package without installing it', async () => {

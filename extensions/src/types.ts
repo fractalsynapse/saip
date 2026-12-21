@@ -57,6 +57,8 @@ export interface ExtensionDefinitionContributions {
   profiles?: ProfileDefinition[]
   reviews?: ReviewDefinition[]
   suites?: ExtensionSuiteDefinition[]
+  /** Data scopes for extension-contributed strategy plugin names. */
+  strategyPlugins?: Record<string, readonly string[]>
 }
 
 /** Merged definitions with every section present. */
@@ -66,6 +68,7 @@ export interface ExtensionDefinitions {
   profiles: ProfileDefinition[]
   reviews: ReviewDefinition[]
   suites: ExtensionSuiteDefinition[]
+  strategyPlugins: Record<string, readonly string[]>
 }
 
 /**

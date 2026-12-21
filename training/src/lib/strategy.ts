@@ -11,63 +11,10 @@
  * and the dataset format it emits (recorded in the job manifest, because "which file did I just
  * train on" has to survive the process).
  */
-import type { LearningJobRecord, ScopeKind, StorageProvider } from '@saip/shared'
+import type { StorageProvider } from '@saip/shared'
+import type { StrategyReview, StrategyRow, StrategyInput, TrainingStrategyPlugin } from '@saip/extensions'
 
-/** Model-review provenance and guidance retained on a training row (#422). */
-export interface StrategyReview {
-  id: string
-  kind: 'success' | 'reaction'
-  success?: boolean
-  rating?: number
-  strengths?: string
-  guidance?: string
-  improved_response?: string
-  task?: string
-  model?: string
-  resolved_model?: string
-  prompt_version?: string
-  schema_version?: string
-  /** Whether the row content is the original assistant response or the reviewer's improvement. */
-  content_source?: 'original' | 'improved'
-}
-
-/** One row of an Axolotl-ready dataset. Absent `weight` means context, not signal. */
-export interface StrategyRow {
-  role: string
-  content: string
-  /** |reward| / 3 for a rated message; undefined for context-only turns, which are never targets. */
-  weight?: number
-  /** `correct` for a positive reward, `corrected` for a negative one. Never present on context. */
-  /**
-   * SFT rows use the string form ('correct' = keep and reinforce, 'corrected' = exclude from targets).
-   * Preference rows use a **boolean** — axolotl's KTO `field_label` is desirable/undesirable, verified in
-   * `utils/schemas/datasets.py:314-330` — and `dataset-export.ts` branches on `plugin.format`, so the two
-   * never meet. Widened rather than cast, because a cast is where the meaning gets lost (#307).
-   */
-  label?: 'correct' | 'corrected' | boolean
-  /** Where the row came from, so a bad dataset can be traced to a session instead of guessed at. */
-  provenance?: { session_id: string; message_id?: string }
-  /** Sort key. Emitted, because a dataset whose order cannot be re-derived is not reproducible. */
-  created_at: string
-  /**
-   * Explicit context replacing the accumulated conversation for THIS target's instruction (#350).
-   *
-   * Set by recall extraction: when a positive verdict completes a correction sequence (question → wrong ↓
-   * → correction → right ↑), the accumulated context would contain the correction that SPELLS OUT the
-   * answer — measured in #347: rows satisfiable by copying installed nothing (16/16 gate replies
-   * byte-identical), while question-only rows installed the fact. The strategy supplies the turns; the
-   * `role: content` line format and the `question:` suffix stay owned by shape() (#255's single-owner rule).
-   */
-  instruction_context?: Array<{ role: string; content: string }>
-  /** KTO prompt context: the question this completion answers, plus the user's reaction (#307). */
-  prompt?: string
-  /** Magnitude bucket name; the only route a reward magnitude takes to the trainer. */
-  bucket?: string
-  /** Per-row audit dimensions (e.g. systemone_approval). Never a trainer weight — see the strategy header. */
-  dimensions?: Record<string, number>
-  /** Model-review verdict, guidance and provenance carried into the dataset contract (#422). */
-  review?: StrategyReview
-}
+export type { StrategyReview, StrategyRow, StrategyInput, TrainingStrategyPlugin } from '@saip/extensions'
 
 /**
  * Detects the correction sequence a downvote/upvote pair implies, structurally (#350).
@@ -117,31 +64,6 @@ export function correctionStreakTracker(): CorrectionStreakTracker {
       return unambiguous ? { question: question as string } : undefined
     },
   }
-}
-
-export interface StrategyInput {
-  storage: StorageProvider
-  job: LearningJobRecord
-}
-
-export interface TrainingStrategyPlugin {
-  /** Canonical snake_case, matched against the adapter's `training.strategy`. */
-  readonly name: string
-  /**
-   * Human-readable facts about what the build IGNORED, filled during `build()` (#327).
-   *
-   * Required because a silently skipped verdict is indistinguishable from a corpus that genuinely had no
-   * negative signal. Measured on the durable bucket: three `feedback/` records rated `user` messages, so
-   * every exported KTO dataset contained only a desirable class and nothing on the artifact said why.
-   * Sorted by the exporter so the manifest digest stays deterministic (#196b).
-   */
-  notes?: string[]
-
-  /** Which resolved scopes this strategy reads. A scope set that cannot satisfy it fails the job. */
-  readonly consumes: readonly ScopeKind[]
-  /** Dataset format recorded in the job manifest. */
-  readonly format: string
-  build(input: StrategyInput): Promise<StrategyRow[]>
 }
 
 /** Fixed field order: serialization that follows object insertion order is not reproducible. */

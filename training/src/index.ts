@@ -8,7 +8,7 @@
 
 import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
-import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider, compileComposition,
+import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider, compileComposition, BUILTIN_STRATEGY_PLUGIN_SCOPES,
   type AuthProvider, type AdapterDefinition, type CollectionDefinition, type ProfileDefinition, type ReviewDefinition, type StrategyDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider , monitoringProviderFor} from '@saip/shared'
 import { loadExtensions, resolveExtensionsRoot } from '@saip/extensions'
 import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
@@ -81,6 +81,8 @@ import { triggerCompositeRecompile } from './lib/composite-trigger.js'
 import type { TrainingStrategyPlugin } from './lib/strategy.js'
 import { TrainingServerService } from './plugins/server.js'
 import { createMiddleware } from 'hono/factory'
+
+const BUILTIN_BENCHMARK_PROVIDER_NAMES = new Set(['recall', 'lm-eval', 'inspect'])
 
 export interface SecurityConfig {
   dev_mode?: boolean
@@ -294,6 +296,55 @@ export async function createApp(opts: CreateAppOptions = {}) {
     throw new Error(`invalid extensions: ${detail}`)
   }
   const definitions = extensionResult.definitions
+
+  // Extension implementations are validated against the public @saip/extensions contracts before
+  // they join the built-in registries. Contribution names must match the implementation's name;
+  // built-in names are not overridable, and a contributed strategy's scopes must agree with any
+  // shared strategyPlugins declaration used by the inference compiler.
+  const extensionStrategyPlugins: Record<string, readonly string[]> = {}
+  const extensionBenchmarkProviders: BenchmarkProvider[] = []
+  const knownStrategyNames = new Set<string>([
+    ...Object.keys(BUILTIN_STRATEGY_PLUGIN_SCOPES),
+    ...plugins.map((plugin) => plugin.name),
+  ])
+  const knownBenchmarkNames = new Set<string>(BUILTIN_BENCHMARK_PROVIDER_NAMES)
+  for (const contribution of extensionResult.trainingContributions) {
+    if (contribution.kind === 'strategy') {
+      const value = contribution.value as (Partial<TrainingStrategyPlugin> & { consumes?: unknown }) | undefined
+      if (!value || value.name !== contribution.name || typeof value.build !== 'function'
+        || !Array.isArray(value.consumes) || value.consumes.some((scope: unknown) => typeof scope !== 'string')
+        || typeof value.format !== 'string' || value.format.trim().length === 0) {
+        throw new Error(`invalid extension contribution: strategy "${contribution.name}" does not implement the training strategy contract`)
+      }
+      if (knownStrategyNames.has(value.name)) {
+        throw new Error(`invalid extension contribution: strategy "${value.name}" is already registered by the gateway or another extension`)
+      }
+      knownStrategyNames.add(value.name)
+      const plugin = value as unknown as TrainingStrategyPlugin
+      plugins.push(plugin)
+      extensionStrategyPlugins[plugin.name] = plugin.consumes
+      const declared = definitions.strategyPlugins[plugin.name]
+      if (declared) {
+        const declaredSet = new Set(declared)
+        if (declaredSet.size !== new Set(plugin.consumes).size || plugin.consumes.some((scope) => !declaredSet.has(scope))) {
+          throw new Error(`invalid extension contribution: strategy "${plugin.name}" scopes [${plugin.consumes.join(', ')}] disagree with definitions.strategyPlugins [${declared.join(', ')}]`)
+        }
+      }
+    } else if (contribution.kind === 'benchmark-provider') {
+      const value = contribution.value as Partial<BenchmarkProvider> | undefined
+      if (!value || value.name !== contribution.name || typeof value.run !== 'function') {
+        throw new Error(`invalid extension contribution: benchmark-provider "${contribution.name}" does not implement the benchmark provider contract`)
+      }
+      if (knownBenchmarkNames.has(value.name)) {
+        throw new Error(`invalid extension contribution: benchmark provider "${value.name}" is already registered by the gateway or another extension`)
+      }
+      knownBenchmarkNames.add(value.name)
+      extensionBenchmarkProviders.push(value as BenchmarkProvider)
+    } else {
+      throw new Error(`invalid extension contribution: training target does not accept kind "${contribution.kind}" ("${contribution.name}")`)
+    }
+  }
+
   const registryUsers = opts.users ?? fileConfig?.users ?? []
   const suiteSpecs = definitions.suites as unknown as SuiteSpec[]
 
@@ -306,6 +357,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     profiles: definitions.profiles,
     reviews: definitions.reviews,
     suites: suiteSpecs,
+    strategyPlugins: { ...definitions.strategyPlugins, ...extensionStrategyPlugins },
     adapters: opts.adapters ?? fileConfig?.adapters ?? [],
     users: registryUsers,
   })
@@ -346,11 +398,13 @@ export async function createApp(opts: CreateAppOptions = {}) {
       return { score: r.meanFidelity as number, components: { fidelity: r.meanFidelity, coverage: r.meanCoverage } }
     },
   }
-  const suiteRunner = new SuiteRunner(new Map<string, BenchmarkProvider>([
+  const suiteProviders = new Map<string, BenchmarkProvider>([
     ['recall', recallProvider],
     ['lm-eval', new ExecBenchmarkProvider('lm-eval', evalsExec, evalsArgv('saip-lm-eval.py', (p) => ['--tasks', String(p.tasks ?? 'lambada_openai'), '--limit', String(p.limit ?? 10)]), ['EVAL_GATEWAY_TOKEN'])],
     ['inspect', new ExecBenchmarkProvider('inspect', evalsExec, evalsArgv('saip-inspect-eval.py', (p) => ['--eval', String(p.eval ?? 'saip-mini')]), ['EVAL_GATEWAY_TOKEN'])],
-  ]))
+  ])
+  for (const provider of extensionBenchmarkProviders) suiteProviders.set(provider.name, provider)
+  const suiteRunner = new SuiteRunner(suiteProviders)
   /** One scalar per artifact: the suite fold when the gate names one, recall fidelity otherwise. */
   const artifactScore = (gate: { suite?: string } | undefined) =>
     async (adapter: string, version: number): Promise<number> => {
