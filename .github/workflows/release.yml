@@ -87,7 +87,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile || pnpm install
       - name: Build the workspace
-        run: pnpm --filter @saip/shared build
+        run: pnpm --filter @saip/shared build && pnpm --filter @saip/extensions build
       - name: Compile ${{ matrix.target }}
         run: node ./cli/scripts/build-binaries.mjs --target=${{ matrix.target }}
       - name: Execute the artifact

@@ -18,6 +18,7 @@
     "install:dev": "node scripts/install-dev.mjs"
   },
   "dependencies": {
+    "@saip/extensions": "workspace:*",
     "@saip/shared": "workspace:*",
     "commander": "^13.0.0",
     "cordis": "^4.0.0-rc.11",

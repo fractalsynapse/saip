@@ -941,3 +941,41 @@ that problem.
 A variable you `export` in the same shell shadows the stored value, and `saip config doctor`
 says so rather than leaving you to discover it.
 :::
+
+## `saip extensions`
+
+Install, list, remove, and diagnose extension packages configured under `extensions:` in
+`saip.yaml`. Packages live under the controlled extension root: `SAIP_EXTENSIONS_DIR` if set,
+otherwise `.saip/extensions` beside the active config. Only `add` and `remove` use the network or
+mutate the root; boot never installs packages.
+
+### Synopsis
+
+```bash
+saip extensions <add|list|remove|doctor> [package] [--version <version>]
+```
+
+### Actions
+
+| Form | Behavior |
+|------|----------|
+| `saip extensions add <package> [--version <version>]` | Installs the package into the extension root with `npm`, then records it under `extensions:` in the active config. Installing an extension is an operator trust decision. |
+| `saip extensions list` | Loads the configured packages and prints each version, API version, target entries, definition counts, and resolved inference/training contributions. |
+| `saip extensions remove <package>` | Removes the package from `extensions:` first, then uninstalls it from the root. |
+| `saip extensions doctor` | Runs the same resolution and reports package, manifest, definition-collision, and target-registration errors with a non-zero exit when anything is invalid. |
+
+### Options
+
+| Option | Description |
+|--------|-------------|
+| `--version <version>` | Package version or range to install with `add` (default: latest). |
+
+The loader resolves only packages named in `extensions:` and fails startup on missing, incompatible,
+or conflicting packages. JSON mode emits one record per package or error through the shared renderer.
+
+### Exit Codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | Command completed and extension resolution was valid |
+| 1 | Usage error, package-manager failure, invalid config, or extension resolution errors |

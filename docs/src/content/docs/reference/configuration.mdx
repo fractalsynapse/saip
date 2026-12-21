@@ -325,6 +325,10 @@ Packages must already be installed under the controlled extension root:
 Boot never installs packages and performs no network access. Only packages named under `extensions`
 are imported. Installing an extension package is an operator trust decision.
 
+The operator CLI manages this root and list with
+[`saip extensions add`, `list`, `remove` and `doctor`](/saip/guides/cli-reference/#saip-extensions);
+`add` and `remove` are the only actions that use the package manager or the network.
+
 An extension package declares a peer dependency on `@saip/extensions`, a
 `saip.apiVersion: 1` block in `package.json`, and optional module entries `saip.definitions`,
 `saip.inference` and `saip.training`. The inference gateway loads `inference` entries; the training
