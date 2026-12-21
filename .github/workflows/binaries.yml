@@ -35,8 +35,8 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile || pnpm install
-      - name: Build the workspace (binaries bundle from source against built @saip/shared)
-        run: pnpm --filter @saip/shared build
+      - name: Build the workspace (binaries bundle from source against built @saip/shared and @saip/extensions)
+        run: pnpm --filter @saip/shared build && pnpm --filter @saip/extensions build
       - name: Compile
         run: pnpm --filter @saip/cli build:bin
       - name: Execute the artifact
@@ -144,7 +144,7 @@ jobs:
         if: ${{ contains(matrix.runs-on, 'macos') }}
         run: find -L node_modules -type f -name spawn-helper -exec chmod 0755 {} +
       - name: Build the workspace
-        run: pnpm --filter @saip/shared build
+        run: pnpm --filter @saip/shared build && pnpm --filter @saip/extensions build
       - name: Compile for ${{ matrix.target }}
         run: node ./cli/scripts/build-binaries.mjs --target=${{ matrix.target }}
       - name: Execute on native architecture
