@@ -19,8 +19,14 @@ describe('loadConfig', () => {
     expect(cfg.adapters).toEqual([])
     expect(cfg.collections.map((c) => [c.name, c.kind])).toEqual([
       ['engineer-knowledge', 'knowledge'],
+      ['engineer-knowledge-eval', 'knowledge'],
       ['engineer-sessions', 'sessions'],
       ['engineer-feedback', 'feedback'],
+      ['engineer-sessions-eval', 'sessions'],
+      ['engineer-feedback-eval', 'feedback'],
+    ])
+    expect(cfg.collections.filter((c) => c.evaluation).map((c) => c.name)).toEqual([
+      'engineer-knowledge-eval', 'engineer-sessions-eval', 'engineer-feedback-eval',
     ])
     expect(cfg.users[0].adapters.inference).toBe('engineer@latest')
     expect(cfg.users[0].adapters.training).toBeUndefined()

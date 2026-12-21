@@ -57,6 +57,11 @@ function gateEnabled(env: Record<string, string | undefined>): boolean {
 import { R2SyncService } from './plugins/r2-sync.js'
 import { withEngineRetry } from './lib/gate-retry.js'
 import { SuiteRunner, ExecBenchmarkProvider, dockerSuiteExec, type BenchmarkProvider, type SuiteSpec, type SuiteExecCommand } from './lib/benchmark-suite.js'
+import {
+  createBehaviorEvalProvider,
+  createKnowledgeEvalProvider,
+  createPreferenceEvalProvider,
+} from './lib/engineer-eval-benchmarks.js'
 import { CompositeMergeService } from './plugins/composite-merge.js'
 import { SCANNED_SECRET_NAMES } from './lib/secret-scan.js'
 
@@ -83,7 +88,10 @@ import type { TrainingStrategyPlugin } from './lib/strategy.js'
 import { TrainingServerService } from './plugins/server.js'
 import { createMiddleware } from 'hono/factory'
 
-const BUILTIN_BENCHMARK_PROVIDER_NAMES = new Set(['recall', 'lm-eval', 'inspect'])
+const BUILTIN_BENCHMARK_PROVIDER_NAMES = new Set([
+  'recall', 'lm-eval', 'inspect',
+  'knowledge-eval', 'behavior-eval', 'preference-eval',
+])
 
 export interface SecurityConfig {
   dev_mode?: boolean
@@ -407,10 +415,43 @@ export async function createApp(opts: CreateAppOptions = {}) {
       }
     },
   }
+  const engineerEvalDeps = {
+    storage,
+    collections,
+    inferenceUrl: evalsEnv.SAIP_INFERENCE_URL ?? 'http://localhost:8711',
+    authToken: evalsEnv.SAIP_GATEWAY_TOKEN,
+  }
+  const knowledgeEvalProvider = createKnowledgeEvalProvider({
+    ...engineerEvalDeps,
+    runRecall: async (target, params, members) => {
+      const bench = (ctx as any).benchmarkService
+      if (!bench) throw new Error('benchmark_unavailable: BenchmarkService not installed')
+      const sampleSize = Number(params.sampleSize ?? params.sample_size ?? 15)
+      const r = await bench.runRecallBenchmark(target.adapter, {
+        version: target.version,
+        sampleSize: Number.isFinite(sampleSize) && sampleSize > 0 ? sampleSize : 15,
+        documents: members,
+      })
+      return {
+        score: r.meanFidelity as number,
+        components: { fidelity: r.meanFidelity, coverage: r.meanCoverage },
+        identity: {
+          version: 'recall-v1',
+          ...(r.testSetDigest ? { testSetDigest: r.testSetDigest } : {}),
+          reviewer: 'recall-benchmark',
+        },
+      }
+    },
+  })
+  const behaviorEvalProvider = createBehaviorEvalProvider(engineerEvalDeps)
+  const preferenceEvalProvider = createPreferenceEvalProvider(engineerEvalDeps)
   const suiteProviders = new Map<string, BenchmarkProvider>([
     ['recall', recallProvider],
     ['lm-eval', new ExecBenchmarkProvider('lm-eval', evalsExec, evalsArgv('saip-lm-eval.py', (p) => ['--tasks', String(p.tasks ?? 'lambada_openai'), '--limit', String(p.limit ?? 10)]), ['EVAL_GATEWAY_TOKEN'])],
     ['inspect', new ExecBenchmarkProvider('inspect', evalsExec, evalsArgv('saip-inspect-eval.py', (p) => ['--eval', String(p.eval ?? 'saip-mini')]), ['EVAL_GATEWAY_TOKEN'])],
+    ['knowledge-eval', knowledgeEvalProvider],
+    ['behavior-eval', behaviorEvalProvider],
+    ['preference-eval', preferenceEvalProvider],
   ])
   for (const provider of extensionBenchmarkProviders) suiteProviders.set(provider.name, provider)
   const suiteRunner = new SuiteRunner(suiteProviders)

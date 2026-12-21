@@ -155,12 +155,34 @@ collections:
             max_results: 20
             full_text: true
       - type: uploads
+  - name: engineer-knowledge-eval
+    kind: knowledge
+    description: "Held-out engineer knowledge documents for the knowledge benchmark suite; never attach to a training strategy"
+    evaluation: true
+    sources:
+      - type: uploads
   - name: engineer-sessions
     kind: sessions
     description: "Imported sessions consumed by the engineer behavior and preference legs"
   - name: engineer-feedback
     kind: feedback
     description: "Human verdicts and model reviews consumed by the engineer legs"
+  # Evaluation collections are held out: training strategies are refused if they attach these.
+  # The shipped session/feedback selectors start empty so no production record can leak into an
+  # evaluation by default; add explicit held-out session_ids here (or pin a date range) before a
+  # profile gate can measure the behavior/preference suites.
+  - name: engineer-sessions-eval
+    kind: sessions
+    description: "Held-out sessions for behavior/preference suites; add explicit held-out session_ids"
+    evaluation: true
+    selector:
+      session_ids: []
+  - name: engineer-feedback-eval
+    kind: feedback
+    description: "Held-out success/reaction reviews for behavior/preference suites; add explicit held-out session_ids"
+    evaluation: true
+    selector:
+      session_ids: []
 
 # User → model mapping (file-based for MVP). Profile runs select their leg adapters
 # explicitly; the legacy `adapters.training` mapping is not used by the shipped config.

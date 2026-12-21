@@ -112,7 +112,7 @@ export async function resolveScopes(
     return { ok: true, scopes: job.resolved_collections.map(scopeFromSnapshot) }
   }
   if (job.collections && job.collections.length > 0) {
-    const resolution = await resolveCollections(job.collections, storage, collectionDefinitions)
+    const resolution = await resolveCollections(job.collections, storage, collectionDefinitions, { excludeEvaluation: true })
     if (!resolution.ok) return resolution
     const ids = job.data_ids?.length ? job.data_ids : undefined
     if (!ids) return resolution
@@ -218,15 +218,54 @@ async function resolveCollections(
   names: string[],
   storage: StorageProvider,
   definitions: CollectionDefinition[],
+  options: { allowEvaluation?: boolean; excludeEvaluation?: boolean } = {},
 ): Promise<ScopeResolution> {
   const byName = new Map(definitions.map((definition) => [definition.name, definition]))
-  const outcomes = await Promise.all(names.map((name) => resolveCollection(name, byName.get(name), storage)))
+  const outcomes = await Promise.all(names.map((name) => resolveCollection(name, byName.get(name), storage, options.allowEvaluation === true)))
   const scopes: ResolvedScope[] = []
   for (const outcome of outcomes) {
     if (!outcome.ok) return { ok: false, error: outcome.error }
     scopes.push(outcome.resolved)
   }
+  if (options.excludeEvaluation) {
+    // Held-out exclusion is a membership invariant, not a config convention: a training collection
+    // cannot consume keys that any evaluation collection of the same kind resolves. This also closes
+    // wide selectors (for example `sessions` with no selector) from leaking designated held-out records.
+    const requestedKinds = new Set(scopes.map((scope) => scope.kind))
+    const evaluationDefs = definitions.filter((definition) => definition.evaluation === true
+      && requestedKinds.has(definition.kind === 'knowledge' ? 'documents' : definition.kind))
+    const evaluationOutcomes = await Promise.all(evaluationDefs.map((definition) =>
+      resolveCollection(definition.name, definition, storage, true)))
+    const excluded = new Map<string, Set<string>>()
+    for (const outcome of evaluationOutcomes) {
+      if (!outcome.ok) continue
+      const set = excluded.get(outcome.resolved.kind) ?? new Set<string>()
+      for (const key of outcome.resolved.keys) set.add(key)
+      excluded.set(outcome.resolved.kind, set)
+    }
+    for (const scope of scopes) {
+      const blocked = excluded.get(scope.kind)
+      if (!blocked?.size) continue
+      scope.keys = scope.keys.filter((key) => !blocked.has(key))
+      if (scope.keys.length === 0) {
+        return empty(scope.scope, `collection "${scope.collection ?? scope.scope}" has no training members after excluding evaluation collections.`)
+      }
+    }
+  }
   return { ok: true, scopes }
+}
+
+/**
+ * Resolve a collection for a benchmark provider. Training jobs cannot consume evaluation
+ * collections (`evaluation_collection`), but held-out benchmark suites must; everything else —
+ * selector validation, manifest member checks — stays the same resolver.
+ */
+export async function resolveEvaluationScopes(
+  names: string[],
+  storage: StorageProvider,
+  definitions: CollectionDefinition[],
+): Promise<ScopeResolution> {
+  return resolveCollections(names, storage, definitions, { allowEvaluation: true })
 }
 
 function collectionError(code: ScopeError['code'], message: string): { ok: false; error: ScopeError } {
@@ -274,24 +313,25 @@ async function resolveCollection(
   name: string,
   definition: CollectionDefinition | undefined,
   storage: StorageProvider,
+  allowEvaluation = false,
 ): Promise<ScopeOutcome> {
   if (!definition) {
     return collectionError('collection_not_found', `no collection named "${name}" is declared in collections:.`)
   }
-  if (definition.evaluation) {
+  if (definition.evaluation && !allowEvaluation) {
     return collectionError('evaluation_collection', `collection "${name}" is marked evaluation and cannot feed a training job.`)
   }
   const badSelector = checkSelector(definition)
   if (badSelector) {
     return collectionError('invalid_collection_selector', `collection "${name}": ${badSelector}`)
   }
-  if (definition.kind === 'knowledge') return resolveKnowledgeCollection(definition, storage)
+  if (definition.kind === 'knowledge') return resolveKnowledgeCollection(definition, storage, allowEvaluation)
   if (definition.kind === 'sessions') return resolveSessionsCollection(definition, storage)
   if (definition.kind === 'feedback') return resolveFeedbackCollection(definition, storage)
   return collectionError('unknown_scope', `collection "${name}" has unsupported kind "${String(definition.kind)}".`)
 }
 
-async function resolveKnowledgeCollection(definition: CollectionDefinition, storage: StorageProvider): Promise<ScopeOutcome> {
+async function resolveKnowledgeCollection(definition: CollectionDefinition, storage: StorageProvider, allowEvaluation = false): Promise<ScopeOutcome> {
   const scope = `collection:${definition.name}`
   const raw = await storage.get(`collections/${definition.name}/manifest.json`)
   if (!raw) {
@@ -307,7 +347,7 @@ async function resolveKnowledgeCollection(definition: CollectionDefinition, stor
   if (manifest.kind !== 'knowledge' || !Array.isArray(manifest.members)) {
     return collectionError('collection_not_materialized', `collections/${definition.name}/manifest.json is not a knowledge collection manifest.`)
   }
-  if (manifest.evaluation) {
+  if (manifest.evaluation && !allowEvaluation) {
     return collectionError('evaluation_collection', `collection "${definition.name}" is marked evaluation and cannot feed a training job.`)
   }
   const members = manifest.members.filter((id): id is string => typeof id === 'string' && id.length > 0)
