@@ -229,7 +229,7 @@ Trackio; no secret values are recorded.
    packaging.
 3. Collections, GitHub/arxiv/upload ingestion, PDF/Word processors and held-out evaluation data.
 4. Review service, feedback schema and guidance contract.
-5. Strategy leg changes and weighted-KTO worker support.
+5. Strategy leg changes and weighted_kto worker support.
 6. Benchmark registry, evaluation data and the profile aggregate gate.
 7. Profile orchestration, staged rebuild/promotion and the profile-only public surface.
 8. Engineer profile package, shipped config, migration and retirement of old adapters/scripts.

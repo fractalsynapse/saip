@@ -355,7 +355,8 @@ output it never printed):
    keeps reserving VRAM.
 3. **Runs `docker compose -f <stack>/docker-compose.yml up -d`** for the host's inference stack. Pulls,
    sync, container start and health are compose's and the image's, not this command's;
-   `SAIP_PROFILE` is exported so the engine renders its own arguments.
+   `SAIP_SERVICE_PROFILE` is exported so the engine renders its own arguments (the legacy
+   `SAIP_PROFILE` name remains accepted).
 
 > **No sample transcript here on purpose** (#179). These sections previously showed a narrated
 > `[awake]` / `[sleep]` / `[down]` progress pipeline that no code path emits: the real output is SAIP's
@@ -661,7 +662,7 @@ saip profiles [--profile <name>] [--json]
 
 ### What It Does
 
-1. **Loads and validates the `profiles:` block** from `saip.yaml` through the same
+1. **Loads and validates the `serviceProfiles:` block** from `saip.yaml` through the same
    `ProfileService` the gateways use, so the CLI cannot disagree with the server about what a
    tier means.
 2. **Probes the GPU** for name, total and free VRAM, and compute capability.
@@ -721,7 +722,7 @@ $ saip profiles --profile full-loop-12gb      # exit 2
 | Code | Meaning |
 |------|---------|
 | 0 | A profile resolved for this GPU |
-| 1 | Configuration error (no `profiles:` block, invalid tier declaration) |
+| 1 | Configuration error (no `serviceProfiles:` block, invalid tier declaration) |
 | 2 | No profile fits this GPU, or the GPU could not be read |
 
 ### How this output is produced (#156)
