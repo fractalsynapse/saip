@@ -66,6 +66,36 @@ function matchesId(key: string, ids: string[]): boolean {
  * assembled. The alternative — skip the dead scope, train on the rest — produces a job record that
  * says `succeeded` while silently excluding the corpus the operator meant to include.
  */
+/** Concurrency-limited map: independent reads run together, bounded so a huge corpus cannot open
+ *  hundreds of sockets at once. Results keep input order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length)
+  let next = 0
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    for (;;) {
+      const i = next++
+      if (i >= items.length) return
+      out[i] = await fn(items[i])
+    }
+  })
+  await Promise.all(workers)
+  return out
+}
+
+type ScopeOutcome = { ok: true; resolved: ResolvedScope } | { ok: false; error: ScopeError }
+
+/**
+ * Resolve every scope on a job.
+ *
+ * Order matters: the first unresolvable scope aborts, so a partially-resolved dataset can never be
+ * assembled. The alternative — skip the dead scope, train on the rest — produces a job record that
+ * says `succeeded` while silently excluding the corpus the operator meant to include.
+ *
+ * #409 latency: the scopes are INDEPENDENT reads, so they resolve in parallel and the outcomes fold
+ * in declaration order — the first error is the same error the serial loop returned, but a
+ * three-scope job waits one slow read instead of three. Measured live before this change: 24 s and
+ * 434 R2 round-trips per acceptance, ~428 of them serial per-document LISTs.
+ */
 export async function resolveScopes(job: ScopeInput, storage: StorageProvider): Promise<ScopeResolution> {
   const scopes = job.data_scopes ?? []
   if (scopes.length === 0) {
@@ -79,30 +109,26 @@ export async function resolveScopes(job: ScopeInput, storage: StorageProvider): 
   }
 
   const ids = job.data_ids?.length ? job.data_ids : undefined
-  const resolved: ResolvedScope[] = []
 
-  for (const scope of scopes) {
+  const resolveOne = async (scope: string): Promise<ScopeOutcome> => {
     if (scope === 'sessions') {
       const all = (await storage.list('sessions/')).filter((k) => k.endsWith('conversation.jsonl'))
       const keys = ids ? all.filter((k) => matchesId(k, ids)) : all
       if (!keys.length) return empty(scope, 'sessions/ — no recorded conversations. Sessions are written by the inference gateway\'s Data API.')
-      resolved.push({ scope, kind: 'sessions', keys: keys.sort() })
-      continue
+      return { ok: true, resolved: { scope, kind: 'sessions', keys: keys.sort() } }
     }
 
     if (scope === 'feedback') {
       const all = (await storage.list('feedback/')).filter((k) => k.endsWith('.json') && !k.endsWith('_index.json'))
       const keys = ids ? all.filter((k) => matchesId(k, ids)) : all
       if (!keys.length) return empty(scope, 'feedback/ — no feedback records. The Data API writes them when a user rates a reply.')
-      resolved.push({ scope, kind: 'feedback', keys: keys.sort() })
-      continue
+      return { ok: true, resolved: { scope, kind: 'feedback', keys: keys.sort() } }
     }
 
     if (scope === 'documents') {
       const keys = await documentKeys(storage, ids)
       if (!keys.length) return empty(scope, 'knowledge/ — the document index is empty. Upload through POST /v1/data/documents.')
-      resolved.push({ scope, kind: 'documents', keys })
-      continue
+      return { ok: true, resolved: { scope, kind: 'documents', keys } }
     }
 
     if (scope.startsWith(LIBRARY_PREFIX)) {
@@ -123,14 +149,13 @@ export async function resolveScopes(job: ScopeInput, storage: StorageProvider): 
       }
       // Verify each member still exists: a manifest is a snapshot, and pruning a document is
       // allowed to make a library smaller. Training on a dangling key would fail deeper in.
-      const present: string[] = []
-      for (const member of manifest.members ?? []) {
-        if ((await storage.get(member)) !== undefined) present.push(member)
-      }
+      // The existence probes are independent — run them together, keep manifest order.
+      const members = manifest.members ?? []
+      const presence = await mapLimit(members, 8, async (member) => (await storage.get(member)) !== undefined)
+      const present = members.filter((_, i) => presence[i])
       const keys = ids ? present.filter((k) => matchesId(k, ids)) : present
-      if (!keys.length) return empty(scope, `library "${name}" resolved to zero existing members (${(manifest.members ?? []).length} recorded).`)
-      resolved.push({ scope, kind: 'library', keys: keys.sort() })
-      continue
+      if (!keys.length) return empty(scope, `library "${name}" resolved to zero existing members (${members.length} recorded).`)
+      return { ok: true, resolved: { scope, kind: 'library', keys: keys.sort() } }
     }
 
     return {
@@ -142,36 +167,55 @@ export async function resolveScopes(job: ScopeInput, storage: StorageProvider): 
     }
   }
 
+  const outcomes = await Promise.all(scopes.map(resolveOne))
+  const resolved: ResolvedScope[] = []
+  for (const outcome of outcomes) {
+    if (!outcome.ok) return { ok: false, error: outcome.error }
+    resolved.push(outcome.resolved)
+  }
   return { ok: true, scopes: resolved }
 }
 
-function empty(scope: string, detail: string): ScopeResolution {
+function empty(scope: string, detail: string): { ok: false; error: ScopeError } {
   return {
     ok: false,
     error: { code: 'empty_scope', message: `scope "${scope}" resolved to no records: ${detail} An empty dataset must not reach the trainer — training on nothing reports success and un-learns behavior.` },
   }
 }
 
-/** Knowledge members via the index, each resolved through the shared object-preference rule. */
+/** Knowledge members via the index, each resolved through the shared object-preference rule.
+ *
+ * #409 latency: ONE prefix list replaces the former per-document LIST loop. `list()` paginates
+ * internally and is never partial, so grouping its keys by document id answers exactly what N
+ * serial lists answered — measured live at ~428 round-trips and 24 s per acceptance before this.
+ * The index still decides WHICH documents count (a directory absent from the index is skipped,
+ * as before); without a usable index every discovered group counts (the pre-index fallback).
+ */
 async function documentKeys(storage: StorageProvider, ids?: string[]): Promise<string[]> {
-  const out: string[] = []
-  let docIds: string[] = []
+  let indexIds: Set<string> | undefined
   try {
     const raw = await storage.get('knowledge/_index.json')
-    if (raw) docIds = Object.keys((JSON.parse(raw).documents ?? {}) as Record<string, unknown>)
-  } catch { /* index absent → falls through to a prefix scan below */ }
+    if (raw) {
+      const docs = Object.keys((JSON.parse(raw).documents ?? {}) as Record<string, unknown>)
+      if (docs.length) indexIds = new Set(docs)
+    }
+  } catch { /* index absent/unreadable → every discovered group counts */ }
 
-  if (!docIds.length) {
-    // No usable index: discover documents by listing, so a bucket written before the index existed
-    // (or with a stale one) still resolves instead of silently reporting "nothing".
-    const keys = await storage.list('knowledge/')
-    docIds = [...new Set(keys.map((k) => k.replace(/^knowledge\//, '').split('/')[0]).filter(Boolean))]
-  }
-
-  for (const id of docIds) {
+  const keys = await storage.list('knowledge/')
+  const groups = new Map<string, string[]>()
+  for (const k of keys) {
+    const rest = k.replace(/^knowledge\//, '')
+    const id = rest.split('/')[0]
+    if (!id || rest === id) continue // a bare file at the prefix root is not a document
+    if (indexIds && !indexIds.has(id)) continue
     if (ids && !ids.includes(id)) continue
-    const prefixKeys = await storage.list(`knowledge/${id}/`)
-    const chosen = selectKnowledgeObject(prefixKeys)
+    const g = groups.get(id)
+    if (g) g.push(k)
+    else groups.set(id, [k])
+  }
+  const out: string[] = []
+  for (const group of groups.values()) {
+    const chosen = selectKnowledgeObject(group)
     if (chosen) out.push(chosen)
   }
   return out.sort()
