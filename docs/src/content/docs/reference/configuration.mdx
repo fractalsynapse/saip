@@ -335,6 +335,13 @@ An extension package declares a peer dependency on `@saip/extensions`, a
 gateway loads `training` entries; definitions are always merged. Definitions must not collide with
 config definitions or with another package's definitions.
 
+Shared definitions may include `strategyPlugins: { <plugin>: [<scope>...] }` to declare the data
+scopes of extension-contributed strategy plugins, so both gateways can compile strategy legs that
+name them. The training gateway consumes `training` contributions of kind `strategy` (the public
+`TrainingStrategyPlugin` contract) and `benchmark-provider` (the public `BenchmarkProvider`
+contract) and registers them alongside the built-in strategies/providers; reusing a built-in name
+or supplying an invalid contribution refuses startup.
+
 ```yaml
 extensions:
   - "@acme/saip-extension"
