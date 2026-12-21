@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Retired one-off ml-engineer scripts (#422).** Removed `ml-engineer-loop.ts`, `hybrid-bringup.sh`, `deploy-round2-fix.sh` and `restart-and-resume.sh` from the training scripts surface; the engineer profile package and `loop-e2e` are the supported entry points.
 - **Engineer profile in the hermetic loop (#422).** `loop-e2e` boots both gateways with the configured `@saip/profile-engineer` extension root and promotes the `engineer-behavior` leg through its real job queue, verifying the full train/upload/serve/re-entry path under the shipped config.
 - **Engineer default for benchmark routes (#422).** Benchmark/run/latest/history/reinforce routes now default their adapter to `engineer` when the request omits one, matching the shipped model profile.
 - **Profile run orchestration (#422).** Added strategy-input fingerprinting (strategy definition plus knowledge/session/feedback collection state), durable `profile-runs/<id>.json` records, a profile-run route and live status/list routes, changed-leg-only queueing with active-job reuse and unchanged-leg skip, per-profile serialisation and a durable run lease. Job records now carry profile/profile-run/fingerprint metadata; missing inputs fail per-leg without blocking siblings.

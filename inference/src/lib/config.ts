@@ -167,6 +167,12 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
       'and attach their sources or selectors instead. Existing libraries still load and materialize.',
     )
   }
+  if (Array.isArray(raw.adapters) && raw.adapters.length > 0) {
+    deprecations.push(
+      'adapters: is the legacy registry format (#422): declare strategies/profiles (or load an extension ' +
+      'package) for new model definitions. Legacy adapters remain readable during the compatibility window.',
+    )
+  }
   const legacyAdmin = raw.security?.ui?.admin_secret
   if (legacyAdmin) {
     deprecations.push(

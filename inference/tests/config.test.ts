@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { fileURLToPath } from 'node:url'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { loadConfig } from '../src/lib/config.js'
 
 const repoConfig = fileURLToPath(new URL('../../saip.yaml', import.meta.url))
@@ -23,6 +26,14 @@ describe('loadConfig', () => {
     expect(cfg.users[0].adapters.training).toBeUndefined()
     expect(cfg.inference.systemone.enabled).toBe(true)
     expect(cfg.inference.maxLoras).toBe(4)
+  })
+
+  it('warns when a legacy adapters block or libraries section is still present', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'saip-legacy-config-')), 'saip.yaml')
+    writeFileSync(path, `model:\n  base: Qwen/Qwen3.5-4B\nlibraries:\n  - name: onboarding\nadapters:\n  - name: legacy\n    scope: global\n    trainable: true\n    training:\n      strategy: knowledge_embedding\n      data_scopes: [documents]\n`)
+    const cfg = loadConfig(path)
+    expect(cfg.deprecations?.join('\n')).toMatch(/libraries: is legacy/)
+    expect(cfg.deprecations?.join('\n')).toMatch(/adapters: is the legacy registry format/)
   })
 
   it('carries the hardware-dependent model knobs the engine needs', () => {
