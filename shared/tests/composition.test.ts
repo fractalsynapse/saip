@@ -359,6 +359,28 @@ describe('compileComposition', () => {
     expect(result.errors.some((e) => e.code === 'invalid_feedback_collection')).toBe(true)
   })
 
+  it('validates that a review feedback collection selector can receive its review kind', () => {
+    const input = validInput()
+    input.collections = [
+      ...input.collections!,
+      { name: 'success-reviews', kind: 'feedback', selector: { sources: ['model-review'], review_kinds: ['success'] } },
+      { name: 'human-feedback', kind: 'feedback', selector: { sources: ['human'] } },
+      { name: 'reaction-reviews', kind: 'feedback', selector: { sources: ['model-review'], review_kinds: ['reaction'] } },
+    ]
+    input.reviews = [{ name: 'success', kind: 'success', feedback_collection: 'success-reviews' }]
+    expect(compileComposition(input).errors).toEqual([])
+
+    const badSource = validInput()
+    badSource.collections = [...badSource.collections!, { name: 'human-feedback', kind: 'feedback', selector: { sources: ['human'] } }]
+    badSource.reviews = [{ name: 'success', kind: 'success', feedback_collection: 'human-feedback' }]
+    expect(compileComposition(badSource).errors.some((e) => e.code === 'invalid_feedback_collection')).toBe(true)
+
+    const badKind = validInput()
+    badKind.collections = [...badKind.collections!, { name: 'reaction-reviews', kind: 'feedback', selector: { sources: ['model-review'], review_kinds: ['reaction'] } }]
+    badKind.reviews = [{ name: 'success', kind: 'success', feedback_collection: 'reaction-reviews' }]
+    expect(compileComposition(badKind).errors.some((e) => e.code === 'invalid_feedback_collection')).toBe(true)
+  })
+
   it('detects name collisions across strategies, profiles and legacy adapters', () => {
     const input = validInput()
     input.adapters = [{
@@ -402,7 +424,7 @@ describe('compileComposition', () => {
         return { ...collection, selector: { since: '2026-01-01T00:00:00Z', session_ids: ['s1'] } }
       }
       if (collection.kind === 'feedback') {
-        return { ...collection, selector: { sources: ['human', 'model-review'], review_kinds: ['success'], since: '2026-01-01T00:00:00Z' } }
+        return { ...collection, selector: { sources: ['human', 'model-review'], review_kinds: ['success', 'reaction'], since: '2026-01-01T00:00:00Z' } }
       }
       return collection
     })

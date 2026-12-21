@@ -413,6 +413,21 @@ export function compileComposition(input: CompositionInput = {}): CompositionRes
           code: 'invalid_feedback_collection',
           message: `review feedback collection "${String(review.feedback_collection)}" must name a feedback collection`,
         })
+      } else if (collection.selector && REVIEW_KINDS.includes(review.kind)) {
+        if (collection.selector.sources !== undefined && !collection.selector.sources.includes('model-review')) {
+          errors.push({
+            path: `${path}.feedback_collection`,
+            code: 'invalid_feedback_collection',
+            message: `review feedback collection "${String(review.feedback_collection)}" excludes source model-review`,
+          })
+        }
+        if (collection.selector.review_kinds !== undefined && !collection.selector.review_kinds.includes(review.kind)) {
+          errors.push({
+            path: `${path}.feedback_collection`,
+            code: 'invalid_feedback_collection',
+            message: `review feedback collection "${String(review.feedback_collection)}" excludes review kind ${review.kind}`,
+          })
+        }
       }
     }
     for (const field of ['model', 'prompt_version', 'schema_version'] as const) {
