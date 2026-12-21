@@ -542,13 +542,13 @@ terminal state is present and not `completed` is skipped as incomplete.
 reviews:
   - name: engineer-success
     kind: success
-    prompt_version: v1
-    schema_version: v1
+    prompt_version: v2
+    schema_version: v2
   - name: engineer-reaction
     kind: reaction
     model: general@latest
-    prompt_version: v1
-    schema_version: v1
+    prompt_version: v2
+    schema_version: v2
 ```
 
 | Field | Type | Required | Description |
@@ -557,9 +557,15 @@ reviews:
 | `kind` | `'success' \| 'reaction'` | Yes | Success reviews judge whether a turn achieved its objective; reaction ratings score a response using the human's next message. |
 | `model` | `string` | Reaction; optional success | Adapter reference for the reviewer. For success, omit or use `producer` to call the session's producing model; any other value is an adapter reference. Reaction tasks require an explicit decision-model reference. |
 | `feedback_collection` | `string` | No | Feedback collection that should receive the review. The collection remains a selector; boot refuses it when its selector excludes `source: model-review` or the task's `review_kind`. |
-| `prompt_version` | `string` | No | Prompt implementation version. Supported value is `v1`; other values are refused at boot. |
-| `schema_version` | `string` | No | Reviewer output schema version. Supported value is `v1`; other values are refused at boot. |
+| `prompt_version` | `string` | No | Prompt implementation version. Supported values are `v1` and `v2`; default `v2`. Unsupported values are refused at boot. |
+| `schema_version` | `string` | No | Reviewer output schema version. Supported values are `v1` and `v2`; default `v2`. It must match `prompt_version` when both are set. |
 | `description` | `string` | No | Human-readable purpose. |
+
+`v2` review prompts request a reviewer-supplied `improved_response` for success reviews and both
+`guidance` and `improved_response` for reaction ratings, in addition to the v1 fields. An empty
+`improved_response` means no improvement is warranted. `v1` remains supported for existing
+configurations and requests only the original fields. Prompt and schema versions select the same
+review revision; reviews keep their version in reviewer provenance and in their deterministic id.
 
 Feedback collections are selectors, not materialized membership lists. Naming one on a review task
 declares where its output belongs and is validated at boot: the collection must be `kind: feedback`,

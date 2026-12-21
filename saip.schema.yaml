@@ -414,11 +414,15 @@ properties:
         prompt_version:
           type: string
           minLength: 1
-          description: Prompt implementation version; this build supports v1.
+          description: >-
+            Prompt implementation version; supports v1 and v2, default v2. v2 requests improved
+            responses and reaction guidance. Must match schema_version when both are set.
         schema_version:
           type: string
           minLength: 1
-          description: Output schema version; this build supports v1.
+          description: >-
+            Output schema version; supports v1 and v2, default v2. Must match prompt_version when
+            both are set.
         description:
           type: string
           description: Human-readable purpose.
