@@ -21,6 +21,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
 import { JobStore } from '../lib/job-store.js'
+import { jobTransitionHook, type MetricsLike } from '../lib/lifecycle-metrics.js'
 import { materializeConfig, resolveSequenceLen } from '../lib/axolotl-config.js'
 import { redactSecrets } from '../lib/secret-scan.js'
 import { containerOutputPath, containerPath } from '../lib/workspace.js'
@@ -81,6 +82,8 @@ export interface AxolotlRunnerConfig {
    * images that do not put their training interpreter on the default `PATH`.
    */
   workerPath?: string
+  /** The metrics sink, so its JobStore's transitions are counted (#417). */
+  metrics?: MetricsLike
   /** Injectable execution; defaults to spawning `docker`. */
   run?: RunCommand
   /** Injectable strategy plugins; defaults to what this build ships. */
@@ -206,7 +209,7 @@ export class AxolotlRunnerService extends Service {
 
   constructor(ctx: any, private readonly cfg: AxolotlRunnerConfig) {
     super(ctx, 'axolotlRunner')
-    this.store = new JobStore(cfg.storage)
+    this.store = new JobStore(cfg.storage, { onTransition: jobTransitionHook(cfg.metrics) })
     this.adapters = cfg.adapters ?? []
     this.strategies = cfg.strategies ?? [asPlugin(new CorrectiveSftService(new Context()))]
     this.run = cfg.run ?? defaultRun

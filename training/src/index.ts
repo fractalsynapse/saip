@@ -12,6 +12,7 @@ import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYa
   type AuthProvider, type AdapterDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider , monitoringProviderFor} from '@saip/shared'
 import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
 import { traceStorage } from './lib/storage-trace.js'
+import { observeJobQueued, observeBenchmarkFidelity, observeUnmeasured } from './lib/lifecycle-metrics.js'
 import { LearningApiService } from './plugins/learning-api.js'
 import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sft.js'
 import { KnowledgeEmbeddingService } from './plugins/strategy-knowledge-embedding.js'
@@ -371,6 +372,8 @@ export async function createApp(opts: CreateAppOptions = {}) {
   await ctx.plugin(AxolotlRunnerService, {
     storage,
     adapters: registryAdapters,
+    // #417: the runner's own JobStore emits the running/succeeded/failed lifecycle transitions.
+    metrics: (ctx as any).metrics,
     config: fileConfig ?? {},
     dataDir: (opts.env ?? process.env).SAIP_TRAINING_DATA_DIR,
     outputDir: (opts.env ?? process.env).SAIP_ADAPTER_OUTPUT_DIR,
@@ -497,13 +500,20 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
           process.stderr.write(`[saip-training] promotion ${r.decision.decision}: ${payload.adapter}@v${r.version}${published ? '' : ' — incumbent keeps serving'}
 `)
         }
+        let annotated: { created_at?: string } | undefined
         try {
-          await (ctx as any).learningApi.store.annotate(payload.job_id, { version: r.version, ...(r.decision ? { promotion: r.decision } : {}) })
+          annotated = await (ctx as any).learningApi.store.annotate(payload.job_id, { version: r.version, ...(r.decision ? { promotion: r.decision } : {}) })
         } catch (e) {
           process.stderr.write(
             `[saip-training] WARNING: promoted ${payload.adapter} to v${r.version} but could not annotate job ` +
             `${payload.job_id} (${(e as Error).message}); the adapter is published and usable\n`,
           )
+        }
+        // #417: the gate's `unmeasured` verdict is a lifecycle outcome, not a publication. Count it
+        // (observe-only) so the dashboard's jobs-by-state panel can distinguish "could not measure"
+        // from "trained and failed".
+        if (r.decision?.decision === 'unmeasured') {
+          observeUnmeasured((ctx as any).metrics, annotated?.created_at, (r.decision as { at?: string }).at)
         }
 
         // §P8 addendum: a leaf landing is the trigger for recompiling the composites that use it.
@@ -553,8 +563,10 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
   // used to log "starting" and exit 0 with a mapped port and no socket).
   await ctx.plugin(TrainingServerService, { env: opts.env ?? process.env, configPath: (opts.env ?? process.env).SAIP_CONFIG })
 
-  // Monitoring bridge: count queued learning jobs. Observe-only.
-  ctx.on('learning/job-queued', () => (ctx as any).metrics.counter('saip_learning_jobs_queued_total'))
+  // Monitoring bridge: queued jobs (legacy counter + lifecycle series) and benchmark fidelity (#417). Observe-only.
+  ctx.on('learning/job-queued', () => observeJobQueued((ctx as any).metrics))
+  ;(ctx as any).on('benchmark/completed', (p: { adapterId: string; fidelity: number }) =>
+    observeBenchmarkFidelity((ctx as any).metrics, p.adapterId, p.fidelity))
   // The provider is named in boot output because it decides where job records go: an operator
   // asking "why did my job vanish" needs to know the gateway booted on a volatile store.
   // `r2Sync` (#198b) is the other consumer.

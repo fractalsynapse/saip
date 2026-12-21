@@ -14,6 +14,7 @@ import type { MiddlewareHandler } from 'hono'
 import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
 import { resolveJobLinkage, type JobRequest } from '../lib/job-linkage.js'
 import { JobStore, findSecretParam, newJobId } from '../lib/job-store.js'
+import { jobTransitionHook, type MetricsLike } from '../lib/lifecycle-metrics.js'
 import { resolveScopes } from '@saip/shared'
 import type { TrainingStrategyPlugin } from '../lib/strategy.js'
 
@@ -68,7 +69,8 @@ export interface LearningApiConfig {
    * composition that lacks the provider (the api-core/adapterLoader lesson, relearned the expensive
    * way when an inject declaration red'd six test files). Absent = empty exposition, never an error.
    */
-  metrics?: { exposition(): string }
+  /** The metrics sink for GET /metrics (#403) and lifecycle emissions (#417). */
+  metrics?: { exposition(): string } & MetricsLike
   /**
    * Composite merge executor, injected rather than reached through the context so the dependency is
    * declared — Cordis throws on an undeclared property read, which is what caught the same mistake in
@@ -150,7 +152,7 @@ export class LearningApiService extends Service {
     this.registryAdapters = config.registryAdapters
     this.indexStorage = config.indexStorage
     this.storageRef = config.storage
-    this.store = new JobStore(config.storage)
+    this.store = new JobStore(config.storage, { onTransition: jobTransitionHook(config.metrics) })
     this.ready = this.store.sweepInterrupted().then(() => undefined)
     this.routes()
   }

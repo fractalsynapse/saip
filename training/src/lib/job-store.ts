@@ -14,6 +14,20 @@
 import { randomBytes } from 'node:crypto'
 import type { LearningJobIndex, LearningJobRecord, LearningJobStatus, StorageProvider } from '@saip/shared'
 
+/** A persisted status change announced to observers (#417). */
+export interface JobTransitionEvent {
+  id: string
+  from: LearningJobStatus
+  to: LearningJobStatus
+  record: LearningJobRecord
+  at: string
+}
+
+export interface JobStoreHooks {
+  /** Observe-only: called after the write; a throwing observer must never fail the transition. */
+  onTransition?: (event: JobTransitionEvent) => void
+}
+
 const INDEX_KEY = 'jobs/_index.json'
 /** How many records the recovery scan may read at a time — bounded, never the whole history (#335). */
 const MAX_SCAN = 12
@@ -73,7 +87,7 @@ export class JobStore {
    */
   private lastFullScanAt = 0
 
-  constructor(private readonly storage: StorageProvider) {}
+  constructor(private readonly storage: StorageProvider, private readonly hooks: JobStoreHooks = {}) {}
 
   private key(id: string): string { return `jobs/${id}.json` }
 
@@ -208,6 +222,7 @@ export class JobStore {
     index.jobs[id] = this.summary(next)
     index.updated_at = at
     await this.writeIndex(index)
+    try { this.hooks.onTransition?.({ id, from: current.status, to: status, record: next, at }) } catch { /* observation never fails a job transition */ }
     return next
   }
 

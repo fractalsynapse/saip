@@ -13,7 +13,8 @@ export type MetricTags = Record<string, string>
 export interface MonitoringProvider {
   counter(name: string, tags?: MetricTags, value?: number): void
   gauge(name: string, tags?: MetricTags, value?: number): void
-  histogram(name: string, tags?: MetricTags, value?: number): void
+  /** Optional `buckets` set the boundaries for this series on its first observation (seconds by default). */
+  histogram(name: string, tags?: MetricTags, value?: number, buckets?: readonly number[]): void
   /**
    * Pull-style exposition (#403). Optional: providers without a scrape surface (the noop) simply
    * omit it and MetricsService.exposition() answers empty. Prometheus is the first provider that
@@ -39,7 +40,7 @@ const labelValue = (v: string): string => v.replace(/\\/g, '\\\\').replace(/"/g,
 const num = (n: number): string => (Number.isInteger(n) ? String(n) : String(Number(n.toPrecision(12))))
 
 interface Sample { labels: Array<[string, string]>; value: number }
-interface HistSample { labels: Array<[string, string]>; buckets: number[]; sum: number; count: number }
+interface HistSample { labels: Array<[string, string]>; bounds: number[]; buckets: number[]; sum: number; count: number }
 
 /**
  * In-memory Prometheus exposition (#403). Hand-rolled rather than a client dependency: the surface
@@ -81,12 +82,20 @@ export class PrometheusMonitoring implements MonitoringProvider {
     this.bucketOf(this.gauges, name).set(key, { labels, value })
   }
 
-  histogram(name: string, tags?: MetricTags, value = 0): void {
+  histogram(name: string, tags?: MetricTags, value = 0, buckets?: readonly number[]): void {
     const { key, labels } = this.key(tags)
     const m = this.bucketOf(this.histograms, name)
     let hit = m.get(key)
-    if (!hit) { hit = { labels, buckets: DEFAULT_BUCKETS.map(() => 0), sum: 0, count: 0 }; m.set(key, hit) }
-    for (let i = 0; i < DEFAULT_BUCKETS.length; i++) if (value <= DEFAULT_BUCKETS[i]) hit.buckets[i] += 1
+    if (!hit) {
+      // Bounds are fixed per series on its first observation: a histogram's buckets are part of its
+      // identity, so a later call cannot reshape an already-exposed series. Training job durations
+      // need minutes/hours (not the seconds default), and HTTP latency needs more headroom than
+      // DEFAULT_BUCKETS' 10s ceiling — the caller declares both on first emit.
+      const bounds = buckets && buckets.length ? [...buckets].sort((a, b) => a - b) : [...DEFAULT_BUCKETS]
+      hit = { labels, bounds, buckets: bounds.map(() => 0), sum: 0, count: 0 }
+      m.set(key, hit)
+    }
+    for (let i = 0; i < hit.bounds.length; i++) if (value <= hit.bounds[i]) hit.buckets[i] += 1
     hit.sum += value
     hit.count += 1
   }
@@ -110,8 +119,8 @@ export class PrometheusMonitoring implements MonitoringProvider {
       for (const s of samples.values()) {
         const base = s.labels.map(([k, v]) => `${k}="${v}"`).join(',')
         const withLe = (le: string) => `{${base ? `${base},` : ''}le="${le}"}`
-        for (let i = 0; i < DEFAULT_BUCKETS.length; i++) {
-          out.push(`${n}_bucket${withLe(num(DEFAULT_BUCKETS[i]))} ${s.buckets[i]}`)
+        for (let i = 0; i < s.bounds.length; i++) {
+          out.push(`${n}_bucket${withLe(num(s.bounds[i]))} ${s.buckets[i]}`)
         }
         out.push(`${n}_bucket${withLe('+Inf')} ${s.count}`)
         out.push(`${n}_sum${labelStr(s.labels)} ${num(s.sum)}`)
@@ -164,5 +173,5 @@ export class MetricsService extends Service {
 
   counter(name: string, tags?: MetricTags, value = 1): void { this.safe((p) => p.counter(name, tags, value)) }
   gauge(name: string, tags?: MetricTags, value?: number): void { this.safe((p) => p.gauge(name, tags, value)) }
-  histogram(name: string, tags?: MetricTags, value?: number): void { this.safe((p) => p.histogram(name, tags, value)) }
+  histogram(name: string, tags?: MetricTags, value?: number, buckets?: readonly number[]): void { this.safe((p) => p.histogram(name, tags, value, buckets)) }
 }
