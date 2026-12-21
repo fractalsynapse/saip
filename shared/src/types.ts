@@ -283,6 +283,10 @@ export interface KnowledgeManifest {
   created_at: string
   updated_at: string
   tags?: string[]
+  /** How the bytes arrived: Data API upload or a collection source. */
+  origin?: 'upload' | 'source'
+  /** Source revision for provenance: Git commit or versioned arxiv id. */
+  source_revision?: string
 }
 
 /** Session manifest stored in R2 at sessions/<id>/manifest.json */

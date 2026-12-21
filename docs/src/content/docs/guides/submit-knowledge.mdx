@@ -3,7 +3,7 @@ title: Submit Knowledge
 description: Upload documents, code, and datasets through the Data API for training
 ---
 
-Documents submitted through the inference gateway's Data API feed SAIP's training strategies. The inference gateway handles document processing because processors may need model inference (OCR, PDF parsing). Processed outputs are stored in R2, where the training gateway reads them during sleep mode. This guide covers supported formats, the submission endpoint, and how documents flow through the processing pipeline.
+Documents submitted through the inference gateway's Data API feed SAIP's training strategies. The inference gateway handles document processing because parsing PDFs and Word files belongs next to the storage they are ingested into. Processed outputs are stored in R2, where the training gateway reads them during sleep mode. This guide covers supported formats, the submission endpoint, and how documents flow through the processing pipeline.
 
 ## Supported Formats
 
@@ -13,12 +13,16 @@ Documents submitted through the inference gateway's Data API feed SAIP's trainin
 | Markdown | `.md`, `.mdx` | 10 MB | Frontmatter stripped during processing |
 | Source code | `.py`, `.ts`, `.js`, `.rs`, `.go`, etc. | 10 MB | Language auto-detected from extension |
 | JSONL | `.jsonl` | 10 MB | One JSON object per line |
-| PDF | `.pdf` | 10 MB | Requires Marker OCR backend (not yet configured); currently unsupported |
+| PDF | `.pdf` | 10 MB | Text extracted with PDF.js; scanned/no-text PDFs are rejected unless an OCR backend is configured |
+| Word | `.docx` | 10 MB | Text extracted with Mammoth |
 
-All formats share a single 10 MB size limit (`MAX_BYTES` in `data-documents.ts`). This is configurable per deployment via `storage.max_document_bytes`. Multipart/form-data uploads are supported via `?multipart=1` query parameter (#376 Phase 0b).
+All formats share a single 10 MB size limit (`MAX_BYTES` in `data-documents.ts`). Text can be sent
+as JSON; binary formats such as PDF and DOCX must be sent as `multipart/form-data` so their bytes are
+kept verbatim rather than decoded and re-encoded as text.
 
 :::caution[Encoding]
-All text files must be UTF-8 encoded. Files with BOM markers or non-UTF-8 encoding are rejected. Convert with `iconv -f LATIN1 -t UTF-8 input.txt > output.txt` if needed.
+Text processors decode uploaded text as UTF-8. Use UTF-8 for consistent output; non-UTF-8 input is
+not rejected but can lose characters.
 :::
 
 ### JSONL Format
@@ -54,8 +58,19 @@ curl -X POST http://localhost:8000/v1/data/documents \
     "source_type": "document",
     "content": "# Architecture\n\nSAIP uses a modular...",
     "license": "proprietary",
-    "tags": ["architecture", "design"]
+    "tags": ["architecture", "design"],
+    "collection": "engineer-knowledge"
   }'
+```
+
+#### Binary Document
+
+```bash
+curl -X POST http://localhost:8000/v1/data/documents \
+  -F "source=internal/manuals/handbook.pdf" \
+  -F "source_type=document" \
+  -F "collection=engineer-knowledge" \
+  -F "file=@handbook.pdf;type=application/pdf"
 ```
 
 #### Dataset Submission
@@ -102,8 +117,8 @@ Declare a Git source on a knowledge collection (see
 curl -X POST http://localhost:8000/v1/data/collections/engineer-knowledge/sync
 ```
 
-The gateway clones each configured public HTTPS Git repository, selects tracked text files, runs
-them through the document processors, and adds them to the collection. The response reports per-source
+The gateway clones each configured public HTTPS Git repository, selects tracked text/code/PDF/DOCX
+files, runs them through the document processors, and adds them to the collection. The response reports per-source
 fetched/ingested/duplicate counts, skipped files, named errors and the resolved commit; the same
 report is persisted at `collections/<name>/sources/<index>-git.json`. A second sync of an unchanged
 repository stores no duplicate documents. The sync endpoint skips `uploads` sources; uploads remain
@@ -133,8 +148,8 @@ curl -X POST http://localhost:8000/v1/data/collections/engineer-papers/sync
 
 Each search stores its newest publication timestamp in
 `collections/<name>/sources/<index>-arxiv.json` and sends that as a `submittedDate` lower bound on the
-next sync. Paper title, abstract, authors and categories are ingested now; full-text PDF extraction
-waits for the PDF processor. Searches in one sync are spaced three seconds apart.
+next sync. Paper title, abstract, authors and categories are ingested; full-text PDF retrieval is not
+enabled by saved-search sync in this build. Searches in one sync are spaced three seconds apart.
 
 #### Response
 
@@ -201,13 +216,13 @@ Upload → Validation → Dedup → Document Type Router → Document Processor 
 
 ### Step-by-Step
 
-1. **Validation** — File format, encoding, and size are checked. Invalid files are rejected immediately with a descriptive error.
+1. **Validation** — File format, size and collection membership are checked. Invalid files are rejected immediately with a descriptive error.
 
 2. **Deduplication by hash** — Each document is SHA-256 hashed. If an identical hash already exists, the submission is marked as `duplicate` and skipped.
 
 3. **Document Type Router** — Inspects the document's `source_type` and file extension to select the appropriate document processor plugin.
 
-4. **Document Processor Plugin** — Runs within the inference gateway because processors may need model inference (OCR for scanned PDFs, structured parsing). Converts the raw document into an intermediate format. For example, a Markdown processor strips frontmatter and normalizes headings; a code processor preserves file structure and language metadata. Processors transform format — they do not split or chunk data.
+4. **Document Processor Plugin** — Runs within the inference gateway. A Markdown processor strips frontmatter; code preserves language metadata; the PDF and DOCX processors extract text from binary input. Processors transform format — they do not split or chunk data. A processor failure returns `processing_failed` and retains the original bytes under `knowledge/_rejected/<hash>/` without adding an index entry.
 
 5. **Training Strategy Plugins** — Each registered training strategy receives the processed output and converts it into its own required Axolotl dataset format:
    - **Knowledge Embedding** → completion-format text sequences

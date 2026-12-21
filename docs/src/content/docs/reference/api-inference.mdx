@@ -322,7 +322,7 @@ curl -X POST http://localhost:8000/v1/systemone/completions \
 
 # Data API
 
-The Data API handles document upload, processing, session history ingestion, and feedback collection. Document processor plugins run within the inference gateway because they may require model inference — OCR via Marker for PDFs, code analysis, structured extraction. Processed data is written to R2 object storage, where the training gateway reads it for fine-tuning jobs.
+The Data API handles document upload, processing, session history ingestion, and feedback collection. Document processors run within the inference gateway because they may require expensive parsing or model-backed extraction. Processed data is written to R2 object storage, where the training gateway reads it for fine-tuning jobs.
 
 ### Document Processor Plugins
 
@@ -330,7 +330,8 @@ The Data API handles document upload, processing, session history ingestion, and
 |--------|---------|------------|
 | `markdown-processor` | `.md`, `.mdx` files | Structured text with heading hierarchy |
 | `code-processor` | Source code files | Language-tagged code with file structure metadata |
-| `pdf-processor` | PDF documents | Text extraction via Marker OCR with section boundaries |
+| `pdf-processor` | PDF documents | Text extraction with PDF.js (`unpdf`); scanned/no-text files are rejected unless an OCR backend is supplied to `createPdfProcessor` |
+| `docx-processor` | Word `.docx` documents | Text extraction with Mammoth |
 | `jsonl-processor` | JSONL datasets | Validated record sequences |
 | *(extensible)* | *(new formats)* | *(canonical intermediate format)* |
 
@@ -338,13 +339,13 @@ Each data type plugin registers its own endpoint under `/v1/data/<name>` with st
 
 ## POST /v1/data/documents
 
-Submit a document for processing. The registered document processor plugins handle format-specific conversion. Documents that require model-assisted processing (e.g., PDF OCR via Marker) are processed inline since the inference gateway has access to the model backend.
+Submit a document for processing. The registered document processors handle format-specific conversion. Text documents can be sent as JSON; binary documents such as PDF and DOCX must be sent as `multipart/form-data` so their bytes are preserved exactly for the processor and stored verbatim under `source_key`. A processor failure is returned as `processing_failed` and its original bytes are retained under `knowledge/_rejected/<hash>/` with no index entry.
 
 ### Request Headers
 
 | Header         | Required | Description              |
 |----------------|----------|--------------------------|
-| `Content-Type` | Yes      | `application/json`       |
+| `Content-Type` | Yes      | `application/json` for text content, or `multipart/form-data` for a binary `file` part |
 
 ### Request Body
 
@@ -352,10 +353,13 @@ Submit a document for processing. The registered document processor plugins hand
 |---------------|-------------------------------------|----------|--------------------------------------------|
 | `source`      | `string`                            | Yes      | Origin URI or description.                 |
 | `source_type` | `'document' \| 'repository' \| 'dataset'` | Yes | Source classification.              |
-| `content`     | `string`                            | Yes      | Raw document content. Stored verbatim under `source_key`; the processor's output goes to `processed_key`. |
-| `license`     | `string`                            | No       | SPDX license identifier.                   |
+| `content`     | `string`                            | JSON text uploads only | Raw text content. Stored verbatim (UTF-8) under `source_key`; the processor's output goes to `processed_key`. |
+| `file`        | `File`                              | Multipart uploads only | Raw file bytes, kept byte-for-byte. Use this for PDF and DOCX. |
+| `license`     | `string`                            | No       | SPDX license identifier; preserved on the knowledge manifest. |
 | `tags`        | `string[]`                          | No       | Classification tags.                       |
-| `collection`  | `string`                            | No       | Declared knowledge collection to attach this upload to. Unknown collections return `400 unknown_collection`; a format excluded by the collection's `formats` returns `422 unsupported_type`. Identical content uploaded to another collection adds membership to the existing document and responds `200` with `duplicate: true`. |
+| `collection`  | `string`                            | Yes when the config declares knowledge collections | Declared knowledge collection to attach this upload to. An upload without one returns `400 collection_required`; an unknown collection returns `400 unknown_collection`; a format excluded by the collection's `formats` returns `422 unsupported_type`. Identical content uploaded to another collection adds membership to the existing document and responds `200` with `duplicate: true`. |
+
+For multipart uploads, `source`, `source_type`, and (when required) `collection` are text fields alongside the `file` part. A text `content` field remains accepted for compatibility. `POST /v1/data/documents?multipart=1` is accepted as a fallback when a proxy rewrites the multipart content type.
 
 ### Response `201 Created`
 
@@ -387,6 +391,21 @@ curl -X POST http://localhost:8000/v1/data/documents \
     "collection": "engineer-knowledge"
   }'
 ```
+
+Binary example:
+
+```bash
+curl -X POST http://localhost:8000/v1/data/documents \
+  -F "source=manuals/guide.pdf" \
+  -F "source_type=document" \
+  -F "collection=engineer-knowledge" \
+  -F "file=@guide.pdf;type=application/pdf"
+```
+
+When processing fails, the response is `422` with `error.code: "processing_failed"` and
+`error.rejection` naming the retained `manifest_key` and `source_key`. The document is not added to
+`knowledge/_index.json` or any collection. An upload above the 10 MB limit returns `413` with
+`error.code: "too_large"` and records a metadata-only rejection (`bytes_retained: false`).
 
 ## GET /v1/data/documents
 
@@ -482,12 +501,13 @@ documents. `uploads` sources are push sources and are skipped; a collection with
 returns an empty `sources` list. Unknown collections return `404 not_found`; a sync already running
 for the same collection returns `409 sync_in_progress`.
 
-Each Git source is cloned shallowly, filtered to text extensions and processed through the same
-document pipeline as uploads. Each arxiv source runs its saved searches in order, spacing them three
-seconds apart, and ingests each paper's title, abstract, authors and categories (full-text PDF
-extraction waits for the PDF processor). A per-document or per-source failure is recorded in the
-report and in the source state; the sync still returns `200 OK` because the attempt completed and
-its failures are data, not transport errors. Repeating a sync is idempotent by content hash.
+Each Git source is cloned shallowly, filtered to supported extensions (including `.pdf` and `.docx`)
+and processed through the same document pipeline as uploads. Each arxiv source runs its saved
+searches in order, spacing them three seconds apart, and ingests each paper's title, abstract,
+authors and categories; full-text PDF retrieval is not enabled by saved-search sync in this build.
+A per-document or per-source failure is recorded in the report and in the source state; the sync
+still returns `200 OK` because the attempt completed and its failures are data, not transport
+errors. Repeating a sync is idempotent by content hash.
 
 ### Response `200 OK`
 

@@ -81,8 +81,9 @@ The SAIP platform separates concerns across two gateways with **R2 as the handof
 │  Document Processors        │          │  Training Strategy Plugins  │
 │  ├─ markdown-processor      │          │  ├─ knowledge_embedding     │
 │  ├─ code-processor          │          │  ├─ corrective_sft          │
-│  ├─ pdf-processor (stub)    │          │  ├─ weighted_kto            │
-│  └─ jsonl-processor         │          │  └─ (future strategies...) │
+│  ├─ pdf-processor           │          │  ├─ weighted_kto            │
+│  ├─ docx-processor          │          │  └─ (future strategies...) │
+│  └─ jsonl-processor         │          │                             │
 │                             │          │                             │
 │  Writes processed data ──────────► R2 ◄──── Reads processed data    │
 │                             │          │                             │
@@ -92,7 +93,7 @@ The SAIP platform separates concerns across two gateways with **R2 as the handof
 
 ### Why This Separation
 
-Document processing often requires model inference — OCR via Marker for PDFs, code analysis, structured extraction. Running these processors on the training GPU would compete with training workloads. By placing the Data API and document processors in the inference gateway:
+Document processing can require model inference — for example OCR for scanned PDFs or structured extraction. Running these processors on the training GPU would compete with training workloads. By placing the Data API and document processors in the inference gateway:
 
 - The **inference GPU** handles both model serving and document processing during awake mode
 - The **training GPU** is 100% dedicated to Axolotl fine-tuning jobs

@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { markdownProcessor, codeProcessor, jsonlProcessor, pdfProcessor, processorFor, type DocProcessor } from '../src/lib/doc-processors.js'
+import { readFileSync } from 'node:fs'
+import {
+  markdownProcessor, codeProcessor, jsonlProcessor, pdfProcessor, docxProcessor,
+  createPdfProcessor, processorFor, type DocProcessor,
+} from '../src/lib/doc-processors.js'
 
 const toBytes = (s: string): Uint8Array => new TextEncoder().encode(s)
 
@@ -46,8 +50,38 @@ describe('document processors — async + binary (#376 Phase 1d)', () => {
     await expect(jsonlProcessor.process(toBytes('{"oops"'), { sourceType: 'dataset', ext: '.jsonl' })).rejects.toThrow(/invalid JSONL/)
   })
 
-  it('pdf requires a Marker backend (typed error otherwise)', async () => {
-    await expect(pdfProcessor.process(toBytes('%PDF-1.4 ...'), { sourceType: 'document', ext: '.pdf' })).rejects.toThrow(/Marker|backend/i)
+  it('pdf extracts text with PDF.js', async () => {
+    const out = await pdfProcessor.process(readFileSync(new URL('./fixtures/sample.pdf', import.meta.url)), { sourceType: 'document', ext: '.pdf' })
+    expect(out.intermediate).toContain('Hello SAIP PDF')
+    expect(out.processedBy).toBe('pdf-processor')
+  })
+
+  it('pdf rejects malformed input with a processor error', async () => {
+    await expect(pdfProcessor.process(toBytes('%PDF-1.4 not a pdf'), { sourceType: 'document', ext: '.pdf' })).rejects.toThrow(/pdf-processor/i)
+  })
+
+  it('pdf rejects a text-less (scanned) document unless an OCR backend is supplied', async () => {
+    const blank = readFileSync(new URL('./fixtures/sample-blank.pdf', import.meta.url))
+    await expect(pdfProcessor.process(blank, { sourceType: 'document', ext: '.pdf' })).rejects.toThrow(/no extractable text|OCR/i)
+
+    const withOcr = createPdfProcessor({
+      name: 'fake-ocr',
+      extractText: async () => 'OCR text from a scanned page',
+    })
+    const out = await withOcr.process(blank, { sourceType: 'document', ext: '.pdf' })
+    expect(out.intermediate).toContain('OCR text from a scanned page')
+    expect(out.processedBy).toContain('fake-ocr')
+  })
+
+  it('docx extracts text with Mammoth', async () => {
+    const out = await docxProcessor.process(readFileSync(new URL('./fixtures/sample.docx', import.meta.url)), { sourceType: 'document', ext: '.docx' })
+    expect(out.intermediate).toContain('Heading One')
+    expect(out.intermediate).toContain('First paragraph.')
+    expect(out.processedBy).toBe('docx-processor')
+  })
+
+  it('docx rejects malformed input with a processor error', async () => {
+    await expect(docxProcessor.process(toBytes('not a zip'), { sourceType: 'document', ext: '.docx' })).rejects.toThrow(/docx-processor/i)
   })
 
   it('processorFor selects by extension / source type', () => {
@@ -55,6 +89,7 @@ describe('document processors — async + binary (#376 Phase 1d)', () => {
     expect(processorFor({ ext: '.py' })?.name).toBe('code-processor')
     expect(processorFor({ ext: '.jsonl' })?.name).toBe('jsonl-processor')
     expect(processorFor({ ext: '.pdf' })?.name).toBe('pdf-processor')
+    expect(processorFor({ ext: '.docx' })?.name).toBe('docx-processor')
     expect(processorFor({ ext: '.zip' })).toBeUndefined()
   })
 
