@@ -1,0 +1,356 @@
+/**
+ * review-service — runs configured success and reaction reviews for imported sessions (#422).
+ *
+ * A successful review is written as a model-review feedback record. A reviewer output that fails
+ * parsing/schema is kept as a named failed-review artifact under reviews/failed/; a model or
+ * adapter-resolution failure leaves a session marker under reviews/pending/ and is retried at boot
+ * and on a timer. A malformed output never becomes a fabricated success, strength or rating.
+ */
+
+import { Service } from 'cordis'
+import type { AdapterDefinition, ReviewerProvenance, ReviewDefinition } from '@saip/shared'
+import type { StorageProvider, VllmBackend } from '../lib/backends.js'
+import { serveVersionFor } from '../lib/serve-resolver.js'
+import { reviewFeedbackId } from '../lib/review-feedback.js'
+import {
+  REACTION_REVIEW_SCHEMA,
+  REACTION_REVIEW_SCHEMA_NAME,
+  REVIEW_PROMPT_VERSION,
+  REVIEW_SCHEMA_VERSION,
+  ReviewOutputError,
+  SUCCESS_REVIEW_SCHEMA,
+  SUCCESS_REVIEW_SCHEMA_NAME,
+  parseReactionReview,
+  parseSuccessReview,
+  reactionReviewMessages,
+  reactionTargets,
+  readSessionMessages,
+  successReviewMessages,
+  successTargets,
+  type ReviewTarget,
+} from '../lib/review-tasks.js'
+import type { DataFeedbackService, ModelReviewInput } from './data-feedback.js'
+
+export interface ReviewServiceConfig {
+  storage: StorageProvider
+  vllm?: VllmBackend
+  adapters: AdapterDefinition[]
+  latestVersion: (name: string) => number | undefined
+  reviews: ReviewDefinition[]
+  dataFeedback: DataFeedbackService
+  /** Retry cadence for pending model reviews; defaults to 60 seconds. */
+  retryIntervalMs?: number
+}
+
+interface SessionManifest {
+  id: string
+  adapter_id: string
+  terminal?: { kind: string; message?: string; code?: string; turn?: number }
+}
+
+interface PendingWork {
+  task: string
+  error: string
+}
+
+declare module 'cordis' {
+  interface Context { reviewService?: ReviewService }
+}
+
+function validateReviews(reviews: ReviewDefinition[]): void {
+  for (const review of reviews) {
+    if (review.feedback_collection !== undefined) {
+      throw new Error(`review "${review.name}": feedback_collection is not supported by the inference gateway yet`)
+    }
+    if (review.kind !== 'success' && review.kind !== 'reaction') {
+      throw new Error(`review "${review.name}": unknown kind ${String(review.kind)}`)
+    }
+    if (review.kind === 'reaction' && (!review.model || review.model.trim().length === 0)) {
+      throw new Error(`review "${review.name}": a reaction review requires a decision model`)
+    }
+    if (review.prompt_version !== undefined && review.prompt_version !== REVIEW_PROMPT_VERSION) {
+      throw new Error(`review "${review.name}": unsupported prompt_version ${JSON.stringify(review.prompt_version)}; supported: ${REVIEW_PROMPT_VERSION}`)
+    }
+    if (review.schema_version !== undefined && review.schema_version !== REVIEW_SCHEMA_VERSION) {
+      throw new Error(`review "${review.name}": unsupported schema_version ${JSON.stringify(review.schema_version)}; supported: ${REVIEW_SCHEMA_VERSION}`)
+    }
+  }
+}
+
+export class ReviewService extends Service {
+  static readonly provide = 'reviewService'
+  private readonly pending = new Set<Promise<unknown>>()
+  private readonly inFlightSessions = new Set<string>()
+  private retryTimer: ReturnType<typeof setTimeout> | undefined
+  private retrying = false
+
+  constructor(ctx: any, private cfg: ReviewServiceConfig) {
+    super(ctx, 'reviewService')
+    validateReviews(cfg.reviews)
+    if (cfg.reviews.length === 0) return
+    this.ctx.on('data/stored', (payload: { kind: string; id: string }) => {
+      if (payload.kind === 'session') this.enqueue(payload.id)
+    })
+    this.track(this.retryPending())
+  }
+
+  private warn(message: string): void {
+    process.stderr.write(`[saip-inference] WARNING: review service: ${message}\n`)
+  }
+
+  private track(task: Promise<unknown>): void {
+    const tracked = task.catch((error) => this.warn((error as Error).message)).finally(() => this.pending.delete(tracked))
+    this.pending.add(tracked)
+  }
+
+  private enqueue(sessionId: string): void {
+    this.track(this.reviewSession(sessionId))
+  }
+
+  /** Wait for currently queued review work (used by tests and graceful shutdown). */
+  async flush(): Promise<void> {
+    while (this.pending.size > 0) await Promise.allSettled([...this.pending])
+  }
+
+  /**
+   * Retry sessions whose marker says at least one review could not reach its model. Retrying
+   * recomputes targets and skips complete/failed identities, so no duplicate feedback is written.
+   */
+  async retryPending(): Promise<void> {
+    if (this.cfg.reviews.length === 0 || this.retrying) return
+    this.retrying = true
+    try {
+      const keys = (await this.cfg.storage.list('reviews/pending/')).filter((key) => key.endsWith('.json'))
+      for (const key of keys) {
+        let sessionId: string | undefined
+        try {
+          const raw = await this.cfg.storage.get(key)
+          const parsed = raw ? JSON.parse(raw) : undefined
+          if (typeof parsed?.session_id === 'string') sessionId = parsed.session_id
+        } catch { /* a corrupt marker still names its session in the filename */ }
+        if (!sessionId) sessionId = key.split('/').pop()?.replace(/\.json$/, '')
+        if (sessionId) await this.reviewSession(sessionId)
+      }
+    } finally {
+      this.retrying = false
+    }
+    await this.refreshRetryTimer()
+  }
+
+  /** Review one imported session immediately. Safe to call again: existing review identities are skipped. */
+  async reviewSession(sessionId: string): Promise<void> {
+    if (this.cfg.reviews.length === 0 || this.inFlightSessions.has(sessionId)) return
+    this.inFlightSessions.add(sessionId)
+    try {
+      const manifestRaw = await this.cfg.storage.get(`sessions/${sessionId}/manifest.json`)
+      if (!manifestRaw) {
+        await this.removePending(sessionId)
+        return
+      }
+      let manifest: SessionManifest
+      try { manifest = JSON.parse(manifestRaw) as SessionManifest } catch {
+        await this.removePending(sessionId)
+        return
+      }
+      // A partial or errored transcript is not a complete turn boundary. Absent terminal state is
+      // preserved as "older record / no signal" and still reviewed.
+      if (manifest.terminal && manifest.terminal.kind !== 'completed') {
+        await this.removePending(sessionId)
+        return
+      }
+      const conversation = await this.cfg.storage.get(`sessions/${sessionId}/conversation.jsonl`)
+      const messages = readSessionMessages(conversation ?? '', sessionId)
+      const pendingWork: PendingWork[] = []
+      for (const task of this.cfg.reviews) {
+        const targets = task.kind === 'success' ? successTargets(messages) : reactionTargets(messages)
+        for (const target of targets) {
+          const pending = await this.runTarget(sessionId, manifest, task, target)
+          if (pending) pendingWork.push(pending)
+        }
+      }
+      if (pendingWork.length > 0) {
+        await this.writePending(sessionId, pendingWork)
+      } else {
+        await this.removePending(sessionId)
+      }
+      await this.refreshRetryTimer()
+    } finally {
+      this.inFlightSessions.delete(sessionId)
+    }
+  }
+
+  private async runTarget(
+    sessionId: string,
+    manifest: SessionManifest,
+    task: ReviewDefinition,
+    target: ReviewTarget,
+  ): Promise<PendingWork | undefined> {
+    const requested = task.kind === 'success'
+      ? (task.model && task.model !== 'producer' ? task.model : manifest.adapter_id)
+      : task.model
+    const promptVersion = task.prompt_version ?? REVIEW_PROMPT_VERSION
+    const schemaVersion = task.schema_version ?? REVIEW_SCHEMA_VERSION
+    if (!requested) return { task: task.name, error: 'session has no producing model and review task names no model' }
+    const reviewerModel = task.kind === 'success' && (!task.model || task.model === 'producer')
+      ? 'producer'
+      : requested
+
+    let serveId: string
+    try {
+      serveId = serveVersionFor(requested, this.cfg.adapters, this.cfg.latestVersion)
+    } catch (error) {
+      return { task: task.name, error: (error as Error).message }
+    }
+    const provenance: ReviewerProvenance = {
+      model: reviewerModel,
+      resolved_model: serveId,
+      task: task.name,
+      prompt_version: promptVersion,
+      schema_version: schemaVersion,
+    }
+    const id = reviewFeedbackId({
+      session_id: sessionId,
+      message_id: target.target.id,
+      message_index: target.target.index,
+      review_kind: task.kind,
+      reviewer: provenance,
+    })
+    if (await this.cfg.storage.exists(`feedback/${id}.json`)
+      || await this.cfg.storage.exists(`reviews/failed/${id}.json`)) return undefined
+    if (!this.cfg.vllm) return { task: task.name, error: `no model backend available for ${serveId}` }
+
+    const messages = task.kind === 'success'
+      ? successReviewMessages(task, target)
+      : reactionReviewMessages(task, target)
+    const schema = task.kind === 'success' ? SUCCESS_REVIEW_SCHEMA : REACTION_REVIEW_SCHEMA
+    const schemaName = task.kind === 'success' ? SUCCESS_REVIEW_SCHEMA_NAME : REACTION_REVIEW_SCHEMA_NAME
+    let raw: string
+    try {
+      const response = await this.cfg.vllm.chat({
+        model: serveId,
+        messages,
+        temperature: 0,
+        max_tokens: 1024,
+        chat_template_kwargs: { enable_thinking: false },
+        response_format: {
+          type: 'json_schema',
+          json_schema: { name: schemaName, strict: true, schema },
+        },
+      })
+      const content = response.choices?.[0]?.message?.content
+      if (typeof content !== 'string') {
+        throw new ReviewOutputError('reviewer returned no text content')
+      }
+      raw = content
+    } catch (error) {
+      if (error instanceof ReviewOutputError) {
+        await this.writeFailed(id, sessionId, task, target, provenance, error.message, error.raw)
+        return undefined
+      }
+      return { task: task.name, error: (error as Error).message }
+    }
+
+    let reviewInput: ModelReviewInput
+    try {
+      if (task.kind === 'success') {
+        const parsed = parseSuccessReview(raw)
+        reviewInput = {
+          session_id: sessionId,
+          message_id: target.target.id,
+          message_index: target.target.index,
+          review_kind: 'success',
+          success: parsed.success,
+          strengths: parsed.strengths,
+          guidance: parsed.guidance,
+          ...(parsed.improved_response !== undefined ? { improved_response: parsed.improved_response } : {}),
+          evidence_message_ids: target.evidenceIds,
+          reviewer: provenance,
+        }
+      } else {
+        const parsed = parseReactionReview(raw)
+        reviewInput = {
+          session_id: sessionId,
+          message_id: target.target.id,
+          message_index: target.target.index,
+          review_kind: 'reaction',
+          rating: parsed.rating,
+          evidence_message_ids: target.evidenceIds,
+          reviewer: provenance,
+        }
+      }
+    } catch (error) {
+      await this.writeFailed(id, sessionId, task, target, provenance, (error as Error).message, raw)
+      return undefined
+    }
+
+    try {
+      await this.cfg.dataFeedback.storeModelReview(reviewInput)
+    } catch (error) {
+      await this.writeFailed(id, sessionId, task, target, provenance, (error as Error).message, raw)
+    }
+    return undefined
+  }
+
+  private async writeFailed(
+    id: string,
+    sessionId: string,
+    task: ReviewDefinition,
+    target: ReviewTarget,
+    provenance: ReviewerProvenance,
+    error: string,
+    raw?: string,
+  ): Promise<void> {
+    const artifact = {
+      id,
+      session_id: sessionId,
+      message_id: target.target.id,
+      message_index: target.target.index,
+      review_kind: task.kind,
+      task: task.name,
+      reviewer: provenance,
+      evidence_message_ids: target.evidenceIds,
+      error,
+      ...(raw !== undefined ? { raw: raw.length > 2000 ? `${raw.slice(0, 2000)}\u2026` : raw } : {}),
+      failed_at: new Date().toISOString(),
+    }
+    await this.cfg.storage.put(`reviews/failed/${id}.json`, JSON.stringify(artifact, null, 2))
+  }
+
+  private async writePending(sessionId: string, work: PendingWork[]): Promise<void> {
+    const tasks = [...new Set(work.map((item) => item.task))]
+    const lastError = work[work.length - 1]?.error ?? 'reviewer unavailable'
+    await this.cfg.storage.put(
+      `reviews/pending/${sessionId}.json`,
+      JSON.stringify({
+        session_id: sessionId,
+        tasks,
+        last_error: lastError,
+        updated_at: new Date().toISOString(),
+      }, null, 2),
+    )
+    this.scheduleRetry()
+  }
+
+  private async removePending(sessionId: string): Promise<void> {
+    await this.cfg.storage.delete(`reviews/pending/${sessionId}.json`)
+  }
+
+  private scheduleRetry(): void {
+    if (this.retryTimer) return
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined
+      this.track(this.retryPending())
+    }, this.cfg.retryIntervalMs ?? 60_000)
+    this.retryTimer.unref?.()
+  }
+
+  private async refreshRetryTimer(): Promise<void> {
+    const pending = (await this.cfg.storage.list('reviews/pending/')).filter((key) => key.endsWith('.json'))
+    if (pending.length === 0) {
+      if (this.retryTimer) clearTimeout(this.retryTimer)
+      this.retryTimer = undefined
+      return
+    }
+    this.scheduleRetry()
+  }
+}
