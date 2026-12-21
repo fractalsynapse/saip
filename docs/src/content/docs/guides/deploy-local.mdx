@@ -223,7 +223,7 @@ The engine exposes its native Prometheus metrics at `http://localhost:8000/metri
 - `vllm:num_requests_running` / `vllm:num_requests_waiting` — active and queued inference requests
 - `vllm:generation_tokens_total` — generation token counter (its rate is tokens/s)
 - `vllm:time_to_first_token_seconds` (histogram; `vllm:time_to_first_token_seconds_bucket` for quantiles) — time to first token
-- `vllm:e2e_request_latency_seconds` (histogram; `vllm:e2e_request_latency_seconds_bucket` for quantiles) — end-to-end request latency
+- `vllm:request_inference_time_seconds` (histogram; `vllm:request_inference_time_seconds_bucket` for quantiles) — engine-side inference time per request
 :::
 
 :::tip[SAIP Metrics]

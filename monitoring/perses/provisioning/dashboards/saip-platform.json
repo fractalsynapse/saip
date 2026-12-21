@@ -317,8 +317,8 @@
         "kind": "Panel",
         "spec": {
           "display": {
-            "name": "Engine end-to-end latency p95 (s)",
-            "description": "p95 of the vllm:e2e_request_latency_seconds histogram \u2014 whole-request latency"
+            "name": "Engine inference time p95 (s)",
+            "description": "p95 of the vllm:request_inference_time_seconds histogram \u2014 engine inference time per request"
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -335,7 +335,7 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:e2e_request_latency_seconds_bucket[5m])))"
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_inference_time_seconds_bucket[5m])))"
                   }
                 }
               }
