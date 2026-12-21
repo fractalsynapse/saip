@@ -183,7 +183,7 @@ export { exportDataset } from './lib/dataset-export.js'
 export type { DatasetExportOptions, DatasetExportResult } from './lib/dataset-export.js'
 export { CorrectiveSftService } from './plugins/strategy-corrective-sft.js'
 export { canonicalRow, compareRows, findStrategy } from './lib/strategy.js'
-export type { StrategyRow, StrategyInput, TrainingStrategyPlugin } from './lib/strategy.js'
+export type { StrategyRow, StrategyReview, StrategyInput, TrainingStrategyPlugin } from './lib/strategy.js'
 export { JobStore, newJobId, findSecretParam } from './lib/job-store.js'
 export type { JobListQuery, JobListResult } from './lib/job-store.js'
 export async function createApp(opts: CreateAppOptions = {}) {

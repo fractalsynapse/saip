@@ -20,11 +20,16 @@
  * `prompt` / `completion` / `label` (boolean), per `KTODataset`/`UserDefinedKTOType`
  * (`utils/schemas/datasets.py:314-330`). The config half (`rl: kto`, `remove_unused_columns: false`) is in
  * `axolotl-config.ts`, because those are trainer requirements, not row data.
+ *
+ * Reaction reviews (#422) use the same row contract: their −5..+5 rating supplies the sign and
+ * magnitude, human verdicts keep precedence, and the following human message is evidence rather
+ * than prompt text. Review guidance/provenance ride in the dataset review-metadata sidecar.
  */
 import { Service } from 'cordis'
 import { resolveScopes, type LearningJobRecord, type StorageProvider } from '@saip/shared'
 import type { FeedbackRecord } from '@saip/shared'
 import { correctionStreakTracker, readConversation, sessionsWithVerdicts, readJson, sessionId, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
+import { isHumanVerdict, isLegacySelfRating, isReactionReview, latestReview, matchesMessage, pickVerdict, reviewMetadata } from '../lib/review-feedback.js'
 
 /** One KTO row. Field order is fixed by serialization determinism (#196b). */
 export interface KtoRow extends Omit<StrategyRow, 'label'> {
@@ -65,7 +70,7 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
     const feedbackKeys = byKind.get('feedback') ?? []
 
     const feedback = (await Promise.all(feedbackKeys.map((k) => readJson<FeedbackRecord>(storage, k))))
-      .filter((f): f is FeedbackRecord => !!f && (typeof f.reward === 'number' || typeof f.approval === 'number'))
+      .filter((f): f is FeedbackRecord => !!f && (isHumanVerdict(f) || isLegacySelfRating(f) || isReactionReview(f)))
     const sessionsInView = new Set(sessionKeys.map(sessionId))
     const relevant = feedback.filter((f) => sessionsInView.has(f.session_id))
 
@@ -79,7 +84,7 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
       const sid = sessionId(key)
       const messages = await readConversation(storage, key)
       const streak = correctionStreakTracker() // #350: per session, like the sibling strategy
-      for (const message of messages) {
+      for (const [messageIndex, message] of messages.entries()) {
         const mid = message.id ?? message.message_id
         if (message.role !== 'assistant') {
           streak.observeUser(message.content) // #350: user turns anchor/continue correction streaks
@@ -87,29 +92,43 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
           // messages, which is why every exported KTO dataset so far held only a desirable class —
           // correct behaviour, invisible reason. A one-sided preference set that reads as complete is
           // the #247/#314 failure mode: the artifact describes something that did not happen.
-          const ratedHere = relevant.find((f) => f.session_id === sid && f.message_id === mid)
+          const ratedHere = relevant.find((f) => f.session_id === sid
+            && (matchesMessage(f, sid, mid, messageIndex, false) || (f.message_id === undefined && mid === undefined)))
           if (ratedHere) {
             this.notes.push(`${this.name}: verdict ${ratedHere.id} targets a '${message.role}' message`
               + ` (${sid}/${String(mid).slice(0, 12)}) — no preference row can be built from it`)
           }
           continue
         }
-        const verdicts = relevant.filter((f) => f.session_id === sid && (f.message_id === mid))
+        const verdicts = relevant.filter((f) => f.session_id === sid
+          && (matchesMessage(f, sid, mid, messageIndex, false) || (f.message_id === undefined && mid === undefined)))
         if (!verdicts.length) {
           streak.observeAssistant(undefined) // unrated assistant: keeps a streak open, anchors nothing
           continue // context inside a pair, never its own preference row
         }
-        // Same precedence as #302 established: a human arrow decides the class; a model self-rating is
-        // recorded but must not override it. Reversing that here would let the model grade its own homework.
-        const human = verdicts.find((v) => (v.source ?? 'human') === 'human')
-        const model = verdicts.find((v) => v.source === 'systemone')
-        const chosen = human ?? model
+        // Same precedence as #302/#422: a human arrow decides the class; a structured reaction review is
+        // next, and a legacy self-rating is the fallback. The model must never override a human arrow.
+        const chosen = pickVerdict(verdicts, 'kto')
         if (!chosen) continue
-        // Sign and magnitude come from the scale the verdict was written on (#299/#302).
-        const isApproval = chosen === model && typeof chosen.approval === 'number'
-        // The feedback filter keeps only records with a numeric reward or approval; model-review
-        // reaction ratings are not consumed by this strategy yet.
-        const score = isApproval ? (chosen.approval as number) : (chosen.reward as number)
+        const review = latestReview(verdicts, 'kto')
+        const legacyModel = verdicts.find(isLegacySelfRating)
+        const chosenSource = chosen.source ?? 'human'
+        // Sign and magnitude come from the scale the accepted verdict was written on (#299/#302/#422).
+        let score: number
+        let scale: number
+        if (chosenSource === 'human') {
+          score = chosen.reward as number
+          scale = 3
+        } else if (chosenSource === 'model-review') {
+          score = chosen.rating as number
+          scale = 5
+        } else if (typeof chosen.approval === 'number') {
+          score = chosen.approval
+          scale = 5
+        } else {
+          score = chosen.reward as number
+          scale = 3
+        }
         if (score === 0) {
           streak.observeAssistant(undefined) // a zero is the absence of a judgement, not a streak event
           continue
@@ -118,25 +137,32 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
         // anchoring at the correction turn (the nearest user message) hands KTO the answer inside the
         // prompt, the same copy shortcut #347 measured in SFT. Undesirable rows keep #305's contract
         // untouched: the user's reaction after the wrong answer stays in their prompt.
-        const anchor = streak.observeAssistant(score)
-        const magnitude = Math.min(Math.abs(score), isApproval ? 5 : 3)
-        const at = messages.indexOf(message)
-        const asked = messages.slice(0, at).reverse().find((m) => m.role === 'user')
+        // A structured review is not a human correction event; keep it neutral in the streak so it
+        // cannot rewrite a human correction sequence's prompt anchor.
+        const anchor = chosenSource === 'model-review' ? streak.observeAssistant(undefined) : streak.observeAssistant(score)
+        const magnitude = Math.min(Math.abs(score), scale)
+        const asked = messages.slice(0, messageIndex).reverse().find((m) => m.role === 'user')
         const askedEffective = (anchor && score > 0) ? { content: anchor.question } : asked
-        const saidNext = messages.slice(at + 1).find((m) => m.role === 'user')
+        const dimensions: Record<string, number> = {}
+        if (legacyModel && legacyModel !== chosen && typeof legacyModel.approval === 'number') {
+          dimensions.systemone_approval = legacyModel.approval
+        }
+        if (review && review !== chosen && typeof review.rating === 'number') {
+          dimensions.model_review_rating = review.rating
+        }
         rows.push({
           role: 'assistant',
           content: message.content,
-          // The prompt is the question the completion answers, plus the user's reaction when there is one:
-          // "analysed against the user's input" (#294) is what makes the label mean something.
-          prompt: [askedEffective ? `user: ${askedEffective.content}` : '', saidNext ? `user (after): ${saidNext.content}` : '']
-            .filter(Boolean).join('\n'),
+          // The prompt is the context before the completion; the following human message is evidence
+          // for the label, never text the model sees at inference.
+          prompt: askedEffective ? `user: ${askedEffective.content}` : '',
           label: score > 0,
           bucket: bucketFor(magnitude),
-          dimensions: model && model !== chosen ? { systemone_approval: model.approval ?? 0 } : undefined,
-          weight: magnitude / (isApproval ? 5 : 3),
+          ...(Object.keys(dimensions).length ? { dimensions } : {}),
+          weight: magnitude / scale,
           provenance: { session_id: sid, ...(mid ? { message_id: mid } : {}) },
           created_at: chosen.created_at ?? message.created_at ?? '0000-00-00T00:00:00Z',
+          ...(review ? { review: reviewMetadata(review, 'original') } : {}),
         })
       }
     }

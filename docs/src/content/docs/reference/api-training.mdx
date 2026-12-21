@@ -109,8 +109,8 @@ The training gateway orchestrates the flow:
 ```
 R2 (processed data) ──→ Training Strategy Plugins
                          ├── knowledge_embedding → pretrain rows ({text}) from uploaded documents
-                         ├── corrective_sft      → feedback-weighted SFT datasets
-                         ├── weighted_kto        → KTO pairs with per-bucket weights (registered #307)
+                         ├── corrective_sft      → human verdicts + success-review SFT datasets
+                         ├── weighted_kto        → human verdicts + reaction ratings as KTO pairs (registered #307)
                          └── ...extensible
                                 ↓
                           Axolotl Runner
@@ -132,6 +132,26 @@ R2 (processed data) ──→ Training Strategy Plugins
 
 Type-aware parsing (the operator's design: markdown, code, and model-assisted structuring per file type) is the intended next step and replaces only step 2; the verbatim-reassembly invariant applies to whatever replaces it.
 
+### How `corrective_sft` uses reviews (#422)
+
+`corrective_sft` still trains on human arrows and legacy `systemone` self-ratings exactly as before:
+human arrows weight by `|reward| / 3`, and self-ratings by `|approval| / 5`, with the sign choosing
+`correct` vs `corrected`. It now also consumes success-review feedback (`source: "model-review"`,
+`review_kind: "success"`).
+
+- A successful turn trains on its original assistant content unless the reviewer supplied an
+  `improved_response`, in which case the improved response is the target.
+- An unsuccessful turn with an `improved_response` trains on that improved response. An unsuccessful
+  turn without one is not a training target; the strategy emits it as `corrected` so the exporter
+  places it in the rejected sidecar rather than training the wrong answer.
+- Review targets carry weight `1`. When a message also has a human verdict, the human verdict still
+  supplies the label and weight; the review's guidance remains on the row.
+- Rows retain the reviewer's `strengths`, `guidance`, improved response, task and reviewer identity in
+  the row's `review` object. The exported Alpaca rows include that object, and the dataset manifest
+  records `guidance_records` and the `review_metadata` sidecar described below.
+- Joins use `message_id` or `message_index`, so a review of a session message without an exported id
+  still reaches its target.
+
 ### How `weighted_kto` weights a verdict (#307)
 
 Axolotl has **no per-sample weight** for KTO: `kto_desirable_weight` and `kto_undesirable_weight` are the
@@ -144,14 +164,42 @@ boolean the trainer reads, so the JSON column names here are not ours to choose.
 
 - `↑` (reward `+3`) ⇒ `label: true`; `↓` (`-3`) ⇒ `label: false`. **Neither is discarded**: the downvote is
   the undesirable class, which is half of what preference tuning learns from (#294).
-- A turn carrying both a human arrow and a model self-rating (#299) is classed by the **human** verdict, and
-  the self-rating is stored on the row's `dimensions.systemone_approval` — the same precedence `corrective_sft`
-  uses (#302), so the two strategies cannot disagree about whose judgement counts.
+- The strategy now also consumes reaction-rating reviews (`source: "model-review"`,
+  `review_kind: "reaction"`). A reaction's `rating` on −5..+5 gives the label and magnitude: its sign
+  chooses desirable/undesirable and `|rating| / 5` is the row weight. Human verdicts take precedence
+  over reaction ratings, which take precedence over legacy `systemone` self-ratings.
+- A turn carrying both a human arrow and a model verdict (#299) is classed by the **human** verdict, and the
+  model verdict is retained as a dimension (`systemone_approval` or `model_review_rating`) — the same
+  precedence `corrective_sft` uses (#302), so the two strategies cannot disagree about whose judgement counts.
+- The training prompt is the context before the assistant response. The following human message is
+  evidence for the label, not text the model sees at inference, so it is excluded from the prompt.
+  The sampled completion remains the original assistant response.
+- Review `guidance`, any `improved_response` and reviewer provenance are carried into the dataset
+  contract through the `review_metadata` sidecar; KTO row files remain exactly
+  `prompt` / `completion` / `label` for the trainer.
 - The generated config sets `rl: kto`, `remove_unused_columns: false` and `sample_packing: false`, which the
   installed validator **requires** (`validation.py:1189-1193` raises otherwise). It never emits
   `dataset_type: kto` — that spelling does not exist.
 - `training.methods.weighted_kto.enabled: false` removes the strategy from the accepted list at the
   composition root rather than leaving a name that resolves to nothing (#196b).
+
+### Dataset review metadata
+
+When any exported row came from a model review, the exporter writes
+`jobs/<id>/dataset/review_metadata.jsonl`. Each line records the row's `session_id`, `message_id`,
+`created_at`, `label`, `weight`, `bucket` and its `review` object (id, kind, success/rating,
+strengths, guidance, improved response, task, reviewer model/version and prompt/schema versions,
+plus `content_source: original|improved`).
+
+The dataset manifest records:
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `guidance_records` | `number?` | Count of rows carrying non-empty reviewer guidance. Present when greater than zero. |
+| `review_metadata` | `{ key, sha256, records }?` | Location, digest and line count of the review metadata sidecar. Present when any row has review metadata. |
+
+The sidecar is audit metadata and is not passed to Axolotl. SFT target rows also include the same
+`review` object directly. The KTO trainer still reads only `prompt`, `completion` and `label`.
 
 ```
 
@@ -378,7 +426,7 @@ the training gateway writes here.
 | `inherited` | `{ strategy: boolean, data_scopes: boolean, collections?: boolean }` | Whether each came from the adapter declaration or the request |
 | `status` | `'queued' \| 'running' \| 'succeeded' \| 'failed' \| 'cancelled'` | There is no `completed` state; the runner produces `succeeded` |
 | `error` | `{ code, message }?` | Structured, e.g. `interrupted`, `no_artifact`, `training_oom` |
-| `dataset` | `{ key, sha256, records, format }?` | The `sha256` is the determinism proof for the export |
+| `dataset` | `{ key, sha256, records, format, guidance_records?, review_metadata? }?` | The `sha256` is the determinism proof for the export; review guidance and its sidecar digest augment it when reviews shaped rows |
 | `config` | `{ key, sha256 }?` | Materialized `axolotl.yaml` |
 | `artifact` | `{ prefix, base_model }?` | Worker output directory |
 | `version` | `number?` | Assigned **only** at promotion; links back through the adapter index |

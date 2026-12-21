@@ -11,10 +11,15 @@
  * Weight is `|reward| / 3` with the sign moved into `label`, so a strong correction and a strong
  * confirmation have the same magnitude — the trainer decides how to use each, the dataset does not
  * hide the difference in a negative number a loss function would treat as "less important".
+ *
+ * Success reviews (#422) extend the same join: a human verdict keeps precedence over the review;
+ * otherwise a success review supplies the target, using a reviewer-improved response when supplied
+ * and carrying strengths/guidance/reviewer provenance into the exported dataset.
  */
 import { Service } from 'cordis'
 import { resolveScopes, type LearningJobRecord, type StorageProvider } from '@saip/shared'
 import { correctionStreakTracker, readConversation, sessionsWithVerdicts, readJson, sessionId, type SessionMessage, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
+import { isHumanVerdict, isLegacySelfRating, isSuccessReview, latestReview, matchesMessage, pickVerdict, reviewMetadata } from '../lib/review-feedback.js'
 import type { FeedbackRecord } from '@saip/shared'
 
 // FeedbackRecord is imported from @saip/shared (#301). This file kept its own copy, so the fields
@@ -25,27 +30,6 @@ import type { FeedbackRecord } from '@saip/shared'
 const REWARD_MAGNITUDE = 3
 /** The model self-rating scale (#299/#301): -5..+5, so its weights normalise against 5, not 3. */
 const APPROVAL_MAGNITUDE = 5
-
-/**
- * One verdict per message, chosen by meaning rather than by storage order (#301).
- *
- * `relevant.find(...)` took the first match — harmless while a message carried one record. Since #299 a
- * turn can hold both an operator arrow (`source: 'human'`) and a model self-rating (`source: 'systemone'`),
- * which are different facts: the arrow is user preference and belongs in corrective SFT; a self-rating is
- * guidance about the turn. Left order-dependent, two identical jobs would build different datasets from the
- * same bucket, so #196b's determinism claim becomes false and the failure is invisible in the bytes.
- * Demonstrated in this package's corrective-`sft` test module: renaming the feedback keys flipped the chosen verdict.
- *
- * Precedence is explicit — human over systemone — with ties broken on created_at then id, so two human
- * records on one message still resolve identically on every run.
- */
-function pickVerdict(records: FeedbackRecord[]): FeedbackRecord | undefined {
-  if (records.length === 0) return undefined
-  const rank = (f: FeedbackRecord): number => ((f.source ?? 'human') === 'human' ? 0 : 1)
-  return [...records].sort((a, b) => rank(a) - rank(b)
-    || String(a.created_at ?? '').localeCompare(String(b.created_at ?? ''))
-    || String(a.id).localeCompare(String(b.id)))[0]
-}
 
 export class CorrectiveSftService extends Service implements TrainingStrategyPlugin {
   static readonly provide = 'correctiveSft'
@@ -68,7 +52,7 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
     const feedbackKeys = byKind.get('feedback') ?? []
 
     const feedback = (await Promise.all(feedbackKeys.map((k) => readJson<FeedbackRecord>(storage, k))))
-      .filter((f): f is FeedbackRecord => !!f && typeof f.reward === 'number')
+      .filter((f): f is FeedbackRecord => !!f && (isHumanVerdict(f) || isLegacySelfRating(f) || isSuccessReview(f)))
     // Only feedback pointing at a session this job actually resolved. Rating a conversation in
     // another user's session must not silently import it into this dataset.
     const sessionsInView = new Set(sessionKeys.map(sessionId))
@@ -85,9 +69,11 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
       const sid = sessionId(key)
       const messages = await readConversation(storage, key)
       const streak = correctionStreakTracker()
-      for (const message of messages) {
+      for (const [messageIndex, message] of messages.entries()) {
         const mid = message.id ?? message.message_id
-        const rated = pickVerdict(relevant.filter((f) => f.session_id === sid && (f.message_id === undefined || f.message_id === mid)))
+        const candidates = relevant.filter((f) => matchesMessage(f, sid, mid, messageIndex, true))
+        const rated = pickVerdict(candidates, 'sft')
+        const reviewRecord = latestReview(candidates, 'sft')
         let verdict = rated
         // #327: a verdict on a non-assistant message says nothing about the model's output. Without
         // this, the row below carried `role: message.role`, so an ↑ the operator meant for a reply
@@ -100,12 +86,33 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
             + ` (${sid}/${String(mid).slice(0, 12)}) — kept as context, not a target`)
           verdict = undefined
         }
-        const created = message.created_at ?? verdict?.created_at ?? '0000-00-00T00:00:00Z'
+        const created = message.created_at ?? verdict?.created_at ?? reviewRecord?.created_at ?? '0000-00-00T00:00:00Z'
         if (!verdict) {
           // Context only: no weight, no label. See the header — this is the load-bearing branch.
           if (message.role === 'user') streak.observeUser(message.content)
           else streak.observeAssistant(undefined) // unrated assistant: keeps a streak open, anchors nothing
           rows.push({ role: message.role, content: message.content, ...(mid ? { provenance: { session_id: sid, message_id: mid } } : {}), created_at: created })
+          continue
+        }
+        if (verdict.source === 'model-review' && reviewRecord) {
+          const improved = typeof reviewRecord.improved_response === 'string' && reviewRecord.improved_response.trim().length > 0
+            ? reviewRecord.improved_response
+            : undefined
+          const contentSource = improved ? 'improved' as const : 'original' as const
+          const content = improved ?? message.content
+          const label = improved !== undefined || reviewRecord.success === true ? 'correct' as const : 'corrected' as const
+          // Review-derived targets have no numeric reward; a controlled success/improvement trains at
+          // full strength. Unsuccessful turns without an improvement stay in the rejected sidecar.
+          rows.push({
+            role: message.role,
+            content,
+            provenance: { session_id: sid, ...(mid ? { message_id: mid } : {}) },
+            created_at: created,
+            weight: 1,
+            label,
+            review: reviewMetadata(reviewRecord, contentSource),
+          })
+          streak.observeAssistant(undefined)
           continue
         }
         // |reward| / 3, clamped — the design record's formula, applied literally.
@@ -121,14 +128,15 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
         // taking it from the wrong field inverts the lesson. Human arrows keep |reward| / 3 unchanged.
         const isSelfRating = (verdict.source ?? 'human') === 'systemone'
         const magnitude = isSelfRating ? APPROVAL_MAGNITUDE : REWARD_MAGNITUDE
-        // The feedback filter above keeps only records with a numeric reward, so the cast is safe;
-        // model-review records (no reward) are ignored until this strategy consumes their guidance.
+        // This branch is human/legacy feedback with a numeric scale; model-review success rows were
+        // handled above, and any review attached to a human-controlled row is guidance metadata only.
         const score = isSelfRating ? (verdict.approval ?? 0) : (verdict.reward as number)
         const weight = Math.min(Math.abs(score), magnitude) / magnitude
         // #350: recall extraction — a positive completing a correction sequence trains from the QUESTION
         // alone, never from the correction that spells out the answer (#347 measured copy-shaped rows
         // installing nothing). Negatives and ordinary positives are untouched.
         const anchor = streak.observeAssistant(score)
+        const review = reviewRecord ? reviewMetadata(reviewRecord, 'original') : undefined
         rows.push({
           role: message.role,
           content: message.content,
@@ -137,6 +145,7 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
           weight,
           label: score > 0 ? 'correct' : 'corrected',
           ...(anchor && score > 0 ? { instruction_context: [{ role: 'user', content: anchor.question }] } : {}),
+          ...(review ? { review } : {}),
         })
       }
     }
