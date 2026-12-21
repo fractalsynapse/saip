@@ -8,7 +8,7 @@
 
 import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
-import { defaultSecretsProvider, MetricsService, monitoringProviderFor, SecretAccessService, type SecretsProvider } from '@saip/shared'
+import { compileComposition, defaultSecretsProvider, MetricsService, monitoringProviderFor, SecretAccessService, type SecretsProvider } from '@saip/shared'
 import { AdapterCompilerService } from './plugins/adapter-compiler.js'
 import { GatewayStateService } from './plugins/gateway-state.js'
 import { UserResolverService } from './plugins/user-resolver.js'
@@ -185,6 +185,32 @@ export async function createApp(opts: CreateAppOptions = {}) {
     throw new Error(`invalid adapter registry: ${codes}`)
   }
 
+  // Collection declarations are validated by the same composition compiler the extension
+  // packages use. This build only materializes knowledge collections populated by uploads;
+  // refusing the rest at boot keeps a declared source from being silently unread until its
+  // ingestion/training consumer lands (#422).
+  const collections = compileComposition({ collections: config.collections ?? [] })
+  if (!collections.valid) {
+    const detail = collections.errors.map((e) => `${e.code}@${e.path}: ${e.message}`).join('; ')
+    throw new Error(`invalid collections config: ${detail}`)
+  }
+  for (const collection of collections.collections) {
+    if (collection.kind !== 'knowledge') {
+      throw new Error(
+        `invalid collections config: collection "${collection.name}" has kind "${collection.kind}"; `
+        + 'only knowledge collections are supported by the inference gateway yet',
+      )
+    }
+    for (const source of collection.sources ?? []) {
+      if (source.type !== 'uploads') {
+        throw new Error(
+          `invalid collections config: collection "${collection.name}" declares "${source.type}" ingestion, `
+          + 'which is not implemented yet; only uploads sources are accepted',
+        )
+      }
+    }
+  }
+
   await ctx.plugin(MetricsService, { provider: opts.monitoring ?? monitoringProviderFor(opts.env ?? process.env) })
   // The compiler was previously installed with no arguments at all, which made it inert: its defaults are
   // an empty adapter list and a version source that answers `undefined`, so `plan()` returned
@@ -237,7 +263,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
   await ctx.plugin(ApiChatService, { users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })
   await ctx.plugin(ApiSystemOneService, { enabled: config.inference.systemone.enabled, users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })
   await ctx.plugin(SessionCollectorService, { storage })
-  await ctx.plugin(DataDocumentsService, { storage, libraries: config.libraries, authMiddleware })
+  await ctx.plugin(DataDocumentsService, { storage, libraries: config.libraries, collections: config.collections, authMiddleware })
   // Library manifests are materialized during construction; serving a chat before they exist would
   // let a job queue against stale membership (#196).
   await (ctx as any).dataDocuments.ready

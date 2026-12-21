@@ -1,6 +1,9 @@
 # Changelog — @saip/inference
 
 ## [Unreleased]
+### Added
+- **Knowledge collections over uploads (#422).** `collections:` declares named knowledge sets; `POST /v1/data/documents` accepts an optional `collection`, materializes `collections/<name>/manifest.json` with sorted members, evaluation flag and count, refuses unknown collections and disallowed formats, and adds membership to an existing document on content-hash duplicate. `GET /v1/data/collections` and `GET /v1/data/collections/:name` expose the materialized manifests; deletion removes memberships. The boot path validates collections through the shared composition compiler and rejects non-knowledge kinds or non-uploads sources with a named error until those consumers land.
+
 ### Changed
 - **Hardware tiers load from `serviceProfiles`/`serviceProfile`; legacy `profiles`/`profile` still load with a warning (#422).** The runtime config now exposes `serviceProfiles`/`serviceProfile`, and `generate-engine-args` prefers `SAIP_SERVICE_PROFILE` while accepting the legacy `SAIP_PROFILE` alias.
 

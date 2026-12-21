@@ -230,6 +230,49 @@ properties:
                 type: string
               description: Explicit member document ids, ANDed with the other clauses
 
+  collections:
+    description: >-
+      Named knowledge collections materialized by the inference gateway under
+      collections/<name>/manifest.json. This build accepts knowledge collections with uploads
+      sources only; other collection kinds and source types are refused at boot until their
+      ingestion and training consumers land (#422).
+    type: array
+    items:
+      type: object
+      required: [name, kind, sources]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+          description: Collection identifier, also used as the storage key; unique across the section.
+        kind:
+          type: string
+          enum: [knowledge]
+          description: Collection kind. Only knowledge collections are materialized in this build.
+        description:
+          type: string
+        evaluation:
+          type: boolean
+          description: Held-out evaluation data; the composition compiler refuses to attach it to a training strategy.
+        sources:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [type]
+            additionalProperties: false
+            properties:
+              type:
+                type: string
+                enum: [uploads]
+                description: Source type. Uploads are attached by naming the collection on POST /v1/data/documents.
+              formats:
+                type: array
+                items:
+                  type: string
+                description: Accepted extension list (for example ['.md', '.pdf']); omitted accepts every registered processor.
+
   users:
     description: "Caller to adapter assignment: which adapter group serves a caller, and which adapter a job of theirs targets."
     type: array

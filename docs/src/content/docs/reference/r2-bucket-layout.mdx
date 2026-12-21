@@ -23,6 +23,8 @@ SAIP uses a single Cloudflare R2 bucket (configured via `storage.r2` in `saip.ya
 │       ├── processed.md          # processor intermediate text
 │       ├── content.<ext>         # legacy: pre-#198 processed text
 │       └── manifest.json
+├── collections/
+│   └── <name>/manifest.json
 ├── sessions/
 │   ├── _index.json
 │   └── <session-id>/
@@ -147,6 +149,7 @@ fall back to it, and no re-ingestion migration is required. New writes use `sour
 | `created_at` | `string` (ISO 8601)           | Creation timestamp.                              |
 | `updated_at` | `string` (ISO 8601)           | Last update timestamp.                           |
 | `tags`       | `string[]?`                   | Optional classification tags.                    |
+| `collections` | `string[]?`                  | Knowledge collections this document belongs to.  |
 
 ## sessions/
 
@@ -261,6 +264,32 @@ that disappeared from config and prune its manifest.
 **Writer:** the inference gateway, on document upload/delete and on config load. **Reader:** the
 training gateway at job scope resolution. A scope that resolves to zero members fails the job
 before any configuration is materialized — training on nothing must not be reachable by typo.
+
+## collections/
+
+Named knowledge collections declared in
+[`collections:` config](/saip/reference/configuration/#collections), materialized by the inference
+gateway on config load and after every upload or delete. Unlike a library, a collection's membership
+is populated by sources and uploads, not by a filter.
+
+### collections/\<name\>/manifest.json
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name` | `string` | Collection identifier. |
+| `kind` | `'knowledge'` | Collection kind. Only knowledge collections are materialized in this build. |
+| `evaluation` | `boolean` | Marks held-out evaluation data that no training strategy may attach to. |
+| `members` | `string[]` | Knowledge document ids, sorted. |
+| `count` | `number` | `members.length`. |
+| `updated_at` | `string` (ISO 8601) | Last materialization. |
+
+Membership is stored on the knowledge document manifest (`collections`) as well, so deleting a
+document can remove it from every collection. An upload to a collection that already contains the
+same content hash adds membership without storing a second copy. A collection declared but not yet
+populated still has a manifest with `count: 0`.
+
+**Writer:** the inference gateway. **Reader:** training scope resolution (when collection support
+lands) and the Data API.
 
 ## Index File Conventions
 

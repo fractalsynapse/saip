@@ -373,6 +373,55 @@ structured error before any configuration is materialized** — never an empty d
 nothing would silently un-learn behaviors the base model had, which is the worst kind of success:
 `200`, `succeeded`, and a worse adapter. See [Learning API](/saip/reference/api-training/).
 
+## collections
+
+A **collection** is a first-class, named data set. Knowledge collections own knowledge documents:
+an upload names the collection it belongs to, membership is recorded in the document manifest and
+the collection's materialized manifest, and training can select the collection without copying or
+re-uploading bytes. This build accepts `knowledge` collections whose sources are `uploads`; other
+collection kinds and source types are part of the composition model and are rejected at boot until
+their ingestion and training consumers land, so a declared source is never silently ignored.
+
+```yaml
+collections:
+  - name: engineer-knowledge
+    kind: knowledge
+    description: Engineer training corpus
+    sources:
+      - type: uploads
+        formats: ['.md', '.txt']
+  - name: engineer-knowledge-eval
+    kind: knowledge
+    description: Held-out fidelity set
+    evaluation: true
+    sources:
+      - type: uploads
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `name` | `string` | Yes | Collection identifier, unique across the section and used as the storage key. Must start with a letter or digit and contain only letters, digits, `.`, `_` or `-`. |
+| `kind` | `'knowledge'` | Yes | Collection kind. Only knowledge collections are materialized by the inference gateway in this build. |
+| `description` | `string` | No | Human-readable purpose. |
+| `evaluation` | `boolean` | No | Marks held-out evaluation data. It is recorded on the manifest and the composition compiler refuses to attach it to a training strategy. |
+| `sources` | `UploadsCollectionSource[]` | Yes | Non-empty list of declared sources. A source has `type: uploads` and an optional `formats` list of accepted extensions; omit `formats` to accept every registered processor. |
+
+Uploads name a collection with the `collection` request field on
+[`POST /v1/data/documents`](/saip/reference/api-inference/#post-v1datadocuments). An unknown or
+non-knowledge collection is refused with `400 unknown_collection`; an upload whose extension is not
+in the collection's declared `formats` is refused with `422 unsupported_type`. Identical content
+uploaded to another collection is not stored twice: the existing document gains the additional
+membership. Deleting a document removes it from every collection it belonged to.
+
+The inference gateway materializes each declared collection as
+`collections/<name>/manifest.json`, recording the held-out flag and sorted member document ids. See
+[R2 bucket layout](/saip/reference/r2-bucket-layout/) and
+[`GET /v1/data/collections`](/saip/reference/api-inference/#get-v1datacollections).
+
+Collections and [libraries](#libraries) are different views over the same corpus: a collection is
+named membership populated by a source or uploads, while a library is a saved selector over the
+knowledge corpus. A document can belong to both.
+
 ## inference
 
 Inference gateway service configuration.

@@ -9,7 +9,7 @@
 
 import { existsSync } from 'node:fs'
 import { loadYamlConfig, readServiceProfileConfig } from '@saip/shared'
-import type { AdapterDefinition, LibraryDefinition, UserEntry, ApiTokenConfig, StorageConfig } from '@saip/shared'
+import type { AdapterDefinition, CollectionDefinition, LibraryDefinition, UserEntry, ApiTokenConfig, StorageConfig } from '@saip/shared'
 import type { ProfileMap } from '@saip/shared'
 
 /**
@@ -68,6 +68,12 @@ export interface SaipRuntimeConfig {
   adapters: AdapterDefinition[]
   /** Declared knowledge selectors, materialized by the Data API (#196). */
   libraries?: LibraryDefinition[]
+  /**
+   * Named collections (#422). The inference gateway materializes knowledge collections and
+   * rejects kinds/source types its consumers do not support yet, so a declaration cannot sit
+   * unread.
+   */
+  collections?: CollectionDefinition[]
   inference: {
     port: number
     maxLoras: number
@@ -115,6 +121,9 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
   const inf = raw.inference ?? {}
   const kto = raw.training?.methods?.weighted_kto
   const m = raw.model ?? {}
+  if (raw.collections !== undefined && !Array.isArray(raw.collections)) {
+    throw new Error('collections must be a list')
+  }
   // Retired keys are reported, never silently dropped: the file still loads, but the owner is
   // told a security-shaped setting they set does nothing. Silence here is what made #90 a
   // liability for two releases.
@@ -153,6 +162,7 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
     libraries: Array.isArray(raw.libraries)
       ? (raw.libraries as LibraryDefinition[]).filter((l) => typeof l?.name === 'string' && l.name.length > 0)
       : [],
+    collections: Array.isArray(raw.collections) ? (raw.collections as CollectionDefinition[]) : [],
     inference: {
       port: Number(inf.port ?? 8000),
       maxLoras: Number(inf.max_loras ?? 4),

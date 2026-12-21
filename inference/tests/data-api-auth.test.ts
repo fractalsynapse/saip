@@ -61,6 +61,10 @@ describe('Data API authentication', () => {
     expect((await call(ctx, '/v1/data/documents')).status).toBe(401)
   })
 
+  it('rejects an unauthenticated collection list', async () => {
+    expect((await call(ctx, '/v1/data/collections')).status).toBe(401)
+  })
+
   it('rejects an unauthenticated session write', async () => {
     const res = await call(ctx, '/v1/data/sessions', body({ caller: 'adrian', adapter_id: 'coding', messages: [{ role: 'user', content: 'hi' }] }))
     expect(res.status).toBe(401)

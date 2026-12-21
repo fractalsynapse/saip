@@ -73,6 +73,15 @@ describe('loadConfig', () => {
     expect(cfg.users).toEqual([])
     expect(cfg.inference.systemone.enabled).toBe(false)
   })
+
+  it('rejects a collections block that is not a list', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const p = join(mkdtempSync(join(tmpdir(), 'saip-collections-')), 'saip.yaml')
+    writeFileSync(p, `model:\n  base: m\ncollections:\n  name: x\n`)
+    expect(() => loadConfig(p)).toThrow(/collections must be a list/)
+  })
 })
 
 describe('retired security keys (#90)', () => {
