@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { MemoryStorage, resolveScopes, type LearningJobRecord } from '@saip/shared'
+import { MemoryStorage, resolveEvaluationScopes, resolveScopes, type LearningJobRecord } from '@saip/shared'
 
 // Local alias keeps the fixture readable; the exported type is CollectionDefinition.
 type CollectionDef = { name: string; kind: 'knowledge' | 'sessions' | 'feedback'; description?: string; sources?: any[]; selector?: any; evaluation?: boolean }
@@ -38,6 +38,49 @@ describe('named collection resolution (#422)', () => {
         keys: ['knowledge/doc-1/processed.md', 'knowledge/doc-2/source.md'],
       }])
     }
+  })
+
+  it('excludes evaluation-collection members from training collections of the same kind', async () => {
+    const storage = await storageWith({
+      'knowledge/_index.json': JSON.stringify({ documents: { 'doc-1': { id: 'doc-1' }, 'doc-2': { id: 'doc-2' } } }),
+      'knowledge/doc-1/processed.md': '# train',
+      'knowledge/doc-2/processed.md': '# held out',
+      'collections/train-k/manifest.json': JSON.stringify({ name: 'train-k', kind: 'knowledge', evaluation: false, members: ['doc-1', 'doc-2'], count: 2 }),
+      'collections/eval-k/manifest.json': JSON.stringify({ name: 'eval-k', kind: 'knowledge', evaluation: true, members: ['doc-2'], count: 1 }),
+      'sessions/s1/manifest.json': JSON.stringify({ id: 's1', started_at: '2026-01-01T00:00:00Z' }),
+      'sessions/s1/conversation.jsonl': '{"role":"user","content":"train"}\n',
+      'sessions/s2/manifest.json': JSON.stringify({ id: 's2', started_at: '2026-02-01T00:00:00Z' }),
+      'sessions/s2/conversation.jsonl': '{"role":"user","content":"held out"}\n',
+      'feedback/f1.json': JSON.stringify({ id: 'f1', session_id: 's1' }),
+      'feedback/f2.json': JSON.stringify({ id: 'f2', session_id: 's2' }),
+    })
+    const defs: CollectionDef[] = [
+      { name: 'train-k', kind: 'knowledge', sources: [{ type: 'uploads' }] },
+      { name: 'eval-k', kind: 'knowledge', evaluation: true, sources: [{ type: 'uploads' }] },
+      { name: 'train-s', kind: 'sessions' },
+      { name: 'eval-s', kind: 'sessions', evaluation: true, selector: { session_ids: ['s2'] } },
+      { name: 'train-f', kind: 'feedback' },
+      { name: 'eval-f', kind: 'feedback', evaluation: true, selector: { session_ids: ['s2'] } },
+    ]
+    const training = await resolveScopes(rec({ collections: ['train-k', 'train-s', 'train-f'] }), storage, defs)
+    expect(training.ok).toBe(true)
+    if (training.ok) {
+      expect(training.scopes.find((scope) => scope.collection === 'train-k')?.keys).toEqual(['knowledge/doc-1/processed.md'])
+      expect(training.scopes.find((scope) => scope.collection === 'train-s')?.keys).toEqual(['sessions/s1/conversation.jsonl'])
+      expect(training.scopes.find((scope) => scope.collection === 'train-f')?.keys).toEqual(['feedback/f1.json'])
+    }
+    // Benchmark providers resolve the same evaluation collections through the explicit helper; training
+    // resolution still refuses them outright.
+    const evalScopes = await resolveEvaluationScopes(['eval-k', 'eval-s', 'eval-f'], storage, defs)
+    expect(evalScopes.ok).toBe(true)
+    if (evalScopes.ok) {
+      expect(evalScopes.scopes.find((scope) => scope.collection === 'eval-k')?.keys).toEqual(['knowledge/doc-2/processed.md'])
+      expect(evalScopes.scopes.find((scope) => scope.collection === 'eval-s')?.keys).toEqual(['sessions/s2/conversation.jsonl'])
+      expect(evalScopes.scopes.find((scope) => scope.collection === 'eval-f')?.keys).toEqual(['feedback/f2.json'])
+    }
+    const refused = await resolveScopes(rec({ collections: ['eval-s'] }), storage, defs)
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) expect(refused.error.code).toBe('evaluation_collection')
   })
 
   it('fails an unmaterialized, empty or evaluation collection instead of training on nothing', async () => {

@@ -7,8 +7,11 @@ const extensionRoot = fileURLToPath(new URL('../../.saip/extensions', import.met
 
 const collections = [
   { name: 'engineer-knowledge', kind: 'knowledge' as const, sources: [{ type: 'uploads' as const }] },
+  { name: 'engineer-knowledge-eval', kind: 'knowledge' as const, evaluation: true, sources: [{ type: 'uploads' as const }] },
   { name: 'engineer-sessions', kind: 'sessions' as const },
   { name: 'engineer-feedback', kind: 'feedback' as const },
+  { name: 'engineer-sessions-eval', kind: 'sessions' as const, evaluation: true, selector: { session_ids: [] } },
+  { name: 'engineer-feedback-eval', kind: 'feedback' as const, evaluation: true, selector: { session_ids: [] } },
 ]
 
 describe('@saip/profile-engineer', () => {
@@ -34,8 +37,10 @@ describe('@saip/profile-engineer', () => {
       ['engineer-success', 'success'],
       ['engineer-reaction', 'reaction'],
     ])
-    expect(result.definitions.suites.map((suite) => suite.id)).toEqual([
-      'engineer-knowledge-suite', 'engineer-behavior-suite', 'engineer-preference-suite',
+    expect(result.definitions.suites).toMatchObject([
+      { id: 'engineer-knowledge-suite', benchmarks: [{ provider: 'knowledge-eval', params: { collection: 'engineer-knowledge-eval' } }] },
+      { id: 'engineer-behavior-suite', benchmarks: [{ provider: 'behavior-eval', params: { sessions_collection: 'engineer-sessions-eval', feedback_collection: 'engineer-feedback-eval' } }] },
+      { id: 'engineer-preference-suite', benchmarks: [{ provider: 'preference-eval', params: { sessions_collection: 'engineer-sessions-eval', feedback_collection: 'engineer-feedback-eval' } }] },
     ])
 
     const compiled = compileComposition({

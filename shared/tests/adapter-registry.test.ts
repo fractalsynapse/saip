@@ -60,8 +60,11 @@ describe('validateRegistry — happy path', () => {
     expect(cfg.adapters).toBeUndefined()
     expect(cfg.extensions).toEqual(['@saip/profile-engineer'])
     expect(cfg.collections.map((c: any) => c.name)).toEqual([
-      'engineer-knowledge', 'engineer-sessions', 'engineer-feedback',
+      'engineer-knowledge', 'engineer-knowledge-eval',
+      'engineer-sessions', 'engineer-feedback',
+      'engineer-sessions-eval', 'engineer-feedback-eval',
     ])
+    expect(cfg.collections.filter((c: any) => c.evaluation).length).toBe(3)
     const result = validateRegistry({ adapters: [], users: [] })
     expect(result.errors).toEqual([])
     expect(result.valid).toBe(true)

@@ -8,7 +8,7 @@ const collections: CollectionDefinition[] = [
   { name: 'sessions-recent', kind: 'sessions', selector: { since: '2026-01-15T00:00:00Z' } },
   { name: 'human-feedback', kind: 'feedback', selector: { sources: ['human'] } },
   { name: 'model-reviews', kind: 'feedback', selector: { sources: ['model-review'] } },
-  { name: 'eval-sessions', kind: 'sessions', evaluation: true },
+  { name: 'eval-sessions', kind: 'sessions', evaluation: true, selector: { session_ids: ['held-out-session'] } },
 ]
 
 const adapters = [

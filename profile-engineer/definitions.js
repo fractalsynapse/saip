@@ -97,21 +97,41 @@ export default {
       id: 'engineer-knowledge-suite',
       repeats: 2,
       benchmarks: [
-        { provider: 'recall', weight: 1 },
+        {
+          provider: 'knowledge-eval',
+          weight: 1,
+          params: { collection: 'engineer-knowledge-eval', sampleSize: 15 },
+        },
       ],
     },
     {
       id: 'engineer-behavior-suite',
       repeats: 2,
       benchmarks: [
-        { provider: 'lm-eval', weight: 1, params: { tasks: 'gsm8k', limit: 25 } },
+        {
+          provider: 'behavior-eval',
+          weight: 1,
+          params: {
+            sessions_collection: 'engineer-sessions-eval',
+            feedback_collection: 'engineer-feedback-eval',
+            sampleSize: 20,
+          },
+        },
       ],
     },
     {
       id: 'engineer-preference-suite',
       repeats: 2,
       benchmarks: [
-        { provider: 'inspect', weight: 1, params: { eval: 'saip-mini' } },
+        {
+          provider: 'preference-eval',
+          weight: 1,
+          params: {
+            sessions_collection: 'engineer-sessions-eval',
+            feedback_collection: 'engineer-feedback-eval',
+            sampleSize: 20,
+          },
+        },
       ],
     },
   ],

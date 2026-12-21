@@ -92,12 +92,17 @@ export class BenchmarkService extends Service {
    * Run a recall benchmark against an adapter.
    * Generates test cases from the knowledge store, queries the model, scores results.
    */
-  async runRecallBenchmark(adapterId: string, options?: { sampleSize?: number; maxTestsPerDoc?: number; maxTokens?: number; version?: number }): Promise<RecallBenchmarkResult> {
+  async runRecallBenchmark(adapterId: string, options?: { sampleSize?: number; maxTestsPerDoc?: number; maxTokens?: number; version?: number; documents?: string[] }): Promise<RecallBenchmarkResult> {
     const sampleSize = options?.sampleSize ?? this.sampleSize
     const maxTestsPerDoc = options?.maxTestsPerDoc ?? this.maxTestsPerDoc
 
     // Generate test cases from knowledge store
     let tests = await generateRecallTests(this.storage, { maxTestsPerDoc })
+    // Held-out evaluation suites restrict the probes to their evaluation collection's documents.
+    if (options?.documents) {
+      const allowed = new Set(options.documents)
+      tests = tests.filter((test) => allowed.has(test.documentId))
+    }
 
     // Sample if needed
     if (sampleSize > 0 && tests.length > sampleSize) {
