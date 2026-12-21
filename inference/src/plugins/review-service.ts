@@ -11,6 +11,7 @@ import { Service } from 'cordis'
 import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
 import type { AdapterDefinition, ReviewerProvenance, ReviewDefinition } from '@saip/shared'
+import type { ReviewTaskContribution } from '@saip/extensions'
 import type { StorageProvider, VllmBackend } from '../lib/backends.js'
 import { serveVersionFor } from '../lib/serve-resolver.js'
 import { reviewFeedbackId } from '../lib/review-feedback.js'
@@ -44,6 +45,8 @@ export interface ReviewServiceConfig {
   retryIntervalMs?: number
   /** Data API guard for the manual retry route. */
   authMiddleware?: MiddlewareHandler<any>
+  /** Extension-provided prompt/schema/parser implementations keyed by review task name. */
+  taskImplementations?: Record<string, ReviewTaskContribution>
 }
 
 interface SessionManifest {
@@ -92,6 +95,11 @@ export class ReviewService extends Service {
   constructor(ctx: any, private cfg: ReviewServiceConfig) {
     super(ctx, 'reviewService')
     validateReviews(cfg.reviews)
+    for (const [name, implementation] of Object.entries(cfg.taskImplementations ?? {})) {
+      const task = cfg.reviews.find((review) => review.name === name)
+      if (!task) throw new Error(`review task implementation "${name}" has no matching reviews entry`)
+      if (task.kind !== implementation.kind) throw new Error(`review task implementation "${name}" has kind ${implementation.kind}, but the reviews entry is ${task.kind}`)
+    }
     if (this.cfg.authMiddleware) (this.app as any).use('/v1/data/reviews/*', this.cfg.authMiddleware)
     this.app.post('/v1/data/reviews/retry', (c) => this.manualRetry(c))
     if (cfg.reviews.length === 0) return
@@ -213,7 +221,9 @@ export class ReviewService extends Service {
     const requested = task.kind === 'success'
       ? (task.model && task.model !== 'producer' ? task.model : manifest.adapter_id)
       : task.model
-    const version = reviewVersionFor(task)
+    const custom = this.cfg.taskImplementations?.[task.name]
+    const builtinVersion = reviewVersionFor(task)
+    const version = custom ? (custom.version ?? task.prompt_version ?? 'custom') : builtinVersion
     const promptVersion = version
     const schemaVersion = version
     if (!requested) return { task: task.name, error: 'session has no producing model and review task names no model' }
@@ -245,11 +255,24 @@ export class ReviewService extends Service {
       || await this.cfg.storage.exists(`reviews/failed/${id}.json`)) return undefined
     if (!this.cfg.vllm) return { task: task.name, error: `no model backend available for ${serveId}` }
 
-    const messages = task.kind === 'success'
-      ? successReviewMessages(task, target)
-      : reactionReviewMessages(task, target)
-    const schema = task.kind === 'success' ? successReviewSchema(version) : reactionReviewSchema(version)
-    const schemaName = task.kind === 'success' ? successReviewSchemaName(version) : reactionReviewSchemaName(version)
+    const messages = custom
+      ? custom.prompt({
+          task: { name: task.name, kind: task.kind as 'success' | 'reaction' },
+          sessionId,
+          target: { ...(target.target.id !== undefined ? { id: target.target.id } : {}), index: target.target.index, content: target.target.content ?? '' },
+          transcript: target.transcript.map((message) => ({ role: message.role, content: message.content ?? '' })),
+          ...(target.human ? { human: { role: target.human.role, content: target.human.content ?? '' } } : {}),
+          evidenceIds: target.evidenceIds,
+        })
+      : task.kind === 'success'
+        ? successReviewMessages(task, target)
+        : reactionReviewMessages(task, target)
+    const schema = custom
+      ? custom.responseSchema.schema
+      : task.kind === 'success' ? successReviewSchema(builtinVersion) : reactionReviewSchema(builtinVersion)
+    const schemaName = custom
+      ? custom.responseSchema.name
+      : task.kind === 'success' ? successReviewSchemaName(builtinVersion) : reactionReviewSchemaName(builtinVersion)
     let raw: string
     try {
       const response = await this.cfg.vllm.chat({
@@ -278,8 +301,42 @@ export class ReviewService extends Service {
 
     let reviewInput: ModelReviewInput
     try {
-      if (task.kind === 'success') {
-        const parsed = parseSuccessReview(raw, version)
+      if (custom) {
+        const parsed = custom.parse(raw)
+        if (task.kind === 'success') {
+          if (typeof parsed.success !== 'boolean' || typeof parsed.strengths !== 'string' || typeof parsed.guidance !== 'string') {
+            throw new ReviewOutputError('custom success review must return boolean success and string strengths/guidance', raw)
+          }
+          reviewInput = {
+            session_id: sessionId,
+            message_id: target.target.id,
+            message_index: target.target.index,
+            review_kind: 'success',
+            success: parsed.success,
+            strengths: parsed.strengths,
+            guidance: parsed.guidance,
+            ...(typeof parsed.improved_response === 'string' ? { improved_response: parsed.improved_response } : {}),
+            evidence_message_ids: target.evidenceIds,
+            reviewer: provenance,
+          }
+        } else {
+          if (typeof parsed.rating !== 'number' || !Number.isFinite(parsed.rating) || parsed.rating < -5 || parsed.rating > 5) {
+            throw new ReviewOutputError('custom reaction review must return a rating within [-5, 5]', raw)
+          }
+          reviewInput = {
+            session_id: sessionId,
+            message_id: target.target.id,
+            message_index: target.target.index,
+            review_kind: 'reaction',
+            rating: parsed.rating,
+            ...(typeof parsed.guidance === 'string' ? { guidance: parsed.guidance } : {}),
+            ...(typeof parsed.improved_response === 'string' ? { improved_response: parsed.improved_response } : {}),
+            evidence_message_ids: target.evidenceIds,
+            reviewer: provenance,
+          }
+        }
+      } else if (task.kind === 'success') {
+        const parsed = parseSuccessReview(raw, builtinVersion)
         reviewInput = {
           session_id: sessionId,
           message_id: target.target.id,
@@ -293,7 +350,7 @@ export class ReviewService extends Service {
           reviewer: provenance,
         }
       } else {
-        const parsed = parseReactionReview(raw, version)
+        const parsed = parseReactionReview(raw, builtinVersion)
         reviewInput = {
           session_id: sessionId,
           message_id: target.target.id,

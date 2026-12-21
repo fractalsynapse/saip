@@ -24,11 +24,18 @@ import {
   type CollectionDefinition,
   type CollectionManifest,
   type GitCollectionSource,
+  type UploadsCollectionSource,
   type LibraryDefinition,
   type LibraryIndex,
   type LibraryManifest,
 } from '@saip/shared'
-import { processorFor, type ProcessMeta } from '../lib/doc-processors.js'
+import type {
+  ChunkerContribution,
+  DocumentProcessorContribution,
+  KnowledgeSourceContribution,
+  KnowledgeSourceSyncResult,
+} from '@saip/extensions'
+import { BUILTIN_PROCESSORS, processorFor, type DocProcessor, type ProcessMeta } from '../lib/doc-processors.js'
 import { extractStructure } from '../lib/structure-extractor.js'
 
 /** Filters a document's index entry against a library's selector clause. */
@@ -55,6 +62,12 @@ export interface DataDocumentsConfig {
   libraries?: LibraryDefinition[]
   /** Declared knowledge collections; the Data Documents plugin materializes their membership (#422). */
   collections?: CollectionDefinition[]
+  /** Extension document processors appended to the built-ins (first accepts() wins). */
+  processors?: DocumentProcessorContribution[]
+  /** Extension knowledge sources keyed by their collection source `type`. */
+  knowledgeSources?: Record<string, KnowledgeSourceContribution>
+  /** Extension chunkers registered by loaded packages (observable via `listChunkers`). */
+  chunkers?: ChunkerContribution[]
 }
 
 /**
@@ -153,10 +166,12 @@ interface CollectionSourceSyncResult {
   fetched: number
   ingested: number
   duplicates: number
+  failed?: number
   skipped: Array<{ path: string; reason: string }>
   errors: Array<{ source?: string; code: string; message: string; rejection_key?: string }>
   last_synced_at: string
   searches?: ArxivSearchSyncResult[]
+  state?: unknown
 }
 
 interface ArxivSearchSyncResult {
@@ -204,12 +219,18 @@ export class DataDocumentsService extends Service {
   private readonly syncing = new Set<string>()
   private readonly libraries: LibraryDefinition[]
   private readonly knowledgeCollections: Map<string, CollectionDefinition>
+  private readonly processors: DocProcessor[]
+  private readonly knowledgeSources: Record<string, KnowledgeSourceContribution>
+  private readonly chunkers: ChunkerContribution[]
   /** Resolves after the first materialization; the composition root awaits it before serving. */
   readonly ready: Promise<void>
 
   constructor(ctx: any, private cfg: DataDocumentsConfig) {
     super(ctx, 'dataDocuments')
     this.libraries = cfg.libraries ?? []
+    this.processors = [...BUILTIN_PROCESSORS, ...(cfg.processors ?? [])] as DocProcessor[]
+    this.knowledgeSources = cfg.knowledgeSources ?? {}
+    this.chunkers = cfg.chunkers ?? []
     this.knowledgeCollections = new Map(
       (cfg.collections ?? [])
         .filter((c) => c.kind === 'knowledge' && typeof c.name === 'string')
@@ -234,6 +255,11 @@ export class DataDocumentsService extends Service {
     this.app.get('/v1/data/collections', (c) => this.listCollections(c))
     this.app.get('/v1/data/collections/:name', (c) => this.getCollection(c))
     this.app.post('/v1/data/collections/:name/sync', (c) => this.syncCollection(c))
+  }
+
+  /** Names of the chunkers available in this gateway (built-in training chunkers are separate). */
+  listChunkers(): string[] {
+    return this.chunkers.map((chunker) => chunker.name)
   }
 
   /**
@@ -605,7 +631,7 @@ export class DataDocumentsService extends Service {
   }
 
   private uploadFormats(definition: CollectionDefinition): { restricted: boolean; allowed: Set<string> } {
-    const uploads = (definition.sources ?? []).filter((s) => s.type === 'uploads')
+    const uploads = (definition.sources ?? []).filter((s): s is UploadsCollectionSource => s.type === 'uploads')
     return {
       restricted: uploads.some((s) => s.formats !== undefined),
       allowed: new Set(uploads.flatMap((s) => s.formats ?? []).map((f) => f.trim().toLowerCase())),
@@ -688,7 +714,7 @@ export class DataDocumentsService extends Service {
         }
       }
     }
-    const processor = processorFor(meta)
+    const processor = processorFor(meta, this.processors)
     if (!processor) {
       return {
         ok: false,
@@ -847,7 +873,7 @@ export class DataDocumentsService extends Service {
       const source = sources[index]
       if (source.type === 'uploads') continue
       if (source.type === 'git') {
-        const result = await this.syncGitSource(collection, source, index)
+        const result = await this.syncGitSource(collection, source as GitCollectionSource, index)
         report.sources.push(result)
         report.ingested += result.ingested
         report.duplicates += result.duplicates
@@ -859,7 +885,7 @@ export class DataDocumentsService extends Service {
         continue
       }
       if (source.type === 'arxiv') {
-        const result = await this.syncArxivSource(collection, source, index)
+        const result = await this.syncArxivSource(collection, source as ArxivCollectionSource, index)
         report.sources.push(result)
         report.ingested += result.ingested
         report.duplicates += result.duplicates
@@ -870,12 +896,98 @@ export class DataDocumentsService extends Service {
         )
         continue
       }
+      {
+        const type = String(source.type)
+        const handler = this.knowledgeSources[type]
+        if (!handler) {
+          report.sources.push({
+            index, type, fetched: 0, ingested: 0, duplicates: 0, skipped: [],
+            errors: [{ code: 'unknown_source_type', message: `collection source type "${type}" is not registered by this gateway` }],
+            last_synced_at: new Date().toISOString(),
+          })
+          report.failed += 1
+          continue
+        }
+        const result = await this.syncContributedSource(collection, source as unknown as Record<string, unknown>, index, handler)
+        report.sources.push(result)
+        report.ingested += result.ingested
+        report.duplicates += result.duplicates
+        report.failed += result.failed ?? this.sourceErrorCount(result)
+      }
     }
     return report
   }
 
   private sourceErrorCount(result: CollectionSourceSyncResult): number {
     return result.errors.length + (result.searches ?? []).reduce((sum, search) => sum + search.errors.length, 0)
+  }
+
+  private async syncContributedSource(
+    collection: CollectionDefinition,
+    source: Record<string, unknown>,
+    index: number,
+    handler: KnowledgeSourceContribution,
+  ): Promise<CollectionSourceSyncResult> {
+    const type = String(source.type)
+    const stateKey = `collections/${collection.name}/sources/${index}-${type}.json`
+    let previousState: unknown
+    const stateRaw = await this.cfg.storage.get(stateKey)
+    if (stateRaw) {
+      try {
+        const parsed = JSON.parse(stateRaw) as { state?: unknown }
+        previousState = parsed?.state
+      } catch { /* corrupt state is treated as absent; the source can rebuild it */ }
+    }
+    const at = new Date().toISOString()
+    let result: KnowledgeSourceSyncResult
+    try {
+      result = await handler.sync({
+        collection: collection.name,
+        sourceIndex: index,
+        config: source,
+        ...(previousState !== undefined ? { state: previousState } : {}),
+        storage: {
+          get: (key) => this.cfg.storage.get(key),
+          put: (key, value) => this.cfg.storage.put(key, value),
+          list: (prefix) => this.cfg.storage.list(prefix),
+        },
+        ingest: async (input) => {
+          const ing = await this.ingestDocument({
+            source: input.source,
+            source_type: input.source_type ?? 'document',
+            content: input.content,
+            collection: collection.name,
+            tags: input.tags,
+            origin: 'source',
+            license: input.license,
+            revision: input.revision,
+          })
+          if (ing.ok) return { status: ing.duplicate ? 'duplicate' : 'ingested', id: ing.entry.id }
+          return { status: 'failed', error: { code: ing.error.code, message: ing.error.message } }
+        },
+      })
+    } catch (error) {
+      result = {
+        fetched: 0, ingested: 0, duplicates: 0, failed: 1,
+        errors: [{ code: 'source_failed', message: (error as Error).message }],
+      }
+    }
+    const errors = result.errors ?? []
+    const state = result.state !== undefined ? result.state : previousState
+    const normalized: CollectionSourceSyncResult = {
+      index,
+      type,
+      fetched: result.fetched ?? 0,
+      ingested: result.ingested,
+      duplicates: result.duplicates,
+      failed: result.failed,
+      skipped: result.skipped ?? [],
+      errors,
+      last_synced_at: at,
+      ...(state !== undefined ? { state } : {}),
+    }
+    await this.cfg.storage.put(stateKey, JSON.stringify(normalized, null, 2))
+    return normalized
   }
 
   private async syncGitSource(

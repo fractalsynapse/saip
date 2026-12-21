@@ -353,6 +353,18 @@ name them. The training gateway consumes `training` contributions of kind `strat
 contract) and registers them alongside the built-in strategies/providers; reusing a built-in name
 or supplying an invalid contribution refuses startup.
 
+The inference gateway consumes `inference` contributions of kind:
+
+| Kind | Public contract | Runtime effect |
+|---|---|---|
+| `knowledge-source` | `KnowledgeSourceContribution` (`type`, `sync(context)`) | Registered by source `type`; a collection source with that type runs `sync` with a context carrying persisted state, storage, and an `ingest` callback through the processor/index pipeline. The inference gateway refuses startup with `unknown_source_type` if a configured custom type is not registered. |
+| `document-processor` | `DocumentProcessorContribution` (`name`, `accepts(meta)`, `process(bytes, meta)`) | Appended after the built-in processors; first `accepts` wins. Built-in processor names cannot be reused. |
+| `chunker` | `ChunkerContribution` (`name`, `accepts(meta)`, `chunk(text, options, meta)`) | Registered with the gateway's chunker list (observable through `listChunkers()`); built-in `paragraph` and `structure-aware` names cannot be reused. Training-side chunking remains separate. |
+| `review-task` | `ReviewTaskContribution` (`name`, `kind`, optional `version`, `prompt(input)`, `responseSchema`, `parse(raw)`) | Matched to a `reviews` entry by name and kind; replaces that task's built-in prompt/schema/parser and records `version` in reviewer provenance. |
+
+Invalid shapes, unknown kinds, name mismatches and built-in name collisions refuse startup; a
+`review-task` without a matching reviews entry is refused at boot.
+
 ```yaml
 extensions:
   - "@acme/saip-extension"
@@ -575,7 +587,7 @@ collections:
 | `kind` | `'knowledge' \| 'sessions' \| 'feedback'` | Yes | Collection kind. Knowledge collections are materialized by the inference gateway; session and feedback collections are selectors resolved by the training gateway at job creation. |
 | `description` | `string` | No | Human-readable purpose. |
 | `evaluation` | `boolean` | No | Marks held-out evaluation data. It is recorded on the manifest, the composition compiler refuses to attach it to a training strategy, and training collection resolution subtracts its members from every non-evaluation collection of the same kind. |
-| `sources` | `CollectionSource[]` | Knowledge | Non-empty list of declared sources for a knowledge collection. A source is `type: uploads`, `type: git` or `type: arxiv`. Forbidden for sessions and feedback collections. |
+| `sources` | `CollectionSource[]` | Knowledge | Non-empty list of declared sources for a knowledge collection. Built-in sources are `type: uploads`, `type: git` and `type: arxiv`; another `type` names a `knowledge-source` extension contribution registered by the inference gateway at boot. Forbidden for sessions and feedback collections. |
 | `selector` | `CollectionSelector` | No | Saved selector for a session or feedback collection. Absent selects every record of that kind. Knowledge collections do not accept a selector. |
 
 ### session and feedback selectors

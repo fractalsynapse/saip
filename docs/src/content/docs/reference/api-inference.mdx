@@ -513,6 +513,12 @@ report and in the source state with its `rejection_key` when one exists; the syn
 `200 OK` because the attempt completed and its failures are data, not transport errors. Repeating
 a sync is idempotent by content hash.
 
+A source whose `type` is contributed by an extension package rather than `uploads`/`git`/`arxiv`
+is dispatched to that `knowledge-source` implementation with the source config, its persisted
+state, a storage view, and an `ingest` callback through this same pipeline. Its returned state is
+written under `collections/<name>/sources/<index>-<type>.json`; a configured custom type with no
+registered implementation refuses startup (`unknown_source_type`).
+
 ### Response `200 OK`
 
 ```json

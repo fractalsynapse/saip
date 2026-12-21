@@ -71,6 +71,8 @@ describe('extension package loader', () => {
     expect(inference.inferenceContributions.map((c) => `${c.kind}:${c.name}`)).toEqual([
       'knowledge-source:fixture-source',
       'document-processor:fixture-processor',
+      'chunker:fixture-chunker',
+      'review-task:fixture-review',
     ])
     expect(inference.trainingContributions).toEqual([])
 
@@ -175,7 +177,7 @@ describe('extension package loader', () => {
     expect(duplicates.length).toBeGreaterThanOrEqual(2)
     expect(duplicates.map((e) => e.message).join(' ')).toMatch(/fixture-source/)
     expect(result.inferenceContributions.map((c) => c.name)).toEqual([
-      'fixture-source', 'fixture-processor',
+      'fixture-source', 'fixture-processor', 'fixture-chunker', 'fixture-review',
     ])
   })
 })

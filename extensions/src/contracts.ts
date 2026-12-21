@@ -102,6 +102,132 @@ export interface BenchmarkProvider {
   run(target: BenchmarkTarget, params: Record<string, unknown>): Promise<BenchmarkSample>
 }
 
+/** Minimal storage view exposed to extension knowledge sources. */
+export interface ExtensionKnowledgeStorage {
+  get(key: string): Promise<string | undefined>
+  put(key: string, value: string): Promise<void>
+  list(prefix: string): Promise<string[]>
+}
+
+export interface KnowledgeSourceIngestInput {
+  /** Source identifier, e.g. `<collection>/<relative-path>`. */
+  source: string
+  source_type?: 'document' | 'repository' | 'dataset'
+  content: Uint8Array
+  tags?: string[]
+  license?: string
+  /** Revision/commit/version provenance when the source has one. */
+  revision?: string
+}
+
+export interface KnowledgeSourceIngestResult {
+  status: 'ingested' | 'duplicate' | 'failed'
+  id?: string
+  error?: { code: string; message: string }
+}
+
+export interface KnowledgeSourceContext {
+  collection: string
+  sourceIndex: number
+  /** The source object from the collection declaration (type plus package-specific options). */
+  config: Record<string, unknown>
+  /** Persisted state from the previous successful sync, when the source returned one. */
+  state?: unknown
+  storage: ExtensionKnowledgeStorage
+  /** Run one document through the gateway's processor/storage/index pipeline. */
+  ingest(input: KnowledgeSourceIngestInput): Promise<KnowledgeSourceIngestResult>
+}
+
+export interface KnowledgeSourceSyncResult {
+  fetched?: number
+  ingested: number
+  duplicates: number
+  failed: number
+  skipped?: Array<{ path: string; reason: string }>
+  errors?: Array<{ source?: string; code: string; message: string }>
+  /** Persisted for the next sync under the collection's per-source state key. */
+  state?: unknown
+}
+
+export interface KnowledgeSourceContribution {
+  /** Must equal the contribution name and the source `type` used in saip.yaml. */
+  type: string
+  sync(context: KnowledgeSourceContext): Promise<KnowledgeSourceSyncResult>
+}
+
+export interface ExtensionProcessMeta {
+  sourceType: 'document' | 'repository' | 'dataset'
+  ext?: string
+}
+
+export interface ExtensionProcessedDoc {
+  intermediate: string
+  processedBy: string
+  frontmatter?: Record<string, unknown>
+}
+
+export interface DocumentProcessorContribution {
+  name: string
+  accepts(meta: ExtensionProcessMeta): boolean
+  process(content: Uint8Array, meta: ExtensionProcessMeta): Promise<ExtensionProcessedDoc>
+}
+
+export interface ExtensionChunkerMeta {
+  ext?: string
+  sourceType?: 'document' | 'repository' | 'dataset'
+  chunkerName?: string
+}
+
+export interface ExtensionChunkOptions {
+  maxChars: number
+  sequenceLen: number
+}
+
+export interface ExtensionChunk {
+  content: string
+  index: number
+  total?: number
+}
+
+export interface ChunkerContribution {
+  name: string
+  accepts(meta: ExtensionChunkerMeta): boolean
+  /** Lossless chunkers must satisfy `chunks.map(c => c.content).join('') === text`. */
+  chunk(text: string, options: ExtensionChunkOptions, meta: ExtensionChunkerMeta): ExtensionChunk[]
+}
+
+export interface ExtensionChatMessage {
+  role: string
+  content: string
+}
+
+export interface ReviewTaskInput {
+  task: { name: string; kind: 'success' | 'reaction' }
+  sessionId: string
+  target: { id?: string; index: number; content: string }
+  transcript: ExtensionChatMessage[]
+  human?: ExtensionChatMessage
+  evidenceIds: string[]
+}
+
+export interface ReviewTaskOutput {
+  success?: boolean
+  strengths?: string
+  guidance?: string
+  rating?: number
+  improved_response?: string
+}
+
+export interface ReviewTaskContribution {
+  name: string
+  kind: 'success' | 'reaction'
+  /** Prompt/schema version recorded in reviewer provenance; defaults to the task declaration. */
+  version?: string
+  prompt(input: ReviewTaskInput): ExtensionChatMessage[]
+  responseSchema: { name: string; schema: Record<string, unknown> }
+  parse(raw: string): ReviewTaskOutput
+}
+
 /** Contribution kinds the training target consumes. */
 export const TRAINING_CONTRIBUTION_KINDS = ['strategy', 'benchmark-provider'] as const
 /** Contribution kinds reserved for the inference target. */
