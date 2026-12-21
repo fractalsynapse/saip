@@ -78,6 +78,8 @@ export interface DatasetExportResult {
   }
   /** Rows carrying non-empty reviewer guidance (#422). */
   guidance_records?: number
+  /** Rows whose content is a reviewer-improved response rather than the original (#422). */
+  improved_response_records?: number
   /** Sidecar carrying per-row review guidance/provenance; audit metadata, never passed to the trainer. */
   review_metadata?: { key: string; sha256: string; records: number }
   mirror?: string
@@ -419,6 +421,8 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
   }))
   const guidanceRecords = reviewRows
     .filter((row) => typeof row.review?.guidance === 'string' && row.review.guidance.length > 0).length
+  const improvedResponseRecords = ordered
+    .filter((row) => row.review?.content_source === 'improved').length
   let reviewSidecar: DatasetExportResult['review_metadata']
   if (reviewMetadataRecords.length > 0) {
     const key = `${dir}/review_metadata.jsonl`
@@ -508,6 +512,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
       // silently produced nothing. Sorted and de-duplicated above for digest stability (#196b).
       ...(notes.length ? { strategy_notes: notes } : {}),
       ...(guidanceRecords ? { guidance_records: guidanceRecords } : {}),
+      ...(improvedResponseRecords ? { improved_response_records: improvedResponseRecords } : {}),
       ...(reviewSidecar ? { review_metadata: reviewSidecar } : {}),
       files,
       rejected_records: rejected.length,
@@ -542,6 +547,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
 
   return { key: manifestKey, sha256, records: totalTargets, format: plugin.format, files, mirror,
     ...(guidanceRecords ? { guidance_records: guidanceRecords } : {}),
+    ...(improvedResponseRecords ? { improved_response_records: improvedResponseRecords } : {}),
     ...(reviewSidecar ? { review_metadata: reviewSidecar } : {}),
     ...(skipped.length ? { skipped } : {}),
     ...(trimmed.length ? { truncated: trimmed } : {}),

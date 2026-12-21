@@ -51,6 +51,7 @@ export default {
         learning_rate: 0.000005,
         lora_r: 32,
         lora_alpha: 64,
+        include_improved_response: true,
       },
     },
   ],
