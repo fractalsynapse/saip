@@ -801,6 +801,30 @@ List feedback records.
 
 ---
 
+## POST /v1/data/reviews/retry
+
+Trigger an immediate background retry of pending model reviews. Pending sessions are the durable
+`reviews/pending/<session-id>.json` markers written when a reviewer model or adapter version was
+unavailable; boot and timer retries remain automatic. This route does not wait for reviewer model
+calls to finish and does not fabricate verdicts for malformed reviewer output (those stay under
+`reviews/failed/`).
+
+The route is authenticated like the rest of the Data API.
+
+### Responses
+
+- `200 OK` with `{ "pending": 0, "triggered": false }` when there is no pending work.
+- `202 Accepted` with `{ "pending": N, "triggered": true }` when a retry was started. If another retry
+  is already in flight, returns `202` with `triggered: false, retrying: true` and starts nothing new.
+- `409 Conflict` with `error.code: "reviews_disabled"` when no review tasks are configured.
+
+```json
+{
+  "pending": 2,
+  "triggered": true
+}
+```
+
 ## Error Responses
 
 All endpoints return standard HTTP error codes with a JSON body:

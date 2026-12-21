@@ -256,8 +256,9 @@ written to `feedback/`; this prefix holds only pending and failed attempts.
 ### reviews/pending/\<session-id\>.json
 
 Present while at least one review task for the session could not reach its reviewer model or resolve
-its adapter version. The gateway retries pending sessions at boot and periodically while the marker
-exists. The marker is removed once every review identity has either completed or failed.
+its adapter version. The gateway retries pending sessions at boot, periodically while the marker
+exists, and through [`POST /v1/data/reviews/retry`](/saip/reference/api-inference/#post-v1datareviewsretry).
+The marker is removed once every review identity has either completed or failed.
 
 | Field | Type | Description |
 |-------|------|-------------|

@@ -578,8 +578,9 @@ Complete reviews are stored in `feedback/` with deterministic `rev-...` ids cont
 message, review kind, task and reviewer version; repeated generation of the same identity is skipped.
 Malformed reviewer output is stored as a named failure under `reviews/failed/` and never fabricates a
 success or rating. When the reviewer model or its adapter version is unavailable, the session is
-marked under `reviews/pending/` and retried at boot and on a timer while pending; a later successful
-review replaces the pending state by producing its feedback record. See
+marked under `reviews/pending/` and retried at boot, on a timer, or immediately through
+[`POST /v1/data/reviews/retry`](/saip/reference/api-inference/#post-v1datareviewsretry); a later
+successful review replaces the pending state by producing its feedback record. See
 [R2 bucket layout](/saip/reference/r2-bucket-layout/).
 
 Messages are identified by their stored `id` or `message_id`; a message without either is referenced
