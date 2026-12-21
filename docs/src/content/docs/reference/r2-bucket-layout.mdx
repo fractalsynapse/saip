@@ -195,7 +195,7 @@ Directory for non-text outputs generated during the session (images, code files,
 
 ## feedback/
 
-Stores human or automated feedback records linked to sessions, used for weighted KTO training.
+Stores human, legacy model self-rating, and structured model-review feedback records linked to sessions.
 
 ### feedback/_index.json
 
@@ -213,10 +213,22 @@ Stores human or automated feedback records linked to sessions, used for weighted
 | `id`            | `string`                  | Unique feedback record identifier.                    |
 | `session_id`    | `string`                  | Associated session ID.                                |
 | `message_id`    | `string?`                 | Specific message within the session (optional).       |
-| `reward`        | `number`                  | Scalar reward signal (within configured `reward_range`). |
+| `reward`        | `number?`                 | Scalar reward for human/self-rating records (within configured `reward_range`); absent on model-review records. |
 | `confidence`    | `number?`                 | Confidence weight for this feedback (0–1).            |
 | `dimensions`    | `Record<string, number>?` | Multi-dimensional reward breakdown.                   |
 | `feedback_text` | `string?`                 | Free-form human commentary.                           |
+| `source`        | `'human' \| 'systemone' \| 'model-review'?` | Provenance; absent is read as `human`. |
+| `approval`      | `number?`                 | Legacy model self-rating on the -5..+5 scale; requires `source: "systemone"`. |
+| `pair_message_id` | `string?`               | Human message that made a rated turn consequential. |
+| `message_index` | `number?`                 | Zero-based position of the target message in the stored conversation. |
+| `review_kind`   | `'success' \| 'reaction'?` | Model-review kind. |
+| `rating`        | `number?`                 | Decision-model reaction rating in -5..+5. |
+| `success`       | `boolean?`                | Model-review success verdict. |
+| `strengths`     | `string?`                 | What the reviewed turn did well. |
+| `guidance`      | `string?`                 | What the reviewed turn could improve. |
+| `improved_response` | `string?`             | Reviewer-supplied improved completion. |
+| `evidence_message_ids` | `string[]?`        | Message ids used as review evidence. |
+| `reviewer`      | `ReviewerProvenance?`     | Model, resolved model, task and prompt/schema versions. |
 | `created_at`    | `string` (ISO 8601)       | Record creation timestamp.                            |
 
 ## jobs/

@@ -357,11 +357,6 @@ Submit a document for processing. The registered document processor plugins hand
 | `tags`        | `string[]`                          | No       | Classification tags.                       |
 | `collection`  | `string`                            | No       | Declared knowledge collection to attach this upload to. Unknown collections return `400 unknown_collection`; a format excluded by the collection's `formats` returns `422 unsupported_type`. Identical content uploaded to another collection adds membership to the existing document and responds `200` with `duplicate: true`. |
 
-Both provenances can coexist on one `message_id` — a human ↑ and a model self-rating are different facts about
-the same turn, and a caller can ask for one kind with `GET /v1/data/feedback?source=systemone`. Records
-written before `source` existed carry none and are read as `human`; the response echoes the resolved value so
-that inference is visible rather than assumed.
-
 ### Response `201 Created`
 
 ```json
@@ -617,21 +612,54 @@ List uploaded session histories.
 
 ## POST /v1/data/feedback
 
-Submit a feedback record linked to a session. Used as reward signal for weighted KTO and corrective SFT training strategies. Feedback is stored in R2 for the training gateway to consume.
+Submit a feedback record linked to a session. The store holds three provenances that training strategies
+must not conflate: a human arrow (`source: "human"`), a legacy model self-rating
+(`source: "systemone"`), and a structured model review (`source: "model-review"`). Records written before
+`source` existed carry none and are read as `human`; the response echoes the resolved value so that
+inference is visible rather than assumed.
 
 ### Request Body
 
-| Field           | Type                      | Required | Description                                            |
-|-----------------|---------------------------|----------|--------------------------------------------------------|
-| `session_id`    | `string`                  | Yes      | Session this feedback refers to.                       |
-| `message_id`    | `string`                  | No       | Specific message within the session.                   |
-| `reward`        | `number`                  | Yes      | Scalar reward (must be within configured `reward_range`). |
-| `confidence`    | `number`                  | No       | Confidence weight (0–1).                               |
-| `dimensions`    | `Record<string, number>`  | No       | Multi-dimensional reward breakdown.                    |
-| `feedback_text` | `string`                  | No       | Free-form human commentary.                            |
-| `source`        | `'human' \| `'systemone'`   | No       | Who produced the verdict (#299). `human` = an ↑/↓ the operator clicked in the harness; `systemone` = the model scoring its own turn via `/v1/systemone/completions`. Defaults to `human`, and an unrecognised value is **rejected rather than defaulted** — coercing it would launder model self-ratings into user approvals, which `weighted_kto` must not do. |
-| `approval`      | `number`                  | No       | Model self-rating on the operator's **-5..+5** scale (validated against `feedback.approvalRange`). Requires `source: "systemone"`; a human verdict uses `reward`. Out-of-range or non-finite values are rejected with `400 invalid_request`. |
-| `pair_message_id` | `string`                | No       | The human message that made the rated turn consequential. The KTO design runs its two invocations at a turn boundary ending in a human consequence and conditions the guidance call on that message; without this id the pairing is unrecoverable from stored data. |
+| Field           | Type                      | Required | Description |
+|-----------------|---------------------------|----------|-------------|
+| `session_id`    | `string`                  | Yes      | Session this feedback refers to. |
+| `message_id`    | `string`                  | No       | Specific message within the session. A `model-review` record needs `message_id` or `message_index`. |
+| `message_index` | `integer`                 | No       | Zero-based message position in the stored conversation. Stored with the record and used in a model-review id alongside `message_id` when present. |
+| `reward`        | `number`                  | Conditional | Scalar reward, validated against configured `reward_range`. Required for `human` and `systemone` records; must be absent for `model-review` records. |
+| `confidence`    | `number`                  | No       | Confidence weight (0–1). |
+| `dimensions`    | `Record<string, number>`  | No       | Multi-dimensional reward breakdown. |
+| `feedback_text` | `string`                  | No       | Free-form commentary. |
+| `source`        | `'human' \| 'systemone' \| 'model-review'` | No | Who produced the record (#299). `human` = an ↑/↓ the operator clicked in the harness; `systemone` = the legacy model self-rating via `/v1/systemone/completions`; `model-review` = a structured success review or reaction rating. Defaults to `human`, and an unrecognised value is **rejected rather than defaulted**. |
+| `approval`      | `number`                  | No       | Legacy model self-rating on the operator's **-5..+5** scale (validated against `feedback.approvalRange`). Requires `source: "systemone"`; rejected for `model-review` records, which use `rating`. |
+| `pair_message_id` | `string`                | No       | The human message that made the rated turn consequential. |
+| `review_kind`   | `'success' \| 'reaction'` | `model-review` | Review task kind. Success reviews carry `success`, `strengths` and `guidance`; reaction ratings carry `rating`. |
+| `rating`        | `number`                  | `model-review` (reaction) | Decision-model rating in **-5..+5**. Required for reaction reviews and forbidden for success reviews. |
+| `success`       | `boolean`                 | `model-review` (success) | Whether the reviewed turn achieved its objective. Forbidden for reaction reviews. |
+| `strengths`     | `string`                  | `model-review` (success) | What the turn did well. |
+| `guidance`      | `string`                  | `model-review` (success) | What the turn could improve. |
+| `improved_response` | `string`              | No       | Reviewer-supplied improved completion when present. |
+| `evidence_message_ids` | `string[]`          | `model-review` | Non-empty message ids the review used as evidence. For a reaction this includes the assistant turn and the human message that followed it. |
+| `reviewer`      | `object`                  | `model-review` | Reviewer provenance; fields below. |
+
+Review-only fields are rejected on `human` and `systemone` records rather than silently stored under a
+different provenance.
+
+### Reviewer provenance
+
+| Field            | Type     | Required     | Description |
+|------------------|----------|--------------|-------------|
+| `model`          | `string` | `model-review` | Requested reference, e.g. `producer` or an adapter reference. |
+| `resolved_model` | `string` | No           | Concrete served model used for the call (for example `general@000004`). |
+| `task`           | `string` | `model-review` | Review task name. |
+| `prompt_version` | `string` | No           | Prompt implementation version. |
+| `schema_version` | `string` | No           | Output schema version. |
+| `reviewed_at`    | `string` | No           | ISO 8601 time the review was produced; defaults to the stored `created_at`. |
+
+A model-review id is deterministic: `rev-` plus the first 32 hex characters of a SHA-256 over the session
+and target message identity, review kind, reviewer task/model/resolved model, and prompt/schema versions.
+Repeating the same review identity returns the existing record with status `200` and `duplicate: true`
+instead of creating a second record; a new reviewer or prompt/schema version creates a new id. `success`
+and `rating` are the review's result, not part of its identity.
 
 ### Response `201 Created`
 
@@ -643,6 +671,49 @@ Submit a feedback record linked to a session. Used as reward signal for weighted
   "confidence": 0.9,
   "source": "human",
   "created_at": "2025-01-15T11:00:00Z"
+}
+```
+
+A success review stores its outcome and guidance without a reward:
+
+```json
+{
+  "session_id": "sess-abc123",
+  "message_id": "a-1",
+  "source": "model-review",
+  "review_kind": "success",
+  "success": true,
+  "strengths": "Identified the failing import and fixed the cause.",
+  "guidance": "State the verification step before claiming completion.",
+  "evidence_message_ids": ["u-1", "a-1"],
+  "reviewer": {
+    "model": "producer",
+    "resolved_model": "coding@000012",
+    "task": "success-review",
+    "prompt_version": "v1",
+    "schema_version": "v1"
+  }
+}
+```
+
+A reaction review stores the decision-model rating and, optionally, an improved completion:
+
+```json
+{
+  "session_id": "sess-abc123",
+  "message_id": "a-1",
+  "source": "model-review",
+  "review_kind": "reaction",
+  "rating": -3,
+  "improved_response": "Check the import path before running the suite.",
+  "evidence_message_ids": ["a-1", "u-2"],
+  "reviewer": {
+    "model": "decision@latest",
+    "resolved_model": "decision@000005",
+    "task": "reaction-rating",
+    "prompt_version": "v1",
+    "schema_version": "v1"
+  }
 }
 ```
 
@@ -670,6 +741,7 @@ List feedback records.
 | `session_id` | `string` | Filter by session ID.                          |
 | `min_reward` | `number` | Minimum reward threshold.                      |
 | `max_reward` | `number` | Maximum reward threshold.                      |
+| `review_kind` | `'success' \| 'reaction'` | Filter model-review records by kind. |
 | `limit`      | `number` | Maximum records to return. Default `50`.       |
 | `offset`     | `number` | Pagination offset. Default `0`.                |
 
