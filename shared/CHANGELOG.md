@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Arxiv search validation and batch cursor (#422).** The compiler validates arxiv saved searches (`query`, optional category list and positive `max_results`), and arxiv ingestion batches expose `latestPublished` so collection sync can persist a per-search cursor.
 - **Git source bounds in the composition compiler (#422).** `GitCollectionSource` now supports a `ref` plus `max_files` and per-file `max_file_bytes`; the compiler rejects unsafe refs and non-positive limits, and collection sources expose no unused include/exclude fields.
 - **Knowledge collection manifest type and collection-name safety (#422).** `CollectionManifest` records `{ name, kind, evaluation, members, count, updated_at }` for the inference gateway's materialized collection views, and `compileComposition()` rejects collection names that are unsafe as storage-key segments.
 - **Composition compiler for collections, strategies and profiles (#422).** `compileComposition()` validates collections (knowledge sources, saved selectors, evaluation hold-out), strategy-to-plugin scope coverage, profile leg count/base/weights, benchmark suites and review feedback collections, then compiles strategy definitions into leaf adapter definitions and profiles into composite adapters with `profile.benchmarkWeights` and `profile.benchmarkSuites`. `TrainingLinkage` gains `collections?: string[]`, `AdapterDefinition` gains optional `profile`, and `PromotionGate` recognizes `profile-benchmark`.

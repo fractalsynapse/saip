@@ -27,7 +27,8 @@ SAIP uses a single Cloudflare R2 bucket (configured via `storage.r2` in `saip.ya
 │   ├── <name>/
 │   │   ├── manifest.json
 │   │   └── sources/
-│   │       └── <index>-git.json
+│   │       ├── <index>-git.json
+│   │       └── <index>-arxiv.json
 ├── sessions/
 │   ├── _index.json
 │   └── <session-id>/
@@ -313,6 +314,25 @@ aborting the rest of the sync.
 | `skipped` | `Array<{ path, reason }>` | Files excluded by extension, size or file-count limits. |
 | `errors` | `Array<{ source?, code, message }>` | Source or per-document failures. |
 | `last_synced_at` | `string` (ISO 8601) | When the sync ran. |
+
+### collections/\<name\>/sources/\<index\>-arxiv.json
+
+Last sync result and persisted search cursors for one arxiv source. Each saved search is tracked
+independently; a query or category change starts a fresh cursor for that search.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `index` | `number` | Position in the collection's `sources` array. |
+| `type` | `'arxiv'` | Source type. |
+| `searches` | `Array<ArxivSearchSyncResult>` | Per-search results; see below. |
+| `fetched`, `ingested`, `duplicates` | `number` | Totals across the searches. |
+| `errors` | `Array<{ source?, code, message }>` | Source-level failures. |
+| `last_synced_at` | `string` (ISO 8601) | When the sync ran. |
+
+Each `searches[]` entry holds `query`, `categories?`, `max_results`, `from_date?`, `to_date?`,
+`fetched`, `ingested`, `duplicates`, `errors`, `last_synced_at`, and a `cursor` object with
+`last_published` (the newest publication timestamp seen). Counts/errors are per search; the sync
+report's `failed` counts both source-level errors and nested search errors.
 
 ## Index File Conventions
 

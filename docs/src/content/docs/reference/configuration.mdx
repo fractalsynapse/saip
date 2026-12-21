@@ -376,12 +376,12 @@ nothing would silently un-learn behaviors the base model had, which is the worst
 ## collections
 
 A **collection** is a first-class, named data set. Knowledge collections own knowledge documents:
-uploads and pulled Git repositories populate membership, which is recorded in the document manifest
-and the collection's materialized manifest, and training can select the collection without copying
-or re-uploading bytes. This build accepts `knowledge` collections whose sources are `uploads` or
-`git`; other collection kinds and source types (including arxiv) are part of the composition model
-and are rejected at boot until their ingestion and training consumers land, so a declared source is
-never silently ignored.
+uploads, pulled Git repositories and arxiv saved searches populate membership, which is recorded in
+the document manifest and the collection's materialized manifest, and training can select the
+collection without copying or re-uploading bytes. This build accepts `knowledge` collections whose
+sources are `uploads`, `git` or `arxiv`; other collection kinds and source types are part of the
+composition model and are rejected at boot until their ingestion and training consumers land, so a
+declared source is never silently ignored.
 
 ```yaml
 collections:
@@ -396,6 +396,11 @@ collections:
         ref: main
         max_files: 2000
         max_file_bytes: 1048576
+      - type: arxiv
+        searches:
+          - query: parameter-efficient fine-tuning
+            categories: [cs.CL, cs.LG]
+            max_results: 25
   - name: engineer-knowledge-eval
     kind: knowledge
     description: Held-out fidelity set
@@ -410,7 +415,7 @@ collections:
 | `kind` | `'knowledge'` | Yes | Collection kind. Only knowledge collections are materialized by the inference gateway in this build. |
 | `description` | `string` | No | Human-readable purpose. |
 | `evaluation` | `boolean` | No | Marks held-out evaluation data. It is recorded on the manifest and the composition compiler refuses to attach it to a training strategy. |
-| `sources` | `CollectionSource[]` | Yes | Non-empty list of declared sources. A source is either `type: uploads` or `type: git`. |
+| `sources` | `CollectionSource[]` | Yes | Non-empty list of declared sources. A source is `type: uploads`, `type: git` or `type: arxiv`. |
 
 Uploads name a collection with the `collection` request field on
 [`POST /v1/data/documents`](/saip/reference/api-inference/#post-v1datadocuments). An unknown or
@@ -448,13 +453,36 @@ reported as a duplicate. Each sync writes per-source state under
 counts, skipped files and named errors. A failed source or document is recorded there rather than
 turning the rest of the sync into a silent partial success.
 
+### arxiv sources
+
+An arxiv source is a list of saved searches. Each sync runs each query against the arxiv API and
+stores every returned paper as a document whose text is the paper's title, abstract, authors and
+categories; full-text PDF extraction waits for the PDF processor. Searches in one sync are spaced
+three seconds apart so a collection with several saved searches stays within the API's rate
+guidance.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `searches` | `ArxivSearch[]` | Yes | Non-empty saved searches. |
+| `searches[].query` | `string` | Yes | arxiv search query. |
+| `searches[].categories` | `string[]` | No | Category filters (for example `['cs.CL', 'cs.LG']`); omitted searches all categories. |
+| `searches[].max_results` | `positive integer` | No | Maximum papers returned per search. Default `10`. |
+
+Each saved search keeps its own cursor in
+`collections/<name>/sources/<index>-arxiv.json`. After a successful sync the cursor records the
+newest paper `published` timestamp; the next sync sends a `submittedDate` range from that cursor to
+now, so a saved search finds publications that appeared after its last successful poll. An unchanged
+or re-seen paper is deduplicated by content hash. A query or category change starts a fresh cursor
+for that search. Per-search counts, errors and cursors are also returned in the sync report; see
+[`POST /v1/data/collections/:name/sync`](/saip/reference/api-inference/#post-v1datacollectionsnamesync).
+
 The inference gateway materializes each declared collection as
 `collections/<name>/manifest.json`, recording the held-out flag and sorted member document ids. See
 [R2 bucket layout](/saip/reference/r2-bucket-layout/) and
 [`GET /v1/data/collections`](/saip/reference/api-inference/#get-v1datacollections).
 
 Collections and [libraries](#libraries) are different views over the same corpus: a collection is
-named membership populated by a source or uploads, while a library is a saved selector over the
+named membership populated by a source, while a library is a saved selector over the
 knowledge corpus. A document can belong to both.
 
 ## inference
