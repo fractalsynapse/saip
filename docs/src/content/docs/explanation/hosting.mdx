@@ -124,6 +124,46 @@ A refusal naming a probe error (`cannot read the filesystem`) is the fail-closed
 missing or unreadable, and an unmeasurable capacity is not a capacity. Fix the mount, not the
 threshold.
 
+#### Expected acceptance latency
+
+`POST /v1/learning/jobs` should answer in **about a second** on a large corpus (measured live on a
+~420-document bucket: 0.85–1.08 s, **5 R2 round-trips** — three for the write-ahead record, one
+knowledge-index read, one paginated knowledge prefix list). Scope resolution runs its independent
+reads in parallel and resolves documents with ONE prefix list, not one per document; before that
+fix (#409) the same POST took **23–24 s and 434 round-trips** because ~428 per-document LISTs ran
+serially. A capacity refusal is faster still: the preflight is a local `statfs` ahead of any storage
+work, so refusals cost no R2 calls at all. If acceptance routinely takes many seconds, suspect a
+regression to serial resolution — the round-trip and concurrency pins in
+`training/tests/accept-latency.test.ts` and `shared/tests/scopes-parallel.test.ts` exist to catch it.
+
+#### Timing-probe procedure (live, without touching the engine)
+
+1. Disable claiming and enable call tracing in `training/docker-compose.dev.yml` under
+   `training-api.environment`: `SAIP_TRAINING_RUN=0` (no probe can start a real run) and
+   `SAIP_STORAGE_TRACE=1` (one `[storage-trace] <method> <key> <ms>ms` line per storage call).
+   Recreate the gateway: `docker compose -f training/docker-compose.dev.yml up -d --force-recreate training-api`.
+2. Time three POSTs and count the round-trips each one caused:
+   ```sh
+   C0=$(docker logs training-training-api-1 2>&1 | grep -c storage-trace)
+   curl -s -o /tmp/post.json -w "%{http_code} %{time_total}\n" --max-time 30 \
+     -X POST http://localhost:8001/v1/learning/jobs \
+     -H "Authorization: Bearer $SAIP_GATEWAY_TOKEN" -H "Content-Type: application/json" \
+     -d '{"adapter":"general"}'
+   C1=$(docker logs training-training-api-1 2>&1 | grep -c storage-trace)
+   echo "R2 calls: $((C1-C0))"
+   ```
+   Report min/median/max of the three `time_total` values. With claiming off, trace lines between
+   POSTs belong to the POST alone.
+3. Cancel every probe job (`POST /v1/learning/jobs/<id>/cancel`), then delete its record and index
+   entry through the storage provider (there is no DELETE route; a short node script inside the
+   gateway container using `storageProviderFor` with the bucket passed explicitly does
+   `storage.delete('jobs/<id>.json')` and rewrites `jobs/_index.json` without the id).
+4. Verify clean: 0 queued/running in the index, no probe objects under `jobs/`, no probe directories
+   under the output roots.
+5. Restore the compose to its committed state (remove both overrides), recreate, and confirm
+   `SAIP_TRAINING_RUN` is back to the deployment value, `SAIP_STORAGE_TRACE` is unset, and the boot
+   log shows claiming resumed.
+
 **Queue hygiene (#355).** A deferred job stays queued until some gateway claims it — which is correct for
 overnight sleep cycles and wrong for a job queued by accident. `POST /v1/learning/jobs/<id>/cancel` (or
 `saip jobs cancel <id>`) makes cancellation explicit: queued → `cancelled`, terminal, respected by every
