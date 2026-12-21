@@ -201,6 +201,13 @@ export interface LearningJobRecord {
     files?: Array<{ key: string; sha256: string; records: number; weight?: number; role: 'target' | 'rejected' }>
     guidance_records?: number
     review_metadata?: { key: string; sha256: string; records: number }
+    kto_weights?: { desirable: number; undesirable: number }
+    kto_weight_semantics?: {
+      field: 'weight'
+      applied: string
+      global_factors: string[]
+      sampling_fractions_used: false
+    }
   }
   config?: { key: string; sha256: string }
   artifact?: { prefix: string; base_model: string }

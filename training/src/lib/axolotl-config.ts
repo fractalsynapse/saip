@@ -319,16 +319,16 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
     // <SAIP_ADAPTER_OUTPUT_DIR>/<jobId>, so writing inside /app/data produced a trained adapter that
     // the harvest could not find and the job reported `no_artifact` after a successful 112-second run.
     output_dir: containerOutputPath(job.id),
-    // Preference tuning (#307). Verified against the installed trainer rather than recalled:
-    // `rl: kto` is the switch (`validation.py:1187`), it REQUIRES `remove_unused_columns: false`
-    // (`validation.py:1193` otherwise raises `Set remove_unused_columns: False when using kto`), and it
-    // rejects `sample_packing`. There is no top-level `dataset_type: kto`, and no per-sample weight —
-    // only these two loss factors (`config.py:1457-1462`) — which is why magnitude reaches the trainer as
-    // per-bucket dataset files rather than a column.
+    // Preference tuning (#307/#422). `rl: kto` is the switch (`validation.py:1187`), it REQUIRES
+    // `remove_unused_columns: false` (`validation.py:1193` otherwise raises), and it rejects
+    // `sample_packing`. There is no top-level `dataset_type: kto`. Stock TRL has only the two global
+    // class factors (`config.py:1457-1462`), so the worker image ships a SAIP subclass selected by
+    // `trainer_cls`; it reads each row's `weight` and applies it to that example's KTO loss.
     ...(job.strategy === 'weighted_kto' ? {
       rl: 'kto',
       remove_unused_columns: false,
       sample_packing: false,
+      trainer_cls: 'saip_kto.SaipKTOTrainer',
       kto_desirable_weight: Number(ktoCfg.kto_desirable_weight ?? 1.0),
       kto_undesirable_weight: Number(ktoCfg.kto_undesirable_weight ?? 1.0),
     } : {}),

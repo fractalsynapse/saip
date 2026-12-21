@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **KTO weight semantics in job dataset summaries (#422).** `LearningJobRecord.dataset` gains optional `kto_weights` and `kto_weight_semantics` fields for per-example-weighted KTO exports.
 - **Review metadata in job dataset summaries (#422).** `LearningJobRecord.dataset` gains optional `guidance_records` and `review_metadata` fields for exports shaped by model reviews.
 - **Collection selectors and resolved job snapshots (#422).** Session/feedback selectors gain feedback `sources` and `review_kinds`; `resolveScopes` resolves named knowledge/session/feedback collections (and reuses `resolved_collections` snapshots on queued jobs); `LearningJobRecord` gains `collections` and `resolved_collections`, and `inherited` gains `collections`.
 - **Model-review feedback schema (#422).** `FeedbackRecord` gains a `model-review` source, review kind/rating/success/guidance fields, improved response, evidence message ids, message index and `ReviewerProvenance`; `reward` is optional so review records are not misread as human or legacy self-rating verdicts.

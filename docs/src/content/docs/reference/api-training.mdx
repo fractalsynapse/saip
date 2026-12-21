@@ -154,16 +154,21 @@ human arrows weight by `|reward| / 3`, and self-ratings by `|approval| / 5`, wit
 
 ### How `weighted_kto` weights a verdict (#307)
 
-Axolotl has **no per-sample weight** for KTO: `kto_desirable_weight` and `kto_undesirable_weight` are the
-only two knobs (verified in the installed package, `config.py:1457-1462`; no `kto_tag` column exists in the
-tree). Magnitude therefore reaches the trainer as **dataset files** — one per class × bucket, named
-`kto_desirable_strong.jsonl`, `kto_undesirable_light.jsonl`, and so on — each carrying a `weight` derived
-from `training.methods.weighted_kto.magnitude_weights` (`saip.yaml:208`). A row is a pair of
-`prompt` / `completion` / `label` (`KTODataset`, `utils/schemas/datasets.py:325`), where `label` is the
-boolean the trainer reads, so the JSON column names here are not ours to choose.
+TRL's stock KTO loss applies only two **global** class factors (`kto_desirable_weight` and
+`kto_undesirable_weight`) and has no per-sample weight. The SAIP worker image therefore ships a custom
+trainer, `saip_kto.SaipKTOTrainer`, selected by the generated config's `trainer_cls`, with a collator that
+carries each row's `weight` into the batch. The trainer applies that weight to the per-example KTO loss
+before the batch mean, while the global class factors still multiply each class.
+
+A KTO row is `prompt` / `completion` / `label` / `weight`; `label` is the boolean the trainer reads
+(`KTODataset`, `utils/schemas/datasets.py:325`) and `weight` is the row's loss multiplier. Files may still
+be grouped by class and magnitude for deterministic naming and audit, but no dataset-level sampling
+fraction is presented or applied as the per-example weight. A row without a numeric, non-negative
+`weight` is rejected rather than silently defaulting to unweighted training.
 
 - `↑` (reward `+3`) ⇒ `label: true`; `↓` (`-3`) ⇒ `label: false`. **Neither is discarded**: the downvote is
-  the undesirable class, which is half of what preference tuning learns from (#294).
+  the undesirable class, which is half of what preference tuning learns from (#294). A human arrow's row
+  weight is `|reward| / 3`; a legacy `systemone` approval uses `|approval| / 5`.
 - The strategy now also consumes reaction-rating reviews (`source: "model-review"`,
   `review_kind: "reaction"`). A reaction's `rating` on −5..+5 gives the label and magnitude: its sign
   chooses desirable/undesirable and `|rating| / 5` is the row weight. Human verdicts take precedence
@@ -175,11 +180,16 @@ boolean the trainer reads, so the JSON column names here are not ours to choose.
   evidence for the label, not text the model sees at inference, so it is excluded from the prompt.
   The sampled completion remains the original assistant response.
 - Review `guidance`, any `improved_response` and reviewer provenance are carried into the dataset
-  contract through the `review_metadata` sidecar; KTO row files remain exactly
-  `prompt` / `completion` / `label` for the trainer.
-- The generated config sets `rl: kto`, `remove_unused_columns: false` and `sample_packing: false`, which the
-  installed validator **requires** (`validation.py:1189-1193` raises otherwise). It never emits
-  `dataset_type: kto` — that spelling does not exist.
+  contract through the `review_metadata` sidecar; the KTO trainer reads only
+  `prompt` / `completion` / `label` / `weight`.
+- The generated config sets `rl: kto`, `remove_unused_columns: false`, `sample_packing: false` and
+  `trainer_cls: saip_kto.SaipKTOTrainer`. The validator **requires** `remove_unused_columns: false`
+  (`validation.py:1189-1193` raises otherwise) and never accepts a `dataset_type: kto` spelling — that
+  spelling does not exist. The worker image must be rebuilt from `training/Dockerfile.worker` so the
+  custom module is present; an image without it fails the job instead of silently running unweighted.
+- The manifest records `kto_weights` (the global class factors) and `kto_weight_semantics` (`field: weight`,
+  applied before the batch mean, global factors listed, `sampling_fractions_used: false`). It does not
+  claim SFT dataset-sampling fractions for KTO files.
 - `training.methods.weighted_kto.enabled: false` removes the strategy from the accepted list at the
   composition root rather than leaving a name that resolves to nothing (#196b).
 
@@ -199,7 +209,7 @@ The dataset manifest records:
 | `review_metadata` | `{ key, sha256, records }?` | Location, digest and line count of the review metadata sidecar. Present when any row has review metadata. |
 
 The sidecar is audit metadata and is not passed to Axolotl. SFT target rows also include the same
-`review` object directly. The KTO trainer still reads only `prompt`, `completion` and `label`.
+`review` object directly. The KTO trainer reads `prompt`, `completion`, `label` and `weight`.
 
 ```
 
@@ -426,7 +436,7 @@ the training gateway writes here.
 | `inherited` | `{ strategy: boolean, data_scopes: boolean, collections?: boolean }` | Whether each came from the adapter declaration or the request |
 | `status` | `'queued' \| 'running' \| 'succeeded' \| 'failed' \| 'cancelled'` | There is no `completed` state; the runner produces `succeeded` |
 | `error` | `{ code, message }?` | Structured, e.g. `interrupted`, `no_artifact`, `training_oom` |
-| `dataset` | `{ key, sha256, records, format, guidance_records?, review_metadata? }?` | The `sha256` is the determinism proof for the export; review guidance and its sidecar digest augment it when reviews shaped rows |
+| `dataset` | `{ key, sha256, records, format, guidance_records?, review_metadata?, kto_weights?, kto_weight_semantics? }?` | The `sha256` is the determinism proof for the export; review guidance and its sidecar digest augment it when reviews shaped rows, and KTO exports record global factors plus per-example weight semantics |
 | `config` | `{ key, sha256 }?` | Materialized `axolotl.yaml` |
 | `artifact` | `{ prefix, base_model }?` | Worker output directory |
 | `version` | `number?` | Assigned **only** at promotion; links back through the adapter index |

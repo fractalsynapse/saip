@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **True per-example KTO loss weighting (#422).** KTO dataset rows now include `weight`; the worker image ships `saip_kto.SaipKTOTrainer` and its weighted collator, selected by generated config `trainer_cls`, applying `kto_*_weight * row.weight` to each example's KTO loss before the batch mean. KTO manifests record `kto_weights` and `kto_weight_semantics` and omit SFT sampling-fraction claims. The operator must rebuild the worker image.
 - **SFT and KTO consume model reviews (#422).** `corrective_sft` joins success reviews by `message_id`/`message_index`, trains on improved responses when supplied, excludes unsuccessful turns without an improvement, and retains guidance/reviewer provenance. `weighted_kto` accepts reaction ratings on the −5..+5 scale with human > reaction > legacy self-rating precedence, keeps the following human message out of prompts, and attaches review metadata. Exports add a `review_metadata.jsonl` sidecar (manifest `review_metadata`, `guidance_records`) while KTO row files keep prompt/completion/label.
 - **Named collection resolution for learning jobs (#422).** A strategy adapter may declare `training.collections`; jobs inherit them or request a subset and record `resolved_collections` snapshots. Knowledge collections resolve from materialized manifests, session and feedback selectors resolve from stored sessions/feedback (including `sources` and `review_kinds` filters), and evaluation collections are refused. Legacy `data_scopes` resolution remains for adapters without collections.
 ### Changed

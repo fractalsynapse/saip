@@ -4,12 +4,15 @@
  * Verified against the installed packages, not recalled:
  *  - KTO is switched by `rl: kto` and REQUIRES `remove_unused_columns: false`, with no `sample_packing`
  *    (`axolotl/utils/schemas/validation.py:1187-1193`).
- *  - Rows are `prompt` / `completion` / `label` (`utils/schemas/datasets.py:314-330`).
- *  - There are exactly two loss-weight knobs, `kto_desirable_weight` and `kto_undesirable_weight`
- *    (`config.py:1457-1462`) and **no per-sample weight** anywhere in the tree — so magnitude enters
- *    through per-bucket dataset files, the mechanism `saip.yaml`'s `magnitude_weights` already implies.
+ *  - Rows are `prompt` / `completion` / `label` plus SAIP's `weight` column; the stock trainer has only
+ *    the two global knobs (`kto_desirable_weight` / `kto_undesirable_weight`, `config.py:1457-1462`),
+ *    so the worker image's `saip_kto.SaipKTOTrainer` (selected by `trainer_cls`) applies the row weight
+ *    to each example's loss.
  */
 import { describe, it, expect } from 'vitest'
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { Context } from 'cordis'
 import { MemoryStorage, type LearningJobRecord } from '@saip/shared'
 import { CorrectiveSftService } from '../src/plugins/strategy-corrective-sft.js'
@@ -78,11 +81,13 @@ describe('weighted_kto rows (#307)', () => {
     expect(prompt, 'the preference row lost the user message it responds to').toContain('how do I rebase?')
   })
 
-  it('weights by magnitude through the bucket, since axolotl has no per-sample weight', async () => {
+  it('assigns a per-example weight and magnitude bucket to every preference row', async () => {
     const ctx = await services()
     const rows = await ctx.weightedKto.build({ storage: await corpus(), job: job('weighted_kto'), config: { training: { methods: { weighted_kto: { kto_desirable_weight: 1.0, kto_undesirable_weight: 0.5 } } } } })
     const strong = rows.filter((r: any) => r.bucket === 'strong')
     expect(strong.length, '|reward| = 3 must land in the strong bucket').toBe(2)
+    expect(strong.every((r: any) => r.weight === 1)).toBe(true)
+    expect(rows.every((r: any) => typeof r.weight === 'number' && r.weight > 0)).toBe(true)
   })
 
   it('prefers the human verdict for the class and records a self-rating without letting it decide', async () => {
@@ -125,10 +130,37 @@ describe('the two strategies are distinguishable in what they produce (#307)', (
     const ktoKey = ktoRun.files.find((f: any) => /kto_(desirable|undesirable)_/.test(f.key))
     expect(ktoKey, 'no KTO dataset file was written').toBeTruthy()
     const first = JSON.parse(String(await store.get(ktoKey!.key)).trim().split('\n')[0])
-    expect(Object.keys(first).sort()).toEqual(['completion', 'label', 'prompt'])
+    expect(Object.keys(first).sort()).toEqual(['completion', 'label', 'prompt', 'weight'])
     expect(typeof first.label).toBe('boolean')
+    expect(typeof first.weight).toBe('number')
+    expect(first.weight).toBeGreaterThan(0)
     expect(sft.files.length, 'SFT wrote no files').toBeGreaterThan(0)
     expect(sft.files.some((f: any) => !/kto_/.test(f.key)), 'SFT must not write KTO-shaped files').toBe(true)
+  })
+
+  it('records KTO per-example weight semantics and does not claim SFT sampling fractions', async () => {
+    const ctx = await services()
+    const storage = await corpus()
+    const result = await exportDataset({ job: job('weighted_kto'), storage, strategies: [ctx.correctiveSft, ctx.weightedKto] })
+    const manifest = JSON.parse(String(await storage.get(result.key)))
+    expect(manifest.kto_weights).toMatchObject({ desirable: expect.any(Number), undesirable: expect.any(Number) })
+    expect(manifest.kto_weight_semantics).toMatchObject({
+      field: 'weight',
+      sampling_fractions_used: false,
+    })
+    expect(manifest.weights).toBeUndefined()
+    expect(manifest.weights_semantics).toBeUndefined()
+    expect(manifest.weights_requested).toBeUndefined()
+    expect(manifest.weights_clamped).toBeUndefined()
+  })
+
+  it('ships the custom weighted KTO trainer in the worker image', () => {
+    const root = fileURLToPath(new URL('..', import.meta.url))
+    const dockerfile = readFileSync(join(root, 'Dockerfile.worker'), 'utf8')
+    expect(dockerfile).toContain('COPY training/scripts/saip_kto.py /opt/saip/saip_kto.py')
+    expect(dockerfile).toMatch(/^ENV PYTHONPATH="\/opt\/saip"$/m)
+    expect(existsSync(join(root, 'scripts/saip_kto.py'))).toBe(true)
+    expect(readFileSync(join(root, 'scripts/saip_kto.py'), 'utf8')).toContain('class SaipKTOTrainer')
   })
 
   it('the generated config asks for KTO the way the installed trainer requires', async () => {
@@ -141,6 +173,7 @@ describe('the two strategies are distinguishable in what they produce (#307)', (
     } as never)
     expect(cfg).toMatch(/^rl: kto$/m)
     expect(cfg).toMatch(/^remove_unused_columns: false$/m)
+    expect(cfg).toMatch(/^trainer_cls: saip_kto\.SaipKTOTrainer$/m)
     expect(cfg).toMatch(/^kto_desirable_weight: 1/m)
     expect(cfg).toMatch(/^kto_undesirable_weight: 0.5/m)
     expect(cfg).not.toMatch(/^sample_packing: true$/m)

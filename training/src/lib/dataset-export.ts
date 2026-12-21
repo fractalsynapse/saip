@@ -69,6 +69,13 @@ export interface DatasetExportResult {
   files: DatasetFileEntry[]
   /** The two KTO loss-weight factors actually applied (#307); absent for non-preference strategies. */
   kto_weights?: { desirable: number; undesirable: number }
+  /** How KTO per-example row weights are applied (#422); absent outside KTO exports. */
+  kto_weight_semantics?: {
+    field: 'weight'
+    applied: string
+    global_factors: string[]
+    sampling_fractions_used: false
+  }
   /** Rows carrying non-empty reviewer guidance (#422). */
   guidance_records?: number
   /** Sidecar carrying per-row review guidance/provenance; audit metadata, never passed to the trainer. */
@@ -309,10 +316,10 @@ function shape(rows: StrategyRow[], maxInstructionChars?: number): { targets: Ma
 }
 
 /**
- * KTO dataset files (#307): one per class × magnitude bucket, because axolotl weights whole datasets and
- * has no per-sample weight — verified in the worker image, where `kto_desirable_weight` and
- * `kto_undesirable_weight` are the only KTO knobs and no `kto_tag` column exists anywhere in the tree.
- * Row keys are the names `KTODataset` documents: `prompt`, `completion`, `label`.
+ * KTO dataset files (#307/#422): grouped by class × magnitude bucket for deterministic naming and
+ * audit, but each row carries the per-example loss `weight` read by the worker's custom
+ * `saip_kto.SaipKTOTrainer`. There is no dataset-level sampling weight for KTO. Row keys are the names
+ * `KTODataset` documents (`prompt`, `completion`, `label`) plus SAIP's `weight`.
  */
 function ktoFiles(rows: StrategyRow[]): Record<string, string> {
   const files: Record<string, string> = {}
@@ -320,7 +327,13 @@ function ktoFiles(rows: StrategyRow[]): Record<string, string> {
     const cls = row.label === true ? 'desirable' : 'undesirable'
     const bucket = String(row.bucket ?? 'light')
     const key = `kto_${cls}_${bucket}`
-    const line = JSON.stringify({ prompt: String(row.prompt ?? ''), completion: row.content, label: row.label === true })
+    const weight = typeof row.weight === 'number' && Number.isFinite(row.weight) ? Number(row.weight.toFixed(6)) : 1
+    const line = JSON.stringify({
+      prompt: String(row.prompt ?? ''),
+      completion: row.content,
+      label: row.label === true,
+      weight,
+    })
     files[key] = (files[key] ? files[key] + '\n' : '') + line
   }
   const out: Record<string, string> = {}
@@ -352,6 +365,15 @@ function ktoLossWeights(config?: { training?: { methods?: Record<string, Record<
   const w = config?.training?.methods?.weighted_kto ?? {}
   const num = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : d)
   return { desirable: num(w.kto_desirable_weight, 1), undesirable: num(w.kto_undesirable_weight, 1) }
+}
+
+function ktoWeightSemantics(): NonNullable<DatasetExportResult['kto_weight_semantics']> {
+  return {
+    field: 'weight',
+    applied: 'per-example loss multiplier before nanmean',
+    global_factors: ['kto_desirable_weight', 'kto_undesirable_weight'],
+    sampling_fractions_used: false,
+  }
 }
 
 export async function exportDataset(opts: DatasetExportOptions): Promise<DatasetExportResult> {
@@ -468,17 +490,23 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
       records: totalTargets,
       format: plugin.format,
       strategy: plugin.name,
-      // Which numbers shaped this dataset, and from where — so a training run can be attributed to a
-      // profile after that profile has changed.
-      weights,
-      // Named explicitly so this manifest can never be read as claiming a loss-weighting mechanism.
-      ...(isKto ? { kto_weights: ktoLossWeights(opts.config) } : {}),
+      // SFT bucket sampling fractions. KTO has no dataset-level sampling weight; its per-example
+      // row weight and global class factors are recorded below instead.
+      ...(isKto ? {} : {
+        weights,
+        weights_semantics: 'axolotl dataset sampling fraction in (0,1]; 1.0 keeps every row',
+        weights_requested: weightsRequested,
+        weights_clamped: weightsClamped,
+      }),
+      // KTO records its global loss factors and per-example row-weight semantics; SFT records bucket
+      // sampling fractions above. Neither is silently presented as the other.
+      ...(isKto ? {
+        kto_weights: ktoLossWeights(opts.config),
+        kto_weight_semantics: ktoWeightSemantics(),
+      } : {}),
       // #327: what the strategy ignored, so a manifest can never read as complete when a class of signal
       // silently produced nothing. Sorted and de-duplicated above for digest stability (#196b).
       ...(notes.length ? { strategy_notes: notes } : {}),
-      weights_semantics: 'axolotl dataset sampling fraction in (0,1]; 1.0 keeps every row',
-      weights_requested: weightsRequested,
-      weights_clamped: weightsClamped,
       ...(guidanceRecords ? { guidance_records: guidanceRecords } : {}),
       ...(reviewSidecar ? { review_metadata: reviewSidecar } : {}),
       files,
@@ -517,6 +545,9 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
     ...(reviewSidecar ? { review_metadata: reviewSidecar } : {}),
     ...(skipped.length ? { skipped } : {}),
     ...(trimmed.length ? { truncated: trimmed } : {}),
-    ...(isKto ? { kto_weights: ktoLossWeights(opts.config as never) } : {}),
+    ...(isKto ? {
+      kto_weights: ktoLossWeights(opts.config as never),
+      kto_weight_semantics: ktoWeightSemantics(),
+    } : {}),
     ...(notes.length ? { strategy_notes: notes } : {}) }
 }
