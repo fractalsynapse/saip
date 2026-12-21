@@ -111,6 +111,47 @@ class SaipKTOTrainer(AxolotlKTOTrainer):
         if getattr(self, "eval_data_collator", None) in (collator, None):
             self.eval_data_collator = weighted
 
+    def _compute_kl_logps(self, model, batch):
+        """TRL's KL-input pass with SAIP's per-example ``weight`` column excluded.
+
+        TRL 1.17.1's own ``_compute_kl_logps`` knows every non-model key except ``weight`` (that
+        column is SAIP's, not TRL's). With ``remove_unused_columns: false`` the extra tensor reaches
+        the model and Qwen3.5's linear-attention path forwards it to ``causal_conv1d_fn``, where it
+        collides with the kernel's positional ``weight`` argument. Filtering here keeps the KL pass
+        aligned with the main forward in ``_compute_loss``.
+        """
+        KL_logps = None
+        if self.calculate_KL:
+            _non_model_keys = {
+                "input_ids",
+                "attention_mask",
+                "completion_mask",
+                "KL_completion_mask",
+                "KL_token_type_ids",
+                "KL_mm_token_type_ids",
+                "label",
+                "weight",
+                "ref_logps",
+                "ref_KL_logps",
+            }
+            KL_model_kwargs = {k: v for k, v in batch.items() if k not in _non_model_keys}
+            KL_model_kwargs["input_ids"] = KL_model_kwargs.pop("KL_input_ids")
+            KL_model_kwargs["attention_mask"] = KL_model_kwargs.pop("KL_attention_mask")
+            KL_model_kwargs["use_cache"] = False
+            # KL sequences have different widths from the main completion after flush_left; override token-type
+            # tensors with the KL-specific ones the collator built for exactly this purpose.
+            if "KL_token_type_ids" in batch:
+                KL_model_kwargs["token_type_ids"] = batch["KL_token_type_ids"]
+            if "KL_mm_token_type_ids" in batch:
+                KL_model_kwargs["mm_token_type_ids"] = batch["KL_mm_token_type_ids"]
+
+            KL_labels = batch["KL_input_ids"].masked_fill(batch["KL_completion_mask"] == 0, -100)
+            with torch.no_grad():
+                KL_per_token_logps = model(**KL_model_kwargs, labels=KL_labels, fused_lm_head=True).log_probs
+            # Prompt-learning PEFT prepends virtual tokens to the outputs; keep the positions of the real tokens
+            KL_logps = KL_per_token_logps[:, -(KL_labels.size(1) - 1) :].sum(-1)
+        return KL_logps
+
     def _compute_loss(self, model, inputs, return_outputs):
         """Compute the weighted KTO loss and other metrics for the given batch of inputs."""
         mode = "train" if self.model.training else "eval"
