@@ -52,10 +52,23 @@ collections:
             max_results: 5
 `
 
-function configWithArxivCollection(): string {
+const ARXIV_FULLTEXT_COLLECTION_YAML = `
+collections:
+  - name: arxiv-knowledge
+    kind: knowledge
+    sources:
+      - type: arxiv
+        searches:
+          - query: parameter-efficient fine-tuning
+            categories: [cs.CL, cs.LG]
+            max_results: 5
+            full_text: true
+`
+
+function configWithArxivCollection(yaml = ARXIV_COLLECTION_YAML): string {
   const dir = mkdtempSync(join(tmpdir(), 'saip-arxiv-sync-'))
   const path = join(dir, 'saip.yaml')
-  writeFileSync(path, `${readFileSync(tokenConfigPath(), 'utf8')}\n${ARXIV_COLLECTION_YAML}`)
+  writeFileSync(path, `${readFileSync(tokenConfigPath(), 'utf8')}\n${yaml}`)
   return path
 }
 
@@ -129,5 +142,69 @@ describe('arxiv collection sync', () => {
     expect(JSON.parse((await storage.get('collections/arxiv-knowledge/manifest.json'))!).count).toBe(3)
     const documents = (await storage.list('knowledge/')).filter((k) => k.endsWith('/manifest.json'))
     expect(documents).toHaveLength(3)
+  })
+
+  it('downloads full-text PDFs when a search enables full_text', async () => {
+    const storage = new MemoryStorage()
+    const { app } = await bootAuthed({ configPath: configWithArxivCollection(ARXIV_FULLTEXT_COLLECTION_YAML), storage })
+    const pdf = readFileSync(new URL('./fixtures/sample.pdf', import.meta.url))
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(atomResponse(ATOM_SECOND))
+      .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength) })
+    globalThis.fetch = fetchMock as any
+
+    const res = await app.request('/v1/data/collections/arxiv-knowledge/sync', { method: 'POST' })
+    expect(res.status).toBe(200)
+    const report = await res.json()
+    expect(report).toMatchObject({ collection: 'arxiv-knowledge', ingested: 1, duplicates: 0, failed: 0 })
+    expect(report.sources[0].searches[0]).toMatchObject({
+      query: 'parameter-efficient fine-tuning',
+      full_text: true,
+      fetched: 1,
+      ingested: 1,
+      cursor: { last_published: '2024-02-01T00:00:00Z' },
+    })
+    expect(fetchMock.mock.calls[1][0]).toBe('http://arxiv.org/pdf/2402.00001v1')
+
+    const state = JSON.parse((await storage.get('collections/arxiv-knowledge/sources/0-arxiv.json'))!)
+    expect(state.searches[0].full_text).toBe(true)
+    const documents = (await storage.list('knowledge/')).filter((k) => k.endsWith('/manifest.json'))
+    expect(documents).toHaveLength(1)
+    const manifest = JSON.parse((await storage.get(documents[0]))!)
+    expect(manifest).toMatchObject({
+      ext: '.pdf',
+      processed_by: 'pdf-processor',
+      source_revision: '2402.00001v1',
+    })
+    expect(await storage.get(`knowledge/${manifest.id}/processed.md`)).toContain('Hello SAIP PDF')
+  })
+
+  it('resets a saved search cursor when full_text changes', async () => {
+    const storage = new MemoryStorage()
+    const abstractConfig = configWithArxivCollection()
+    const first = await bootAuthed({ configPath: abstractConfig, storage })
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(atomResponse(ATOM_SECOND)) as any
+    const firstSync = await first.app.request('/v1/data/collections/arxiv-knowledge/sync', { method: 'POST' })
+    expect(firstSync.status).toBe(200)
+    const firstState = JSON.parse((await storage.get('collections/arxiv-knowledge/sources/0-arxiv.json'))!)
+    expect(firstState.searches[0].cursor.last_published).toBe('2024-02-01T00:00:00Z')
+
+    const pdf = readFileSync(new URL('./fixtures/sample.pdf', import.meta.url))
+    const fullTextConfig = configWithArxivCollection(ARXIV_FULLTEXT_COLLECTION_YAML)
+    const second = await bootAuthed({ configPath: fullTextConfig, storage })
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(atomResponse(ATOM_SECOND))
+      .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength) })
+    globalThis.fetch = fetchMock as any
+
+    const secondSync = await second.app.request('/v1/data/collections/arxiv-knowledge/sync', { method: 'POST' })
+    expect(secondSync.status).toBe(200)
+    const report = await secondSync.json()
+    expect(report.sources[0].searches[0]).toMatchObject({ full_text: true, ingested: 1, duplicates: 0 })
+    const url = fetchMock.mock.calls[0][0] as string
+    expect(url).not.toContain('submittedDate:[')
+    expect(fetchMock.mock.calls[1][0]).toBe('http://arxiv.org/pdf/2402.00001v1')
+    const state = JSON.parse((await storage.get('collections/arxiv-knowledge/sources/0-arxiv.json'))!)
+    expect(state.searches[0].full_text).toBe(true)
   })
 })

@@ -42,6 +42,8 @@ export interface DocumentBatch {
   commitSha?: string
   /** Newest publication timestamp observed by a search source (arxiv cursor). */
   latestPublished?: string
+  /** Per-document fetch failures that did not abort the batch (for example an arxiv PDF download). */
+  errors?: Array<{ source?: string; code: string; message: string }>
 }
 
 /** Configuration for an ingestion source poll. */
@@ -210,6 +212,10 @@ export interface ArxivConfig extends Omit<IngestionSourceConfig, 'url'> {
   toDate?: string
   /** Result order. Incremental collection syncs use ascending so a capped page walks forward. */
   sortOrder?: 'ascending' | 'descending'
+  /** Download each paper's PDF and ingest its bytes instead of the abstract (#422). */
+  fullText?: boolean
+  /** Delay between sequential PDF downloads. Internal to collection sync; omitted means no delay. */
+  pdfRequestDelayMs?: number
 }
 
 /** arxiv's submittedDate parameter uses YYYYMMDDHHmm in UTC. */
@@ -270,10 +276,49 @@ export function parseArxivAtom(xml: string): ArxivPaper[] {
   return papers
 }
 
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+function arxivTags(cfg: ArxivConfig, paper: ArxivPaper, extra: string[] = []): string[] {
+  return [
+    `arxiv/${cfg.name}`,
+    `arxiv-id:${paper.id}`,
+    ...paper.categories.map((c) => `category:${c}`),
+    ...paper.authors.slice(0, 3).map((a) => `author:${a}`),
+    ...(paper.published ? [`published:${paper.published}`] : []),
+    ...extra,
+  ]
+}
+
+/** Metadata-plus-abstract document used by default and as the fallback when a PDF cannot be fetched. */
+function arxivAbstractDocument(cfg: ArxivConfig, paper: ArxivPaper, extraTags: string[] = []): IngestedDocument {
+  return {
+    source: `${cfg.name}/${paper.id}.md`,
+    source_type: 'document',
+    content: new TextEncoder().encode([
+      `# ${paper.title}`,
+      '',
+      `Authors: ${paper.authors.join(', ')}`,
+      `Categories: ${paper.categories.join(', ')}`,
+      '',
+      '## Abstract',
+      '',
+      paper.abstract,
+      '',
+    ].join('\n')),
+    revision: paper.id,
+    tags: arxivTags(cfg, paper, extraTags),
+  }
+}
+
+function looksLikePdf(bytes: Uint8Array): boolean {
+  return Buffer.from(bytes.subarray(0, Math.min(bytes.byteLength, 1024))).toString('latin1').includes('%PDF-')
+}
+
 /**
  * Arxiv search ingestion source.
- * Queries the arxiv API, parses the Atom response, and produces documents
- * containing paper abstracts (PDF download deferred to Phase 4c full paper processor).
+ * Queries the arxiv API, parses the Atom response, and produces abstract documents by default.
+ * With `fullText`, each paper's PDF is fetched and returned as raw bytes; a failed or oversized
+ * download is reported in `errors` while the abstract document is used as a fallback.
  */
 export const arxivSource: IngestionSource = {
   name: 'arxiv-search',
@@ -306,30 +351,42 @@ export const arxivSource: IngestionSource = {
     const xml = await response.text()
     const papers = parseArxivAtom(xml)
 
-    const documents: IngestedDocument[] = papers.map((paper) => ({
-      source: `${cfg.name}/${paper.id}.md`,
-      source_type: 'document' as const,
-      // For now, content is paper metadata plus the abstract. Full PDF text is Phase 4c.
-      content: new TextEncoder().encode([
-        `# ${paper.title}`,
-        '',
-        `Authors: ${paper.authors.join(', ')}`,
-        `Categories: ${paper.categories.join(', ')}`,
-        '',
-        '## Abstract',
-        '',
-        paper.abstract,
-        '',
-      ].join('\n')),
-      revision: paper.id,
-      tags: [
-        `arxiv/${cfg.name}`,
-        `arxiv-id:${paper.id}`,
-        ...paper.categories.map((c) => `category:${c}`),
-        ...paper.authors.slice(0, 3).map((a) => `author:${a}`),
-        ...(paper.published ? [`published:${paper.published}`] : []),
-      ],
-    }))
+    const documents: IngestedDocument[] = []
+    const errors: Array<{ source?: string; code: string; message: string }> = []
+    const maxPdfBytes = cfg.maxFileSize ?? DEFAULT_MAX_FILE_SIZE
+    const pdfDelay = cfg.pdfRequestDelayMs ?? 0
+    for (let i = 0; i < papers.length; i++) {
+      const paper = papers[i]
+      if (!cfg.fullText) {
+        documents.push(arxivAbstractDocument(cfg, paper))
+        continue
+      }
+      if (i > 0 && pdfDelay > 0) await wait(pdfDelay)
+      const pdfUrl = paper.pdfUrl || `https://arxiv.org/pdf/${paper.id}`
+      const pdfSource = `${cfg.name}/${paper.id}.pdf`
+      let failureCode = 'pdf_fetch_failed'
+      try {
+        const response = await fetch(pdfUrl)
+        if (!response.ok) throw new Error(`arxiv PDF returned ${response.status}: ${response.statusText}`)
+        const bytes = new Uint8Array(await response.arrayBuffer())
+        if (!looksLikePdf(bytes)) throw new Error('arxiv PDF response was not a PDF')
+        if (bytes.byteLength > maxPdfBytes) {
+          failureCode = 'pdf_too_large'
+          throw new Error(`arxiv PDF is ${bytes.byteLength} bytes, exceeding limit ${maxPdfBytes}`)
+        }
+        documents.push({
+          source: pdfSource,
+          source_type: 'document',
+          content: bytes,
+          revision: paper.id,
+          tags: arxivTags(cfg, paper, ['fulltext:pdf']),
+        })
+        continue
+      } catch (error) {
+        errors.push({ source: pdfSource, code: failureCode, message: (error as Error).message })
+        documents.push(arxivAbstractDocument(cfg, paper, ['fulltext:abstract-fallback']))
+      }
+    }
 
     const latestPublished = papers
       .map((paper) => paper.published)
@@ -342,6 +399,7 @@ export const arxivSource: IngestionSource = {
       timestamp: new Date().toISOString(),
       documents,
       ...(latestPublished ? { latestPublished } : {}),
+      ...(errors.length ? { errors } : {}),
     }
   },
 }
