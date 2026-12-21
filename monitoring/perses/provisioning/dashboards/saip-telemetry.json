@@ -1,0 +1,992 @@
+{
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "saip-telemetry",
+    "project": "saip"
+  },
+  "spec": {
+    "display": {
+      "name": "SAIP Telemetry \u2014 Scrape & Metrics Catalog",
+      "description": "Scrape health across jobs, Prometheus runtime health and a live, filterable catalog of every metric in Prometheus."
+    },
+    "duration": "6h",
+    "refreshInterval": "30s",
+    "links": [
+      {
+        "name": "SAIP Platform \u2014 Overview",
+        "url": "/projects/saip/dashboards/saip-platform",
+        "tooltip": "Health, top-line metrics and the map of the specialized dashboards.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Inference \u2014 vLLM Engine",
+        "url": "/projects/saip/dashboards/saip-inference-engine",
+        "tooltip": "Every vLLM 0.31.0 engine metric: capacity, tokens, caches, latency, request shape, HTTP server and process/Python runtime.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Inference \u2014 Gateway",
+        "url": "/projects/saip/dashboards/saip-inference-gateway",
+        "tooltip": "Gateway business counters and HTTP traffic by matched route (rate, latency, errors).",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Training \u2014 Learning & Jobs",
+        "url": "/projects/saip/dashboards/saip-training",
+        "tooltip": "Learning-job lifecycle, durations by outcome, queue activity and benchmark fidelity.",
+        "targetBlank": false
+      }
+    ],
+    "panels": {
+      "About": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "How to read the telemetry dashboard"
+          },
+          "plugin": {
+            "kind": "Markdown",
+            "spec": {
+              "text": "This is the monitoring-of-monitoring view: **are the scrape targets healthy**, **how is Prometheus itself doing**, and **what metrics exist**.\n\nThe two catalog tables query Prometheus itself with `count by (job, __name__)`; they list every series name Prometheus holds \u2014 SAIP, vLLM and Prometheus's own runtime \u2014 including histogram `_bucket`/`_sum`/`_count` and `_created` companions. Click a column header to sort and use the column filters to search (for example filter `__name__` by `vllm:` or `saip_`).\n\nThe Prometheus runtime section graphs the health essentials (process CPU/RSS/FDs, Go heap/GC/goroutines, TSDB head, samples appended, storage, WAL, compactions, HTTP handler). Other Go runtime internals are discoverable in the catalog."
+            }
+          }
+        }
+      },
+      "TargetsUp": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Scrape targets up",
+            "description": "up \u2014 1 per job while Prometheus can reach it."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "up",
+                    "seriesNameFormat": "{{job}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ScrapeDuration": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Scrape duration (s) by job",
+            "description": "scrape_duration_seconds \u2014 how long each scrape takes."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_duration_seconds"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ScrapeSamples": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Scraped samples by job",
+            "description": "scrape_samples_scraped and scrape_samples_post_metric_relabeling."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_samples_scraped",
+                    "seriesNameFormat": "{{job}} scraped"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_samples_post_metric_relabeling",
+                    "seriesNameFormat": "{{job}} after relabeling"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ScrapeSeriesAdded": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Series added by scrape",
+            "description": "scrape_series_added \u2014 new time series introduced by a scrape."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_series_added"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "PromCPU": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prometheus CPU (cores)",
+            "description": "rate(process_cpu_seconds_total{job=\"prometheus\"}[5m])."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "rate(process_cpu_seconds_total{job=\"prometheus\"}[5m])"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "PromMemory": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prometheus memory (bytes)",
+            "description": "process_resident_memory_bytes and process_virtual_memory_bytes for Prometheus."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "process_resident_memory_bytes{job=\"prometheus\"}",
+                    "seriesNameFormat": "RSS"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "process_virtual_memory_bytes{job=\"prometheus\"}",
+                    "seriesNameFormat": "Virtual"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "PromGoroutines": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prometheus goroutines & threads",
+            "description": "go_goroutines and go_threads."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "go_goroutines{job=\"prometheus\"}",
+                    "seriesNameFormat": "goroutines"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "go_threads{job=\"prometheus\"}",
+                    "seriesNameFormat": "threads"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "PromHeap": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prometheus Go heap (bytes)",
+            "description": "go_memstats_heap_alloc_bytes and go_memstats_heap_inuse_bytes."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "go_memstats_heap_alloc_bytes{job=\"prometheus\"}",
+                    "seriesNameFormat": "heap alloc"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "go_memstats_heap_inuse_bytes{job=\"prometheus\"}",
+                    "seriesNameFormat": "heap in use"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "PromGC": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prometheus average GC pause (s)",
+            "description": "rate(go_gc_duration_seconds_sum[5m]) / rate(go_gc_duration_seconds_count[5m])."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "rate(go_gc_duration_seconds_sum{job=\"prometheus\"}[5m]) / clamp_min(rate(go_gc_duration_seconds_count{job=\"prometheus\"}[5m]), 1e-9)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "PromFDs": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prometheus file descriptors",
+            "description": "process_open_fds and process_max_fds."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "process_open_fds{job=\"prometheus\"}",
+                    "seriesNameFormat": "open"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "process_max_fds{job=\"prometheus\"}",
+                    "seriesNameFormat": "max"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "PromUptime": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prometheus uptime (s)",
+            "description": "time() - process_start_time_seconds{job=\"prometheus\"}."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "time() - process_start_time_seconds{job=\"prometheus\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "PromTSDBHead": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prometheus TSDB head",
+            "description": "prometheus_tsdb_head_series and prometheus_tsdb_head_chunks."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "prometheus_tsdb_head_series{job=\"prometheus\"}",
+                    "seriesNameFormat": "head series"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "prometheus_tsdb_head_chunks{job=\"prometheus\"}",
+                    "seriesNameFormat": "head chunks"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "PromSamplesAppended": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prometheus samples appended (per s)",
+            "description": "rate(prometheus_tsdb_head_samples_appended_total[5m]) by type."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (type) (rate(prometheus_tsdb_head_samples_appended_total{job=\"prometheus\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "PromStorage": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prometheus storage (bytes)",
+            "description": "prometheus_tsdb_storage_blocks_bytes and prometheus_tsdb_wal_storage_size_bytes."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "prometheus_tsdb_storage_blocks_bytes{job=\"prometheus\"}",
+                    "seriesNameFormat": "blocks bytes"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "prometheus_tsdb_wal_storage_size_bytes{job=\"prometheus\"}",
+                    "seriesNameFormat": "WAL bytes"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "PromCompactions": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prometheus compactions (per s)",
+            "description": "rate(prometheus_tsdb_compactions_total[5m]) and rate(prometheus_tsdb_compactions_failed_total[5m])."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "rate(prometheus_tsdb_compactions_total{job=\"prometheus\"}[5m])",
+                    "seriesNameFormat": "compactions/s"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "rate(prometheus_tsdb_compactions_failed_total{job=\"prometheus\"}[5m])",
+                    "seriesNameFormat": "failed/s"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "PromHTTP": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prometheus HTTP handler",
+            "description": "rate(promhttp_metric_handler_requests_total[5m]) by code, and promhttp_metric_handler_requests_in_flight."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (code) (rate(promhttp_metric_handler_requests_total{job=\"prometheus\"}[5m]))",
+                    "seriesNameFormat": "{{code}}"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "promhttp_metric_handler_requests_in_flight{job=\"prometheus\"}",
+                    "seriesNameFormat": "in flight"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "PromBuild": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prometheus build info",
+            "description": "prometheus_build_info \u2014 version and revision labels."
+          },
+          "plugin": {
+            "kind": "Table",
+            "spec": {
+              "enableFiltering": true,
+              "enableSorting": true,
+              "pagination": true
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "prometheus_build_info{job=\"prometheus\"}",
+                    "instant": true
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "CatalogApplication": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Application metrics catalog \u2014 every SAIP & engine metric",
+            "description": "Every metric name Prometheus holds for saip-inference, saip-training and vllm-engine (including scrape_* series) with its series count. Filter/sort columns to search."
+          },
+          "plugin": {
+            "kind": "Table",
+            "spec": {
+              "enableFiltering": true,
+              "enableSorting": true,
+              "pagination": true,
+              "columnSettings": [
+                {
+                  "name": "__name__",
+                  "header": "Metric"
+                },
+                {
+                  "name": "job",
+                  "header": "Job"
+                },
+                {
+                  "name": "value",
+                  "header": "Series"
+                }
+              ]
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "count by (job, __name__) ({job=~\"saip-.*|vllm-engine\"})",
+                    "instant": true
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "CatalogPrometheus": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Prometheus runtime metrics catalog",
+            "description": "Every metric name Prometheus holds for its own runtime (Go, process, TSDB, scrape, HTTP) with its series count. Filter/sort columns to search."
+          },
+          "plugin": {
+            "kind": "Table",
+            "spec": {
+              "enableFiltering": true,
+              "enableSorting": true,
+              "pagination": true,
+              "columnSettings": [
+                {
+                  "name": "__name__",
+                  "header": "Metric"
+                },
+                {
+                  "name": "job",
+                  "header": "Job"
+                },
+                {
+                  "name": "value",
+                  "header": "Series"
+                }
+              ]
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "count by (job, __name__) ({job=\"prometheus\"})",
+                    "instant": true
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Scrape health (all jobs)",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/TargetsUp"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/ScrapeDuration"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/ScrapeSamples"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/ScrapeSeriesAdded"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Prometheus runtime",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/PromCPU"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/PromMemory"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/PromGoroutines"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/PromHeap"
+              }
+            },
+            {
+              "x": 8,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/PromGC"
+              }
+            },
+            {
+              "x": 16,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/PromFDs"
+              }
+            },
+            {
+              "x": 0,
+              "y": 14,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/PromUptime"
+              }
+            },
+            {
+              "x": 8,
+              "y": 14,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/PromTSDBHead"
+              }
+            },
+            {
+              "x": 16,
+              "y": 14,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/PromSamplesAppended"
+              }
+            },
+            {
+              "x": 0,
+              "y": 21,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/PromStorage"
+              }
+            },
+            {
+              "x": 8,
+              "y": 21,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/PromCompactions"
+              }
+            },
+            {
+              "x": 16,
+              "y": 21,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/PromHTTP"
+              }
+            },
+            {
+              "x": 0,
+              "y": 28,
+              "width": 8,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/PromBuild"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Metrics catalog (live)",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 24,
+              "height": 16,
+              "content": {
+                "$ref": "#/spec/panels/CatalogApplication"
+              }
+            },
+            {
+              "x": 0,
+              "y": 16,
+              "width": 24,
+              "height": 16,
+              "content": {
+                "$ref": "#/spec/panels/CatalogPrometheus"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

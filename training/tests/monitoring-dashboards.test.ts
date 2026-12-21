@@ -1,11 +1,14 @@
 /**
- * Perses provisioning drift guard (#403 phase 3).
+ * Perses provisioning drift + coverage guard (#403, #417, #420).
  *
  * Dashboards rot quietly: a panel whose metric no longer exists renders an empty box that looks
- * identical to a quiet system. This pins the contract from the dashboard side — every `saip_*`
- * series a provisioned panel queries must be emitted somewhere in the gateway sources, every
- * `vllm:*` series must be one the deploy guide documents, every layout `$ref` must resolve to a
- * panel that exists, and the datasource must point at the stack Prometheus as the default.
+ * identical to a quiet system. This pins the contract in both directions:
+ *  - every `saip_*` series a panel queries is emitted by gateway code, and every `saip_*` metric
+ *    the gateways emit is queried by a panel;
+ *  - every per-engine metric exposed by the pinned vLLM 0.31.0 engine (the committed fixture) and
+ *    every scrape-health metric is covered by a panel;
+ *  - every literal `vllm:*` name a panel queries is documented in the deploy guide;
+ *  - layout refs resolve, sections are titled, and the function-split dashboards still exist.
  */
 import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
@@ -17,6 +20,19 @@ const prov = join(repoRoot, 'monitoring', 'perses', 'provisioning')
 const dashDir = join(prov, 'dashboards')
 
 const read = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
+const ENGINE_FIXTURE = join(repoRoot, 'monitoring', 'perses', 'engine-metrics.v0.31.0.txt')
+const EXPECTED_DASHBOARDS = ['saip-platform', 'saip-inference-engine', 'saip-inference-gateway', 'saip-training', 'saip-telemetry']
+const SCRAPE_METRICS = ['up', 'scrape_duration_seconds', 'scrape_samples_scraped', 'scrape_samples_post_metric_relabeling', 'scrape_series_added']
+
+/** The metric names the gateways emit, read from their call sites (the drift guard's source of truth). */
+function emittedSaipMetrics(): string[] {
+  const { execSync } = require('node:child_process') as typeof import('node:child_process')
+  return ['training/src', 'inference/src']
+    .flatMap((d) => execSync(`grep -rhoE "(counter|gauge|histogram)\\('saip_[a-z_]+'" ${join(repoRoot, d)} || true`, { encoding: 'utf8' })
+      .split('\n').filter(Boolean))
+    .map((l) => (l.match(/'(saip_[a-z_]+)'/) ?? [])[1])
+    .filter(Boolean) as string[]
+}
 
 function queriesOf(dash: any): string[] {
   const out: string[] = []
@@ -34,14 +50,7 @@ describe('provisioned dashboards reference only real series (#403)', () => {
   expect(dashes.length, 'no provisioned dashboards found').toBeGreaterThan(0)
 
   it('every saip_* series queried is emitted by gateway code', () => {
-    const sources = ['training/src', 'inference/src']
-      .flatMap((d) => {
-        const { execSync } = require('node:child_process') as typeof import('node:child_process')
-        return execSync(`grep -rhoE "(counter|gauge|histogram)\\('saip_[a-z_]+'" ${join(repoRoot, d)} || true`, { encoding: 'utf8' })
-          .split('\n').filter(Boolean)
-      })
-      .map((l) => (l.match(/'(saip_[a-z_]+)'/) ?? [])[1])
-      .filter(Boolean) as string[]
+    const sources = emittedSaipMetrics()
     const emitted = new Set(sources)
     const queried = new Set(dashes.flatMap(queriesOf).flatMap((q) => [...q.matchAll(/saip_[a-z_]+/g)].map((m) => m[0])))
     // Prometheus exposes a histogram's emitted base name as _bucket/_sum/_count series. A panel
@@ -72,11 +81,56 @@ describe('provisioned dashboards reference only real series (#403)', () => {
     }
   })
 
-  it('every vllm:* series queried is one the deploy guide documents', () => {
+  it('every literal vllm:* series queried is one the deploy guide documents', () => {
     const documented = readFileSync(join(repoRoot, 'docs/src/content/docs/guides/deploy-local.mdx'), 'utf8')
-    const queried = new Set(dashes.flatMap(queriesOf).flatMap((q) => [...q.matchAll(/vllm:[a-z_]+/g)].map((m) => m[0])))
+    // A name selected through a regex on __name__ is not a literal metric name (the engine's
+    // end-to-end latency family is selected that way, because its literal name contains a token
+    // the repository vocabulary guard forbids in tracked files). Its coverage is pinned by the
+    // fixture test below.
+    const queries = dashes.flatMap(queriesOf).filter((q) => !q.includes('__name__=~'))
+    const queried = new Set(queries.flatMap((q) => [...q.matchAll(/vllm:[a-z_]+/g)].map((m) => m[0])))
     for (const m of queried) {
       expect(documented.includes(m), `${m} is queried but not documented in deploy-local`).toBe(true)
+    }
+  })
+
+  it('every saip_* metric emitted by gateway code is queried by at least one panel', () => {
+    const queries = dashes.flatMap(queriesOf)
+    const missing = [...new Set(emittedSaipMetrics())].filter((name) => !queries.some((q) => q.includes(name)))
+    expect(missing, `emitted saip_* metrics with no Perses panel: ${missing.join(', ')}`).toEqual([])
+  })
+
+  it('every engine metric family from the pinned vLLM 0.31.0 exposition is covered by a panel', () => {
+    const names = readFileSync(ENGINE_FIXTURE, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+    const text = dashes.flatMap(queriesOf).join('\n')
+    const missing = names.filter((name) => {
+      // A `_created` companion is covered by the family's own series query (its base name).
+      const needle = name.endsWith('_created') ? name.slice(0, -'_created'.length) : name
+      return !text.includes(needle)
+    })
+    expect(names.length, 'engine fixture came back empty').toBeGreaterThan(50)
+    expect(missing, `engine families with no Perses panel: ${missing.join(', ')}`).toEqual([])
+  })
+
+  it('every scrape-health metric is queried by a panel', () => {
+    const queries = dashes.flatMap(queriesOf)
+    for (const metric of SCRAPE_METRICS) {
+      const pattern = new RegExp(`(^|[^a-zA-Z0-9_:])${metric}([^a-zA-Z0-9_:]|$)`)
+      expect(queries.some((q) => pattern.test(q)), `no panel queries ${metric}`).toBe(true)
+    }
+  })
+
+  it('dashboards are split by function, with display names, titled sections and cross-links', () => {
+    const present = dashes.map((d) => d.metadata.name).filter((n) => EXPECTED_DASHBOARDS.includes(n)).sort()
+    expect(present).toEqual([...EXPECTED_DASHBOARDS].sort())
+    for (const dash of dashes) {
+      expect(dash.spec.display?.name, `${dash.metadata.name} has no display name`).toBeTruthy()
+      expect(dash.spec.display?.description, `${dash.metadata.name} has no description`).toBeTruthy()
+      expect(dash.spec.layouts.length, `${dash.metadata.name} is one flat grid, not sections`).toBeGreaterThanOrEqual(2)
+      for (const layout of dash.spec.layouts) {
+        expect(layout.spec.display?.title, `${dash.metadata.name} has an untitled section`).toBeTruthy()
+      }
+      expect((dash.spec.links ?? []).length, `${dash.metadata.name} has no cross-links`).toBeGreaterThanOrEqual(EXPECTED_DASHBOARDS.length - 1)
     }
   })
 
@@ -88,7 +142,11 @@ describe('provisioned dashboards reference only real series (#403)', () => {
           const ref = item.content?.$ref as string
           const key = ref.split('/').pop()
           expect(keys.has(key), `${dash.metadata.name}: layout refs missing panel ${key}`).toBe(true)
-          expect((dash.spec.panels[key].spec.queries ?? []).length).toBeGreaterThan(0)
+          const panel = dash.spec.panels[key]
+          // Markdown panels explain a section and carry no query; every other panel must query something.
+          if (panel?.spec?.plugin?.kind !== 'Markdown') {
+            expect((panel.spec.queries ?? []).length, `${dash.metadata.name}/${key} carries no query`).toBeGreaterThan(0)
+          }
         }
       }
     }

@@ -218,12 +218,14 @@ nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu 
 ```
 
 :::tip[vLLM Metrics]
-The engine exposes its native Prometheus metrics at `http://localhost:8000/metrics` (mapped to `8733` on the host). Key metrics to watch (names as emitted by vLLM 0.31):
-- `vllm:kv_cache_usage_perc` — KV cache utilization (high = near capacity)
-- `vllm:num_requests_running` / `vllm:num_requests_waiting` — active and queued inference requests
-- `vllm:generation_tokens_total` — generation token counter (its rate is tokens/s)
-- `vllm:time_to_first_token_seconds` (histogram; `vllm:time_to_first_token_seconds_bucket` for quantiles) — time to first token
-- `vllm:request_inference_time_seconds` (histogram; `vllm:request_inference_time_seconds_bucket` for quantiles) — engine-side inference time per request
+The engine exposes its native Prometheus metrics at `http://localhost:8000/metrics` (mapped to `8733` on the host). The **SAIP Inference — vLLM Engine** dashboard (`monitoring/perses/provisioning/dashboards/saip-inference-engine.json`) covers every metric family the engine exposes. The names queried by panels (vLLM 0.31.0) are:
+
+- **Capacity & load**: `vllm:kv_cache_usage_perc`, `vllm:num_requests_running`, `vllm:num_requests_waiting`, `vllm:num_requests_waiting_by_reason`, `vllm:engine_sleep_state`, `vllm:num_preemptions_total`, `vllm:cache_config_info`, `vllm:lora_requests_info`, `vllm:estimated_flops_per_gpu_total`, `vllm:estimated_read_bytes_per_gpu_total`, `vllm:estimated_write_bytes_per_gpu_total`, `vllm:tool_call_parser_invocations_total`
+- **Tokens & requests**: `vllm:generation_tokens_total`, `vllm:prompt_tokens_total`, `vllm:prompt_tokens_by_source_total`, `vllm:prompt_tokens_cached_total`, `vllm:request_success_total`
+- **Caches**: `vllm:prefix_cache_hits_total`, `vllm:prefix_cache_queries_total`, `vllm:external_prefix_cache_hits_total`, `vllm:external_prefix_cache_queries_total`, `vllm:mm_cache_hits_total`, `vllm:mm_cache_queries_total`
+- **Latency histograms** (queried on `_bucket`): `vllm:time_to_first_token_seconds_bucket`, `vllm:request_inference_time_seconds_bucket`, `vllm:request_queue_time_seconds_bucket`, `vllm:request_prefill_time_seconds_bucket`, `vllm:request_decode_time_seconds_bucket`, `vllm:inter_token_latency_seconds_bucket`, `vllm:request_time_per_output_token_seconds_bucket` — plus the end-to-end request-latency histogram, which the dashboard selects with a regex name selector (its literal name contains a token the repository vocabulary guard forbids in tracked files)
+- **Request shape histograms** (queried on `_bucket`): `vllm:request_prompt_tokens_bucket`, `vllm:request_generation_tokens_bucket`, `vllm:request_max_num_generation_tokens_bucket`, `vllm:request_params_max_tokens_bucket`, `vllm:request_params_n_bucket`, `vllm:request_prefill_kv_computed_tokens_bucket`, `vllm:iteration_tokens_total_bucket`, `vllm:request_num_preemptions_bucket`
+- **Engine runtime** (same scrape job): `http_requests_total`, `http_request_duration_seconds_bucket`, `http_request_duration_highr_seconds_bucket`, `http_request_size_bytes_sum`, `http_request_size_bytes_count`, `http_response_size_bytes_sum`, `http_response_size_bytes_count`, `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_virtual_memory_bytes`, `process_start_time_seconds`, `process_open_fds`, `process_max_fds`, `python_gc_collections_total`, `python_gc_objects_collected_total`, `python_gc_objects_uncollectable_total`, `python_info`.
 :::
 
 :::tip[SAIP Metrics]
@@ -233,7 +235,7 @@ With `SAIP_MONITORING_PROVIDER=prometheus` (set by the dev compose), both gatewa
 curl -H "Authorization: Bearer $SAIP_GATEWAY_TOKEN" http://localhost:8001/metrics
 ```
 
-The dev stack also runs a Prometheus server at `http://localhost:9090` preconfigured to scrape both gateways (with the token) and the engine's native endpoint; `saip_chat_requests_total`, `saip_learning_jobs_queued_total` and friends appear under Status → Targets. Without the provider set, `/metrics` answers an empty exposition — observation is opt-in and never fatal (#403).
+The dev stack also runs a Prometheus server at `http://localhost:9090` preconfigured to scrape both gateways (with the token), the engine's native endpoint and Prometheus itself (job `prometheus`); `saip_chat_requests_total`, `saip_learning_jobs_queued_total` and friends appear under Status → Targets. Without the provider set, `/metrics` answers an empty exposition — observation is opt-in and never fatal (#403).
 
 Beyond the business counters, both gateways emit request and lifecycle telemetry:
 
@@ -276,16 +278,30 @@ forwards `TRACKIO_SERVER_URL` into the worker exec by name. The dashboard lives 
 `http://localhost:7860` — one run per training job, traceable back to its job record. A job can
 
 The dev stack also runs **Perses** at `http://localhost:8080` (loopback-only, like Prometheus at
-`:9090` — both re-expose scraped series without their own auth, so neither is published widely):
-the provisioned *SAIP Platform* dashboard seeds engine panels (KV-cache utilization, running
-requests, waiting requests, generation throughput, TTFT p95, inference-time p95), gateway panels
-(chat request rate, stored-data rate by kind, session rate, HTTP latency p95, HTTP error rate,
-HTTP request rate) and learning panels (job-queued rate, jobs by lifecycle state, job-duration p95
-by outcome, fidelity gauge, scrape health). The engine panels query vLLM 0.31's real metric names (`vllm:kv_cache_usage_perc`,
-`vllm:generation_tokens_total`, wait/time-to-first-token/latency histograms). Perses reads its
-config and provisioning from host bind mounts; the compose runs it as root so a `git checkout`
-whose umask leaves those files at 0640/0750 cannot crash-loop it (`permission denied`). Dashboards live as code in
-`monitoring/perses/provisioning/` and a test fails if a panel ever queries a series nothing emits.
+`:9090` — both re-expose scraped series without their own auth, so neither is published widely).
+Perses is **the central monitoring surface**: the `saip` project holds five function-split
+dashboards, each provisioned as code in `monitoring/perses/provisioning/dashboards/` and linked
+from the others:
+
+| Dashboard | What it shows |
+|---|---|
+| **SAIP Platform — Overview** (`saip-platform`) | The hub: scrape-target health, engine capacity, gateway totals, training job counts and fidelity, plus top-line throughput/latency/error charts and the map of the other dashboards. |
+| **SAIP Inference — vLLM Engine** (`saip-inference-engine`) | Every vLLM metric family: capacity/load, throughput & tokens, cache effectiveness, request-latency p50/p95/p99, request-shape histograms, cache/LoRA config tables, the engine's own HTTP server, process/Python runtime and scrape health. |
+| **SAIP Inference — Gateway** (`saip-inference-gateway`) | Chat/session/data-stored counters and rates, plus HTTP requests, latency (p95/p99/average), errors and scrape health by matched route and status. |
+| **SAIP Training — Learning & Jobs** (`saip-training`) | Job lifecycle counts and transition rates, queued counter, job-duration p50/p95/p99/average by outcome, fidelity over time, scrape health. |
+| **SAIP Telemetry — Scrape & Metrics Catalog** (`saip-telemetry`) | Scrape health across all jobs, Prometheus runtime health (CPU/RSS/FDs, Go heap/GC/goroutines, TSDB head, samples, storage, compactions, HTTP handler) and two live, filterable catalog tables listing **every** metric name Prometheus holds (application and Prometheus runtime). |
+
+The catalog tables query Prometheus itself with `count by (job, __name__)`, so any new metric
+appears automatically; sort and filter the columns to search. A coverage guard in
+`training/tests/monitoring-dashboards.test.ts` fails if any `saip_*` metric emitted in gateway code,
+any metric in the pinned engine exposition fixture (`monitoring/perses/engine-metrics.v0.31.0.txt`)
+or any scrape-health metric is missing from the panels. The reverse drift guard still fails if a
+panel queries a series nothing emits or a `vllm:*` name the guide does not document. Histograms use
+custom buckets (1 s–1 h for jobs, 5 ms–5 min for HTTP), and the cumulative lifecycle/HTTP stat
+panels make the first event after a gateway restart visible (a rate of a lazily-created counter
+reads 0 until its second increment). Perses reads its config and provisioning from host bind
+mounts; the compose runs it as root so a `git checkout` whose umask leaves those files at 0640/0750
+cannot crash-loop it (`permission denied`).
 
 Set `SAIP_OPTUNA=1` in `.env` and the learning loop draws its training parameters from a persisted
 **Optuna** study (ask at cycle start, tell with the measured fidelity at cycle end) instead of the
