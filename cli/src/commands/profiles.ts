@@ -11,7 +11,7 @@
  */
 import type { Context } from 'cordis'
 import { existsSync } from 'node:fs'
-import { loadYamlConfig, resolveConfigFile } from '@saip/shared'
+import { loadYamlConfig, readServiceProfileConfig, resolveConfigFile } from '@saip/shared'
 import {
   validateProfiles,
   resolveProfile,
@@ -221,7 +221,7 @@ export function profileBlocks(report: ProfileReport): Block[] {
  * surface as the report's own configuration error (exit 1) rather than a stack trace, so a
  * missing variable names itself instead of looking like a broken profile.
  */
-export function loadProfiles(path?: string): { profiles?: ProfileMap; profile?: string; model?: string; error?: string; loadedFrom?: string } {
+export function loadProfiles(path?: string): { profiles?: ProfileMap; profile?: string; model?: string; error?: string; loadedFrom?: string; deprecations?: string[] } {
   // Explicit path wins; otherwise search upward from cwd so an installed CLI works from any
   // directory. loadedFrom is reported so a global install cannot silently read another
   // project's configuration.
@@ -232,7 +232,14 @@ export function loadProfiles(path?: string): { profiles?: ProfileMap; profile?: 
   path = at
   try {
     const doc: any = loadYamlConfig(path!)
-    return { profiles: doc.profiles, profile: doc.profile, model: doc.model?.base, loadedFrom: path }
+    const service = readServiceProfileConfig(doc as Record<string, unknown>)
+    return {
+      profiles: service.profiles,
+      profile: service.profile,
+      model: doc.model?.base,
+      loadedFrom: path,
+      ...(service.deprecations.length ? { deprecations: service.deprecations } : {}),
+    }
   } catch (err) {
     return { error: `cannot load ${path}: ${(err as Error).message}` }
   }
@@ -253,7 +260,7 @@ export async function resolveForHost(options: Record<string, unknown> = {}, deps
     model ??= loaded.model
     requested ??= loaded.profile
     if (!profiles || !Object.keys(profiles).length) {
-      return refuse('no_profiles_block', 'no `profiles:` block in saip.yaml — declare at least one tier')
+      return refuse('no_profiles_block', 'no `serviceProfiles:` (or legacy `profiles:`) block in saip.yaml — declare at least one tier')
     }
   }
   const errors = validateProfiles(profiles)

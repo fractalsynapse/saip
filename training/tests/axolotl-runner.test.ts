@@ -867,6 +867,27 @@ describe('tier training defaults reach the emitted config (#297)', () => {
     } finally { (process.stderr as any).write = origWarn }
   })
 
+  it('selects a tier through serviceProfiles/serviceProfile and the service-profile environment name', async () => {
+    const { applyTierTrainingDefaults } = await import('../src/lib/axolotl-config.js')
+    const modern = {
+      serviceProfile: 'full-loop-12gb',
+      serviceProfiles: {
+        'full-loop-12gb': { training: { sequence_len: 2048, optimizer: 'adamw_bnb_8bit', precision: 'bf16', gradient_checkpointing: true } },
+      },
+      training: {
+        precision: '4bit',
+        methods: { corrective_sft: { sequence_len: 4096 } },
+      },
+      adapter: { default_rank: 16 },
+    }
+    const merged: any = applyTierTrainingDefaults(modern as never, {})
+    expect(merged.training.optimizer, 'serviceProfile did not select the tier').toBe('adamw_bnb_8bit')
+    expect(merged.training.precision, 'top-level precision must still win').toBe('4bit')
+
+    const envd: any = applyTierTrainingDefaults({ ...modern, serviceProfile: undefined } as never, { SAIP_SERVICE_PROFILE: 'full-loop-12gb' })
+    expect(envd.training.optimizer, 'SAIP_SERVICE_PROFILE did not select the tier').toBe('adamw_bnb_8bit')
+  })
+
   it('the MIRRORED axolotl.yaml of a job under a selected tier carries the tier keys', async () => {
     const { applyTierTrainingDefaults } = await import('../src/lib/axolotl-config.js')
     const { seededStore } = await import('./helpers/corpus.js')

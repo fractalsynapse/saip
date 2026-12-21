@@ -28,14 +28,15 @@ model:
 # Deliberately NOT pinned: hard-coding a tier here would cap a 16 GB dev machine at the
 # 8 GB tier forever. Pin it only to hold a machine down on purpose (CI, a shared GPU, or
 # reproducing a report), or pass `--profile` for a single run.
-# profile: inference-8gb
+# serviceProfile: inference-8gb
 
 # Profile selection: deliberately NOT pinned in this shipped file — a pin here would cap every machine
 # that runs it at one tier, so engine resolution probes the GPU and picks the highest tier the card
 # satisfies (pinned by inference/tests/config.test.ts). For TRAINING defaults (#297) the tier is
-# selected by `SAIP_PROFILE` in the host environment — this machine's .env sets
-# SAIP_PROFILE=full-loop-12gb — or by adding a top-level `profile:` key on a single-machine deployment.
-profiles:
+# selected by `SAIP_SERVICE_PROFILE` in the host environment — this machine's .env sets
+# SAIP_PROFILE=full-loop-12gb, which remains a legacy alias — or by adding a top-level
+# `serviceProfile:` key on a single-machine deployment. `profiles:` now names model profiles (#422).
+serviceProfiles:
   # Measured on an RTX 3080 Laptop (SM 8.6): 6,988 MiB peak, coherent generation,
   # working tool calls, 4 LoRA slots loaded.
   inference-8gb:
@@ -89,7 +90,7 @@ profiles:
       enable_auto_tool_choice: true
       tool_call_parser: qwen3_coder
     training:
-      # Applied since #297 when this tier is selected (top-level `profile:` or SAIP_PROFILE): these keys
+      # Applied since #297 when this tier is selected (top-level `serviceProfile:` or SAIP_SERVICE_PROFILE): these keys
       # are the LOWEST layer of one precedence chain — tier < top-level `training:` <
       # `training.methods.<strategy>` < adapter `training.params` < job `params` — resolved once at the
       # training composition root, asserted on the mirrored axolotl.yaml by test. On this host the

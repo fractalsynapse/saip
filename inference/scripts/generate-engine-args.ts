@@ -49,10 +49,11 @@ function die(message: string, code = EXIT_ERROR): never {
 
 async function main(): Promise<void> {
   const config = loadConfig(process.env.SAIP_CONFIG ?? resolve(here, '../../saip.yaml'))
-  const profiles = config.profiles as ProfileMap
-  if (!Object.keys(profiles).length) die('no profiles declared in saip.yaml (add a `profiles:` block)')
+  for (const warning of config.deprecations ?? []) console.error(`[engine-args] WARNING: ${warning}`)
+  const profiles = config.serviceProfiles as ProfileMap
+  if (!Object.keys(profiles).length) die('no service profiles declared in saip.yaml (add a `serviceProfiles:` block)')
 
-  const requested = process.env.SAIP_PROFILE ?? config.profile
+  const requested = process.env.SAIP_SERVICE_PROFILE ?? process.env.SAIP_PROFILE ?? config.serviceProfile
   const ctx = new Context()
   await ctx.plugin(ProfileService, {
     profiles,

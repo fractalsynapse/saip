@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 ### Added
+- **Service-profile config reader with migration warnings (#422).** `readServiceProfileConfig()` accepts the canonical `serviceProfiles`/`serviceProfile` keys, recognises legacy hardware-shaped `profiles`/`profile` blocks, leaves model-profile-shaped data for the composition layer, and returns the deprecation messages the gateways and CLI surface.
+
+### Added
 - **`LearningJobStatus` gains `cancelled` (#355).** A queued job was immortal: two jobs deferred by a misconfigured VRAM gate were claimed and promoted hours later by the next gateway to boot, creating adapter versions nobody asked for. The new terminal status lets an operator stop a job; the claim loop's queued-only filters (`nextQueued` hint and confirmation read) exclude it by construction, pinned by tests including the stale-index case.
 
 ### Added

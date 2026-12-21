@@ -8,7 +8,7 @@
  */
 
 import { existsSync } from 'node:fs'
-import { loadYamlConfig } from '@saip/shared'
+import { loadYamlConfig, readServiceProfileConfig } from '@saip/shared'
 import type { AdapterDefinition, LibraryDefinition, UserEntry, ApiTokenConfig, StorageConfig } from '@saip/shared'
 import type { ProfileMap } from '@saip/shared'
 
@@ -61,9 +61,9 @@ export interface SaipRuntimeConfig {
   deprecations?: string[]
   model: ModelConfig
   /** Active service profile name; undefined means auto-resolve from the probed GPU. */
-  profile?: string
+  serviceProfile?: string
   /** Declared service profiles (hardware contract) — validated by `ProfileService`. */
-  profiles: ProfileMap
+  serviceProfiles: ProfileMap
   users: UserEntry[]
   adapters: AdapterDefinition[]
   /** Declared knowledge selectors, materialized by the Data API (#196). */
@@ -85,7 +85,7 @@ export interface SaipRuntimeConfig {
 
 const DEFAULTS: SaipRuntimeConfig = {
   model: { base: '' },
-  profiles: {},
+  serviceProfiles: {},
   users: [],
   adapters: [],
   inference: { port: 8000, maxLoras: 4, systemone: { enabled: false } },
@@ -119,6 +119,8 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
   // told a security-shaped setting they set does nothing. Silence here is what made #90 a
   // liability for two releases.
   const deprecations: string[] = []
+  const serviceProfiles = readServiceProfileConfig(raw as Record<string, unknown>)
+  deprecations.push(...serviceProfiles.deprecations)
   const legacyAdmin = raw.security?.ui?.admin_secret
   if (legacyAdmin) {
     deprecations.push(
@@ -139,10 +141,10 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
       language_model_only: m.language_model_only === undefined ? undefined : !!m.language_model_only,
       kv_cache_dtype: m.kv_cache_dtype,
     },
-    profile: raw.profile === undefined ? undefined : String(raw.profile),
-    // Passed through unvalidated: ProfileService (shared) owns profile semantics, so the
+    serviceProfile: serviceProfiles.profile,
+    // Passed through unvalidated: ProfileService (shared) owns tier semantics, so the
     // loader stays a parser and every package can validate the same way.
-    profiles: raw.profiles && typeof raw.profiles === 'object' ? (raw.profiles as ProfileMap) : {},
+    serviceProfiles: serviceProfiles.profiles,
     users: Array.isArray(raw.users) ? raw.users : [],
     adapters: Array.isArray(raw.adapters) ? raw.adapters : [],
     // Malformed entries are dropped rather than thrown on: the section is additive, and a typo in a

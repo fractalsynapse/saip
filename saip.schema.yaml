@@ -74,15 +74,18 @@ properties:
           output on Ampere).
 
   # --- Service profiles (hardware contract; enforced by ProfileService) ---
-  profile:
+  serviceProfile:
     type: string
     description: >-
-      Name of the active entry in `profiles`. Omit to auto-resolve from a GPU probe to the
-      highest tier the card satisfies; fails with exit code 2 if none fits.
+      Name of the active entry in `serviceProfiles`. Omit to auto-resolve from a GPU probe to the
+      highest tier the card satisfies; fails with exit code 2 if none fits. The legacy `profile:`
+      spelling is read by the loader during migration but is deprecated.
 
-  profiles:
+  serviceProfiles:
     type: object
-    description: Named service profiles, one per supported hardware tier.
+    description: >-
+      Named service profiles, one per supported hardware tier. The pre-#422 `profiles:` key is
+      read as a legacy alias while a file migrates; `profiles:` now names model profiles.
     minProperties: 1
     additionalProperties:
       type: object

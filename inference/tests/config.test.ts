@@ -34,11 +34,32 @@ describe('loadConfig', () => {
 
   it('exposes the declared profile map and leaves the tier unpinned', () => {
     const cfg = loadConfig(repoConfig)
-    expect(Object.keys(cfg.profiles).sort()).toEqual(['full-loop-12gb', 'inference-8gb'])
-    expect(cfg.profiles['inference-8gb'].vram_ceiling_gib).toBe(7.0)
+    expect(Object.keys(cfg.serviceProfiles).sort()).toEqual(['full-loop-12gb', 'inference-8gb'])
+    expect(cfg.serviceProfiles['inference-8gb'].vram_ceiling_gib).toBe(7.0)
     // Unpinned on purpose: a pin in the shipped config would cap a 16 GB dev machine at the
     // 8 GB tier forever. Resolution picks the highest tier the probed card satisfies.
-    expect(cfg.profile).toBeUndefined()
+    expect(cfg.serviceProfile).toBeUndefined()
+  })
+
+  it('reads serviceProfiles/serviceProfile as canonical and legacy profiles/profile with a warning', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'saip-profile-keys-'))
+    const tier = `  tier-a:\n    min_vram_gib: 8\n    min_capability: 7.5\n    vram_ceiling_gib: 7\n    engine:\n      max_model_len: 4096\n`
+    const modern = join(dir, 'modern.yaml')
+    writeFileSync(modern, `model:\n  base: m\nserviceProfiles:\n${tier}serviceProfile: tier-a\n`)
+    const cfg = loadConfig(modern)
+    expect(Object.keys(cfg.serviceProfiles)).toEqual(['tier-a'])
+    expect(cfg.serviceProfile).toBe('tier-a')
+    expect(cfg.deprecations).toEqual([])
+
+    const legacy = join(dir, 'legacy.yaml')
+    writeFileSync(legacy, `model:\n  base: m\nprofiles:\n${tier}profile: tier-a\n`)
+    const old = loadConfig(legacy)
+    expect(Object.keys(old.serviceProfiles)).toEqual(['tier-a'])
+    expect(old.serviceProfile).toBe('tier-a')
+    expect(old.deprecations.join(' ')).toMatch(/serviceProfiles/)
   })
 
   it('exposes training method reward_range for feedback validation', () => {

@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 - monitoring: **phase 1 of the monitoring component — Prometheus behind the existing seam** (#403). `SAIP_MONITORING_PROVIDER=prometheus` swaps the noop default for a hand-rolled Prometheus provider (counters/gauges/histograms, label escaping, exposition format); both gateways serve it at bearer-guarded `GET /metrics` — the scrape job carries the token, there is no anonymous census endpoint; the dev compose runs a pinned Prometheus scraping both gateways (authenticated) and the engine's native `/metrics` (unauthenticated by upstream design), with the bearer delivered via `credentials_file` so no secret value is ever committed. Every emission wired since the foundations round (chat requests, job transitions, stored data, queued jobs) is now scrapeable; noop deployments answer an empty exposition with 200.
 
+### Changed
+- config: **hardware tiers move to `serviceProfiles` / `serviceProfile`; `profiles` is reserved for model profiles (#422).** Files using the old `profiles:`/`profile:` keys still boot and report the migration, and `SAIP_PROFILE` remains an alias for `SAIP_SERVICE_PROFILE`. This is the prerequisite for the engineer profile composition recorded in `docs/designs/2026-12-21-engineer-profile-composition.md`.
+
 ## [0.7.1] - 2026-12-09
 ### Added
 - docs: **the SAIP badge is now the site's logo** (#399). Trimmed from the maintainer-supplied transparent PNG into three purpose-sized cuts: a 28 KB header logo on every page (Starlight `logo`), a square-composed hero image on the splash landing (Starlight's hero slot renders a hardcoded 400×400, so a 2:1 badge would have stretched — the hero asset is composed square), and a 1200×630 social-preview render wired to `og:image`/`twitter:image`. Favicon untouched.

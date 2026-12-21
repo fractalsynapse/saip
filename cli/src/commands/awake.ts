@@ -43,8 +43,9 @@ const spec: CommandSpec = {
         uiOr(ctx).showLine(`Profile: ${report.resolution.profile}${report.resolution.auto ? ' (auto-resolved)' : ''} — ${gpu?.name}, ${gpu?.total_gib} GiB total, ${gpu?.free_gib} GiB free, cc ${gpu?.capability}`)
         if (report.utilization?.ok) uiOr(ctx).showLine(`Derived gpu_memory_utilization=${report.utilization.utilization}`)
       }
-      // The engine reads this to render its arguments; SAIP_PROFILE propagates to compose.
-      if (options.profile) process.env.SAIP_PROFILE = String(options.profile)
+      // The engine reads this to render its arguments; the canonical service-profile selector
+      // propagates to compose (SAIP_PROFILE remains a legacy alias).
+      if (options.profile) process.env.SAIP_SERVICE_PROFILE = String(options.profile)
     }
 
     await runVerb(ctx, 'up', options.host as string | undefined, { bucket: options.bucket as string | undefined })
