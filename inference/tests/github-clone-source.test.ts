@@ -170,6 +170,39 @@ describe('GitHub clone ingestion source — error handling', () => {
   })
 })
 
+describe('GitHub clone ingestion source — bounds and refs', () => {
+  it('caps documents at maxFiles and records skipped files', async () => {
+    const repoDir = createTestRepo({
+      'a.md': '# A\n',
+      'b.md': '# B\n',
+      'c.md': '# C\n',
+    })
+    const batch = await githubCloneSource.poll!({
+      url: repoDir,
+      name: 'limit-test',
+      maxFiles: 2,
+    })
+    expect(batch.documents).toHaveLength(2)
+    expect(batch.skipped?.some((s) => /file limit/i.test(s.reason))).toBe(true)
+    rmSync(repoDir, { recursive: true, force: true })
+  })
+
+  it('clones the requested ref', async () => {
+    const repoDir = createTestRepo({ 'README.md': '# Main\n' })
+    execSync('git checkout -b feature', { cwd: repoDir, stdio: 'pipe' })
+    writeFileSync(join(repoDir, 'README.md'), '# Feature\n')
+    execSync('git add -A && git commit -m "feature"', { cwd: repoDir, stdio: 'pipe' })
+    const batch = await githubCloneSource.poll!({
+      url: repoDir,
+      name: 'ref-test',
+      ref: 'feature',
+    })
+    expect(batch.documents).toHaveLength(1)
+    expect(new TextDecoder().decode(batch.documents[0].content)).toContain('# Feature')
+    rmSync(repoDir, { recursive: true, force: true })
+  })
+})
+
 describe('IngestionSource interface', () => {
   it('githubCloneSource has correct type and name', () => {
     expect(githubCloneSource.name).toBe('github-clone')

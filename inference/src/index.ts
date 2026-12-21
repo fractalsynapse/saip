@@ -186,9 +186,9 @@ export async function createApp(opts: CreateAppOptions = {}) {
   }
 
   // Collection declarations are validated by the same composition compiler the extension
-  // packages use. This build only materializes knowledge collections populated by uploads;
-  // refusing the rest at boot keeps a declared source from being silently unread until its
-  // ingestion/training consumer lands (#422).
+  // packages use. This build materializes knowledge collections populated by uploads and git
+  // sources; refusing the rest at boot keeps a declared source from being silently unread
+  // until its ingestion/training consumer lands (#422).
   const collections = compileComposition({ collections: config.collections ?? [] })
   if (!collections.valid) {
     const detail = collections.errors.map((e) => `${e.code}@${e.path}: ${e.message}`).join('; ')
@@ -202,10 +202,10 @@ export async function createApp(opts: CreateAppOptions = {}) {
       )
     }
     for (const source of collection.sources ?? []) {
-      if (source.type !== 'uploads') {
+      if (source.type !== 'uploads' && source.type !== 'git') {
         throw new Error(
           `invalid collections config: collection "${collection.name}" declares "${source.type}" ingestion, `
-          + 'which is not implemented yet; only uploads sources are accepted',
+          + 'which is not implemented yet; only uploads and git sources are accepted',
         )
       }
     }

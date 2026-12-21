@@ -478,6 +478,55 @@ Return one collection's materialized manifest. Unknown or non-knowledge collecti
 }
 ```
 
+## POST /v1/data/collections/:name/sync
+
+Pull the configured `git` sources for one knowledge collection and ingest new documents. `uploads`
+sources are push sources and are skipped; a collection with no pull sources returns an empty
+`sources` list. Unknown collections return `404 not_found`; a sync already running for the same
+collection returns `409 sync_in_progress`.
+
+Each Git source is cloned shallowly, filtered to text extensions and processed through the same
+document pipeline as uploads. A per-document or per-source failure is recorded in the report and in
+the source state; the sync still returns `200 OK` because the attempt completed and its failures are
+data, not transport errors. Repeating a sync is idempotent by content hash.
+
+### Response `200 OK`
+
+```json
+{
+  "collection": "engineer-knowledge",
+  "sources": [
+    {
+      "index": 1,
+      "type": "git",
+      "url": "https://github.com/fractalsynapse/saip.git",
+      "ref": "main",
+      "commit_sha": "abc123def456",
+      "fetched": 12,
+      "ingested": 10,
+      "duplicates": 2,
+      "skipped": [],
+      "errors": [],
+      "last_synced_at": "2025-01-15T11:00:00Z"
+    }
+  ],
+  "ingested": 10,
+  "duplicates": 2,
+  "failed": 0
+}
+```
+
+`index` is the source's position in the collection's `sources` array. `fetched` counts documents the
+source produced; `ingested` counts new stored documents; `duplicates` counts content hashes already
+stored (membership is still added when needed). `failed` is the total number of entries across the
+per-source `errors` arrays. The same per-source object is persisted at
+`collections/<name>/sources/<index>-git.json` (see
+[R2 bucket layout](/saip/reference/r2-bucket-layout/)).
+
+```bash
+curl -X POST http://localhost:8000/v1/data/collections/engineer-knowledge/sync
+```
+
 ## POST /v1/data/sessions
 
 Upload a session history for corrective SFT training. Sessions contain conversation turns with optional tool calls and artifacts.

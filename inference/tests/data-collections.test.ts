@@ -131,14 +131,15 @@ collections:
     await expect(createApp({
       configPath: configWith(`
 collections:
-  - name: git-collection
+  - name: arxiv-collection
     kind: knowledge
     sources:
-      - type: git
-        url: https://github.com/example/repo.git
+      - type: arxiv
+        searches:
+          - query: LoRA
 `),
       storage,
       env,
-    })).rejects.toThrow(/only uploads sources|git.*not implemented/i)
+    })).rejects.toThrow(/only uploads and git sources|arxiv.*not implemented/i)
   })
 })

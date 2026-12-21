@@ -9,7 +9,7 @@
  * scheduling infrastructure (Phase 2c).
  */
 
-import { execSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -50,6 +50,10 @@ export interface IngestionSourceConfig {
   allowedExtensions?: string[]
   /** Maximum file size in bytes. Files exceeding this are skipped. Default: 10 MB. */
   maxFileSize?: number
+  /** Branch or tag to clone. Omitted uses the remote's default branch. */
+  ref?: string
+  /** Maximum number of files to include from this source. Extra files are skipped. */
+  maxFiles?: number
 }
 
 /**
@@ -85,6 +89,7 @@ export const githubCloneSource: IngestionSource = {
 
   async poll(config: IngestionSourceConfig): Promise<DocumentBatch> {
     const maxFileSize = config.maxFileSize ?? DEFAULT_MAX_FILE_SIZE
+    const maxFiles = config.maxFiles
     const allowedExts = config.allowedExtensions
       ? new Set(config.allowedExtensions.map((e) => e.toLowerCase()))
       : DEFAULT_TEXT_EXTENSIONS
@@ -92,16 +97,19 @@ export const githubCloneSource: IngestionSource = {
     // Shallow clone to a temp directory
     const cloneDir = mkdtempSync(join(tmpdir(), 'saip-clone-'))
     try {
-      execSync(`git clone --depth 1 "${config.url}" "${cloneDir}"`, {
+      const cloneArgs = ['clone', '--depth', '1']
+      if (config.ref) cloneArgs.push('--branch', config.ref)
+      cloneArgs.push(config.url, cloneDir)
+      execFileSync('git', cloneArgs, {
         stdio: 'pipe',
         timeout: 120_000, // 2 minute timeout for clone
       })
 
       // Get commit SHA
-      const commitSha = execSync('git rev-parse HEAD', { cwd: cloneDir, encoding: 'utf8' }).trim()
+      const commitSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: cloneDir, encoding: 'utf8' }).trim()
 
       // List all tracked files
-      const fileList = execSync('git ls-files', { cwd: cloneDir, encoding: 'utf8' }).trim()
+      const fileList = execFileSync('git', ['ls-files'], { cwd: cloneDir, encoding: 'utf8' }).trim()
       if (!fileList) {
         return { source: config.name, timestamp: new Date().toISOString(), documents: [], commitSha }
       }
@@ -109,10 +117,16 @@ export const githubCloneSource: IngestionSource = {
       const files = fileList.split('\n').filter(Boolean)
       const documents: IngestedDocument[] = []
       const skipped: Array<{ path: string; reason: string }> = []
+      let included = 0
 
       for (const filePath of files) {
         const fullPath = join(cloneDir, filePath)
         const ext = filePath.includes('.') ? '.' + filePath.split('.').pop()!.toLowerCase() : ''
+
+        if (maxFiles !== undefined && included >= maxFiles) {
+          skipped.push({ path: filePath, reason: `file limit ${maxFiles} reached` })
+          continue
+        }
 
         // Extension filter
         if (!allowedExts.has(ext)) {
@@ -135,6 +149,7 @@ export const githubCloneSource: IngestionSource = {
         // Read as bytes
         const content = readFileSync(fullPath)
 
+        included += 1
         documents.push({
           source: `${config.name}/${filePath}`,
           source_type: 'repository',

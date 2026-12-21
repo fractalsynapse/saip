@@ -234,7 +234,7 @@ properties:
     description: >-
       Named knowledge collections materialized by the inference gateway under
       collections/<name>/manifest.json. This build accepts knowledge collections with uploads
-      sources only; other collection kinds and source types are refused at boot until their
+      and Git sources; other collection kinds and source types are refused at boot until their
       ingestion and training consumers land (#422).
     type: array
     items:
@@ -259,19 +259,44 @@ properties:
           type: array
           minItems: 1
           items:
-            type: object
-            required: [type]
-            additionalProperties: false
-            properties:
-              type:
-                type: string
-                enum: [uploads]
-                description: Source type. Uploads are attached by naming the collection on POST /v1/data/documents.
-              formats:
-                type: array
-                items:
-                  type: string
-                description: Accepted extension list (for example ['.md', '.pdf']); omitted accepts every registered processor.
+            oneOf:
+              - type: object
+                required: [type]
+                additionalProperties: false
+                properties:
+                  type:
+                    type: string
+                    enum: [uploads]
+                    description: Uploads are attached by naming the collection on POST /v1/data/documents.
+                  formats:
+                    type: array
+                    items:
+                      type: string
+                    description: Accepted extension list (for example ['.md', '.txt']); omitted accepts every registered processor.
+              - type: object
+                required: [type, url]
+                additionalProperties: false
+                properties:
+                  type:
+                    type: string
+                    enum: [git]
+                    description: Pull source cloned on POST /v1/data/collections/<name>/sync.
+                  url:
+                    type: string
+                    pattern: '^https://'
+                    description: Public HTTPS repository URL; credentials, SSH and local paths are refused.
+                  ref:
+                    type: string
+                    pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]*$'
+                    description: Branch or tag to clone; omitted uses the remote default branch.
+                  max_files:
+                    type: integer
+                    minimum: 1
+                    description: Maximum number of files ingested from this source; remaining files are skipped.
+                  max_file_bytes:
+                    type: integer
+                    minimum: 1
+                    description: Per-file size ceiling in bytes; larger files are skipped.
 
   users:
     description: "Caller to adapter assignment: which adapter group serves a caller, and which adapter a job of theirs targets."
