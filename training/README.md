@@ -161,6 +161,17 @@ undeclared is not a configuration error; it is a silent no-op.
 Regenerate the fixture deliberately when the worker image changes; the guard compares against the snapshot
 rather than reaching for a running container, so CI stays hermetic.
 
+The weighted KTO trainer has its own worker-side CPU fixture, because the per-example loss math
+cannot be exercised by the TypeScript suite:
+
+```bash
+docker run --rm -v "$PWD/training/scripts:/opt/saip:ro" -e PYTHONPATH=/opt/saip \
+  saip-axolotl:worker-2026-11-28 python -m unittest discover -s /opt/saip -p 'test_saip_kto.py'
+```
+
+`training/Dockerfile.worker` copies `saip_kto.py` into the image and its build probe asserts the pinned
+TRL version; rebuild the image before queueing KTO jobs.
+
 #### Determinism is a contract, not a hope
 
 Two exports over identical storage must produce **byte-identical** JSONL. Concretely: rows sorted by
