@@ -160,6 +160,50 @@ aws s3 ls s3://${SAIP_R2_BUCKET}/ \
 
 If this returns an error, double-check your credentials and endpoint URL. See [Troubleshooting](#r2-connection-failures) below.
 
+### Extension packages in the inference container
+
+The shipped `saip.yaml` loads `@saip/profile-engineer` through the extension root. The stock
+`inference/docker-compose.yml` mounts the controlled root and the workspace-linked package into the
+gateway read-only, so boot can resolve the profile without baking packages into the image:
+
+```yaml
+volumes:
+  - ../.saip/extensions:/app/.saip/extensions:ro
+  - ../profile-engineer:/app/profile-engineer:ro
+environment:
+  SAIP_EXTENSIONS_DIR: /app/.saip/extensions
+```
+
+The relative symlink in `.saip/extensions/node_modules/@saip/profile-engineer` resolves to
+`/app/profile-engineer` inside the container. If a deployment uses a different workspace layout,
+mount the extension root at `/app/.saip/extensions` and the package target at the path its symlink
+names. A missing root fails closed with `unknown_adapter_ref@users[0] (default).adapters.inference`
+instead of serving a partial profile. Boot never installs packages: after changing an extension
+package's code, rebuild the image / extension distribution before restarting the stack.
+
+### R2 storage versus the harness-loop stand-in
+
+The compose stacks read their storage configuration from `.env` (or the secret store): when
+`SAIP_STORAGE` is unset, `SAIP_R2_BUCKET` and `SAIP_R2_ENDPOINT` select the real Cloudflare R2 bucket
+and missing credentials fail closed. There is no implicit local fallback.
+
+`training/scripts/harness-loop.ts` is the exception by design: unless both
+`SAIP_LOOP_STORAGE_URL` and `SAIP_LOOP_BUCKET` are set, it starts the in-memory
+`training/scripts/serve-s3.ts` stand-in and overrides the child gateways' R2 variables to point at it.
+That is why a loop report says "S3 stand-in": it is a loop-only override, not the inference stack's
+storage. To give a loop the real bucket, load `.env` and set both loop variables, for example:
+
+```bash
+set -a; . ./.env; set +a
+SAIP_LOOP_STORAGE_URL="$SAIP_R2_ENDPOINT" SAIP_LOOP_BUCKET="$SAIP_R2_BUCKET" \
+  pnpm --filter @saip/training harness-loop
+```
+
+A loop run against the stand-in does not promote its artifacts into the configured R2 bucket. The
+gateway can therefore boot and list the `engineer` profile from config while `/v1/adapters` reports it
+unresolvable (and chat returns `no compiled version for composite "engineer"`) until the engineer
+legs and profile composite have been promoted into that bucket.
+
 ## Running SAIP
 
 ### Start Services (`saip awake`)
