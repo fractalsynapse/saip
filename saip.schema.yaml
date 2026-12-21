@@ -233,8 +233,8 @@ properties:
   collections:
     description: >-
       Named knowledge collections materialized by the inference gateway under
-      collections/<name>/manifest.json. This build accepts knowledge collections with uploads
-      and Git sources; other collection kinds and source types are refused at boot until their
+      collections/<name>/manifest.json. This build accepts knowledge collections with uploads,
+      Git and arxiv sources; other collection kinds and source types are refused at boot until their
       ingestion and training consumers land (#422).
     type: array
     items:
@@ -297,6 +297,34 @@ properties:
                     type: integer
                     minimum: 1
                     description: Per-file size ceiling in bytes; larger files are skipped.
+              - type: object
+                required: [type, searches]
+                additionalProperties: false
+                properties:
+                  type:
+                    type: string
+                    enum: [arxiv]
+                    description: Pull source queried on POST /v1/data/collections/<name>/sync.
+                  searches:
+                    type: array
+                    minItems: 1
+                    items:
+                      type: object
+                      required: [query]
+                      additionalProperties: false
+                      properties:
+                        query:
+                          type: string
+                          description: arxiv search query.
+                        categories:
+                          type: array
+                          items:
+                            type: string
+                          description: Optional category filters (for example [cs.CL, cs.LG]).
+                        max_results:
+                          type: integer
+                          minimum: 1
+                          description: Maximum papers returned for this saved search.
 
   users:
     description: "Caller to adapter assignment: which adapter group serves a caller, and which adapter a job of theirs targets."

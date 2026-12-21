@@ -38,6 +38,8 @@ export interface DocumentBatch {
   skipped?: Array<{ path: string; reason: string }>
   /** Git commit SHA at time of clone (for incremental updates). */
   commitSha?: string
+  /** Newest publication timestamp observed by a search source (arxiv cursor). */
+  latestPublished?: string
 }
 
 /** Configuration for an ingestion source poll. */
@@ -190,13 +192,29 @@ export interface ArxivPaper {
 }
 
 /** Configuration for arxiv search. */
-export interface ArxivConfig extends IngestionSourceConfig {
+export interface ArxivConfig extends Omit<IngestionSourceConfig, 'url'> {
   /** Search query (e.g. 'transformer attention'). */
   query: string
   /** Arxiv category filter (e.g. 'cs.CL', 'cs.LG'). Optional. */
   category?: string
+  /** Multiple category filters, combined with OR. Takes precedence over `category`. */
+  categories?: string[]
   /** Maximum results to return. Default: 10. */
   maxResults?: number
+  /** Inclusive lower publication bound (ISO timestamp) for incremental searches. */
+  fromDate?: string
+  /** Inclusive upper publication bound (ISO timestamp); defaults to now. */
+  toDate?: string
+  /** Result order. Incremental collection syncs use ascending so a capped page walks forward. */
+  sortOrder?: 'ascending' | 'descending'
+}
+
+/** arxiv's submittedDate parameter uses YYYYMMDDHHmm in UTC. */
+function arxivDate(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) throw new Error(`invalid arxiv date: ${value}`)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}`
 }
 
 /**
@@ -259,15 +277,24 @@ export const arxivSource: IngestionSource = {
   type: 'pull',
 
   async poll(config: IngestionSourceConfig): Promise<DocumentBatch> {
-    const cfg = config as ArxivConfig
+    const cfg = config as unknown as ArxivConfig
     const maxResults = cfg.maxResults ?? 10
 
-    // Build arxiv API query
+    // Build arxiv API query. Multiple categories are ORed before the all-fields clause; a
+    // cursor becomes an inclusive submittedDate range so the next sync only sees newer papers.
+    const categories = cfg.categories?.length ? cfg.categories : cfg.category ? [cfg.category] : []
     let searchQuery = `all:${encodeURIComponent(cfg.query)}`
-    if (cfg.category) {
-      searchQuery = `cat:${cfg.category}+AND+${searchQuery}`
+    if (categories.length === 1) {
+      searchQuery = `cat:${encodeURIComponent(categories[0])}+AND+${searchQuery}`
+    } else if (categories.length > 1) {
+      searchQuery = `(${categories.map((c) => `cat:${encodeURIComponent(c)}`).join('+OR+')})+AND+${searchQuery}`
     }
-    const url = `http://export.arxiv.org/api/query?search_query=${searchQuery}&max_results=${maxResults}&sortBy=submittedDate&sortOrder=descending`
+    if (cfg.fromDate) {
+      const toDate = cfg.toDate ?? new Date().toISOString()
+      searchQuery += `+AND+submittedDate:[${arxivDate(cfg.fromDate)}+TO+${arxivDate(toDate)}]`
+    }
+    const sortOrder = cfg.sortOrder ?? 'descending'
+    const url = `https://export.arxiv.org/api/query?search_query=${searchQuery}&max_results=${maxResults}&sortBy=submittedDate&sortOrder=${sortOrder}`
 
     const response = await fetch(url)
     if (!response.ok) {
@@ -277,22 +304,40 @@ export const arxivSource: IngestionSource = {
     const papers = parseArxivAtom(xml)
 
     const documents: IngestedDocument[] = papers.map((paper) => ({
-      source: `${cfg.name}/${paper.id}`,
+      source: `${cfg.name}/${paper.id}.md`,
       source_type: 'document' as const,
-      // For now, content is the abstract. Full PDF download is Phase 4c.
-      content: new TextEncoder().encode(paper.abstract),
+      // For now, content is paper metadata plus the abstract. Full PDF text is Phase 4c.
+      content: new TextEncoder().encode([
+        `# ${paper.title}`,
+        '',
+        `Authors: ${paper.authors.join(', ')}`,
+        `Categories: ${paper.categories.join(', ')}`,
+        '',
+        '## Abstract',
+        '',
+        paper.abstract,
+        '',
+      ].join('\n')),
       tags: [
         `arxiv/${cfg.name}`,
         `arxiv-id:${paper.id}`,
         ...paper.categories.map((c) => `category:${c}`),
         ...paper.authors.slice(0, 3).map((a) => `author:${a}`),
+        ...(paper.published ? [`published:${paper.published}`] : []),
       ],
     }))
+
+    const latestPublished = papers
+      .map((paper) => paper.published)
+      .filter(Boolean)
+      .sort()
+      .at(-1)
 
     return {
       source: cfg.name,
       timestamp: new Date().toISOString(),
       documents,
+      ...(latestPublished ? { latestPublished } : {}),
     }
   },
 }

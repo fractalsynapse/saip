@@ -304,6 +304,23 @@ describe('compileComposition', () => {
     expect(compileComposition(badLimit).errors.some((e) => e.code === 'invalid_source')).toBe(true)
   })
 
+  it('validates arxiv saved searches', () => {
+    const input = validInput()
+    input.collections![0].sources = [{
+      type: 'arxiv',
+      searches: [{ query: 'parameter-efficient fine-tuning', categories: ['cs.CL', 'cs.LG'], max_results: 5 }],
+    }]
+    expect(compileComposition(input).errors).toEqual([])
+
+    const badLimit = validInput()
+    badLimit.collections![0].sources = [{ type: 'arxiv', searches: [{ query: 'LoRA', max_results: 0 }] }]
+    expect(compileComposition(badLimit).errors.some((e) => e.code === 'invalid_source')).toBe(true)
+
+    const badCategories = validInput()
+    badCategories.collections![0].sources = [{ type: 'arxiv', searches: [{ query: 'LoRA', categories: [''] }] }]
+    expect(compileComposition(badCategories).errors.some((e) => e.code === 'invalid_source')).toBe(true)
+  })
+
   it('rejects a review whose feedback collection is missing or not feedback', () => {
     const input = validInput()
     input.reviews![0].feedback_collection = 'engineer-sessions'
