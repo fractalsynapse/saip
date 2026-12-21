@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Composition config boot (#422).** `saip.yaml` `strategies` and model `profiles` (with `suites` and legacy `adapters`/`users`) now compile through `compileComposition` at boot; invalid compositions fail startup, and the compiled adapters and collections feed the registry, compiler, chat APIs and review service.
 - **Manual pending-review retry route (#422).** `POST /v1/data/reviews/retry` (guarded by the Data API auth middleware) triggers `ReviewService.retryPending()` in the background, returning `202` with the pending count and `triggered`/`retrying` flags, `200` when nothing is pending, and `409 reviews_disabled` when no review tasks are configured.
 - **Review prompt/schema v2 (#422).** Review tasks now support v1 and v2, with v2 as the default: success reviews request an `improved_response`, and reaction ratings request `guidance` and an `improved_response`. v2 output is stored on model-review feedback for SFT/KTO consumption; v1 keeps the original fields and remains valid. Prompt/schema versions must agree when both are supplied and are recorded in reviewer provenance and ids.
 - **Review output feedback-collection routing (#422).** Review tasks may now name `feedback_collection`; the boot-time refusal is removed. The shared composition compiler checks that the named feedback collection's selector accepts `model-review` records of the task's kind, and reviews remain in `feedback/` for selector resolution at job creation.
