@@ -57,6 +57,11 @@ services:
     # (Trackio/Prometheus/Perses), not Grafana: nothing in the record revisits that choice.
     image: persesdev/perses:v0.55.1
     container_name: saip-perses
+    # #415: the image defaults to uid 65532; the config/provisioning files are host-mounted and
+    # git checkout leaves them at 0640/0750 under some umasks (this host's 027), so Perses
+    # crash-looped on `open /etc/perses/config/config.yaml: permission denied` after every
+    # checkout. Running as root lets it read its own config regardless of the checkout's mode.
+    user: "0:0"
     command: --config=/etc/perses/config/config.yaml
     ports:
       # Loopback-only, same reasoning as Prometheus: Perses runs with enable_auth false in the
