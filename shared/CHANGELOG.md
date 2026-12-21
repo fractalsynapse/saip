@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Knowledge collection manifest type and collection-name safety (#422).** `CollectionManifest` records `{ name, kind, evaluation, members, count, updated_at }` for the inference gateway's materialized collection views, and `compileComposition()` rejects collection names that are unsafe as storage-key segments.
 - **Composition compiler for collections, strategies and profiles (#422).** `compileComposition()` validates collections (knowledge sources, saved selectors, evaluation hold-out), strategy-to-plugin scope coverage, profile leg count/base/weights, benchmark suites and review feedback collections, then compiles strategy definitions into leaf adapter definitions and profiles into composite adapters with `profile.benchmarkWeights` and `profile.benchmarkSuites`. `TrainingLinkage` gains `collections?: string[]`, `AdapterDefinition` gains optional `profile`, and `PromotionGate` recognizes `profile-benchmark`.
 - **Service-profile config reader with migration warnings (#422).** `readServiceProfileConfig()` accepts the canonical `serviceProfiles`/`serviceProfile` keys, recognises legacy hardware-shaped `profiles`/`profile` blocks, leaves model-profile-shaped data for the composition layer, and returns the deprecation messages the gateways and CLI surface.
 

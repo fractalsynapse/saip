@@ -72,6 +72,27 @@ curl -X POST http://localhost:8000/v1/data/documents \
   }'
 ```
 
+### Upload into a Collection
+
+Declare a knowledge collection in `saip.yaml` (see
+[collections](/saip/reference/configuration/#collections)), then name it on the upload:
+
+```bash
+curl -X POST http://localhost:8000/v1/data/documents \
+  -H "Content-Type: application/json" \
+  -d '{
+    "source": "internal/wiki/architecture.md",
+    "source_type": "document",
+    "content": "# Architecture\n\nSAIP uses a modular...",
+    "collection": "engineer-knowledge"
+  }'
+```
+
+The document joins that collection; the collection manifest records it and appears at
+`GET /v1/data/collections`. Uploading identical content to another collection adds the second
+membership to the same document instead of storing duplicate bytes. Delete the document to remove it
+from every collection.
+
 #### Response
 
 ```json
@@ -115,6 +136,7 @@ This removes the document and its processed outputs from R2. Already-completed t
 | `content` | string | Yes | Raw document content (inline) | `# Onboarding Guide\n...` |
 | `license` | string | No | SPDX license identifier | `MIT`, `CC-BY-4.0` |
 | `tags` | string[] | No | Classification tags (array) | `["ml", "tutorial"]` |
+| `collection` | string | No | Declared knowledge collection for this upload | `engineer-knowledge` |
 
 :::tip[Source Conventions]
 Use consistent source identifiers to enable filtering and deduplication downstream. Recommended patterns:

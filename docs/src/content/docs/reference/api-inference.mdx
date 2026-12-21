@@ -44,6 +44,7 @@ Protected route groups on this gateway:
 | `/v1/data/sessions/*` | Conversation transcripts. |
 | `/v1/data/feedback/*` | Reward records — unauthenticated writes are a way to steer any future adapter. |
 | `/v1/data/documents/*` | Knowledge corpus, same reasoning. |
+| `/v1/data/collections/*` | Named knowledge collections and their membership. |
 
 `GET /health` is intentionally public so a liveness probe needs no credential. The Data API prefixes
 were **not** guarded before #196 landed its intake protections: `GET /v1/data/sessions` returned
@@ -354,6 +355,7 @@ Submit a document for processing. The registered document processor plugins hand
 | `content`     | `string`                            | Yes      | Raw document content. Stored verbatim under `source_key`; the processor's output goes to `processed_key`. |
 | `license`     | `string`                            | No       | SPDX license identifier.                   |
 | `tags`        | `string[]`                          | No       | Classification tags.                       |
+| `collection`  | `string`                            | No       | Declared knowledge collection to attach this upload to. Unknown collections return `400 unknown_collection`; a format excluded by the collection's `formats` returns `422 unsupported_type`. Identical content uploaded to another collection adds membership to the existing document and responds `200` with `duplicate: true`. |
 
 Both provenances can coexist on one `message_id` — a human ↑ and a model self-rating are different facts about
 the same turn, and a caller can ask for one kind with `GET /v1/data/feedback?source=systemone`. Records
@@ -372,6 +374,7 @@ that inference is visible rather than assumed.
   "processed_by": "markdown-processor",
   "source_key": "knowledge/doc-20250115-001/source.md",
   "processed_key": "knowledge/doc-20250115-001/processed.md",
+  "collections": ["engineer-knowledge"],
   "created_at": "2025-01-15T10:30:00Z"
 }
 ```
@@ -385,7 +388,8 @@ curl -X POST http://localhost:8000/v1/data/documents \
     "source": "internal-wiki/onboarding.md",
     "source_type": "document",
     "content": "# Onboarding Guide\n...",
-    "tags": ["onboarding", "hr"]
+    "tags": ["onboarding", "hr"],
+    "collection": "engineer-knowledge"
   }'
 ```
 
@@ -428,6 +432,51 @@ List all ingested documents.
 Remove a document and its processed outputs from R2.
 
 ### Response `204 No Content`
+
+Deleting a document also removes it from every collection membership and rewrites those collection
+manifests.
+
+## GET /v1/data/collections
+
+List the declared knowledge collections and their materialized membership.
+
+### Response `200 OK`
+
+```json
+{
+  "entries": [
+    {
+      "name": "engineer-knowledge",
+      "kind": "knowledge",
+      "evaluation": false,
+      "members": ["doc-20250115-001"],
+      "count": 1,
+      "updated_at": "2025-01-15T10:30:00Z"
+    }
+  ],
+  "total": 1
+}
+```
+
+Declared collections with no members still appear, with `count: 0`. `members` are knowledge document
+ids, sorted. The persisted form is `collections/<name>/manifest.json` (see
+[R2 bucket layout](/saip/reference/r2-bucket-layout/)).
+
+## GET /v1/data/collections/:name
+
+Return one collection's materialized manifest. Unknown or non-knowledge collection names return
+`404 not_found`.
+
+```json
+{
+  "name": "engineer-knowledge-eval",
+  "kind": "knowledge",
+  "evaluation": true,
+  "members": [],
+  "count": 0,
+  "updated_at": "2025-01-15T10:30:00Z"
+}
+```
 
 ## POST /v1/data/sessions
 

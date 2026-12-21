@@ -29,7 +29,7 @@ Committed config references secrets by **name**. Token values live in the shell 
 
 The default posture is deny: with `dev_mode: false` and no resolvable matching token, protected routes
 return `401`. "Protected" means every `/v1/*` group on both gateways — inference chat and system-one,
-the Data API (`/v1/data/sessions`, `/v1/data/feedback`, `/v1/data/documents`), and the Learning API
+the Data API (`/v1/data/sessions`, `/v1/data/feedback`, `/v1/data/documents`, `/v1/data/collections`), and the Learning API
 (`/v1/learning/jobs/*`). Listing the Data API explicitly is not padding: it was mounted without a
 guard while chat was guarded, so a deployment could expose its entire training corpus and accept
 anonymous reward writes while the docs' phrase "protected routes" read as though it covered everything.
