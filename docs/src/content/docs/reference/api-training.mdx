@@ -224,7 +224,7 @@ non-destructive — the job stays `queued`, and `POST /v1/learning/jobs/:id/canc
 | `adapter`       | `string` | No       | Target adapter name from the registry. Defaults to the caller's `users[].adapters.training`. Must be a leaf — composites return `422`. |
 | `strategy`      | `string` | No       | Registered training strategy plugin. Defaults to the adapter's declared `training.strategy`. |
 | `collections`   | `string[]` | No     | Non-empty subset of the adapter's `training.collections`; omitted inherits all of them. Selecting a collection the adapter does not attach, or sending `collections` for an adapter without a collection declaration, is `422 collection_not_attached`. Resolution snapshots the member keys on the job. |
-| `data_ids`      | `string[]` | No     | Explicit document/session/feedback IDs, ANDed with the adapter's declared `data_scopes`. Matching nothing is `422 empty_scope`, not an empty dataset. |
+| `data_ids`      | `string[]` | No     | Explicit document/session/feedback IDs, ANDed with the job's selected collection membership (or the adapter's declared `data_scopes` for a legacy job). Matching nothing is `422 empty_scope`, not an empty dataset. |
 | `params`        | `object`   | No     | Axolotl overrides for this job. Keys must be fields the training image declares (`epochs` is accepted as SAIP's documented alias for `num_epochs`); an unknown name is `422 config_failed` naming it, never silently ignored (#230). |
 | `params`        | `object` | No       | Strategy-specific parameter overrides (defaults merge from the adapter's `training.params`). |
 
