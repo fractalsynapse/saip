@@ -115,7 +115,7 @@ describe('knowledge collections', () => {
     expect(await storage.list('knowledge/')).toHaveLength(0)
   })
 
-  it('rejects unsupported collection kinds and source types at boot', async () => {
+  it('rejects unsupported collection kinds at boot', async () => {
     const storage = new MemoryStorage()
     const env = { SAIP_STORAGE: 'memory', SAIP_SUITE_TOKEN: TEST_TOKEN_VALUE }
     await expect(createApp({
@@ -128,18 +128,5 @@ collections:
       env,
     })).rejects.toThrow(/only knowledge collections/i)
 
-    await expect(createApp({
-      configPath: configWith(`
-collections:
-  - name: arxiv-collection
-    kind: knowledge
-    sources:
-      - type: arxiv
-        searches:
-          - query: LoRA
-`),
-      storage,
-      env,
-    })).rejects.toThrow(/only uploads and git sources|arxiv.*not implemented/i)
   })
 })

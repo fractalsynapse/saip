@@ -480,15 +480,17 @@ Return one collection's materialized manifest. Unknown or non-knowledge collecti
 
 ## POST /v1/data/collections/:name/sync
 
-Pull the configured `git` sources for one knowledge collection and ingest new documents. `uploads`
-sources are push sources and are skipped; a collection with no pull sources returns an empty
-`sources` list. Unknown collections return `404 not_found`; a sync already running for the same
-collection returns `409 sync_in_progress`.
+Pull the configured `git` and `arxiv` sources for one knowledge collection and ingest new
+documents. `uploads` sources are push sources and are skipped; a collection with no pull sources
+returns an empty `sources` list. Unknown collections return `404 not_found`; a sync already running
+for the same collection returns `409 sync_in_progress`.
 
 Each Git source is cloned shallowly, filtered to text extensions and processed through the same
-document pipeline as uploads. A per-document or per-source failure is recorded in the report and in
-the source state; the sync still returns `200 OK` because the attempt completed and its failures are
-data, not transport errors. Repeating a sync is idempotent by content hash.
+document pipeline as uploads. Each arxiv source runs its saved searches in order, spacing them three
+seconds apart, and ingests each paper's title, abstract, authors and categories (full-text PDF
+extraction waits for the PDF processor). A per-document or per-source failure is recorded in the
+report and in the source state; the sync still returns `200 OK` because the attempt completed and
+its failures are data, not transport errors. Repeating a sync is idempotent by content hash.
 
 ### Response `200 OK`
 
@@ -519,9 +521,42 @@ data, not transport errors. Repeating a sync is idempotent by content hash.
 `index` is the source's position in the collection's `sources` array. `fetched` counts documents the
 source produced; `ingested` counts new stored documents; `duplicates` counts content hashes already
 stored (membership is still added when needed). `failed` is the total number of entries across the
-per-source `errors` arrays. The same per-source object is persisted at
-`collections/<name>/sources/<index>-git.json` (see
+per-source `errors` arrays and the nested arxiv `searches[].errors` arrays. Git source state is
+persisted at `collections/<name>/sources/<index>-git.json`; arxiv state at
+`collections/<name>/sources/<index>-arxiv.json` (see
 [R2 bucket layout](/saip/reference/r2-bucket-layout/)).
+
+An arxiv source's result adds a `searches` list. Each search carries its query/categories,
+`max_results`, optional `from_date`/`to_date`, the same fetched/ingested/duplicate counts, `errors`,
+`last_synced_at`, and a `cursor` recording the newest `published` timestamp:
+
+```json
+{
+  "index": 2,
+  "type": "arxiv",
+  "fetched": 2,
+  "ingested": 2,
+  "duplicates": 0,
+  "skipped": [],
+  "errors": [],
+  "searches": [
+    {
+      "query": "parameter-efficient fine-tuning",
+      "categories": ["cs.CL", "cs.LG"],
+      "max_results": 25,
+      "from_date": "2025-01-01T00:00:00.000Z",
+      "to_date": "2025-01-15T11:00:00.000Z",
+      "fetched": 2,
+      "ingested": 2,
+      "duplicates": 0,
+      "errors": [],
+      "cursor": { "last_published": "2025-01-14T17:00:00Z" },
+      "last_synced_at": "2025-01-15T11:00:00Z"
+    }
+  ],
+  "last_synced_at": "2025-01-15T11:00:00Z"
+}
+```
 
 ```bash
 curl -X POST http://localhost:8000/v1/data/collections/engineer-knowledge/sync

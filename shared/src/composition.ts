@@ -246,6 +246,14 @@ function validateSource(source: unknown, path: string, errors: CompositionError[
       if (!isRecord(search) || !isNonEmptyString(search.query)) {
         errors.push({ path: `${path}.searches[${i}].query`, code: 'invalid_source', message: 'arxiv saved search requires a query' })
       }
+      if (isRecord(search) && search.categories !== undefined
+        && (!Array.isArray(search.categories) || search.categories.some((c) => !isNonEmptyString(c)))) {
+        errors.push({ path: `${path}.searches[${i}].categories`, code: 'invalid_source', message: 'arxiv categories must be a list of non-empty names' })
+      }
+      if (isRecord(search) && search.max_results !== undefined
+        && (typeof search.max_results !== 'number' || !Number.isInteger(search.max_results) || search.max_results <= 0)) {
+        errors.push({ path: `${path}.searches[${i}].max_results`, code: 'invalid_source', message: 'arxiv max_results must be a positive integer' })
+      }
     })
     return
   }

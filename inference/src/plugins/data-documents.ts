@@ -11,9 +11,16 @@ import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
 import { createHash } from 'node:crypto'
 import type { StorageProvider } from '../lib/backends.js'
-import { githubCloneSource, type IngestionSourceConfig } from '../lib/ingestion-sources.js'
+import {
+  arxivSource,
+  githubCloneSource,
+  type ArxivConfig,
+  type DocumentBatch,
+  type IngestionSourceConfig,
+} from '../lib/ingestion-sources.js'
 import {
   selectKnowledgeObject,
+  type ArxivCollectionSource,
   type CollectionDefinition,
   type CollectionManifest,
   type GitCollectionSource,
@@ -103,6 +110,21 @@ interface CollectionSourceSyncResult {
   skipped: Array<{ path: string; reason: string }>
   errors: Array<{ source?: string; code: string; message: string }>
   last_synced_at: string
+  searches?: ArxivSearchSyncResult[]
+}
+
+interface ArxivSearchSyncResult {
+  query: string
+  categories?: string[]
+  max_results: number
+  from_date?: string
+  to_date?: string
+  fetched: number
+  ingested: number
+  duplicates: number
+  errors: Array<{ source?: string; code: string; message: string }>
+  cursor?: { last_published?: string }
+  last_synced_at: string
 }
 
 interface CollectionSyncReport {
@@ -114,6 +136,8 @@ interface CollectionSyncReport {
 }
 
 const MAX_BYTES = 10 * 1024 * 1024 // 10 MB text guard (MVP)
+/** arxiv asks clients to space API requests; searches in one sync run sequentially. */
+const ARXIV_SEARCH_DELAY_MS = 3000
 
 declare module 'cordis' {
   interface Context {
@@ -693,26 +717,31 @@ export class DataDocumentsService extends Service {
         report.sources.push(result)
         report.ingested += result.ingested
         report.duplicates += result.duplicates
-        report.failed += result.errors.length
+        report.failed += this.sourceErrorCount(result)
         await this.cfg.storage.put(
           `collections/${collection.name}/sources/${index}-git.json`,
           JSON.stringify(result, null, 2),
         )
         continue
       }
-      report.sources.push({
-        index,
-        type: source.type,
-        fetched: 0,
-        ingested: 0,
-        duplicates: 0,
-        skipped: [],
-        errors: [{ code: 'unsupported_source', message: `source type "${source.type}" is not implemented` }],
-        last_synced_at: new Date().toISOString(),
-      })
-      report.failed += 1
+      if (source.type === 'arxiv') {
+        const result = await this.syncArxivSource(collection, source, index)
+        report.sources.push(result)
+        report.ingested += result.ingested
+        report.duplicates += result.duplicates
+        report.failed += this.sourceErrorCount(result)
+        await this.cfg.storage.put(
+          `collections/${collection.name}/sources/${index}-arxiv.json`,
+          JSON.stringify(result, null, 2),
+        )
+        continue
+      }
     }
     return report
+  }
+
+  private sourceErrorCount(result: CollectionSourceSyncResult): number {
+    return result.errors.length + (result.searches ?? []).reduce((sum, search) => sum + search.errors.length, 0)
   }
 
   private async syncGitSource(
@@ -769,6 +798,110 @@ export class DataDocumentsService extends Service {
       }
     } catch (error) {
       result.errors.push({ code: 'source_failed', message: (error as Error).message })
+    }
+    result.last_synced_at = new Date().toISOString()
+    return result
+  }
+
+  private async syncArxivSource(
+    collection: CollectionDefinition,
+    source: ArxivCollectionSource,
+    index: number,
+  ): Promise<CollectionSourceSyncResult> {
+    const stateKey = `collections/${collection.name}/sources/${index}-arxiv.json`
+    const result: CollectionSourceSyncResult = {
+      index,
+      type: 'arxiv',
+      fetched: 0,
+      ingested: 0,
+      duplicates: 0,
+      skipped: [],
+      errors: [],
+      searches: [],
+      last_synced_at: new Date().toISOString(),
+    }
+
+    let previous: CollectionSourceSyncResult | undefined
+    try {
+      const raw = await this.cfg.storage.get(stateKey)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed && typeof parsed === 'object') previous = parsed as CollectionSourceSyncResult
+      }
+    } catch (error) {
+      result.errors.push({ code: 'state_read_failed', message: (error as Error).message })
+    }
+
+    const searches = source.searches ?? []
+    for (let searchIndex = 0; searchIndex < searches.length; searchIndex++) {
+      const search = searches[searchIndex]
+      const previousSearch = previous?.searches?.[searchIndex]
+      const sameCategories = JSON.stringify(previousSearch?.categories ?? []) === JSON.stringify(search.categories ?? [])
+      const fromDate = previousSearch && previousSearch.query === search.query && sameCategories
+        ? previousSearch.cursor?.last_published
+        : undefined
+      const toDate = new Date().toISOString()
+      const config: ArxivConfig = {
+        name: `${collection.name}-${index}`,
+        query: search.query,
+        ...(search.categories?.length ? { categories: search.categories } : {}),
+        ...(search.max_results !== undefined ? { maxResults: search.max_results } : {}),
+        ...(fromDate ? { fromDate, toDate, sortOrder: 'ascending' as const } : {}),
+      }
+      const searchResult: ArxivSearchSyncResult = {
+        query: search.query,
+        ...(search.categories?.length ? { categories: search.categories } : {}),
+        max_results: search.max_results ?? 10,
+        ...(fromDate ? { from_date: fromDate, to_date: toDate } : {}),
+        fetched: 0,
+        ingested: 0,
+        duplicates: 0,
+        errors: [],
+        last_synced_at: new Date().toISOString(),
+      }
+      try {
+        const poll = arxivSource.poll as ((config: ArxivConfig) => Promise<DocumentBatch>) | undefined
+        if (!poll) throw new Error('arxiv source has no poll implementation')
+        const batch = await poll.call(arxivSource, config)
+        searchResult.fetched = batch.documents.length
+        const cursor = [fromDate, batch.latestPublished]
+          .filter((value): value is string => typeof value === 'string' && value.length > 0)
+          .sort()
+          .at(-1)
+        if (cursor) searchResult.cursor = { last_published: cursor }
+        for (const doc of batch.documents) {
+          try {
+            const ingested = await this.ingestDocument({
+              source: doc.source,
+              source_type: doc.source_type,
+              content: doc.content,
+              tags: doc.tags,
+              collection: collection.name,
+              origin: 'source',
+            })
+            if (!ingested.ok) {
+              searchResult.errors.push({ source: doc.source, code: ingested.error.code, message: ingested.error.message })
+            } else if (ingested.duplicate) {
+              searchResult.duplicates += 1
+            } else {
+              searchResult.ingested += 1
+            }
+          } catch (error) {
+            searchResult.errors.push({ source: doc.source, code: 'ingest_failed', message: (error as Error).message })
+          }
+        }
+      } catch (error) {
+        searchResult.errors.push({ code: 'source_failed', message: (error as Error).message })
+        if (fromDate) searchResult.cursor = { last_published: fromDate }
+      }
+      searchResult.last_synced_at = new Date().toISOString()
+      result.searches!.push(searchResult)
+      result.fetched += searchResult.fetched
+      result.ingested += searchResult.ingested
+      result.duplicates += searchResult.duplicates
+      if (searchIndex < searches.length - 1) {
+        await new Promise((resolve) => setTimeout(resolve, ARXIV_SEARCH_DELAY_MS))
+      }
     }
     result.last_synced_at = new Date().toISOString()
     return result

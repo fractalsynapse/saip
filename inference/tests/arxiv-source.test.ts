@@ -105,6 +105,9 @@ describe('arxivSource — poll with mocked fetch', () => {
     const firstDoc = batch.documents[0]
     const text = new TextDecoder().decode(firstDoc.content)
     expect(text).toContain('transformer')
+    expect(text).toContain('Attention Is All You Need')
+    expect(text).toContain('Alice Smith')
+    expect(firstDoc.source).toMatch(/\.md$/)
   })
 
   it('constructs correct arxiv API URL from config', async () => {
@@ -139,5 +142,28 @@ describe('arxivSource — poll with mocked fetch', () => {
     await expect(
       arxivSource.poll!({ query: 'test', name: 'fail' }),
     ).rejects.toThrow(/503/)
+  })
+
+  it('reports the newest publication and supports category lists and date bounds', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => SAMPLE_ATOM_XML,
+    }) as any
+    globalThis.fetch = mockFetch
+    const batch = await arxivSource.poll!({
+      query: 'parameter-efficient fine-tuning',
+      categories: ['cs.CL', 'cs.LG'],
+      fromDate: '2024-01-01T00:00:00Z',
+      toDate: '2024-01-31T23:59:00Z',
+      maxResults: 5,
+      name: 'test',
+    })
+    expect(batch.latestPublished).toBe('2024-01-20T00:00:00Z')
+    const url = mockFetch.mock.calls[0][0] as string
+    expect(url).toContain('cat:cs.CL')
+    expect(url).toContain('cat:cs.LG')
+    expect(url).toContain('submittedDate')
+    expect(url).toContain('202401010000')
+    expect(url).toContain('202401312359')
   })
 })
