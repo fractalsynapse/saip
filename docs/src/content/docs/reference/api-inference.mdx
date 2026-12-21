@@ -500,12 +500,13 @@ documents. `uploads` sources are push sources and are skipped; a collection with
 returns an empty `sources` list. Unknown collections return `404 not_found`; a sync already running
 for the same collection returns `409 sync_in_progress`.
 
-Each Git source is cloned shallowly, filtered to text extensions and processed through the same
-document pipeline as uploads. Each arxiv source runs its saved searches in order, spacing them three
-seconds apart, and ingests each paper's title, abstract, authors and categories (full-text PDF
-extraction waits for the PDF processor). A per-document or per-source failure is recorded in the
-report and in the source state; the sync still returns `200 OK` because the attempt completed and
-its failures are data, not transport errors. Repeating a sync is idempotent by content hash.
+Each Git source is cloned shallowly, filtered to supported extensions (including `.pdf` and `.docx`)
+and processed through the same document pipeline as uploads. Each arxiv source runs its saved
+searches in order, spacing them three seconds apart, and ingests each paper's title, abstract,
+authors and categories; full-text PDF retrieval is not enabled by saved-search sync in this build.
+A per-document or per-source failure is recorded in the report and in the source state; the sync
+still returns `200 OK` because the attempt completed and its failures are data, not transport
+errors. Repeating a sync is idempotent by content hash.
 
 ### Response `200 OK`
 
