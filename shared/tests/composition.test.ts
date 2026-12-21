@@ -280,6 +280,30 @@ describe('compileComposition', () => {
     expect(compileComposition(empty).errors.some((e) => e.code === 'missing_sources')).toBe(true)
   })
 
+  it('validates git source refs and bounds', () => {
+    const input = validInput()
+    input.collections![0].sources = [{
+      type: 'git',
+      url: 'https://github.com/example/repo.git',
+      ref: 'main',
+      max_files: 10,
+      max_file_bytes: 1024,
+    }]
+    expect(compileComposition(input).errors).toEqual([])
+
+    const badRef = validInput()
+    badRef.collections![0].sources = [{
+      type: 'git', url: 'https://github.com/example/repo.git', ref: '--upload-pack=evil',
+    }]
+    expect(compileComposition(badRef).errors.some((e) => e.code === 'invalid_source')).toBe(true)
+
+    const badLimit = validInput()
+    badLimit.collections![0].sources = [{
+      type: 'git', url: 'https://github.com/example/repo.git', max_files: 0,
+    }]
+    expect(compileComposition(badLimit).errors.some((e) => e.code === 'invalid_source')).toBe(true)
+  })
+
   it('rejects a review whose feedback collection is missing or not feedback', () => {
     const input = validInput()
     input.reviews![0].feedback_collection = 'engineer-sessions'

@@ -19,10 +19,8 @@ export interface GitCollectionSource {
   /** Public HTTPS Git URL. Credentials, SSH and local paths are refused. */
   url: string
   ref?: string
-  include?: string[]
-  exclude?: string[]
   max_files?: number
-  max_bytes?: number
+  max_file_bytes?: number
 }
 
 export interface ArxivSearchDefinition {
@@ -187,6 +185,7 @@ const SCOPES: readonly string[] = ['global', 'domain', 'project', 'user']
 const MERGE_ALGORITHMS: readonly string[] = ['weighted_linear', 'ties', 'dare']
 const REVIEW_KINDS: readonly string[] = ['success', 'reaction']
 const COLLECTION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+const GIT_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
@@ -222,6 +221,19 @@ function validateSource(source: unknown, path: string, errors: CompositionError[
       }
     } catch {
       errors.push({ path: `${path}.url`, code: 'invalid_source', message: 'git source URL is not a valid URL' })
+    }
+    if (source.ref !== undefined && (!isNonEmptyString(source.ref) || !GIT_REF.test(source.ref))) {
+      errors.push({
+        path: `${path}.ref`,
+        code: 'invalid_source',
+        message: 'git ref must start with a letter or digit and contain only letters, digits, ".", "_", "/" or "-"',
+      })
+    }
+    for (const field of ['max_files', 'max_file_bytes'] as const) {
+      const value = source[field]
+      if (value !== undefined && (typeof value !== 'number' || !Number.isInteger(value) || value <= 0)) {
+        errors.push({ path: `${path}.${field}`, code: 'invalid_source', message: `${field} must be a positive integer` })
+      }
     }
     return
   }

@@ -11,10 +11,12 @@ import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
 import { createHash } from 'node:crypto'
 import type { StorageProvider } from '../lib/backends.js'
+import { githubCloneSource, type IngestionSourceConfig } from '../lib/ingestion-sources.js'
 import {
   selectKnowledgeObject,
   type CollectionDefinition,
   type CollectionManifest,
+  type GitCollectionSource,
   type LibraryDefinition,
   type LibraryIndex,
   type LibraryManifest,
@@ -76,6 +78,41 @@ interface DocIndexEntry {
   ext?: string
 }
 
+interface IngestInput {
+  source: string
+  source_type: string
+  content: Uint8Array
+  tags?: string[]
+  collection?: string
+  origin: 'upload' | 'source'
+}
+
+type IngestResult =
+  | { ok: true; entry: DocIndexEntry; duplicate: boolean }
+  | { ok: false; error: { code: string; message: string }; status: number }
+
+interface CollectionSourceSyncResult {
+  index: number
+  type: string
+  url?: string
+  ref?: string
+  commit_sha?: string
+  fetched: number
+  ingested: number
+  duplicates: number
+  skipped: Array<{ path: string; reason: string }>
+  errors: Array<{ source?: string; code: string; message: string }>
+  last_synced_at: string
+}
+
+interface CollectionSyncReport {
+  collection: string
+  sources: CollectionSourceSyncResult[]
+  ingested: number
+  duplicates: number
+  failed: number
+}
+
 const MAX_BYTES = 10 * 1024 * 1024 // 10 MB text guard (MVP)
 
 declare module 'cordis' {
@@ -93,6 +130,7 @@ export class DataDocumentsService extends Service {
   static readonly provide = 'dataDocuments'
   readonly app = new Hono()
   private counter = 0
+  private readonly syncing = new Set<string>()
   private readonly libraries: LibraryDefinition[]
   private readonly knowledgeCollections: Map<string, CollectionDefinition>
   /** Resolves after the first materialization; the composition root awaits it before serving. */
@@ -124,6 +162,7 @@ export class DataDocumentsService extends Service {
     this.app.delete('/v1/data/documents/:id', (c) => this.remove(c))
     this.app.get('/v1/data/collections', (c) => this.listCollections(c))
     this.app.get('/v1/data/collections/:name', (c) => this.getCollection(c))
+    this.app.post('/v1/data/collections/:name/sync', (c) => this.syncCollection(c))
   }
 
   /**
@@ -450,35 +489,65 @@ export class DataDocumentsService extends Service {
       return c.json({ error: parsed.error }, parsed.status)
     }
     const { source, source_type, content, tags, collection } = parsed
+    const result = await this.ingestDocument({
+      source,
+      source_type,
+      content: new TextEncoder().encode(content),
+      tags,
+      collection,
+      origin: 'upload',
+    })
+    if (!result.ok) return c.json({ error: result.error }, result.status)
+    return c.json(result.duplicate ? { ...result.entry, duplicate: true } : result.entry, result.duplicate ? 200 : 201)
+  }
+
+  private uploadFormats(definition: CollectionDefinition): { restricted: boolean; allowed: Set<string> } {
+    const uploads = (definition.sources ?? []).filter((s) => s.type === 'uploads')
+    return {
+      restricted: uploads.some((s) => s.formats !== undefined),
+      allowed: new Set(uploads.flatMap((s) => s.formats ?? []).map((f) => f.trim().toLowerCase())),
+    }
+  }
+
+  /**
+   * Shared ingestion path for uploads and pulled collection sources. Input is raw bytes so a
+   * binary-capable processor receives exactly what was read; a source document and an upload with
+   * the same hash converge on one stored document and add membership additively.
+   */
+  private async ingestDocument(input: IngestInput): Promise<IngestResult> {
+    const collection = input.collection
     const collectionDefinition = collection ? this.knowledgeCollections.get(collection) : undefined
     if (collection && !collectionDefinition) {
-      return c.json({ error: { message: `unknown knowledge collection: ${collection}`, code: 'unknown_collection' } }, 400)
+      return { ok: false, error: { code: 'unknown_collection', message: `unknown knowledge collection: ${collection}` }, status: 400 }
     }
-    const uploadSources = collectionDefinition
-      ? (collectionDefinition.sources ?? []).filter((s) => s.type === 'uploads')
-      : []
-    const hasFormatRestriction = uploadSources.some((s) => s.formats !== undefined)
-    const allowedFormats = new Set(uploadSources.flatMap((s) => s.formats ?? []).map((f) => f.trim().toLowerCase()))
-    if (Buffer.byteLength(content, 'utf8') > MAX_BYTES) {
-      return c.json({ error: { message: 'document exceeds size limit', code: 'too_large' } }, 413)
-    }
-    if (!/^[\x09\x0A\x0D\x20-\x7E\x85\xA0-\uD7FF\uE000-\uFFFD]|[\s\S]/.test(content) && content.includes('\uFFFD')) {
-      return c.json({ error: { message: 'content must be UTF-8 text', code: 'encoding' } }, 415)
+    if (input.content.byteLength > MAX_BYTES) {
+      return { ok: false, error: { code: 'too_large', message: 'document exceeds size limit' }, status: 413 }
     }
 
-    const meta: ProcessMeta = { sourceType: source_type as ProcessMeta['sourceType'], ext: this.extOf(source) }
-    if (collection && hasFormatRestriction && (!meta.ext || !allowedFormats.has(meta.ext))) {
-      return c.json({
-        error: {
-          message: `collection "${collection}" does not accept document type ${meta.ext ?? source_type}`,
-          code: 'unsupported_type',
-        },
-      }, 422)
+    const meta: ProcessMeta = { sourceType: input.source_type as ProcessMeta['sourceType'], ext: this.extOf(input.source) }
+    if (input.origin === 'upload' && collectionDefinition) {
+      const { restricted, allowed } = this.uploadFormats(collectionDefinition)
+      if (restricted && (!meta.ext || !allowed.has(meta.ext))) {
+        return {
+          ok: false,
+          error: {
+            code: 'unsupported_type',
+            message: `collection "${collection}" does not accept document type ${meta.ext ?? input.source_type}`,
+          },
+          status: 422,
+        }
+      }
     }
     const processor = processorFor(meta)
-    if (!processor) return c.json({ error: { message: `unsupported document type: ${meta.ext ?? source_type}`, code: 'unsupported_type' } }, 422)
+    if (!processor) {
+      return {
+        ok: false,
+        error: { code: 'unsupported_type', message: `unsupported document type: ${meta.ext ?? input.source_type}` },
+        status: 422,
+      }
+    }
 
-    const hash = 'sha256:' + createHash('sha256').update(content).digest('hex')
+    const hash = 'sha256:' + createHash('sha256').update(input.content).digest('hex')
     const index = await this.readIndex()
     const existing = Object.values(index.documents).find((d) => d.hash === hash)
     if (existing) {
@@ -491,25 +560,24 @@ export class DataDocumentsService extends Service {
         await this.cfg.storage.put(`knowledge/${existing.id}/manifest.json`, JSON.stringify(existing, null, 2))
         await this.writeCollectionManifest(collection, index)
       }
-      return c.json({ ...existing, duplicate: true }, 200)
+      return { ok: true, entry: existing, duplicate: true }
     }
 
-    this.ctx.emit('document/uploaded', { source, source_type })
-    // #376 Phase 1d: processors are now async and accept Uint8Array. Encode content to bytes
-    // so binary-capable processors (future PDF/OCR) receive raw data without lossy string round-trip.
-    const contentBytes = new TextEncoder().encode(content)
+    this.ctx.emit('document/uploaded', { source: input.source, source_type: input.source_type })
     let processed: { intermediate: string; processedBy: string; frontmatter?: Record<string, unknown> }
-    try { processed = await processor.process(contentBytes, meta) } catch (e: any) {
-      return c.json({ error: { message: e.message, code: 'processing_failed' } }, 422)
+    try {
+      processed = await processor.process(input.content, meta)
+    } catch (e: any) {
+      return { ok: false, error: { code: 'processing_failed', message: e.message }, status: 422 }
     }
-    this.ctx.emit('document/processed', { source, processed_by: processed.processedBy })
+    this.ctx.emit('document/processed', { source: input.source, processed_by: processed.processedBy })
 
     const id = `doc-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(++this.counter).padStart(3, '0')}`
     const contentExt = meta.ext ?? '.txt'
     // #376 Phase 1c: preserve parsed frontmatter in the manifest for library filtering and provenance.
     const entry: DocIndexEntry = {
-      id, source, source_type, hash, size_bytes: Buffer.byteLength(content, 'utf8'),
-      processed_by: processed.processedBy, tags, created_at: new Date().toISOString(),
+      id, source: input.source, source_type: input.source_type, hash, size_bytes: input.content.byteLength,
+      processed_by: processed.processedBy, tags: input.tags, created_at: new Date().toISOString(),
       ...(processed.frontmatter ? { frontmatter: processed.frontmatter } : {}),
       ...(meta.ext ? { ext: meta.ext } : {}),
       ...(collection ? { collections: [collection] } : {}),
@@ -524,7 +592,7 @@ export class DataDocumentsService extends Service {
     entry.processed_key = processedKey
     // Bytes → manifest → index (§1.4). A crash between these leaves an orphan object, never an
     // index entry pointing at bytes that were never written.
-    await this.cfg.storage.put(sourceKey, content)
+    await this.cfg.storage.put(sourceKey, input.content)
     await this.cfg.storage.put(processedKey, processed.intermediate)
     // #376 Phase 1a: emit structure sidecar alongside processed.md. Derived from processed text,
     // never authoritative — recomputable from source bytes. Written before manifest so the
@@ -540,7 +608,7 @@ export class DataDocumentsService extends Service {
     if (collection) await this.writeCollectionManifest(collection, index)
     this.ctx.emit('data/stored', { kind: 'document', id })
 
-    return c.json(entry, 201)
+    return { ok: true, entry, duplicate: false }
   }
 
   private async list(c: any) {
@@ -589,5 +657,120 @@ export class DataDocumentsService extends Service {
       return c.json({ error: { message: `collection manifest not found: ${name}`, code: 'not_found' } }, 404)
     }
     return c.json(manifest)
+  }
+
+  private async syncCollection(c: any) {
+    const name = c.req.param('name')
+    const collection = this.knowledgeCollections.get(name)
+    if (!collection) {
+      return c.json({ error: { message: `unknown collection: ${name}`, code: 'not_found' } }, 404)
+    }
+    if (this.syncing.has(name)) {
+      return c.json({ error: { message: `sync already running for collection: ${name}`, code: 'sync_in_progress' } }, 409)
+    }
+    this.syncing.add(name)
+    try {
+      return c.json(await this.runCollectionSync(collection))
+    } finally {
+      this.syncing.delete(name)
+    }
+  }
+
+  private async runCollectionSync(collection: CollectionDefinition): Promise<CollectionSyncReport> {
+    const report: CollectionSyncReport = {
+      collection: collection.name,
+      sources: [],
+      ingested: 0,
+      duplicates: 0,
+      failed: 0,
+    }
+    const sources = collection.sources ?? []
+    for (let index = 0; index < sources.length; index++) {
+      const source = sources[index]
+      if (source.type === 'uploads') continue
+      if (source.type === 'git') {
+        const result = await this.syncGitSource(collection, source, index)
+        report.sources.push(result)
+        report.ingested += result.ingested
+        report.duplicates += result.duplicates
+        report.failed += result.errors.length
+        await this.cfg.storage.put(
+          `collections/${collection.name}/sources/${index}-git.json`,
+          JSON.stringify(result, null, 2),
+        )
+        continue
+      }
+      report.sources.push({
+        index,
+        type: source.type,
+        fetched: 0,
+        ingested: 0,
+        duplicates: 0,
+        skipped: [],
+        errors: [{ code: 'unsupported_source', message: `source type "${source.type}" is not implemented` }],
+        last_synced_at: new Date().toISOString(),
+      })
+      report.failed += 1
+    }
+    return report
+  }
+
+  private async syncGitSource(
+    collection: CollectionDefinition,
+    source: GitCollectionSource,
+    index: number,
+  ): Promise<CollectionSourceSyncResult> {
+    const config: IngestionSourceConfig = {
+      url: source.url,
+      name: `${collection.name}-${index}`,
+      ...(source.ref ? { ref: source.ref } : {}),
+      ...(source.max_files !== undefined ? { maxFiles: source.max_files } : {}),
+      ...(source.max_file_bytes !== undefined ? { maxFileSize: source.max_file_bytes } : {}),
+    }
+    const result: CollectionSourceSyncResult = {
+      index,
+      type: 'git',
+      url: source.url,
+      ...(source.ref ? { ref: source.ref } : {}),
+      fetched: 0,
+      ingested: 0,
+      duplicates: 0,
+      skipped: [],
+      errors: [],
+      last_synced_at: new Date().toISOString(),
+    }
+    try {
+      const poll = githubCloneSource.poll
+      if (!poll) throw new Error('github source has no poll implementation')
+      const batch = await poll.call(githubCloneSource, config)
+      result.fetched = batch.documents.length
+      if (batch.commitSha) result.commit_sha = batch.commitSha
+      if (batch.skipped) result.skipped = batch.skipped
+      for (const doc of batch.documents) {
+        try {
+          const ingested = await this.ingestDocument({
+            source: doc.source,
+            source_type: doc.source_type,
+            content: doc.content,
+            tags: doc.tags,
+            collection: collection.name,
+            origin: 'source',
+          })
+          if (!ingested.ok) {
+            result.errors.push({ source: doc.source, code: ingested.error.code, message: ingested.error.message })
+          } else if (ingested.duplicate) {
+            result.duplicates += 1
+          } else {
+            result.ingested += 1
+          }
+        } catch (error) {
+          result.errors.push({ source: doc.source, code: 'ingest_failed', message: (error as Error).message })
+        }
+      }
+    } catch (error) {
+      result.errors.push({ code: 'source_failed', message: (error as Error).message })
+    }
+    result.last_synced_at = new Date().toISOString()
+    return result
   }
 }
