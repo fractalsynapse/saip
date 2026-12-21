@@ -24,7 +24,7 @@ interface HttpMetrics {
 
 export class ServerService extends Service {
   static readonly provide = 'server'
-  static readonly inject = ['apiCore', 'apiChat', 'apiSystemOne', 'dataDocuments', 'dataSessions', 'dataFeedback'] as const
+  static readonly inject = ['apiCore', 'apiChat', 'apiSystemOne', 'dataDocuments', 'dataSessions', 'dataFeedback', 'reviewService'] as const
   readonly app = new Hono()
 
   constructor(ctx: any, config: { metrics?: HttpMetrics } = {}) {
@@ -60,7 +60,7 @@ export class ServerService extends Service {
       })
     }
     // Mount each provided sub-app at root; order is irrelevant (distinct paths).
-    for (const key of ['apiCore', 'apiChat', 'apiSystemOne', 'dataDocuments', 'dataSessions', 'dataFeedback']) {
+    for (const key of ['apiCore', 'apiChat', 'apiSystemOne', 'dataDocuments', 'dataSessions', 'dataFeedback', 'reviewService']) {
       const sub = c[key]?.app
       if (sub) this.app.route('/', sub)
     }

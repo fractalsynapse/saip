@@ -8,6 +8,8 @@
  */
 
 import { Service } from 'cordis'
+import { Hono } from 'hono'
+import type { MiddlewareHandler } from 'hono'
 import type { AdapterDefinition, ReviewerProvenance, ReviewDefinition } from '@saip/shared'
 import type { StorageProvider, VllmBackend } from '../lib/backends.js'
 import { serveVersionFor } from '../lib/serve-resolver.js'
@@ -40,6 +42,8 @@ export interface ReviewServiceConfig {
   dataFeedback: DataFeedbackService
   /** Retry cadence for pending model reviews; defaults to 60 seconds. */
   retryIntervalMs?: number
+  /** Data API guard for the manual retry route. */
+  authMiddleware?: MiddlewareHandler<any>
 }
 
 interface SessionManifest {
@@ -79,6 +83,7 @@ function validateReviews(reviews: ReviewDefinition[]): void {
 
 export class ReviewService extends Service {
   static readonly provide = 'reviewService'
+  readonly app = new Hono()
   private readonly pending = new Set<Promise<unknown>>()
   private readonly inFlightSessions = new Set<string>()
   private retryTimer: ReturnType<typeof setTimeout> | undefined
@@ -87,6 +92,8 @@ export class ReviewService extends Service {
   constructor(ctx: any, private cfg: ReviewServiceConfig) {
     super(ctx, 'reviewService')
     validateReviews(cfg.reviews)
+    if (this.cfg.authMiddleware) (this.app as any).use('/v1/data/reviews/*', this.cfg.authMiddleware)
+    this.app.post('/v1/data/reviews/retry', (c) => this.manualRetry(c))
     if (cfg.reviews.length === 0) return
     this.ctx.on('data/stored', (payload: { kind: string; id: string }) => {
       if (payload.kind === 'session') this.enqueue(payload.id)
@@ -105,6 +112,24 @@ export class ReviewService extends Service {
 
   private enqueue(sessionId: string): void {
     this.track(this.reviewSession(sessionId))
+  }
+
+  private async pendingSessionIds(): Promise<string[]> {
+    return (await this.cfg.storage.list('reviews/pending/'))
+      .filter((key) => key.endsWith('.json'))
+      .map((key) => key.split('/').pop()!.replace(/\.json$/, ''))
+  }
+
+  /** Operator-triggered retry for pending review markers. Returns before model calls finish. */
+  private async manualRetry(c: any) {
+    if (this.cfg.reviews.length === 0) {
+      return c.json({ error: { code: 'reviews_disabled', message: 'no review tasks are configured' } }, 409)
+    }
+    const pending = await this.pendingSessionIds()
+    if (pending.length === 0) return c.json({ pending: 0, triggered: false })
+    if (this.retrying) return c.json({ pending: pending.length, triggered: false, retrying: true }, 202)
+    this.track(this.retryPending())
+    return c.json({ pending: pending.length, triggered: true }, 202)
   }
 
   /** Wait for currently queued review work (used by tests and graceful shutdown). */
