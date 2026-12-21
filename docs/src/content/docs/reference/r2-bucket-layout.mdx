@@ -296,7 +296,8 @@ dataset/config/artifact references, and the append-only `history` of transitions
 
 The dataset export lives under `jobs/<id>/dataset/`; when model reviews shaped rows, it also contains
 `review_metadata.jsonl`, referenced by the manifest's `review_metadata` digest and not passed to the
-trainer.
+trainer. KTO exports carry `weight` on every row and record `kto_weights` / `kto_weight_semantics` in
+the manifest; they do not attach SFT bucket sampling fractions.
 
 **Single writer.** Only the training gateway mutates `jobs/`. Reads come from anywhere; the
 inference gateway never writes a job it did not create. This invariant is what makes the MVP's
