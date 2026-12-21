@@ -274,6 +274,7 @@ notification, the object in storage is the truth.
 | `422` | `library_not_found` | `library:<name>` has no materialized manifest at `libraries/<name>/manifest.json` |
 | `422` | `collection_not_found` | A selected collection name is not declared in `collections:` |
 | `422` | `collection_not_materialized` | A selected knowledge collection has no readable manifest yet; run its ingestion/sync first |
+| `422` | `invalid_collection_selector` | A saved selector uses fields unsupported by its collection kind or malformed values |
 | `422` | `evaluation_collection` | A selected collection is marked `evaluation: true` and cannot feed training |
 | `422` | `empty_scope` | A scope resolved to zero records (no sessions, no feedback, an empty library, or `data_ids` that match nothing) |
 | `422` | `method_disabled` | `training.methods.<strategy>.enabled: false` in this deployment's profile — no job record is created (#230) |
@@ -305,6 +306,7 @@ message alone.
 | `empty_scope` | P1 | A declared scope resolved to zero records. Refused at the API before the job is queued. |
 | `collection_not_found` | P1 | A selected collection name is not declared. Refused at the API. |
 | `collection_not_materialized` | P1 | A selected knowledge collection has no materialized manifest. Refused at the API. |
+| `invalid_collection_selector` | P1 | A saved selector is invalid for its collection kind. Refused at the API. |
 | `evaluation_collection` | P1 | A selected collection is marked held-out/evaluation. Refused at the API. |
 | `method_disabled` | P1 | The strategy's `training.methods.<strategy>.enabled` is false in the loaded profile. The section is read at the composition root, so the deployment file is the control (#230). |
 | `config_failed` (`unknown_field: …`) | P4 | A job or adapter param is not a field the training image's Axolotl declares. Refused rather than written, because Axolotl ignores unknown keys silently — the guard's source is `training/fixtures/axolotl-config-fields.json` (#230). |
