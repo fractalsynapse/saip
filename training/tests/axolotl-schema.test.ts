@@ -122,6 +122,19 @@ describe('the generated config speaks Axolotl\'s schema', () => {
       job: job({ params: { lora_rank: 32 } }), adapter: adapters[0], config: {}, dataDir: '/app/data', datasets: buckets,
     })).toThrow(/lora_rank/)
   })
+
+  it('accepts the KTO improved-response strategy knob without emitting it to Axolotl', () => {
+    const kto = {
+      name: 'engineer-preference', base: 'Qwen/Qwen3.5-4B',
+      training: { strategy: 'weighted_kto', data_scopes: ['sessions', 'feedback'], params: { include_improved_response: true } },
+    }
+    const yaml = buildAxolotlConfig({
+      job: job({ adapter: 'engineer-preference', strategy: 'weighted_kto', params: { include_improved_response: true } }),
+      adapter: kto, config: {}, dataDir: '/app/data',
+      datasets: [{ key: 'jobs/j/dataset/preference.jsonl', sha256: 'a', records: 2, weight: 1, role: 'target' }],
+    })
+    expect(yaml).not.toMatch(/include_improved_response/)
+  })
 })
 
 /**
