@@ -106,6 +106,28 @@ class ComputeLossTest(unittest.TestCase):
         trainer._compute_kl_logps = lambda model, batch: torch.zeros(1)
         return trainer
 
+    def test_kl_pass_excludes_per_example_weight(self):
+        trainer = saip_kto.SaipKTOTrainer.__new__(saip_kto.SaipKTOTrainer)
+        trainer.calculate_KL = True
+        seen = {}
+
+        class Model:
+            def __call__(self, **kwargs):
+                seen.update(kwargs)
+                batch, tokens = kwargs["input_ids"].shape
+                return _Outputs(batch, tokens)
+
+        batch = {
+            "KL_input_ids": torch.tensor([[1, 2, 3], [4, 5, 6]]),
+            "KL_attention_mask": torch.ones(2, 3, dtype=torch.long),
+            "KL_completion_mask": torch.tensor([[0, 1, 1], [0, 1, 1]]),
+            "weight": torch.tensor([0.5, 1.0]),
+            "label": torch.tensor([True, False]),
+        }
+        out = trainer._compute_kl_logps(Model(), batch)
+        self.assertNotIn("weight", seen)
+        self.assertEqual(out.shape, (2,))
+
     def test_compute_loss_multiplies_each_row_loss_before_the_batch_mean(self):
         labels = torch.tensor([True, False, True, False])
         weights = torch.tensor([0.2, 0.6, 1.0, 0.4])
