@@ -1,0 +1,118 @@
+const BASE = 'Qwen/Qwen3.5-4B'
+
+/**
+ * Engineer profile definitions (#422).
+ *
+ * Deployment-owned collection sources (Git URLs, arxiv saved searches and upload settings) stay in
+ * `saip.yaml` under the named collections this package references. The package contributes only the
+ * reusable model profile, its three strategy legs, benchmark suite declarations and review tasks.
+ */
+export default {
+  strategies: [
+    {
+      name: 'engineer-knowledge',
+      description: 'Knowledge leg: continued pretraining over the engineer knowledge collections',
+      plugin: 'knowledge_embedding',
+      base: BASE,
+      collections: ['engineer-knowledge'],
+      benchmark: 'engineer-knowledge-suite',
+      params: {
+        chunk_chars: 1600,
+        num_epochs: 2,
+        learning_rate: 0.000016,
+        lora_r: 32,
+        lora_alpha: 64,
+        code_weight: 2,
+      },
+    },
+    {
+      name: 'engineer-behavior',
+      description: 'Behavior leg: corrective SFT over imported sessions and reviewed feedback',
+      plugin: 'corrective_sft',
+      base: BASE,
+      collections: ['engineer-sessions', 'engineer-feedback'],
+      benchmark: 'engineer-behavior-suite',
+      params: {
+        num_epochs: 2,
+        learning_rate: 0.000016,
+        lora_r: 32,
+        lora_alpha: 64,
+      },
+    },
+    {
+      name: 'engineer-preference',
+      description: 'Preference leg: weighted KTO over sessions and decision-model reaction ratings',
+      plugin: 'weighted_kto',
+      base: BASE,
+      collections: ['engineer-sessions', 'engineer-feedback'],
+      benchmark: 'engineer-preference-suite',
+      params: {
+        num_epochs: 1,
+        learning_rate: 0.000005,
+        lora_r: 32,
+        lora_alpha: 64,
+      },
+    },
+  ],
+  profiles: [
+    {
+      name: 'engineer',
+      description: 'Single engineer profile composed from knowledge, behavior and preference legs',
+      base: BASE,
+      strategies: [
+        { strategy: 'engineer-knowledge', weight: 0.5 },
+        { strategy: 'engineer-behavior', weight: 0.3 },
+        { strategy: 'engineer-preference', weight: 0.2 },
+      ],
+      merge: { gain: 1, merge: 'weighted_linear' },
+      benchmarkWeights: {
+        'engineer-knowledge': 0.4,
+        'engineer-behavior': 0.35,
+        'engineer-preference': 0.25,
+      },
+      promotion: { gate: 'profile-benchmark', margin: 0.02 },
+    },
+  ],
+  reviews: [
+    {
+      name: 'engineer-success',
+      description: 'Structured success review for every eligible assistant turn',
+      kind: 'success',
+      feedback_collection: 'engineer-feedback',
+      prompt_version: 'v2',
+      schema_version: 'v2',
+    },
+    {
+      name: 'engineer-reaction',
+      description: 'Decision-model reaction rating using the human next message',
+      kind: 'reaction',
+      model: 'engineer@latest',
+      feedback_collection: 'engineer-feedback',
+      prompt_version: 'v2',
+      schema_version: 'v2',
+    },
+  ],
+  suites: [
+    {
+      id: 'engineer-knowledge-suite',
+      repeats: 2,
+      benchmarks: [
+        { provider: 'recall', weight: 1 },
+      ],
+    },
+    {
+      id: 'engineer-behavior-suite',
+      repeats: 2,
+      benchmarks: [
+        { provider: 'lm-eval', weight: 1, params: { tasks: 'gsm8k', limit: 25 } },
+      ],
+    },
+    {
+      id: 'engineer-preference-suite',
+      repeats: 2,
+      benchmarks: [
+        { provider: 'inspect', weight: 1, params: { eval: 'saip-mini' } },
+      ],
+    },
+  ],
+}
