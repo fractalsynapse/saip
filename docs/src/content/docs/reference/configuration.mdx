@@ -46,21 +46,27 @@ model:
   kv_cache_dtype: "auto"
 ```
 
-## profile / profiles
+## serviceProfile / serviceProfiles
 
-`profile` names the active service profile; `profiles` declares them. Profiles are the
+`serviceProfile` names the active service profile; `serviceProfiles` declares them. Profiles are the
 hardware contract — see [Hardware Profiles](/saip/reference/hardware-profiles/) for the measured
 ceilings and the capability matrix.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `profile` | `string` | auto-resolved | Which entry in `profiles` to run. Omit to probe the GPU and select the highest tier it satisfies. Since #297 it also selects the tier whose `training:` block feeds the training defaults. |
-| `profiles.<name>` | `object` | — | A named profile. Requires `min_vram_gib` and `min_capability`; carries `vram_ceiling_gib` and the engine arguments for that tier. |
+| `serviceProfile` | `string` | auto-resolved | Which entry in `serviceProfiles` to run. Omit to probe the GPU and select the highest tier it satisfies. Since #297 it also selects the tier whose `training:` block feeds the training defaults. |
+| `serviceProfiles.<name>` | `object` | — | A named service profile. Requires `min_vram_gib` and `min_capability`; carries `vram_ceiling_gib` and the engine arguments for that tier. |
+
+`profiles:` is reserved for the model-profile composition (for example the engineer profile).
+Files written with the pre-#422 hardware `profiles:`/`profile:` keys still load, and the gateway
+reports the migration in its deprecation warnings; move those keys to `serviceProfiles:` and
+`serviceProfile:`. The `SAIP_PROFILE` environment variable remains a legacy alias for
+`SAIP_SERVICE_PROFILE`.
 
 ```yaml
-# profile: inference-8gb        # unset = resolve from the probed GPU; set = pin a tier
+# serviceProfile: inference-8gb   # unset = resolve from the probed GPU; set = pin a tier
 
-profiles:
+serviceProfiles:
   inference-8gb:
     description: Serve only; 8 GB consumer card
     min_vram_gib: 8
@@ -92,14 +98,15 @@ profiles:
       optimizer: adamw_bnb_8bit
 ```
 
-### `profiles.<name>.training`
+### `serviceProfiles.<name>.training`
 
 Since #297 the tier block is **applied**, not decorative — when a profile is selected (top-level
-`profile:` key, or `SAIP_PROFILE` which wins over it), the training composition root merges the tier's
+`serviceProfile:` key, or `SAIP_SERVICE_PROFILE` which wins over it; the legacy `profile:` and
+`SAIP_PROFILE` spellings remain aliases), the training composition root merges the tier's
 `training:` keys as the **lowest layer** of one precedence chain:
 
 ```
-profiles.<tier>.training  <  top-level training:  <  training.methods.<strategy>  <  adapters[].training.params  <  job params
+serviceProfiles.<tier>.training  <  top-level training:  <  training.methods.<strategy>  <  adapters[].training.params  <  job params
 ```
 
 So a tier declares what its *hardware class* needs as defaults (`sequence_len: 2048`, an 8-bit

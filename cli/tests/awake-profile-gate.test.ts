@@ -38,7 +38,7 @@ function gatedWorkspace(): { dir: string; env: NodeJS.ProcessEnv; out: string; e
   writeFileSync(join(dir, 'saip.yaml'), [
     'model:',
     '  base: QuantTrio/Qwen3.5-4B-AWQ',
-    'profiles:',
+    'serviceProfiles:',
     '  inference-8gb: { min_vram_gib: 8, min_capability: 7.5, vram_ceiling_gib: 7.0, engine: { max_model_len: 24576 } }',
     '  full-loop-12gb: { min_vram_gib: 12, min_capability: 8.0, vram_ceiling_gib: 11.0, engine: { max_model_len: 65536 } }',
     '',

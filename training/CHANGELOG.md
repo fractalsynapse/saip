@@ -1,6 +1,9 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Changed
+- **Tier training defaults select through `serviceProfiles`/`serviceProfile` or `SAIP_SERVICE_PROFILE`, with legacy spellings still working and warning (#422).** The precedence chain and warning for unselected tier blocks are unchanged; only the config and environment names moved.
+
 ### Added
 - **The §D loop proves which build answered before queueing anything (#314).** A gateway process from an earlier run once passed every readiness check while serving pre-fix code — two live runs and two wrong diagnoses before a mirrored-config contradiction (`batch_size: 1` on disk, `2` from both trees) exposed it. The loop now computes its launch SHA (`SAIP_LOOP_SHA` or `git rev-parse --short HEAD`), injects it into every child gateway's env, and after both gateways answer — before any job is queued — compares each `/health` `build` field to it. Mismatch or silence aborts with `build_provenance`, registered in `--plan` under `gateways`. The run report's SHA line now says whether provenance was verified: a report printing a SHA it never checked is a claim, not evidence. Regression pinned by textual test (check exists, ordered after readiness and before queueing, env injection present) plus both gateways' program-level health tests.
 

@@ -1,6 +1,9 @@
 # Changelog — @saip/inference
 
 ## [Unreleased]
+### Changed
+- **Hardware tiers load from `serviceProfiles`/`serviceProfile`; legacy `profiles`/`profile` still load with a warning (#422).** The runtime config now exposes `serviceProfiles`/`serviceProfile`, and `generate-engine-args` prefers `SAIP_SERVICE_PROFILE` while accepting the legacy `SAIP_PROFILE` alias.
+
 ### Added
 - **`/health` reports the build it was launched from (#314).** The response gains `build`: the value of `SAIP_LOOP_SHA` in the gateway's environment, or `null` when the launcher sets nothing. Liveness is not provenance — a stale gateway passes every health check while serving old behavior — so an orchestrator can now compare the answered build against the tree it launched from and refuse. Pinned by a program-level boot test (spawned `dist/index.js`, fetched `/health`, asserted the echoed SHA).
 

@@ -121,7 +121,7 @@ The profile selects the engine arguments, the VRAM ceiling, and the KV-cache dty
 can safely use. It is resolved automatically from the card, so `saip.yaml` leaves it unset:
 
 ```yaml
-# profile: inference-8gb   # uncomment to pin a tier (or: full-loop-12gb)
+# serviceProfile: inference-8gb   # uncomment to pin a tier (or: full-loop-12gb)
 ```
 
 Pinning is for holding a machine down on purpose — CI, a GPU shared with other workloads, or

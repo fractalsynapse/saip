@@ -380,10 +380,10 @@ describe('tool-calling engine args (#288)', () => {
  */
 describe('the shipped profiles enable tool calling (#288)', () => {
   const yamlPath = new URL('../../saip.yaml', import.meta.url)
-  const doc = parse(readFileSync(yamlPath, 'utf8')) as { profiles: Record<string, any> }
+  const doc = parse(readFileSync(yamlPath, 'utf8')) as { serviceProfiles: Record<string, any> }
 
-  it.each(Object.keys(doc.profiles ?? {}))('%s renders both tool flags', (name) => {
-    const profile = doc.profiles[name]
+  it.each(Object.keys(doc.serviceProfiles ?? {}))('%s renders both tool flags', (name) => {
+    const profile = doc.serviceProfiles[name]
     // Skip a tier only if it deliberately declares no LoRA at all — the assertion is about tiers that
     // do configure the engine.
     expect(profile?.engine, `${name} has no engine block`).toBeTruthy()

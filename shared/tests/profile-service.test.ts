@@ -103,8 +103,8 @@ describe('ProfileService (Cordis wrapper)', () => {
     const path = new URL('../../saip.yaml', import.meta.url)
     if (!existsSync(path)) return
     const doc = YAML.parse(readFileSync(path, 'utf8'))
-    expect(doc.profiles).toBeDefined()
-    const ctx = await wire({ profiles: doc.profiles, profile: doc.profile })
+    expect(doc.serviceProfiles).toBeDefined()
+    const ctx = await wire({ profiles: doc.serviceProfiles, profile: doc.serviceProfile })
     expect(ctx.profiles.assertValid()).toEqual([])
   })
 })

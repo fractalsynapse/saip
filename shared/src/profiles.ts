@@ -115,6 +115,78 @@ export interface ServiceProfile {
 
 export type ProfileMap = Record<ProfileName, ServiceProfile>
 
+/**
+ * Reading the hardware tier block out of a loaded config.
+ *
+ * #422 reserves `profiles:` for the model-profile composition. Hardware tiers are
+ * `serviceProfiles:` and the active tier is `serviceProfile:`. A file written before that
+ * move still boots: `profiles:` holding hardware-shaped entries is read as the legacy tier
+ * block and reported in `deprecations`, and a legacy `profile:` selector is honoured only
+ * when it names a declared hardware tier (otherwise it may be a model-profile pointer the
+ * composition layer owns).
+ *
+ * The shape check matters because `profiles:` will contain model-profile entries. A map
+ * whose entries do not look like a hardware tier (no engine/min_vram/capability fields) is
+ * left alone for the composition compiler instead of being misread as an empty tier block.
+ */
+export interface ServiceProfileConfig {
+  profiles: ProfileMap
+  profile?: string
+  /** True when the hardware block arrived through the pre-#422 `profiles`/`profile` keys. */
+  legacy: boolean
+  deprecations: string[]
+}
+
+function looksLikeServiceProfile(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const entry = value as Record<string, unknown>
+  return 'engine' in entry || 'min_vram_gib' in entry || 'min_capability' in entry
+    || 'vram_ceiling_gib' in entry || 'training' in entry
+}
+
+function looksLikeServiceProfileMap(value: unknown): value is ProfileMap {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const entries = Object.values(value as Record<string, unknown>)
+  return entries.length === 0 || entries.some(looksLikeServiceProfile)
+}
+
+export function readServiceProfileConfig(raw: Record<string, unknown>): ServiceProfileConfig {
+  const deprecations: string[] = []
+  const canonical = raw.serviceProfiles
+  const legacyValue = raw.profiles
+  let profiles: ProfileMap = {}
+  let legacy = false
+
+  if (canonical && typeof canonical === 'object' && !Array.isArray(canonical)) {
+    profiles = canonical as ProfileMap
+    if (looksLikeServiceProfileMap(legacyValue)) {
+      deprecations.push(
+        '`profiles:` still carries hardware tiers, which are ignored because `serviceProfiles:` is present. '
+        + 'Hardware tiers belong under `serviceProfiles:` (#422).',
+      )
+    }
+  } else if (looksLikeServiceProfileMap(legacyValue)) {
+    profiles = legacyValue
+    legacy = true
+    deprecations.push(
+      'the hardware tier block moved from `profiles:` to `serviceProfiles:` (#422); `profiles:` now names model profiles. '
+      + 'Move the block and its selector, or run the configuration migration.',
+    )
+  }
+
+  let profile: string | undefined
+  if (raw.serviceProfile !== undefined) {
+    profile = String(raw.serviceProfile)
+  } else if (typeof raw.profile === 'string' && (legacy || Object.prototype.hasOwnProperty.call(profiles, raw.profile))) {
+    profile = raw.profile
+    deprecations.push(
+      '`profile:` selects a hardware tier under the legacy spelling; use `serviceProfile:` (or SAIP_SERVICE_PROFILE) for hardware tiers.',
+    )
+  }
+
+  return { profiles, profile, legacy, deprecations }
+}
+
 export interface GpuInfo {
   name: string
   total_gib: number
