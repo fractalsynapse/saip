@@ -10,7 +10,7 @@
  */
 
 import { validateRegistry } from './adapter-registry.js'
-import type { AdapterDefinition, AdapterScope, CompositeSpec, PromotionGate } from './types.js'
+import type { AdapterDefinition, AdapterScope, CompositeSpec, PromotionGate, ReviewKind } from './types.js'
 
 export type CollectionKind = 'knowledge' | 'sessions' | 'feedback'
 
@@ -117,8 +117,6 @@ export interface ProfileDefinition {
   benchmarkWeights?: Record<string, number>
   promotion?: { gate?: 'profile-benchmark'; margin?: number }
 }
-
-export type ReviewKind = 'success' | 'reaction'
 
 export interface ReviewDefinition {
   name: string

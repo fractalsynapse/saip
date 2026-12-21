@@ -121,7 +121,9 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
         // taking it from the wrong field inverts the lesson. Human arrows keep |reward| / 3 unchanged.
         const isSelfRating = (verdict.source ?? 'human') === 'systemone'
         const magnitude = isSelfRating ? APPROVAL_MAGNITUDE : REWARD_MAGNITUDE
-        const score = isSelfRating ? (verdict.approval ?? 0) : verdict.reward
+        // The feedback filter above keeps only records with a numeric reward, so the cast is safe;
+        // model-review records (no reward) are ignored until this strategy consumes their guidance.
+        const score = isSelfRating ? (verdict.approval ?? 0) : (verdict.reward as number)
         const weight = Math.min(Math.abs(score), magnitude) / magnitude
         // #350: recall extraction — a positive completing a correction sequence trains from the QUESTION
         // alone, never from the correction that spells out the answer (#347 measured copy-shaped rows

@@ -283,29 +283,75 @@ export interface SessionManifest {
   artifact_count: number
 }
 
+/** Review task kind (#422). Success reviews judge whether a turn achieved its objective; reactions
+ * rate a turn using the human's next message as evidence. */
+export type ReviewKind = 'success' | 'reaction'
+
+/** Provenance for a feedback record produced by a model review rather than a human click. */
+export interface ReviewerProvenance {
+  /** Requested reference: `producer` for the session's producing model, or an adapter reference. */
+  model: string
+  /** Concrete served model used for the call (e.g. `general@000004`). */
+  resolved_model?: string
+  /** Review task name from configuration. */
+  task: string
+  prompt_version?: string
+  schema_version?: string
+  /** ISO 8601 time the reviewer produced the verdict; defaults to `created_at` when omitted. */
+  reviewed_at?: string
+}
+
+/** Who produced a feedback record. `model-review` is structured success/reaction review output;
+ * `systemone` is the legacy self-rating and must not be conflated with either `human` or a review. */
+export type FeedbackSource = 'human' | 'systemone' | 'model-review'
+
 /** Feedback record stored in R2 at feedback/<id>.json */
 export interface FeedbackRecord {
   id: string
   session_id: string
   message_id?: string
-  reward: number
+  /** Zero-based position of the target message in the stored conversation, when known. */
+  message_index?: number
+  /**
+   * Scalar reward for a human arrow or legacy self-rating. Required for those sources; absent on
+   * `model-review` records, whose outcomes are `success`/`rating`. Keeping it absent means old
+   * reward-based consumers ignore reviews until they explicitly handle the review fields.
+   */
+  reward?: number
   confidence?: number
   dimensions?: Record<string, number>
   feedback_text?: string
   /**
    * Who produced the verdict (#299). `human` is an ↑/↓ the operator clicked in the harness; `systemone`
-   * is the model scoring its own turn through `/v1/systemone/completions`. The distinction is load-bearing:
-   * `weighted_kto` must not weight a self-rating as a user approval, and treating a missing value as
-   * unknown rather than as `human` would invalidate every record written before this field existed.
-   * Absent therefore means `human`, and the API echoes the resolved value so the inference is visible.
+   * is the legacy model scoring its own turn; `model-review` is a structured success review or reaction
+   * rating. The distinction is load-bearing: `weighted_kto` must not weight a self-rating as a user
+   * approval, and treating a missing value as unknown rather than as `human` would invalidate every
+   * record written before this field existed. Absent therefore means `human`, and the API echoes the
+   * resolved value so the inference is visible.
    */
-  source?: 'human' | 'systemone'
+  source?: FeedbackSource
   /**
    * Model self-rating on the operator's −5..+5 scale, distinct from `reward` (the corrective_sft
    * keep/reinforce scalar, validated against `feedback.rewardRange`). Only meaningful with
    * `source: 'systemone'`; rejected outside the range so a malformed self-rating cannot pass as a score.
    */
   approval?: number
+  /** Kind of structured model review. Required when `source` is `model-review`. */
+  review_kind?: ReviewKind
+  /** Decision-model reaction rating on the −5..+5 scale; present for reaction reviews only. */
+  rating?: number
+  /** Success verdict; present for success reviews only. */
+  success?: boolean
+  /** What a reviewed turn did well (success reviews). */
+  strengths?: string
+  /** What a reviewed turn could improve; the guidance SFT consumes. */
+  guidance?: string
+  /** Reviewer-supplied improved completion, when present. */
+  improved_response?: string
+  /** Message ids the review used as evidence; for reactions this includes the following human message. */
+  evidence_message_ids?: string[]
+  /** Reviewer identity and version fields. */
+  reviewer?: ReviewerProvenance
   /**
    * The human message that made this turn consequential (#299). The KTO design runs its two invocations
    * *at a turn boundary ending in a human consequence* and conditions the guidance call on that next

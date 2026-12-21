@@ -107,7 +107,9 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
         if (!chosen) continue
         // Sign and magnitude come from the scale the verdict was written on (#299/#302).
         const isApproval = chosen === model && typeof chosen.approval === 'number'
-        const score = isApproval ? (chosen.approval as number) : chosen.reward
+        // The feedback filter keeps only records with a numeric reward or approval; model-review
+        // reaction ratings are not consumed by this strategy yet.
+        const score = isApproval ? (chosen.approval as number) : (chosen.reward as number)
         if (score === 0) {
           streak.observeAssistant(undefined) // a zero is the absence of a judgement, not a streak event
           continue
