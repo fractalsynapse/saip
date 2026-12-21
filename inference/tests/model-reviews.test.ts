@@ -302,6 +302,35 @@ describe('model-driven session reviews (#422)', () => {
     expect(await storage.list('reviews/pending/')).toHaveLength(0)
   })
 
+  it('retries pending sessions through the authenticated Data API route', async () => {
+    const backend = new ReviewBackend()
+    backend.fail = true
+    const { ctx, app, storage } = await bootReviewer(backend)
+    await uploadSession(app, { session_id: 'sess-manual' })
+    await ctx.reviewService.flush()
+    expect(await storage.list('reviews/pending/')).toHaveLength(1)
+
+    backend.fail = false
+    const retry = await app.request('/v1/data/reviews/retry', { method: 'POST' })
+    expect(retry.status).toBe(202)
+    expect(await retry.json()).toMatchObject({ pending: 1, triggered: true })
+    await ctx.reviewService.flush()
+    expect(await storage.list('reviews/pending/')).toHaveLength(0)
+    const list = await (await app.request('/v1/data/feedback?source=model-review')).json()
+    expect(list.entries).toHaveLength(3)
+
+    const none = await app.request('/v1/data/reviews/retry', { method: 'POST' })
+    expect(none.status).toBe(200)
+    expect(await none.json()).toEqual({ pending: 0, triggered: false })
+  })
+
+  it('reports reviews_disabled when no review tasks are configured', async () => {
+    const { app } = await bootReviewer(new ReviewBackend(), '')
+    const res = await app.request('/v1/data/reviews/retry', { method: 'POST' })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('reviews_disabled')
+  })
+
   it('retries a pending session marker when the gateway boots again', async () => {
     const failing = new ReviewBackend()
     failing.fail = true

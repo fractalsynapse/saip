@@ -263,6 +263,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     latestVersion,
     reviews: config.reviews ?? [],
     dataFeedback: (ctx as any).dataFeedback,
+    authMiddleware,
   })
 
   // Monitoring bridge: map domain events → metrics. Observe-only; never affects

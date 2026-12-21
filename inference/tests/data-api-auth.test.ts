@@ -80,6 +80,17 @@ describe('Data API authentication', () => {
     expect(res.status).toBe(401)
   })
 
+  it('rejects an unauthenticated manual review retry', async () => {
+    const res = await call(ctx, '/v1/data/reviews/retry', { method: 'POST' })
+    expect(res.status).toBe(401)
+  })
+
+  it('accepts an authenticated review retry and reports reviews_disabled with no review tasks', async () => {
+    const res = await call(ctx, '/v1/data/reviews/retry', as(TOKEN, { method: 'POST' }))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('reviews_disabled')
+  })
+
   it('rejects a wrong token, not only a missing one', async () => {
     expect((await call(ctx, '/v1/data/sessions', as('wrong-value', { method: 'GET' }))).status).toBe(401)
   })
