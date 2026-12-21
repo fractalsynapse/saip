@@ -163,7 +163,8 @@ before the batch mean, while the global class factors still multiply each class.
 A KTO row is `prompt` / `completion` / `label` / `weight`; `label` is the boolean the trainer reads
 (`KTODataset`, `utils/schemas/datasets.py:325`) and `weight` is the row's loss multiplier. Files may still
 be grouped by class and magnitude for deterministic naming and audit, but no dataset-level sampling
-fraction is presented or applied as the per-example weight.
+fraction is presented or applied as the per-example weight. A row without a numeric, non-negative
+`weight` is rejected rather than silently defaulting to unweighted training.
 
 - `↑` (reward `+3`) ⇒ `label: true`; `↓` (`-3`) ⇒ `label: false`. **Neither is discarded**: the downvote is
   the undesirable class, which is half of what preference tuning learns from (#294). A human arrow's row
