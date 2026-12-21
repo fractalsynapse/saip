@@ -129,7 +129,7 @@ suites:
         params: { eval: saip-mini }
 ```
 
-`recall` runs in-gateway; `lm-eval` and `inspect` exec in the dev stack's `evals` container against the pinned artifact through the serving gateway. Extension packages may register additional providers by name. The suite scalar is the weighted mean of per-benchmark repeat-means; any provider failure makes the whole suite `unmeasured` rather than partially scored. Each per-benchmark result records any provider-supplied identity (provider version, test-set digest and reviewer/instrument), which is carried into profile gate evidence.
+`recall` runs in-gateway; `lm-eval` and `inspect` exec in the dev stack's `evals` container against the pinned artifact through the serving gateway. The engineer held-out providers are `knowledge-eval` (params `collection` naming an evaluation knowledge collection; recall probes restricted to its members), `behavior-eval` and `preference-eval` (params `sessions_collection`/`feedback_collection` naming evaluation collections, plus optional `sampleSize`). The latter score generated answers against held-out success reviews/reaction preferences and record a test-set digest. Extension packages may register additional providers by name. The suite scalar is the weighted mean of per-benchmark repeat-means; any provider failure makes the whole suite `unmeasured` rather than partially scored. Each per-benchmark result records any provider-supplied identity (provider version, test-set digest and reviewer/instrument), which is carried into profile gate evidence.
 
 ## Composition Spec (`composite:`)
 

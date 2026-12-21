@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Evaluation-only resolution and held-out exclusion (#422).** `resolveEvaluationScopes` resolves evaluation collections for benchmark providers, while training job resolution refuses them and subtracts evaluation-collection members of the same kind from every non-evaluation training collection (including knowledge manifests and wide session/feedback selectors).
 - **Profile-orchestration job metadata (#422).** `LearningJobRecord` gains optional `profile`, `profile_run_id` and `input_fingerprint` fields used to deduplicate active profile legs and skip unchanged work.
 - **Review feedback-collection routing validation (#422).** `compileComposition` now rejects a review whose named `feedback_collection` is not a feedback collection or whose selector excludes `model-review` or that review's kind.
 - **Arxiv full-text search option (#422).** `ArxivCollectionSource` and `ArxivSearchDefinition` gain optional `full_text` for sources/searches that should ingest the paper PDF rather than only the abstract.

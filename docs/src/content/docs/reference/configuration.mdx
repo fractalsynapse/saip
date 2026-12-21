@@ -545,6 +545,16 @@ collections:
     evaluation: true
     sources:
       - type: uploads
+  - name: engineer-sessions-eval
+    kind: sessions
+    evaluation: true
+    selector:
+      session_ids: []
+  - name: engineer-feedback-eval
+    kind: feedback
+    evaluation: true
+    selector:
+      session_ids: []
   - name: engineer-sessions
     kind: sessions
     selector:
@@ -564,7 +574,7 @@ collections:
 | `name` | `string` | Yes | Collection identifier, unique across the section and used as the storage key. Must start with a letter or digit and contain only letters, digits, `.`, `_` or `-`. |
 | `kind` | `'knowledge' \| 'sessions' \| 'feedback'` | Yes | Collection kind. Knowledge collections are materialized by the inference gateway; session and feedback collections are selectors resolved by the training gateway at job creation. |
 | `description` | `string` | No | Human-readable purpose. |
-| `evaluation` | `boolean` | No | Marks held-out evaluation data. It is recorded on the manifest and the composition compiler refuses to attach it to a training strategy. |
+| `evaluation` | `boolean` | No | Marks held-out evaluation data. It is recorded on the manifest, the composition compiler refuses to attach it to a training strategy, and training collection resolution subtracts its members from every non-evaluation collection of the same kind. |
 | `sources` | `CollectionSource[]` | Knowledge | Non-empty list of declared sources for a knowledge collection. A source is `type: uploads`, `type: git` or `type: arxiv`. Forbidden for sessions and feedback collections. |
 | `selector` | `CollectionSelector` | No | Saved selector for a session or feedback collection. Absent selects every record of that kind. Knowledge collections do not accept a selector. |
 

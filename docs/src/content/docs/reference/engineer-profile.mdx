@@ -19,6 +19,9 @@ supplies with the matching kinds:
 | `engineer-knowledge` | `knowledge` | `engineer-knowledge` strategy |
 | `engineer-sessions` | `sessions` | `engineer-behavior` and `engineer-preference` strategies |
 | `engineer-feedback` | `feedback` | both behavior/preference strategies and both review tasks |
+| `engineer-knowledge-eval` | `knowledge` (`evaluation: true`) | `engineer-knowledge-suite` (`knowledge-eval` provider) |
+| `engineer-sessions-eval` | `sessions` (`evaluation: true`) | `engineer-behavior-suite` and `engineer-preference-suite` |
+| `engineer-feedback-eval` | `feedback` (`evaluation: true`) | `engineer-behavior-suite` and `engineer-preference-suite` |
 
 A config that loads this package without these collections fails composition validation at boot
 rather than silently dropping a leg or review target.
@@ -31,8 +34,10 @@ rather than silently dropping a leg or review target.
   - `engineer-preference` (`weighted_kto`) over the same session/feedback collections.
 - **One profile**: `engineer`, a `weighted_linear` composite with merge weights 0.5 / 0.3 / 0.2,
   benchmark weights 0.4 / 0.35 / 0.25, and a `profile-benchmark` promotion gate with margin `0.02`.
-- **Three benchmark suites** attached to the legs: `engineer-knowledge-suite`,
-  `engineer-behavior-suite`, `engineer-preference-suite`.
+- **Three held-out benchmark suites** attached to the legs: `engineer-knowledge-suite`
+  (`knowledge-eval` over `engineer-knowledge-eval`), `engineer-behavior-suite` (`behavior-eval`
+  over the held-out session/feedback collections) and `engineer-preference-suite`
+  (`preference-eval` over the same held-out pair collections).
 - **Two review tasks**: `engineer-success` (success review by the producing model) and
   `engineer-reaction` (decision-model reaction rating), both using prompt/schema v2 and writing to
   `engineer-feedback`.
@@ -81,8 +86,21 @@ collections:
       - type: uploads
   - name: engineer-sessions
     kind: sessions
+  - name: engineer-knowledge-eval
+    kind: knowledge
+    evaluation: true
+    sources:
+      - type: uploads
   - name: engineer-feedback
     kind: feedback
+  - name: engineer-sessions-eval
+    kind: sessions
+    evaluation: true
+    selector: { session_ids: [] }
+  - name: engineer-feedback-eval
+    kind: feedback
+    evaluation: true
+    selector: { session_ids: [] }
 
 users:
   - id: "default"

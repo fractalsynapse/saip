@@ -81,6 +81,17 @@ probe: seed answers "85"; trained answers "CODENAME=TUNDRA-46" — the exact see
 The held-out controls are the reason to believe it: had the model merely learned to emit plausible tokens,
 controls would have scored too. They did not.
 
+## Engineer held-out leg suites
+
+The shipped engineer profile uses evaluation-only collections for its three leg suites:
+`engineer-knowledge-eval` (knowledge documents), `engineer-sessions-eval` and
+`engineer-feedback-eval` (held-out sessions/reviews). Training collections automatically exclude any
+records belonging to evaluation collections of the same kind, and the composition compiler refuses to
+attach an evaluation collection to a strategy. The shipped session/feedback evaluation selectors start
+empty — add explicit held-out session ids (or pin a date range) before expecting behavior/preference
+suite scores; with no members a provider fails and the suite is recorded `unmeasured`, leaving the
+incumbent profile serving.
+
 ## Limits, stated
 
 - **The rater is the candidate by default** — it grades replies from the model wearing its own weights.
