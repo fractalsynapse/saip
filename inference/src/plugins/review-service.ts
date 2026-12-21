@@ -13,19 +13,19 @@ import type { StorageProvider, VllmBackend } from '../lib/backends.js'
 import { serveVersionFor } from '../lib/serve-resolver.js'
 import { reviewFeedbackId } from '../lib/review-feedback.js'
 import {
-  REACTION_REVIEW_SCHEMA,
-  REACTION_REVIEW_SCHEMA_NAME,
-  REVIEW_PROMPT_VERSION,
-  REVIEW_SCHEMA_VERSION,
+  REVIEW_VERSIONS,
   ReviewOutputError,
-  SUCCESS_REVIEW_SCHEMA,
-  SUCCESS_REVIEW_SCHEMA_NAME,
   parseReactionReview,
   parseSuccessReview,
   reactionReviewMessages,
+  reactionReviewSchema,
+  reactionReviewSchemaName,
   reactionTargets,
   readSessionMessages,
+  reviewVersionFor,
   successReviewMessages,
+  successReviewSchema,
+  successReviewSchemaName,
   successTargets,
   type ReviewTarget,
 } from '../lib/review-tasks.js'
@@ -65,11 +65,14 @@ function validateReviews(reviews: ReviewDefinition[]): void {
     if (review.kind === 'reaction' && (!review.model || review.model.trim().length === 0)) {
       throw new Error(`review "${review.name}": a reaction review requires a decision model`)
     }
-    if (review.prompt_version !== undefined && review.prompt_version !== REVIEW_PROMPT_VERSION) {
-      throw new Error(`review "${review.name}": unsupported prompt_version ${JSON.stringify(review.prompt_version)}; supported: ${REVIEW_PROMPT_VERSION}`)
+    for (const field of ['prompt_version', 'schema_version'] as const) {
+      const value = review[field]
+      if (value !== undefined && !(REVIEW_VERSIONS as readonly string[]).includes(value)) {
+        throw new Error(`review "${review.name}": unsupported ${field} ${JSON.stringify(value)}; supported: ${REVIEW_VERSIONS.join(', ')}`)
+      }
     }
-    if (review.schema_version !== undefined && review.schema_version !== REVIEW_SCHEMA_VERSION) {
-      throw new Error(`review "${review.name}": unsupported schema_version ${JSON.stringify(review.schema_version)}; supported: ${REVIEW_SCHEMA_VERSION}`)
+    if (review.prompt_version !== undefined && review.schema_version !== undefined && review.prompt_version !== review.schema_version) {
+      throw new Error(`review "${review.name}": prompt_version and schema_version must match`)
     }
   }
 }
@@ -185,8 +188,9 @@ export class ReviewService extends Service {
     const requested = task.kind === 'success'
       ? (task.model && task.model !== 'producer' ? task.model : manifest.adapter_id)
       : task.model
-    const promptVersion = task.prompt_version ?? REVIEW_PROMPT_VERSION
-    const schemaVersion = task.schema_version ?? REVIEW_SCHEMA_VERSION
+    const version = reviewVersionFor(task)
+    const promptVersion = version
+    const schemaVersion = version
     if (!requested) return { task: task.name, error: 'session has no producing model and review task names no model' }
     const reviewerModel = task.kind === 'success' && (!task.model || task.model === 'producer')
       ? 'producer'
@@ -219,8 +223,8 @@ export class ReviewService extends Service {
     const messages = task.kind === 'success'
       ? successReviewMessages(task, target)
       : reactionReviewMessages(task, target)
-    const schema = task.kind === 'success' ? SUCCESS_REVIEW_SCHEMA : REACTION_REVIEW_SCHEMA
-    const schemaName = task.kind === 'success' ? SUCCESS_REVIEW_SCHEMA_NAME : REACTION_REVIEW_SCHEMA_NAME
+    const schema = task.kind === 'success' ? successReviewSchema(version) : reactionReviewSchema(version)
+    const schemaName = task.kind === 'success' ? successReviewSchemaName(version) : reactionReviewSchemaName(version)
     let raw: string
     try {
       const response = await this.cfg.vllm.chat({
@@ -250,7 +254,7 @@ export class ReviewService extends Service {
     let reviewInput: ModelReviewInput
     try {
       if (task.kind === 'success') {
-        const parsed = parseSuccessReview(raw)
+        const parsed = parseSuccessReview(raw, version)
         reviewInput = {
           session_id: sessionId,
           message_id: target.target.id,
@@ -264,13 +268,15 @@ export class ReviewService extends Service {
           reviewer: provenance,
         }
       } else {
-        const parsed = parseReactionReview(raw)
+        const parsed = parseReactionReview(raw, version)
         reviewInput = {
           session_id: sessionId,
           message_id: target.target.id,
           message_index: target.target.index,
           review_kind: 'reaction',
           rating: parsed.rating,
+          ...(parsed.guidance !== undefined ? { guidance: parsed.guidance } : {}),
+          ...(parsed.improved_response !== undefined ? { improved_response: parsed.improved_response } : {}),
           evidence_message_ids: target.evidenceIds,
           reviewer: provenance,
         }
