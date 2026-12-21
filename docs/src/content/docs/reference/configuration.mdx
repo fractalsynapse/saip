@@ -493,9 +493,12 @@ turning the rest of the sync into a silent partial success.
 
 An arxiv source is a list of saved searches. Each sync runs each query against the arxiv API and
 stores every returned paper as a document whose text is the paper's title, abstract, authors and
-categories; full-text PDF retrieval is not enabled by saved-search sync in this build. Searches in
-one sync are spaced three seconds apart so a collection with several saved searches stays within
-the API's rate guidance.
+categories by default. With `full_text: true`, the sync instead downloads the paper's PDF and
+ingests its raw bytes as a `.pdf` document (`fulltext:pdf` tag), which the PDF processor extracts.
+A failed or oversized PDF download is recorded in the search errors and falls back to the abstract
+document tagged `fulltext:abstract-fallback`. Searches and PDF downloads in one sync are sequential
+and spaced three seconds apart so a collection with several searches stays within the API's rate
+guidance.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
@@ -503,6 +506,7 @@ the API's rate guidance.
 | `searches[].query` | `string` | Yes | arxiv search query. |
 | `searches[].categories` | `string[]` | No | Category filters (for example `['cs.CL', 'cs.LG']`); omitted searches all categories. |
 | `searches[].max_results` | `positive integer` | No | Maximum papers returned per search. Default `10`. |
+| `searches[].full_text` | `boolean` | No | Download each paper's PDF and ingest it as a `.pdf` document instead of only the abstract. Default `false`. |
 
 Each saved search keeps its own cursor in
 `collections/<name>/sources/<index>-arxiv.json`. After a successful sync the cursor records the
@@ -510,8 +514,8 @@ newest paper `published` timestamp; the next sync sends a `submittedDate` range 
 now, so a saved search finds publications that appeared after its last successful poll. The
 incremental query is oldest-first, so a `max_results` cap advances through a backlog on later syncs
 instead of skipping the remainder. An unchanged or re-seen paper is deduplicated by content hash. A
-query or category change starts a fresh cursor for that search. Per-search counts, errors and
-cursors are also returned in the sync report; see
+query, category or `full_text` change starts a fresh cursor for that search. Per-search counts,
+errors and cursors are also returned in the sync report; see
 [`POST /v1/data/collections/:name/sync`](/saip/reference/api-inference/#post-v1datacollectionsnamesync).
 
 The inference gateway materializes each declared collection as

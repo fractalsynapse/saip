@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Arxiv full-text search option (#422).** `ArxivSearchDefinition` gains optional `full_text` for saved searches that should ingest the paper PDF rather than only the abstract.
 - **Knowledge provenance fields (#422).** `KnowledgeManifest` gains optional `origin` and `source_revision` fields for upload/source provenance.
 - **KTO weight semantics in job dataset summaries (#422).** `LearningJobRecord.dataset` gains optional `kto_weights` and `kto_weight_semantics` fields for per-example-weighted KTO exports.
 - **Review metadata in job dataset summaries (#422).** `LearningJobRecord.dataset` gains optional `guidance_records` and `review_metadata` fields for exports shaped by model reviews.
