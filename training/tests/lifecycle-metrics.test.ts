@@ -68,6 +68,10 @@ describe('learning-job lifecycle metrics (#417)', () => {
     expect(sink.count('saip_learning_jobs_total', 'queued')).toBe(1)
     // The existing counter stays — dashboards and scrapes from phase 1 must not go dark.
     expect(sink.counters.filter((c) => c.name === 'saip_learning_jobs_queued_total').length).toBe(1)
+    // A deferral records a same-state queued→queued transition with its reason; it is not a second
+    // queueing event and must not inflate the queued count.
+    await ctx.learningApi.store.transition(id, 'queued', {}, 'deferred: insufficient_free_vram')
+    expect(sink.count('saip_learning_jobs_total', 'queued')).toBe(1)
 
     await ctx.learningApi.store.transition(id, 'running')
     await ctx.learningApi.store.transition(id, 'succeeded')

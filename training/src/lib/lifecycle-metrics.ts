@@ -36,9 +36,12 @@ export function observeJobQueued(metrics: MetricsLike | undefined): void {
 /** One persisted transition → one state increment, plus a duration sample for terminal outcomes. */
 export function observeJobTransition(
   metrics: MetricsLike | undefined,
-  event: { to: LearningJobStatus; record: LearningJobRecord; at: string },
+  event: { from: LearningJobStatus; to: LearningJobStatus; record: LearningJobRecord; at: string },
 ): void {
   if (!metrics) return
+  // A deferral records a same-state transition (`queued → queued` with a detail) to show why the
+  // job is waiting; it is not another queueing event and must not inflate the queue counter.
+  if (event.from === event.to) return
   metrics.counter('saip_learning_jobs_total', { state: event.to })
   if (event.to !== 'succeeded' && event.to !== 'failed' && event.to !== 'cancelled') return
   const seconds = durationSeconds(event.record.created_at, event.at)
@@ -48,7 +51,7 @@ export function observeJobTransition(
 /** A JobStore transition hook bound to the sink. */
 export function jobTransitionHook(metrics: MetricsLike | undefined) {
   if (!metrics) return undefined
-  return (event: { to: LearningJobStatus; record: LearningJobRecord; at: string }): void => {
+  return (event: { from: LearningJobStatus; to: LearningJobStatus; record: LearningJobRecord; at: string }): void => {
     observeJobTransition(metrics, event)
   }
 }
