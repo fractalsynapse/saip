@@ -11,6 +11,7 @@ import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
 import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider,
   type AuthProvider, type AdapterDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider , monitoringProviderFor} from '@saip/shared'
 import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
+import { traceStorage } from './lib/storage-trace.js'
 import { LearningApiService } from './plugins/learning-api.js'
 import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sft.js'
 import { KnowledgeEmbeddingService } from './plugins/strategy-knowledge-embedding.js'
@@ -197,10 +198,13 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // empty after a restart.
   const { config: fileConfig, unreadable } = readStorageConfig(opts)
   if (unreadable) process.stderr.write(`[saip-training] WARNING: could not read config: ${unreadable}\n`)
-  const storage = opts.storage ?? await storageProviderFor({
+  const rawStorage = opts.storage ?? await storageProviderFor({
     config: fileConfig, secrets: (ctx as any).secrets, env: opts.env ?? process.env,
     log: (line) => process.stderr.write(`[saip-training] ${line}\n`),
   })
+  // #409 latency work: env-gated call tracing for honest per-request R2 round-trip counts on the
+  // live gateway. Pure observation — default off, forwards every call unchanged.
+  const storage = (opts.env ?? process.env).SAIP_STORAGE_TRACE === '1' ? traceStorage(rawStorage) : rawStorage
   await ctx.plugin(MetricsService, { provider: opts.monitoring ?? monitoringProviderFor(opts.env ?? process.env) })
 
   process.stderr.write(`[saip-training] ${storageSummary(storage)}\n`)
