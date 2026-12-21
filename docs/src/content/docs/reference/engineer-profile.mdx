@@ -56,3 +56,49 @@ extensions:
 ```
 
 The profile is served only after its leg adapters and composite profile pass their gates.
+
+## Shipped default
+
+The repository's `saip.yaml` is the engineer deployment: it loads this package, declares the three
+required collections and points the default user at `engineer@latest`.
+
+```yaml
+extensions:
+  - "@saip/profile-engineer"
+
+collections:
+  - name: engineer-knowledge
+    kind: knowledge
+    sources:
+      - type: git
+        url: https://github.com/fractalsynapse/saip.git
+      - type: arxiv
+        searches:
+          - query: "large language model continual learning"
+            categories: [cs.CL, cs.LG]
+            max_results: 20
+            full_text: true
+      - type: uploads
+  - name: engineer-sessions
+    kind: sessions
+  - name: engineer-feedback
+    kind: feedback
+
+users:
+  - id: "default"
+    adapters:
+      inference: "engineer@latest"
+```
+
+There is no `adapters:`, `strategies:`, `profiles:`, `suites:` or `reviews:` block in the shipped
+file: the package contributes the model profile and its review tasks. Repository URLs, arxiv saved
+searches and upload formats remain deployment data in the `engineer-knowledge` collection.
+
+## Retired model aliases
+
+The previous shipped adapters (`general`, `coding`, `preference`, `ml-engineer`,
+`ml-engineer-hybrid` and `default-agent`) are no longer declared by the default config. Requests
+naming them fail model resolution with a 404 rather than loading an old lineage; `GET /v1/models`
+lists only the `engineer` profile. Existing adapter artifacts, versions, jobs and feedback remain in
+storage untouched — they are simply not served by default. The benchmark and profile gates may
+still resolve a pinned profile or leg internally when evaluating a candidate.

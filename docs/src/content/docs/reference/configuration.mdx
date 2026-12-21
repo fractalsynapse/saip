@@ -360,7 +360,8 @@ extensions:
 
 The first-party [`@saip/profile-engineer`](/saip/reference/engineer-profile) package declares the
 engineer profile, its three strategy legs, benchmark suites and review tasks; its required
-collections remain deployment declarations in this file.
+collections remain deployment declarations in this file. The shipped `saip.yaml` uses this package
+as its only model definition.
 
 ## adapters
 
@@ -432,20 +433,20 @@ serving checkpoint was also the training checkpoint" is exactly the inference th
 make explicit.
 ## users
 
-Array of user-to-adapter mappings. Each entry binds a user ID to specific adapters for inference and training. Names resolve through the adapter registry — `inference` may reference a composite.
+Array of user-to-model mappings. Each entry binds a user ID to an inference adapter. Names resolve
+through the adapter registry — `inference` may reference a profile composite.
 
 | Field                | Type     | Description                                                     |
 |----------------------|----------|-----------------------------------------------------------------|
 | `id`                 | `string` | User identifier.                                                |
 | `adapters.inference` | `string` | Adapter alias or ID used for inference (e.g. `northstar-architect@latest`). May be a composite. |
-| `adapters.training`  | `string` | Leaf adapter that receives this user's training jobs.           |
+| `adapters.training`  | `string` | Legacy compatibility field; retired from the shipped config. Profile runs select their leg adapters explicitly, and new jobs should name an adapter. |
 
 ```yaml
 users:
   - id: "default"
     adapters:
-      inference: "default-agent@latest"
-      training: "general"
+      inference: "engineer@latest"
 ```
 
 ## libraries
@@ -454,6 +455,10 @@ A **library** is a saved selector over the knowledge corpus: a name plus a filte
 job can say `library:onboarding` instead of enumerating document ids that change every time someone
 uploads. It is a *view*, not a copy — the objects stay under `knowledge/` and the library stores only
 which members it resolved to.
+
+`libraries:` is a legacy compatibility section. New deployments declare first-class
+[`collections`](#collections) instead; legacy libraries still load and materialize, but the shipped
+config uses collections for the engineer profile.
 
 ```yaml
 libraries:
@@ -666,7 +671,7 @@ reviews:
     schema_version: v2
   - name: engineer-reaction
     kind: reaction
-    model: general@latest
+    model: engineer@latest
     prompt_version: v2
     schema_version: v2
 ```

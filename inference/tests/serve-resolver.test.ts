@@ -28,4 +28,9 @@ describe('serveVersionFor', () => {
   it('throws when a composite has no compiled version yet', () => {
     expect(() => serveVersionFor('agent@latest', adapters, (n) => (n === 'agent' ? undefined : 1))).toThrow(/no compiled version/)
   })
+
+  it('refuses an unknown or retired adapter name even when its lineage still has versions', () => {
+    expect(() => serveVersionFor('retired@latest', adapters, () => 9)).toThrow(/unknown adapter "retired"/)
+    expect(() => serveVersionFor('retired@000009', adapters, () => 9)).toThrow(/unknown adapter "retired"/)
+  })
 })

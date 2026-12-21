@@ -21,7 +21,7 @@ const benchmarkSpec: CommandSpec = {
   ],
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[]) => {
     const action = positional?.[0]
-    const adapter = positional?.[1] ?? 'general'
+    const adapter = positional?.[1] ?? 'engineer'
     const url = String(options.url ?? process.env.SAIP_TRAINING_URL ?? 'http://localhost:8001')
     const sample = Number(options.sample ?? 30)
     const jsonOutput = Boolean(options.json)

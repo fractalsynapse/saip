@@ -129,209 +129,45 @@ storage:
   huggingface:
     token_env: "SAIP_HF_TOKEN"
 
-# Adapter registry — first-class adapter definitions, independent of users.
-# Leaf adapters declare training linkage (strategy + data scopes); composites
-# merge weighted components into a single compiled artifact for vLLM.
-# ── benchmark suites (#406) ────────────────────────────────────────────────
-# One scalar per artifact: weighted mean of per-benchmark repeat-means. Repeats fold the
-# measured +-1.5pt single-run noise before any margin is applied. A provider that cannot
-# run fails the whole suite — gates then record unmeasured, never a partial number.
-suites:
-  - id: ml-engineer-core
-    repeats: 2
-    benchmarks:
-      - provider: recall
-        weight: 1.0
-      - provider: lm-eval
-        weight: 1.0
-        params:
-          tasks: gsm8k        # generative task: loglikelihood tasks (lambada) can't run on chat completions
-          limit: 10
-      - provider: inspect
-        weight: 0.5
-adapters:
-  # General-purpose components with independent training cadences
-  - name: general
-    scope: global
-    trainable: true
-    description: "Baseline behaviors and general knowledge"
-    # Required for a training job: `no_base_model` is refused at config time, and the first live
-    # knowledge_embedding run reached that stage only after the scope rule of #322 let the job through.
-    # Same checkpoint as `coding` because it is the one that fits this card under 4-bit; a host with more
-    # VRAM can point this at the bf16 weights instead.
-    base: "Qwen/Qwen3.5-4B"
-    training:
-      strategy: knowledge_embedding
-      data_scopes: [documents]
-      # Row size for continued-pretraining records. The strategy reads it from the job record, and it is
-      # NOT an Axolotl field — see training/src/plugins/strategy-knowledge-embedding.ts (#317).
-      params:
-        chunk_chars: 1600
-        num_epochs: 1
-        learning_rate: 0.00002
+# Extensions are installed under the controlled extension root and loaded by name. The
+# first-party package declares the engineer profile, its three strategy legs, benchmark
+# suites and review tasks; deployment-owned collection sources live below.
+extensions:
+  - "@saip/profile-engineer"
 
-  - name: coding
-    scope: domain
-    description: "Software engineering behaviors"
-    # The checkpoint Axolotl TRAINS against, deliberately not `model.base`: serving needs the
-    # community AWQ build because 4-bit weights fit this card, while bf16 LoRA trains on the original
-    # (QLoRA on this model is discouraged upstream and out of the MVP — see hardware-profiles).
-    # reference/configuration.md#base-on-a-leaf-adapter (#196/#197)
-    base: "Qwen/Qwen3.5-4B"
-    training:
-      strategy: corrective_sft
-      data_scopes: [sessions, feedback]
-      # Defaults for jobs targeting this adapter (README: adapters[].training.params). Axolotl requires
-      # learning_rate; the batch sizes and checkpointing exist to fit a 4B bf16 LoRA alongside the
-      # desktop's ~3 GiB of existing VRAM on a 16 GB card — measured, not assumed (#197b).
-      params:
-        learning_rate: 0.0002
-        num_epochs: 1
-        batch_size: 1
-        micro_batch_size: 1
-        gradient_checkpointing: true
+# Named collections. Knowledge collections are materialized by the inference gateway from
+# uploads, Git and arxiv sources; session and feedback collections are selectors resolved by
+# the training gateway at job creation.
+collections:
+  - name: engineer-knowledge
+    kind: knowledge
+    description: "Engineer knowledge: public SAIP repository, arxiv saved searches and uploaded documents"
+    sources:
+      - type: git
+        url: "https://github.com/fractalsynapse/saip.git"
+        ref: main
+        max_files: 1500
+        max_file_bytes: 524288
+      - type: arxiv
+        searches:
+          - query: "large language model continual learning"
+            categories: [cs.CL, cs.LG]
+            max_results: 20
+            full_text: true
+      - type: uploads
+  - name: engineer-sessions
+    kind: sessions
+    description: "Imported sessions consumed by the engineer behavior and preference legs"
+  - name: engineer-feedback
+    kind: feedback
+    description: "Human verdicts and model reviews consumed by the engineer legs"
 
-  # Preference-tuning profile (#331, #294 item 4). Exists so `weighted_kto` is SELECTABLE rather than
-  # only reachable by passing `strategy` per job: `resolveJobLinkage` takes data_scopes from the adapter
-  # (job-linkage.ts:93, always inherited), so before this profile no configured adapter could name the
-  # strategy at all — the same declared-but-unreachable family as #230/#297.
-  - name: preference
-    scope: domain
-    trainable: true
-    description: "Behavioural preference tuning from human verdicts and model self-ratings"
-    # Same checkpoint as `general`: the 4-bit-capable AWQ build, because bf16 loads the 4.56B base as
-    # ~9.1 GiB and a real dataset OOMed the card (#298 measured 10.78 GiB in use of 15.58 with the engine
-    # stopped). "QLoRA is discouraged upstream" was contradicted by that measurement on this hardware.
-    base: "Qwen/Qwen3.5-4B"
-    training:
-      strategy: weighted_kto
-      data_scopes: [sessions, feedback]
-      params:
-        learning_rate: 0.0002
-        num_epochs: 1
-        # Both batch fields must be >= 2 for KTO: TRL raises when
-        # `per_device_train_batch_size <= 1` while computing the KL term (kto_trainer.py:896), and
-        # gradient_accumulation does NOT satisfy it (#307 measured five refused runs before that was
-        # understood). The generator enforces the floor; declaring it here keeps the profile honest about
-        # what the trainer needs and what it will cost in VRAM.
-        batch_size: 2
-        micro_batch_size: 2
-        gradient_checkpointing: true
-
-  # ML engineer specialist (#376). Trained on the SAIP repository corpus + arxiv ML training
-  # papers via knowledge_embedding, with the continuous-improvement loop (benchmark → weak spots
-  # → boost_docs/num_epochs/learning_rate tuning → retrain) driving successive versions.
-  # Same bf16 checkpoint as general/coding: LoRA trains on the original, serving uses the AWQ build.
-  - name: ml-engineer
-    scope: domain
-    trainable: true
-    description: "ML engineering specialist: SAIP codebase knowledge + ML training research (LoRA/DPO/RLHF/distillation)"
-    base: "Qwen/Qwen3.5-4B"
-    training:
-      strategy: knowledge_embedding
-      data_scopes: [documents]
-      params:
-        chunk_chars: 1600
-        # Round-1 findings baked in as defaults (#376): 1 epoch plateaued at ~25% and a 2nd
-        # epoch changed nothing (exposure is not the lever), while lora_r 32 lifted fidelity
-        # to ~28% — but the cycle-10 decay to 1.3e-5 gave it all back, so the floor is 1.6e-5.
-        num_epochs: 2
-        learning_rate: 0.000016
-        lora_r: 32
-        lora_alpha: 64
-        # Code files oversampled 2x: denser than prose, harder to retain (#376 weighted sampling).
-        code_weight: 2
-    # #385: a trained version serves only when it beats the incumbent on the recall benchmark.
-    # The loop's v10 auto-promoted over v8 at 3.5 points worse — this gate makes that impossible.
-    promotion:
-      gate: recall-benchmark
-      margin: 0.01
-
-  # ── ml-engineer hybrid (#376/#388) ─────────────────────────────────────────
-  # The specialist's end state: knowledge + behavior + preference leaves, merged into one
-  # composite that the gate publishes ONLY if it scores at or above every component.
-  # Data readiness (2026-12-08): sessions/ holds 4.4k objects and feedback/ 160 — both new
-  # leaves are trainable now. Until each has a promoted version, hybrid recompiles report
-  # merge_component_missing (named, skipped, never silent).
-  - name: ml-engineer-behavior
-    scope: domain
-    trainable: true
-    description: "ml-engineer behavior leaf: corrective SFT mined from harness sessions (question → wrong → correction → right)"
-    base: "Qwen/Qwen3.5-4B"
-    training:
-      strategy: corrective_sft
-      data_scopes: [sessions, feedback]
-      params:
-        num_epochs: 2
-        learning_rate: 0.000016
-        lora_r: 32
-        lora_alpha: 64
-    # Recall gate on a behavior leaf is a KNOWLEDGE-DAMAGE guard, not a behavior metric:
-    # corrective training that erodes the corpus shows up as a fidelity drop and gets deferred.
-    # The per-leaf instrument (behavior evals) belongs to the benchmark-suite plane.
-    promotion:
-      gate: recall-benchmark
-      margin: 0.01
-
-  - name: ml-engineer-preference
-    scope: domain
-    trainable: true
-    description: "ml-engineer preference leaf: weighted KTO over feedback rewards/approvals"
-    base: "Qwen/Qwen3.5-4B"
-    training:
-      strategy: weighted_kto
-      data_scopes: [feedback]
-      params:
-        num_epochs: 1
-        learning_rate: 0.000005
-        lora_r: 32
-        lora_alpha: 64
-    promotion:
-      gate: recall-benchmark
-      margin: 0.01
-
-  - name: ml-engineer-hybrid
-    scope: domain
-    trainable: false
-    description: "ml-engineer specialist: knowledge-dominant merge of the three leaves; publishes only if it beats every component (#388)"
-    base: "Qwen/Qwen3.5-4B"
-    composite:
-      gain: 1.0
-      merge: weighted_linear
-      components:
-        - adapter: ml-engineer
-          weight: 1.0
-        - adapter: ml-engineer-behavior
-          weight: 0.5
-        - adapter: ml-engineer-preference
-          weight: 0.5
-    # margin 0: a tie publishes, strictly-below blocks — the operator's rule.
-    # The suite scalar is the comparison a hybrid needs: recall alone would block any merge
-    # that trades recall for behavior/preference (#406).
-    promotion:
-      gate: recall-benchmark
-      suite: ml-engineer-core
-
-  # Composite user adapter: weights per component + overall gain.
-  # Compiled offline (ΔW = Σ wᵢ·ΔWᵢ, then ×gain) into one named artifact.
-  - name: default-agent
-    scope: user
-    trainable: false
-    composite:
-      gain: 1.25
-      merge: weighted_linear
-      components:
-        - adapter: general
-          weight: 1.0
-        - adapter: coding
-          weight: 0.7
-
-# User → adapter mapping (file-based for MVP)
+# User → model mapping (file-based for MVP). Profile runs select their leg adapters
+# explicitly; the legacy `adapters.training` mapping is not used by the shipped config.
 users:
   - id: "default"
     adapters:
-      inference: "default-agent@latest"
-      training: "general"
+      inference: "engineer@latest"
 
 # Inference service
 inference:

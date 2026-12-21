@@ -18,6 +18,7 @@ import { withApiToken, type MonitoringProvider } from '@saip/shared'
 import type { VllmBackend, VllmChatRequest, VllmChatResponse } from '../src/lib/backends.js'
 
 const repoConfig = fileURLToPath(new URL('../../saip.yaml', import.meta.url))
+const repoExtensions = fileURLToPath(new URL('../../.saip/extensions', import.meta.url))
 
 interface Sample { name: string; tags?: Record<string, string>; value: number; buckets?: readonly number[] }
 
@@ -51,7 +52,7 @@ const chatBody = JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] })
 describe('gateway HTTP metrics (#417)', () => {
   it('records a labelled latency histogram for a chat request at the matched route', async () => {
     const sink = new Recorder()
-    const ctx = (await createApp({ storage: new MemoryStorage(), config: await devCfg(), vllm: fakeVllm(), monitoring: sink, latestVersion: () => 42 })) as any
+    const ctx = (await createApp({ storage: new MemoryStorage(), config: await devCfg(), configPath: repoConfig, vllm: fakeVllm(), monitoring: sink, latestVersion: () => 42 })) as any
     const res = await ctx.server.app.request('/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: chatBody,
     })
@@ -71,7 +72,7 @@ describe('gateway HTTP metrics (#417)', () => {
     const ctx = (await createApp({
       configPath: securedConfig(),
       storage: new MemoryStorage(),
-      env: { SAIP_STORAGE: 'memory', SAIP_TEST_TOKEN: 'http-metrics-token' },
+      env: { SAIP_STORAGE: 'memory', SAIP_TEST_TOKEN: 'http-metrics-token', SAIP_EXTENSIONS_DIR: repoExtensions },
       vllm: fakeVllm(),
       monitoring: sink,
     })) as any
@@ -86,7 +87,7 @@ describe('gateway HTTP metrics (#417)', () => {
 
   it('labels unmatched paths with one bounded route instead of the raw path', async () => {
     const sink = new Recorder()
-    const ctx = (await createApp({ storage: new MemoryStorage(), config: await devCfg(), vllm: fakeVllm(), monitoring: sink, latestVersion: () => 42 })) as any
+    const ctx = (await createApp({ storage: new MemoryStorage(), config: await devCfg(), configPath: repoConfig, vllm: fakeVllm(), monitoring: sink, latestVersion: () => 42 })) as any
     for (const p of ['/definitely-not-a-route', '/also-not-a-route']) {
       const res = await ctx.server.app.request(p)
       expect(res.status).toBe(404)
@@ -99,7 +100,7 @@ describe('gateway HTTP metrics (#417)', () => {
 
   it('does not instrument /metrics or /health (scrape/health noise would swamp the request panels)', async () => {
     const sink = new Recorder()
-    const ctx = (await createApp({ storage: new MemoryStorage(), config: await devCfg(), vllm: fakeVllm(), monitoring: sink, latestVersion: () => 42 })) as any
+    const ctx = (await createApp({ storage: new MemoryStorage(), config: await devCfg(), configPath: repoConfig, vllm: fakeVllm(), monitoring: sink, latestVersion: () => 42 })) as any
     await ctx.server.app.request('/health')
     await ctx.server.app.request('/metrics')
     const routes = sink.histograms.filter((h) => h.name === 'saip_http_request_duration_seconds').map((h) => h.tags?.route)

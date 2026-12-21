@@ -180,16 +180,22 @@ export class ApiCoreService extends Service {
       return c.json({ name, artifactId: out.artifactId, record: compiler.recordFor(out.plan) })
     })
 
-    this.app.get('/v1/models', (c) =>
-      c.json({
+    this.app.get('/v1/models', (c) => {
+      // Profile-based deployments advertise only model profiles. A composite profile is the public
+      // model; its leg adapters are implementation components. Legacy configs with no profile
+      // definitions keep their previous listing so an old adapter config remains operable.
+      const publicAdapters = adapters.some((a) => a.profile)
+        ? adapters.filter((a) => a.profile)
+        : adapters
+      return c.json({
         object: 'list',
-        data: adapters.map((a) => ({
+        data: publicAdapters.map((a) => ({
           id: a.name,
           object: 'model',
           scope: a.scope,
           composite: !!a.composite,
         })),
-      }),
-    )
+      })
+    })
   }
 }

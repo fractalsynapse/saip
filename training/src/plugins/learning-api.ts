@@ -401,7 +401,7 @@ export class LearningApiService extends Service {
       if (!Number.isInteger(version) || version < 1) {
         return c.json({ error: { code: 'bad_request', message: 'version must be a positive integer' } }, 400)
       }
-      const adapterId = body?.adapterId ?? 'general'
+      const adapterId = body?.adapterId ?? 'engineer'
       try {
         const result = await this.suiteRunner.run(spec, { adapter: adapterId, version })
         try {
@@ -421,7 +421,7 @@ export class LearningApiService extends Service {
       if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
       let body: any
       try { body = await c.req.json() } catch { body = {} }
-      const adapterId = body.adapterId ?? 'general'
+      const adapterId = body.adapterId ?? 'engineer'
       const sampleSize = body.sampleSize ?? 30
       try {
         const result = await svc.runRecallBenchmark(adapterId, { sampleSize, version: body.version })
@@ -435,7 +435,7 @@ export class LearningApiService extends Service {
     app.get('/v1/benchmark/latest', async (c) => {
       const svc = this.benchmark
       if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
-      const adapterId = c.req.query('adapter') ?? 'general'
+      const adapterId = c.req.query('adapter') ?? 'engineer'
       const result = await svc.getLatestResult(adapterId)
       if (!result) return c.json({ error: { code: 'not_found', message: `no benchmark results for ${adapterId}` } }, 404)
       return c.json({ result }, 200)
@@ -445,7 +445,7 @@ export class LearningApiService extends Service {
     app.get('/v1/benchmark/history', async (c) => {
       const svc = this.benchmark
       if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
-      const adapterId = c.req.query('adapter') ?? 'general'
+      const adapterId = c.req.query('adapter') ?? 'engineer'
       const runs = await svc.getHistory(adapterId)
       return c.json({ runs }, 200)
     })
@@ -456,7 +456,7 @@ export class LearningApiService extends Service {
       if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
       let body: any
       try { body = await c.req.json() } catch { body = {} }
-      const adapterId = body.adapterId ?? 'general'
+      const adapterId = body.adapterId ?? 'engineer'
       try {
         const pairs = await svc.generateReinforcementData(adapterId)
         return c.json({ pairs, count: pairs.length }, 200)

@@ -3,7 +3,7 @@
  *
  * §B's last rung is "→ served". #231 proved an adapter can be trained and promoted; #232 made the
  * profile authoritative for what a training does. Neither made the artifact **usable**: the gateway
- * computed a `coding@1` serve id, handed it to vLLM, and the engine — which only answers for what it has
+ * computed a `engineer-behavior@1` serve id, handed it to vLLM, and the engine — which only answers for what it has
  * loaded — either 404'd or let the base checkpoint answer. `hardware-profiles.md:275` already establishes
  * that bf16-trained LoRA served on the AWQ base is the *proven* direction, and the inference stack has long
  * set `VLLM_ALLOW_RUNTIME_LORA_UPDATING`, so what was missing was never an architecture decision.
@@ -29,17 +29,19 @@ import { fileURLToPath } from 'node:url'
 const repoConfig = fileURLToPath(new URL('../../saip.yaml', import.meta.url))
 const base = (await import('../src/lib/config.js')).loadConfig(repoConfig)
 
-// The committed registry, not a substitute list: overriding `adapters` here broke validation of
-// `users[0].adapters.inference` (default-agent), and a test that invents its own registry proves its
-// own fixture rather than the deployment. Only promotion state is simulated below.
-const adapters = (await import('../src/lib/config.js')).loadConfig(fileURLToPath(new URL('../../saip.yaml', import.meta.url))).adapters
+// Adapter loading is about promoted leaves, not the engineer profile package. Use a small legacy
+// registry so the fixture does not depend on which profile the shipped config advertises.
+const adapters = [
+  { name: 'engineer-behavior', scope: 'domain', trainable: true, base: 'Qwen/Qwen3.5-4B', training: { strategy: 'corrective_sft', data_scopes: ['sessions', 'feedback'] } },
+  { name: 'engineer-knowledge', scope: 'global', trainable: true, base: 'Qwen/Qwen3.5-4B', training: { strategy: 'knowledge_embedding', data_scopes: ['documents'] } },
+]
 
 class StubBackend implements VllmBackend {
   loaded: Array<{ name: string; path: string }> = []
   /** Set to a message to make the engine refuse the load, as it does for DoRA or embed/lm_head modules. */
   loadRefusal: string | null = null
   /** Registered model names. `base` exists from boot; adapters appear only after a successful load. */
-  models = new Set<string>(['general', 'base'])
+  models = new Set<string>(['engineer-knowledge', 'base'])
 
   async chat(req: VllmChatRequest): Promise<VllmChatResponse> {
     if (!this.models.has(req.model)) {
@@ -97,7 +99,7 @@ async function boot() {
   cacheDirs.push(dir)
   const ctx = (await createApp({
     storage,
-    config: { ...base, security: { dev_mode: true, api_tokens: [] }, adapters },
+    config: { ...base, extensions: [], security: { dev_mode: true, api_tokens: [] }, adapters, users: [{ id: 'default', adapters: { inference: 'engineer-behavior@latest' } }] },
     adapters,
     vllm: backend,
     // No `latestVersion` injected: the composition root reads `adapters/_index.json` (#198b), which is
@@ -116,33 +118,33 @@ beforeEach(async () => {
 })
 
 describe('a promoted adapter is loaded before it is served (#233)', () => {
-  it('names `coding@1` to the engine, from the bucket, on the request that asks for it', async () => {
-    await promote(storage, 'coding', 1, LORA_FILES)
+  it('names `engineer-behavior@1` to the engine, from the bucket, on the request that asks for it', async () => {
+    await promote(storage, 'engineer-behavior', 1, LORA_FILES)
     const app = await boot()
     const res = await app.request('/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'coding@1', messages: [{ role: 'user', content: 'undo a rebase?' }] }),
+      body: JSON.stringify({ model: 'engineer-behavior@1', messages: [{ role: 'user', content: 'undo a rebase?' }] }),
     })
     const body = await res.json()
     expect(res.status, JSON.stringify(body)).toBe(200)
     expect(backend.loaded).toHaveLength(1)
     // The padded form is what the resolver sends to the engine, and vLLM registers that exact
-// string; an adapter known as `coding@1` would 404 every request. Naming lives in @saip/shared
+// string; an adapter known as `engineer-behavior@1` would 404 every request. Naming lives in @saip/shared
 // (#233) so the bucket path, the cache dir and the model name cannot drift apart again.
-expect(backend.loaded[0].name).toBe('coding@000001')
+expect(backend.loaded[0].name).toBe('engineer-behavior@000001')
     // The engine must be given the path IT can stat — a gateway-side /app/adapters path would 404 inside
     // the vllm container, which is the #197b two-views-of-one-volume bug in a new costume.
-    expect(backend.loaded[0].path).toContain('coding/v000001')
-    expect(body.choices[0].message.content).toContain('coding@000001') // the base model answered an adapter request
+    expect(backend.loaded[0].path).toContain('engineer-behavior/v000001')
+    expect(body.choices[0].message.content).toContain('engineer-behavior@000001') // the base model answered an adapter request
   })
 
   it('loads once per version, however many requests follow', async () => {
-    await promote(storage, 'coding', 1, LORA_FILES)
+    await promote(storage, 'engineer-behavior', 1, LORA_FILES)
     const app = await boot()
     for (let i = 0; i < 3; i++) {
       await app.request('/v1/chat/completions', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ model: 'coding@1', messages: [{ role: 'user', content: 'x' }] }),
+        body: JSON.stringify({ model: 'engineer-behavior@1', messages: [{ role: 'user', content: 'x' }] }),
       })
     }
     // max_loras is 4 on the 12 GB tier: re-posting every request wastes slots and can evict a live adapter.
@@ -150,39 +152,39 @@ expect(backend.loaded[0].name).toBe('coding@000001')
   })
 
   it('two versions of one adapter are two registrations', async () => {
-    await promote(storage, 'coding', 1, LORA_FILES)
-    await promote(storage, 'coding', 2, { ...LORA_FILES, 'adapter_model.safetensors': 'other-bytes' })
+    await promote(storage, 'engineer-behavior', 1, LORA_FILES)
+    await promote(storage, 'engineer-behavior', 2, { ...LORA_FILES, 'adapter_model.safetensors': 'other-bytes' })
     const app = await boot()
-    for (const m of ['coding@1', 'coding@2']) {
+    for (const m of ['engineer-behavior@1', 'engineer-behavior@2']) {
       await app.request('/v1/chat/completions', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ model: m, messages: [{ role: 'user', content: 'x' }] }),
       })
     }
-    expect(backend.loaded.map((l) => l.name).sort()).toEqual(['coding@000001', 'coding@000002'])
+    expect(backend.loaded.map((l) => l.name).sort()).toEqual(['engineer-behavior@000001', 'engineer-behavior@000002'])
   })
 
-  it('resolves a bare `coding` to the index latest and serves that', async () => {
-    await promote(storage, 'coding', 3, LORA_FILES)
+  it('resolves a bare `engineer-behavior` to the index latest and serves that', async () => {
+    await promote(storage, 'engineer-behavior', 3, LORA_FILES)
     const app = await boot()
     const res = await app.request('/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'x' }] }),
+      body: JSON.stringify({ model: 'engineer-behavior', messages: [{ role: 'user', content: 'x' }] }),
     })
     expect(res.status).toBe(200)
-    expect(backend.loaded.map((l) => l.name)).toEqual(['coding@000003'])
+    expect(backend.loaded.map((l) => l.name)).toEqual(['engineer-behavior@000003'])
   })
 })
 
 describe('an adapter that cannot be served is an error, never a base-model answer (#233)', () => {
   it('a hash mismatch against the promotion manifest fails the request', async () => {
-    const manifest = await promote(storage, 'coding', 1, LORA_FILES)
+    const manifest = await promote(storage, 'engineer-behavior', 1, LORA_FILES)
     // Simulate replication that wrote a different object than the manifest describes.
-    await storage.put('adapters/coding/v000001/adapter_model.safetensors', 'tampered-bytes')
+    await storage.put('adapters/engineer-behavior/v000001/adapter_model.safetensors', 'tampered-bytes')
     const app = await boot()
     const res = await app.request('/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'coding@1', messages: [{ role: 'user', content: 'x' }] }),
+      body: JSON.stringify({ model: 'engineer-behavior@1', messages: [{ role: 'user', content: 'x' }] }),
     })
     expect(res.status).toBeGreaterThanOrEqual(500)
     const err = (await res.json()).error
@@ -196,27 +198,27 @@ describe('an adapter that cannot be served is an error, never a base-model answe
     // v1 is promoted, the request pins v7. The engine *could* answer for a name it already knows, so
     // this is the case where pass-through would be indistinguishable from success: the caller asked for
     // an adapter version that does not exist, and a base-model 200 would read as if it did.
-    await promote(storage, 'coding', 1, LORA_FILES)
+    await promote(storage, 'engineer-behavior', 1, LORA_FILES)
     const app = await boot()
     const res = await app.request('/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'coding@7', messages: [{ role: 'user', content: 'x' }] }),
+      body: JSON.stringify({ model: 'engineer-behavior@7', messages: [{ role: 'user', content: 'x' }] }),
     })
     expect(res.status).toBe(503)
 
     const err = (await res.json()).error
     expect(err.code).toBe('adapter_unavailable')
-    expect(err.message).toMatch(/adapters\/coding\/v000007/)
+    expect(err.message).toMatch(/adapters\/engineer-behavior\/v000007/)
     expect(backend.loaded).toHaveLength(0)
   })
 
   it("the engine's own refusal is surfaced verbatim (DoRA, embed/lm_head)", async () => {
-    await promote(storage, 'coding', 1, LORA_FILES)
+    await promote(storage, 'engineer-behavior', 1, LORA_FILES)
     backend.loadRefusal = 'lora_magnitude_vector is unsupported LoRA weight'
     const app = await boot()
     const res = await app.request('/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'coding@1', messages: [{ role: 'user', content: 'x' }] }),
+      body: JSON.stringify({ model: 'engineer-behavior@1', messages: [{ role: 'user', content: 'x' }] }),
     })
     expect(res.status).toBeGreaterThanOrEqual(500)
     const err = (await res.json()).error
@@ -230,14 +232,14 @@ describe('an adapter that cannot be served is an error, never a base-model answe
     // Promotions written before #233 stored `files` as a bare string array. Treating a missing digest
     // as "skip the check" would be the silent-degradation failure this loader exists to prevent, so it
     // refuses and names what is missing instead.
-    await promote(storage, 'coding', 1, LORA_FILES)
-    const legacy = JSON.parse((await storage.get('adapters/coding/v000001/manifest.json'))!)
+    await promote(storage, 'engineer-behavior', 1, LORA_FILES)
+    const legacy = JSON.parse((await storage.get('adapters/engineer-behavior/v000001/manifest.json'))!)
     legacy.files = legacy.files.map((f: any) => f.name)
-    await storage.put('adapters/coding/v000001/manifest.json', JSON.stringify(legacy))
+    await storage.put('adapters/engineer-behavior/v000001/manifest.json', JSON.stringify(legacy))
     const app = await boot()
     const res = await app.request('/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'coding@1', messages: [{ role: 'user', content: 'x' }] }),
+      body: JSON.stringify({ model: 'engineer-behavior@1', messages: [{ role: 'user', content: 'x' }] }),
     })
     expect(res.status).toBe(502)
     const err = (await res.json()).error
@@ -247,17 +249,17 @@ describe('an adapter that cannot be served is an error, never a base-model answe
   })
 
   it('an unpromoted adapter name is refused, and nothing is loaded', async () => {
-    // `general` is a trainable adapter with no promotion in this bucket. The resolver refuses it rather
+    // `engineer-knowledge` is a trainable adapter with no promotion in this bucket. The resolver refuses it rather
     // than quietly serving the base checkpoint under an adapter's name, and the loader never reaches the
     // engine — so a caller cannot mistake base-model output for adapter behaviour.
     const app = await boot()
     const res = await app.request('/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'general', messages: [{ role: 'user', content: 'x' }] }),
+      body: JSON.stringify({ model: 'engineer-knowledge', messages: [{ role: 'user', content: 'x' }] }),
     })
     expect([400, 404, 503]).toContain(res.status)
     const body = await res.json()
-    expect(body.error.message).toMatch(/general/)
+    expect(body.error.message).toMatch(/engineer-knowledge/)
     expect(backend.loaded, 'nothing was promoted, so nothing should be registered').toHaveLength(0)
   })
 })
@@ -267,8 +269,8 @@ describe('an adapter that cannot be served is an error, never a base-model answe
  *
  * Observed on a live §D run: the loop stopped the engine for training, restarted it, served the promoted
  * adapter, and the second chat turn failed with vLLM's own words —
- *   502 {"message":"The model `coding@000001` does not exist."}
- * while `coding@000001` was correctly promoted in the bucket. `adapter-loader.ts` only ever *sets*
+ *   502 {"message":"The model `engineer-behavior@000001` does not exist."}
+ * while `engineer-behavior@000001` was correctly promoted in the bucket. `adapter-loader.ts` only ever *sets*
  * `this.loaded` (line 227; grep finds no `delete`/`clear`), so after a restart the gateway "knew" it had
  * registered an adapter that vLLM had forgotten entirely, returned the stale hit from `ensure()` without
  * loading, and sent a request the engine could not honour. AGENTS.md: output describes reality — the
@@ -281,10 +283,10 @@ describe('an engine restart invalidates the loader registry (#324)', () => {
   })
 
   it('re-registers an adapter after the engine forgot it', async () => {
-    await promote(storage, 'coding', 1, LORA_FILES)
+    await promote(storage, 'engineer-behavior', 1, LORA_FILES)
     const app = await boot()
 
-    const first = await chat(app, 'coding@1')
+    const first = await chat(app, 'engineer-behavior@1')
     expect(first.status, JSON.stringify(await first.json())).toBe(200)
     expect(backend.loaded).toHaveLength(1)
 
@@ -293,22 +295,22 @@ describe('an engine restart invalidates the loader registry (#324)', () => {
     // changes — the bucket, the cache and the adapter index are all intact, which is precisely why the
     // gateway's own memo is the only thing left claiming the adapter is loaded.
     backend.loaded.length = 0
-    backend.models.delete('coding@000001')
+    backend.models.delete('engineer-behavior@000001')
 
-    const second = await chat(app, 'coding@1')
+    const second = await chat(app, 'engineer-behavior@1')
     const secondBody = await second.json()
     expect(second.status, JSON.stringify(secondBody)).toBe(200)
     // THE bug: today `ensure()` returns the memoized record and loadLora is never called again, so the
     // engine 404s. The registry must not survive the thing it describes.
     expect(backend.loaded.map((l) => l.name), 'the adapter was never re-registered after the restart')
-      .toContain('coding@000001')
+      .toContain('engineer-behavior@000001')
   })
 
   it('reports a named SAIP error when re-registration is refused, not the engine raw message', async () => {
-    await promote(storage, 'coding', 2, LORA_FILES)
+    await promote(storage, 'engineer-behavior', 2, LORA_FILES)
     backend.loadRefusal = 'no free LoRA slot'
     const app = await boot()
-    const res = await chat(app, 'coding@2')
+    const res = await chat(app, 'engineer-behavior@2')
     const body = await res.json()
     expect(res.status).toBeGreaterThanOrEqual(500)
     // A relayed vLLM "model does not exist" sends the operator to the wrong component; the gateway knows

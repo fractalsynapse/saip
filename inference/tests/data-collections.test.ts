@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { parse, stringify } from 'yaml'
 import { MemoryStorage } from '../src/lib/backends.js'
 import { bootAuthed, tokenConfigPath } from './helpers/authed.js'
 
@@ -19,12 +20,18 @@ collections:
     evaluation: true
     sources:
       - type: uploads
+  - name: engineer-sessions
+    kind: sessions
+  - name: engineer-feedback
+    kind: feedback
 `
 
 function configWith(extraYaml: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'saip-collections-'))
   const path = join(dir, 'saip.yaml')
-  writeFileSync(path, `${readFileSync(tokenConfigPath(), 'utf8')}\n${extraYaml}`)
+  const base = parse(readFileSync(tokenConfigPath(), 'utf8')) as Record<string, unknown>
+  const extra = parse(extraYaml) as Record<string, unknown>
+  writeFileSync(path, stringify({ ...base, ...extra }))
   return path
 }
 
@@ -145,6 +152,14 @@ describe('knowledge collections', () => {
     const { app } = await bootAuthed({
       configPath: configWith(`
 collections:
+  - name: engineer-knowledge
+    kind: knowledge
+    sources:
+      - type: uploads
+  - name: engineer-sessions
+    kind: sessions
+  - name: engineer-feedback
+    kind: feedback
   - name: session-collection
     kind: sessions
     selector:
@@ -156,6 +171,6 @@ collections:
 `),
     })
     const list = await (await app.request('/v1/data/collections')).json()
-    expect(list.entries).toEqual([])
+    expect(list.entries.map((entry: any) => entry.name)).toEqual(['engineer-knowledge'])
   })
 })

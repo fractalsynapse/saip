@@ -19,6 +19,7 @@ import { startFakeS3, FAKE_ACCESS_KEY, FAKE_SECRET_KEY, type FakeS3 } from '@sai
 import { createApp } from '../src/index.js'
 
 const repoConfig = fileURLToPath(new URL('../../saip.yaml', import.meta.url))
+const repoExtensions = fileURLToPath(new URL('../../.saip/extensions', import.meta.url))
 const seed = readFileSync(repoConfig, 'utf8')
 
 /**
@@ -35,6 +36,7 @@ function configWith(storageYaml: string): string {
 /** A store path that does not exist: "nothing stored", not "unlock the developer's real vault". */
 const sealedEnv = (over: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   SAIP_SECRETS_FILE: join(mkdtempSync(join(tmpdir(), 'saip-store-')), 'secrets.enc.json'),
+  SAIP_EXTENSIONS_DIR: repoExtensions,
   ...over,
 })
 
@@ -79,7 +81,7 @@ describe('inference composition root resolves storage from config', () => {
       // would have failed under the old default, where the "storage" the gateway used was a Map.
       const res = await ctx.dataSessions.app.request('/v1/data/sessions', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ caller: 'adrian', adapter_id: 'coding', messages: [{ role: 'user', content: 'hi' }] }),
+        body: JSON.stringify({ caller: 'adrian', adapter_id: 'engineer-behavior', messages: [{ role: 'user', content: 'hi' }] }),
       })
       if (res.status !== 201 && res.status !== 200) {
         throw new Error(`session write failed: ${res.status} ${await res.text()}`)
@@ -90,7 +92,7 @@ describe('inference composition root resolves storage from config', () => {
 
   it('reads the promoted-version index from the same store', async () => {
     // Seed the index before boot: `makeLatestVersion` loads it at construction.
-    const body = JSON.stringify({ adapters: { general: { latest: 42, versions: { '42': { job_id: 'j', base_model: 'b', trained_at: '2026-01-01T00:00:00Z' } } } }, updated_at: '' })
+    const body = JSON.stringify({ adapters: { engineer: { latest: 42, versions: { '42': { job_id: 'j', base_model: 'b', trained_at: '2026-01-01T00:00:00Z' } } } }, updated_at: '' })
     await fake.putObject('loop-bucket', 'adapters/_index.json', body)
     try {
       const ctx = (await createApp({

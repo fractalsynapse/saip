@@ -10,16 +10,17 @@ describe('loadConfig', () => {
     // The reference checkpoint must already be AWQ-quantized: vLLM cannot AWQ-quantize a
     // BF16 repo at load time, and `Qwen/Qwen3.5-4B` is BF16.
     expect(cfg.model.base).toBe('QuantTrio/Qwen3.5-4B-AWQ')
-    // One selectable profile per training strategy (#331): without `preference` the KTO strategy was
-    // reachable only by an explicit per-job override, so a profile-driven deploy could not ask for it.
-    expect(cfg.adapters.map((a) => a.name).sort()).toEqual(['coding', 'default-agent', 'general', 'ml-engineer', 'ml-engineer-behavior', 'ml-engineer-hybrid', 'ml-engineer-preference', 'preference'])
-    const stratOf = Object.fromEntries(cfg.adapters.map((a) => [a.name, a.training?.strategy]))
-    expect(stratOf).toMatchObject({ coding: 'corrective_sft', general: 'knowledge_embedding', preference: 'weighted_kto', 'ml-engineer-behavior': 'corrective_sft', 'ml-engineer-preference': 'weighted_kto' })
-    // The hybrid is the deliverable shape (#388): a gated composite of the three ml-engineer leaves.
-    const hybrid = cfg.adapters.find((a) => a.name === 'ml-engineer-hybrid')!
-    expect(hybrid.composite?.components.map((c: any) => c.adapter)).toEqual(['ml-engineer', 'ml-engineer-behavior', 'ml-engineer-preference'])
-    expect(hybrid.promotion?.gate).toBe('recall-benchmark')
-    expect(cfg.users[0].adapters.inference).toBe('default-agent@latest')
+    // The shipped config no longer declares legacy adapters: the engineer profile, its three
+    // strategy legs and review tasks come from the configured extension package at boot.
+    expect(cfg.extensions).toEqual(['@saip/profile-engineer'])
+    expect(cfg.adapters).toEqual([])
+    expect(cfg.collections.map((c) => [c.name, c.kind])).toEqual([
+      ['engineer-knowledge', 'knowledge'],
+      ['engineer-sessions', 'sessions'],
+      ['engineer-feedback', 'feedback'],
+    ])
+    expect(cfg.users[0].adapters.inference).toBe('engineer@latest')
+    expect(cfg.users[0].adapters.training).toBeUndefined()
     expect(cfg.inference.systemone.enabled).toBe(true)
     expect(cfg.inference.maxLoras).toBe(4)
   })

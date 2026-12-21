@@ -86,16 +86,16 @@ describe('canonical strategy naming (#196)', () => {
     }
   })
 
-  it('saip.yaml declares adapters with canonical strategies only', () => {
-    const yaml = readFileSync(join(repoRoot, 'saip.yaml'), 'utf8')
-    const declared = [...yaml.matchAll(/strategy:\s*([A-Za-z0-9_-]+)/g)].map((m) => m[1])
+  it('the shipped engineer profile package declares canonical strategy plugins only', () => {
+    const definitions = readFileSync(join(repoRoot, 'profile-engineer', 'definitions.js'), 'utf8')
+    const declared = [...definitions.matchAll(/plugin:\s*['"]([A-Za-z0-9_-]+)['"]/g)].map((m) => m[1])
     expect(declared.length).toBeGreaterThan(0)
     for (const name of declared) {
       if (CANONICAL.includes(name)) continue
       // Anything else is either a third-party plugin name (allowed) or a kebab variant of a known
       // strategy (the bug): detect the latter by normalizing separators.
       const normalized = name.replace(/-/g, '_').toLowerCase()
-      expect(CANONICAL.map((c) => c.replace(/-/g, '_')), `saip.yaml strategy "${name}" is not canonical`).toContain(normalized)
+      expect(CANONICAL.map((c) => c.replace(/-/g, '_')), `profile-engineer strategy "${name}" is not canonical`).toContain(normalized)
     }
   })
 })

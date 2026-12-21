@@ -23,6 +23,7 @@ import { MemoryStorage, withApiToken } from '@saip/shared'
 import { createApp } from '../src/index.js'
 
 const repoConfig = fileURLToPath(new URL('../../saip.yaml', import.meta.url))
+const repoExtensions = fileURLToPath(new URL('../../.saip/extensions', import.meta.url))
 const TOKEN = 'a-real-bearer-token-value'
 
 /** Production-shaped security: no dev mode, one caller whose token value comes from the env. */
@@ -37,7 +38,7 @@ async function app() {
   const ctx = (await createApp({
     configPath: securedConfig(),
     storage: new MemoryStorage(),
-    env: { SAIP_STORAGE: 'memory', SAIP_TEST_TOKEN: TOKEN },
+    env: { SAIP_STORAGE: 'memory', SAIP_TEST_TOKEN: TOKEN, SAIP_EXTENSIONS_DIR: repoExtensions },
     vllm: { async chat() { return { role: 'assistant', content: 'x' } }, async stream() { return [] } } as any,
   })) as any
   return ctx
@@ -85,10 +86,10 @@ describe('Data API authentication', () => {
     expect(res.status).toBe(401)
   })
 
-  it('accepts an authenticated review retry and reports reviews_disabled with no review tasks', async () => {
+  it('accepts an authenticated review retry and reports no pending reviews', async () => {
     const res = await call(ctx, '/v1/data/reviews/retry', as(TOKEN, { method: 'POST' }))
-    expect(res.status).toBe(409)
-    expect((await res.json()).error.code).toBe('reviews_disabled')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ pending: 0, triggered: false })
   })
 
   it('rejects a wrong token, not only a missing one', async () => {

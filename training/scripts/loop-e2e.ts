@@ -13,8 +13,8 @@
  *   seed sessions + feedback (inference Data API)
  *     → queue a corrective_sft job (training API)
  *     → export dataset + materialize config + execute the worker (fake `docker` on PATH)
- *     → validate artifacts → promote to adapters/coding/v000001/ → index last
- *     → RESTART the inference gateway → `coding@latest` resolves to the promoted version
+ *     → validate artifacts → promote to adapters/engineer-behavior/v000001/ → index last
+ *     → RESTART the inference gateway → `engineer-behavior@latest` resolves to the promoted version
  *
  * The worker is faked by putting a `docker` shim earlier on the spawned process's PATH. That is
  * deliberate: the runner's contract with the worker is a command line and an output directory, so a
@@ -162,6 +162,7 @@ async function main(): Promise<number> {
     // name, exactly as designed.
     SAIP_ADAPTER_CACHE_DIR: join(work, 'adapters'),
     SAIP_ADAPTER_ENGINE_DIR: join(work, 'adapters'),
+    SAIP_EXTENSIONS_DIR: join(repoRoot, '.saip', 'extensions'),
   }
 
   // Ports come from the OS rather than being fixed. They were 8701/8702/8703, and running the loop twice
@@ -236,7 +237,7 @@ async function main(): Promise<number> {
     const session = await http(`http://127.0.0.1:${inferencePort}/v1/data/sessions`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        caller: 'adrian', adapter_id: 'coding',
+        caller: 'adrian', adapter_id: 'engineer-behavior',
         messages: [
           { id: 'm1', role: 'user', content: 'how do I undo a rebase?', created_at: '2026-11-27T01:00:00Z' },
           { id: 'm2', role: 'assistant', content: 'git push --force', created_at: '2026-11-27T01:00:01Z' },
@@ -268,7 +269,7 @@ async function main(): Promise<number> {
     // Corpus must be visible to training before the job can be queued.
     await record('training resolves the seeded corpus', async () => {
       const r = await http(`http://127.0.0.1:${trainingPort}/v1/learning/jobs`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'coding' }),
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'engineer-behavior' }),
       })
       if (r.status === 202) { (globalThis as any).__jobId = r.body.id as string; return true }
       // The corpus is eventually visible (inference writes on request), so a refusal is retried.
@@ -343,16 +344,16 @@ async function main(): Promise<number> {
 
     // 7. Promotion committed by moving the index.
     const index = JSON.parse((await storage.get('adapters/_index.json'))!)
-    if (index.adapters?.coding?.latest !== rec.version) throw new Error(`index latest=${index.adapters?.coding?.latest}, job version=${rec.version}`)
+    if (index.adapters?.['engineer-behavior']?.latest !== rec.version) throw new Error(`index latest=${index.adapters?.['engineer-behavior']?.latest}, job version=${rec.version}`)
     if (index.aliases) throw new Error('index still carries the retired aliases map')
     // Byte-exact round trip through the bucket. The worker's artifact is deliberately not ASCII (see
     // the shim): a promotion path that decodes UTF-8 to compare would pass with a text fixture and
     // fail against a real .safetensors, which is exactly what #197b discovered on hardware.
-    const promoted = await storage.getBytes(`adapters/coding/v${String(rec.version).padStart(6, '0')}/adapter_model.safetensors`)
+    const promoted = await storage.getBytes(`adapters/engineer-behavior/v${String(rec.version).padStart(6, '0')}/adapter_model.safetensors`)
     if (!promoted || promoted.length < 12 || promoted[0] !== 1 || promoted[8] !== 0x3c) {
       throw new Error(`promoted adapter is not the bytes the worker wrote: ${Array.from(promoted ?? []).slice(0, 10)}`)
     }
-    log(`ok: adapters/coding/v00000${rec.version}/ uploaded, verified, index committed last`)
+    log(`ok: adapters/engineer-behavior/v00000${rec.version}/ uploaded, verified, index committed last`)
 
     // 8. Durability: a NEW inference process must serve the promoted adapter with nothing in memory.
     gateway.kill('SIGTERM')
@@ -402,14 +403,14 @@ async function main(): Promise<number> {
     await recordWithReport('restarted gateway serves the promoted adapter through @latest', async () => {
       const r = await http(`http://127.0.0.1:${restartedPort}/v1/chat/completions`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'undo a rebase?' }], max_tokens: 4 }),
+        body: JSON.stringify({ model: 'engineer-behavior', messages: [{ role: 'user', content: 'undo a rebase?' }], max_tokens: 4 }),
       })
       if (r.status !== 200) lastServeError = `${r.status} ${r.text.slice(0, 200)}`
       return r.status === 200 && engineSeen.length > 0
     }, async () => `last gateway response: ${lastServeError || '(no response captured)'}; registrations: ${JSON.stringify(engineLoads)}; process: ${bindFault()}`)
     if (!engineSeen.length) throw new Error(`no chat reached the fake engine; last gateway response: ${lastServeError || '(none)'}`)
     const served = engineSeen[engineSeen.length - 1]
-    if (served !== `coding@00000${rec.version}`) throw new Error(`engine was asked for "${served}", expected coding@00000${rec.version}`)
+    if (served !== `engineer-behavior@00000${rec.version}`) throw new Error(`engine was asked for "${served}", expected engineer-behavior@00000${rec.version}`)
 
     // #233: resolving the name is not serving the adapter. The fresh process had to pull the bytes from
     // the bucket, verify them, and register them with the engine before the chat call — otherwise the
@@ -423,12 +424,12 @@ async function main(): Promise<number> {
     // Byte equality against the bucket, not "a file exists": the manifest verified on the way in, and the
     // engine reads what landed on disk. Both must be the same artifact.
     const onDisk = rd(`${reg.path}/adapter_model.safetensors`)
-    const inBucket = await storage.getBytes(`adapters/coding/v${String(rec.version).padStart(6, '0')}/adapter_model.safetensors`)
+    const inBucket = await storage.getBytes(`adapters/engineer-behavior/v${String(rec.version).padStart(6, '0')}/adapter_model.safetensors`)
     if (!onDisk.equals(Buffer.from(inBucket!))) throw new Error('materialized adapter differs from the bucket copy')
     // Exactly one registration for repeated requests (max_loras slots are finite).
     const extra = await http(`http://127.0.0.1:${restartedPort}/v1/chat/completions`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'coding', messages: [{ role: 'user', content: 'again' }], max_tokens: 4 }),
+      body: JSON.stringify({ model: 'engineer-behavior', messages: [{ role: 'user', content: 'again' }], max_tokens: 4 }),
     })
     if (extra.status !== 200) throw new Error(`second request through the cached registration failed: ${extra.status}`)
     if (engineLoads.length !== 1) throw new Error(`adapter re-registered on every request (${engineLoads.length}); max_loras is 4`)
@@ -437,7 +438,7 @@ async function main(): Promise<number> {
 
     // The experience the improvement should be measurable against: same corpus, one more rating.
     const second = await http(`http://127.0.0.1:${trainingPort}/v1/learning/jobs`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'coding' }),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'engineer-behavior' }),
     })
     if (second.status !== 202) throw new Error(`loop re-entry refused: ${second.status} ${second.text}`)
     await record('loop re-entry: a second job claims and promotes', async () => {
@@ -445,7 +446,7 @@ async function main(): Promise<number> {
       return r.status === 200 && r.body?.status === 'succeeded' && r.body?.version === 2
     })
     const index2 = JSON.parse((await storage.get('adapters/_index.json'))!)
-    if (index2.adapters.coding.latest !== 2) throw new Error('second promotion did not move latest')
+    if (index2.adapters['engineer-behavior'].latest !== 2) throw new Error('second promotion did not move latest')
     log('ok: v2 promoted; latest=2; v1 bytes retained for rollback')
 
     // #355: the cancel path, race-free. The claiming trainer is stopped first — with 1 s ticks, a
@@ -466,7 +467,7 @@ async function main(): Promise<number> {
     await record('quiet training gateway answers health', async () =>
       (await http(`http://127.0.0.1:${quietPort}/health`)).status === 200)
     const third = await http(`http://127.0.0.1:${quietPort}/v1/learning/jobs`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'coding' }),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'engineer-behavior' }),
     })
     if (third.status !== 202) throw new Error(`cancel-stage queue refused: ${third.status} ${third.text}`)
     const thirdId = third.body.id as string
@@ -482,16 +483,16 @@ async function main(): Promise<number> {
       const stored = JSON.parse((await storage.get(`jobs/${thirdId}.json`))!)
       const idx = JSON.parse((await storage.get('adapters/_index.json'))!)
       return r.body?.status === 'cancelled' && stored.status === 'cancelled'
-        && idx.adapters.coding.latest === 2
+        && idx.adapters['engineer-behavior'].latest === 2
     })
     log(`ok: ${thirdId} cancelled via API; a fresh gateway reads it as cancelled; index still latest=2`)
 
     // The final state, read from the bucket rather than from any process's memory: this is the claim
     // the goal file makes about durability, so it is asserted where a killed instance cannot help it.
     const finalIndex = JSON.parse((await storage.get('adapters/_index.json'))!)
-    if (finalIndex.adapters.coding.latest !== 2) throw new Error('index lost its state between processes')
+    if (finalIndex.adapters['engineer-behavior'].latest !== 2) throw new Error('index lost its state between processes')
     for (const v of ['1', '2']) {
-      if (await storage.get(`adapters/coding/v00000${v}/adapter_model.safetensors`) === undefined) {
+      if (await storage.get(`adapters/engineer-behavior/v00000${v}/adapter_model.safetensors`) === undefined) {
         throw new Error(`version ${v} bytes missing`)
       }
     }
@@ -499,7 +500,7 @@ async function main(): Promise<number> {
     // Re-running each predicate is not possible: the first gateway was intentionally killed to prove
     // restart durability, so a re-check would fail on a subject that no longer exists.
     log(`PASS — ${steps.length} stages executed across 3 processes (inference, training, restarted inference)`)
-    log(`     bucket state: adapters/coding v1+v2, latest=2, ${finalIndex.adapters.coding.versions['2'].job_id}`)
+    log(`     bucket state: adapters/engineer-behavior v1+v2, latest=2, ${finalIndex.adapters['engineer-behavior'].versions['2'].job_id}`)
     return 0
   } catch (e) {
     log(`FAIL — ${(e as Error).message}`)

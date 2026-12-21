@@ -72,10 +72,11 @@ names — see the comments in that file for what proves each one, and which SAIP
 
 ## Adapter aliases as models
 
-The declared models are `coding`, `general`, `default-agent` — exactly what `GET /v1/models` reports. A bare
-name resolves to `@latest` from `adapters/_index.json`, so **a newly promoted adapter becomes the model the
-harness uses without any configuration change here.** Pinning a version (`coding@000012`) is also accepted,
-which is what makes a before/after comparison in a single session possible.
+The declared model is the single public `engineer` profile — exactly what `GET /v1/models` reports. A bare
+name resolves to `@latest` from `adapters/_index.json`, so **a newly promoted profile becomes the model the
+harness uses without any configuration change here.** Pinning a version (`engineer@000003`) is also accepted,
+which is what makes a before/after comparison in a single session possible. Retired adapter names are no
+longer declared and resolve to a 404.
 
 ## State and isolation
 
