@@ -4,6 +4,7 @@
 
 export * from './types.js'
 export * from './adapter-registry.js'
+export * from './composition.js'
 export * from './config-source.js'
 export * from './secret-catalog.js'
 export * from './secret-access.js'
