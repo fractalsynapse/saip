@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Model-driven session reviews (#422).** A `reviews:` section declares `success` and `reaction` tasks. Importing a complete session reviews assistant turns (default: producing model) and rates the last assistant response before each human message (decision model). Complete reviews are stored as model-review feedback; malformed output is written to `reviews/failed/`; unavailable models leave a pending session marker retried at boot and on a timer. Partial/errored sessions are skipped.
 - **Model-review feedback ingestion (#422).** `POST /v1/data/feedback` accepts `source: "model-review"` for success reviews and reaction ratings, validates review-only fields and reviewer provenance, and stores deterministic `rev-...` records idempotently. Existing human and legacy self-rating validation is unchanged.
 - **Arxiv saved-search collection sync (#422).** `type: arxiv` sources run each saved search (`query`, optional `categories`, `max_results`), ingest paper title/abstract/authors/categories, persist a per-search `last_published` cursor and result counts at `collections/<name>/sources/<index>-arxiv.json`, use the cursor as a `submittedDate` lower bound next time, space searches three seconds apart, and deduplicate by content hash. Arxiv is accepted at inference boot; source and search errors are recorded in the report/state. Full-text PDF extraction remains pending with the PDF processor.
 

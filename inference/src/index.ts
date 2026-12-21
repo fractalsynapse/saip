@@ -20,6 +20,7 @@ import { SessionCollectorService } from './plugins/session-collector.js'
 import { DataDocumentsService } from './plugins/data-documents.js'
 import { DataSessionsService } from './plugins/data-sessions.js'
 import { DataFeedbackService } from './plugins/data-feedback.js'
+import { ReviewService } from './plugins/review-service.js'
 import { ServerService } from './plugins/server.js'
 import { loadConfig, type SaipRuntimeConfig } from './lib/config.js'
 import { storageProviderFor, type StorageProvider, type VllmBackend } from './lib/backends.js'
@@ -185,16 +186,19 @@ export async function createApp(opts: CreateAppOptions = {}) {
     throw new Error(`invalid adapter registry: ${codes}`)
   }
 
-  // Collection declarations are validated by the same composition compiler the extension
-  // packages use. This build materializes knowledge collections populated by uploads, git and
-  // arxiv sources; refusing the rest at boot keeps a declared source from being silently
+  // Collection and review declarations are validated by the same composition compiler the
+  // extension packages use. This build materializes knowledge collections populated by uploads,
+  // git and arxiv sources; refusing the rest at boot keeps a declared source from being silently
   // unread until its ingestion/training consumer lands (#422).
-  const collections = compileComposition({ collections: config.collections ?? [] })
-  if (!collections.valid) {
-    const detail = collections.errors.map((e) => `${e.code}@${e.path}: ${e.message}`).join('; ')
+  const composition = compileComposition({
+    collections: config.collections ?? [],
+    reviews: config.reviews ?? [],
+  })
+  if (!composition.valid) {
+    const detail = composition.errors.map((e) => `${e.code}@${e.path}: ${e.message}`).join('; ')
     throw new Error(`invalid collections config: ${detail}`)
   }
-  for (const collection of collections.collections) {
+  for (const collection of composition.collections) {
     if (collection.kind !== 'knowledge') {
       throw new Error(
         `invalid collections config: collection "${collection.name}" has kind "${collection.kind}"; `
@@ -261,6 +265,14 @@ export async function createApp(opts: CreateAppOptions = {}) {
   await (ctx as any).dataDocuments.ready
   await ctx.plugin(DataSessionsService, { storage, authMiddleware })
   await ctx.plugin(DataFeedbackService, { storage, rewardRange: config.training?.methods?.weighted_kto?.reward_range, authMiddleware })
+  await ctx.plugin(ReviewService, {
+    storage,
+    vllm: servedBackend,
+    adapters: config.adapters,
+    latestVersion,
+    reviews: config.reviews ?? [],
+    dataFeedback: (ctx as any).dataFeedback,
+  })
 
   // Monitoring bridge: map domain events → metrics. Observe-only; never affects
   // request handling (MetricsService already swallows sink errors).

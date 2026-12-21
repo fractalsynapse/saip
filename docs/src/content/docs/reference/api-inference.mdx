@@ -618,6 +618,10 @@ must not conflate: a human arrow (`source: "human"`), a legacy model self-rating
 `source` existed carry none and are read as `human`; the response echoes the resolved value so that
 inference is visible rather than assumed.
 
+The gateway also creates `model-review` records automatically when sessions are imported if
+[review tasks](/saip/reference/configuration/#reviews) are configured. This endpoint remains available
+for review records produced elsewhere or submitted by an operator.
+
 ### Request Body
 
 | Field           | Type                      | Required | Description |

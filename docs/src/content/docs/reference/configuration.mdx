@@ -487,6 +487,51 @@ Collections and [libraries](#libraries) are different views over the same corpus
 named membership populated by a source, while a library is a saved selector over the
 knowledge corpus. A document can belong to both.
 
+## reviews
+
+Review tasks run model reviews over imported sessions. The inference gateway triggers them when a
+session is stored through [`POST /v1/data/sessions`](/saip/reference/api-inference/#post-v1datasessions);
+review records are stored regardless of which turns a training strategy later selects. A `success`
+task reviews each assistant turn with non-empty text using the session's producing model by default.
+A `reaction` task rates the last assistant response before each human message using the configured
+decision model; a turn with no following human message has no reaction rating. A session whose
+terminal state is present and not `completed` is skipped as incomplete.
+
+```yaml
+reviews:
+  - name: engineer-success
+    kind: success
+    prompt_version: v1
+    schema_version: v1
+  - name: engineer-reaction
+    kind: reaction
+    model: general@latest
+    prompt_version: v1
+    schema_version: v1
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `name` | `string` | Yes | Unique review task name; part of the deterministic review id. |
+| `kind` | `'success' \| 'reaction'` | Yes | Success reviews judge whether a turn achieved its objective; reaction ratings score a response using the human's next message. |
+| `model` | `string` | Reaction; optional success | Adapter reference for the reviewer. For success, omit or use `producer` to call the session's producing model; any other value is an adapter reference. Reaction tasks require an explicit decision-model reference. |
+| `feedback_collection` | `string` | No | Feedback collection that should receive the review. Part of the composition model, but this build refuses review tasks naming one until feedback collections are materialized; it is not silently ignored. |
+| `prompt_version` | `string` | No | Prompt implementation version. Supported value is `v1`; other values are refused at boot. |
+| `schema_version` | `string` | No | Reviewer output schema version. Supported value is `v1`; other values are refused at boot. |
+| `description` | `string` | No | Human-readable purpose. |
+
+Complete reviews are stored in `feedback/` with deterministic `rev-...` ids containing the target
+message, review kind, task and reviewer version; repeated generation of the same identity is skipped.
+Malformed reviewer output is stored as a named failure under `reviews/failed/` and never fabricates a
+success or rating. When the reviewer model or its adapter version is unavailable, the session is
+marked under `reviews/pending/` and retried at boot and on a timer while pending; a later successful
+review replaces the pending state by producing its feedback record. See
+[R2 bucket layout](/saip/reference/r2-bucket-layout/).
+
+Messages are identified by their stored `id` or `message_id`; a message without either is referenced
+as `<session-id>:m<index>` (zero-based position in the parsed conversation), and the review record also
+stores `message_index` for consumers that need the position.
+
 ## inference
 
 Inference gateway service configuration.

@@ -9,7 +9,7 @@
 
 import { existsSync } from 'node:fs'
 import { loadYamlConfig, readServiceProfileConfig } from '@saip/shared'
-import type { AdapterDefinition, CollectionDefinition, LibraryDefinition, UserEntry, ApiTokenConfig, StorageConfig } from '@saip/shared'
+import type { AdapterDefinition, CollectionDefinition, LibraryDefinition, ReviewDefinition, UserEntry, ApiTokenConfig, StorageConfig } from '@saip/shared'
 import type { ProfileMap } from '@saip/shared'
 
 /**
@@ -74,6 +74,8 @@ export interface SaipRuntimeConfig {
    * unread.
    */
   collections?: CollectionDefinition[]
+  /** Model review tasks run on session import (#422). */
+  reviews?: ReviewDefinition[]
   inference: {
     port: number
     maxLoras: number
@@ -94,6 +96,7 @@ const DEFAULTS: SaipRuntimeConfig = {
   serviceProfiles: {},
   users: [],
   adapters: [],
+  reviews: [],
   inference: { port: 8000, maxLoras: 4, systemone: { enabled: false } },
   security: { dev_mode: false, api_tokens: [] },
 }
@@ -123,6 +126,9 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
   const m = raw.model ?? {}
   if (raw.collections !== undefined && !Array.isArray(raw.collections)) {
     throw new Error('collections must be a list')
+  }
+  if (raw.reviews !== undefined && !Array.isArray(raw.reviews)) {
+    throw new Error('reviews must be a list')
   }
   // Retired keys are reported, never silently dropped: the file still loads, but the owner is
   // told a security-shaped setting they set does nothing. Silence here is what made #90 a
@@ -163,6 +169,7 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
       ? (raw.libraries as LibraryDefinition[]).filter((l) => typeof l?.name === 'string' && l.name.length > 0)
       : [],
     collections: Array.isArray(raw.collections) ? (raw.collections as CollectionDefinition[]) : [],
+    reviews: Array.isArray(raw.reviews) ? (raw.reviews as ReviewDefinition[]) : [],
     inference: {
       port: Number(inf.port ?? 8000),
       maxLoras: Number(inf.max_loras ?? 4),

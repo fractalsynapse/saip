@@ -43,6 +43,35 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0
 }
 
+export interface ModelReviewInput {
+  session_id: string
+  message_id?: string
+  message_index?: number
+  reward?: unknown
+  approval?: unknown
+  confidence?: number
+  dimensions?: Record<string, number>
+  feedback_text?: string
+  pair_message_id?: string
+  review_kind?: unknown
+  rating?: unknown
+  success?: unknown
+  strengths?: unknown
+  guidance?: unknown
+  improved_response?: unknown
+  evidence_message_ids?: unknown
+  reviewer?: unknown
+}
+
+/** Raised by the internal review writer so both the HTTP handler and the review service map the
+ * same validation failures without duplicating the rules. */
+export class FeedbackValidationError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'FeedbackValidationError'
+  }
+}
+
 declare module 'cordis' {
   interface Context { dataFeedback?: DataFeedbackService }
 }
@@ -135,26 +164,22 @@ export class DataFeedbackService extends Service {
     return c.json(entry, 201)
   }
 
-  private async createReview(c: any, input: {
-    session_id: string
-    message_id?: string
-    message_index?: number
-    reward?: unknown
-    approval?: unknown
-    confidence?: unknown
-    dimensions?: unknown
-    feedback_text?: unknown
-    pair_message_id?: unknown
-    review_kind?: unknown
-    rating?: unknown
-    success?: unknown
-    strengths?: unknown
-    guidance?: unknown
-    improved_response?: unknown
-    evidence_message_ids?: unknown
-    reviewer?: unknown
-  }) {
-    const invalid = (message: string) => c.json({ error: { message, code: 'invalid_request' } }, 400)
+  private async createReview(c: any, input: ModelReviewInput) {
+    try {
+      const { entry, duplicate } = await this.storeModelReview(input)
+      return c.json(duplicate ? { ...entry, duplicate: true } : entry, duplicate ? 200 : 201)
+    } catch (error) {
+      if (error instanceof FeedbackValidationError) {
+        return c.json({ error: { message: error.message, code: 'invalid_request' } }, 400)
+      }
+      throw error
+    }
+  }
+
+  /** Internal entry point for model-review writers. Applies the same validation and deterministic
+   * idempotency as `POST /v1/data/feedback` without requiring an HTTP round trip. */
+  async storeModelReview(input: ModelReviewInput): Promise<{ entry: FeedbackRecord; duplicate: boolean }> {
+    const invalid = (message: string): never => { throw new FeedbackValidationError(message) }
     if (input.reward !== undefined) return invalid('model-review records must not include reward; use rating for reaction reviews')
     if (input.approval !== undefined) return invalid('model-review records must not include approval; use rating for reaction reviews')
     const { review_kind, strengths, guidance, improved_response, evidence_message_ids, reviewer, rating, success } = input
@@ -230,7 +255,7 @@ export class DataFeedbackService extends Service {
       reviewer: provenance,
     })
     const idx = await this.readIndex()
-    if (idx.records[id]) return c.json({ ...idx.records[id], duplicate: true }, 200)
+    if (idx.records[id]) return { entry: idx.records[id], duplicate: true }
     const entry: FeedbackEntry = {
       id,
       session_id: input.session_id,
@@ -255,7 +280,7 @@ export class DataFeedbackService extends Service {
     idx.records[id] = entry
     await this.writeIndex(idx)
     this.ctx.emit('data/stored', { kind: 'feedback', id })
-    return c.json(entry, 201)
+    return { entry, duplicate: false }
   }
 
   private async list(c: any) {

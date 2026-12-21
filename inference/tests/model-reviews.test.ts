@@ -1,0 +1,244 @@
+import { describe, it, expect } from 'vitest'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { VllmBackend, VllmChatRequest, VllmChatResponse } from '../src/lib/backends.js'
+import { bootAuthed, tokenConfigPath } from './helpers/authed.js'
+
+const REVIEWS_YAML = `
+reviews:
+  - name: engineer-success
+    kind: success
+    prompt_version: v1
+    schema_version: v1
+  - name: engineer-reaction
+    kind: reaction
+    model: general@latest
+    prompt_version: v1
+    schema_version: v1
+`
+
+const SESSION_MESSAGES = [
+  { id: 'u-1', role: 'user', content: 'Fix the import.' },
+  { id: 'a-1', role: 'assistant', content: 'Fixed it.' },
+  { id: 'u-2', role: 'user', content: 'You did not run the tests.' },
+  { id: 'a-2', role: 'assistant', content: 'Running the tests now.' },
+]
+
+function configWithReviews(reviews = REVIEWS_YAML): string {
+  const dir = mkdtempSync(join(tmpdir(), 'saip-reviews-'))
+  const path = join(dir, 'saip.yaml')
+  writeFileSync(path, `${readFileSync(tokenConfigPath(), 'utf8')}\n${reviews}`)
+  return path
+}
+
+function completion(req: VllmChatRequest, content: string): VllmChatResponse {
+  return {
+    id: 'completion-1',
+    created: 1,
+    model: req.model,
+    choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  }
+}
+
+function schemaName(req: VllmChatRequest): string | undefined {
+  return (req.response_format as any)?.json_schema?.name
+}
+
+class ReviewBackend implements VllmBackend {
+  calls: VllmChatRequest[] = []
+  fail = false
+  malformedSuccess = false
+
+  async chat(req: VllmChatRequest): Promise<VllmChatResponse> {
+    this.calls.push(req)
+    if (this.fail) throw new Error('engine unavailable')
+    if (schemaName(req) === 'saip_success_review') {
+      if (this.malformedSuccess) return completion(req, 'this is not json')
+      return completion(req, JSON.stringify({
+        success: true,
+        strengths: 'Clear fix.',
+        guidance: 'Run the tests before claiming completion.',
+      }))
+    }
+    if (schemaName(req) === 'saip_reaction_review') return completion(req, JSON.stringify({ rating: -3 }))
+    throw new Error(`unexpected reviewer schema: ${schemaName(req)}`)
+  }
+}
+
+async function bootReviewer(backend: ReviewBackend, reviews = REVIEWS_YAML) {
+  return bootAuthed({
+    configPath: configWithReviews(reviews),
+    vllm: backend,
+    latestVersion: (name) => ({ general: 1, coding: 1, 'default-agent': 1 } as Record<string, number>)[name],
+  })
+}
+
+async function uploadSession(app: any, body: Record<string, unknown>) {
+  const res = await app.request('/v1/data/sessions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ caller: 'adrian', adapter_id: 'coding@latest', messages: SESSION_MESSAGES, ...body }),
+  })
+  expect(res.status).toBe(201)
+}
+
+describe('model-driven session reviews (#422)', () => {
+  it('reviews every assistant turn and rates the last response before each human message', async () => {
+    const backend = new ReviewBackend()
+    const { ctx, app } = await bootReviewer(backend)
+    await uploadSession(app, { session_id: 'sess-reviews' })
+    await ctx.reviewService.flush()
+
+    const list = await (await app.request('/v1/data/feedback?source=model-review')).json()
+    expect(list.entries).toHaveLength(3)
+    const reaction = list.entries.find((e: any) => e.review_kind === 'reaction')
+    const successes = list.entries.filter((e: any) => e.review_kind === 'success')
+    expect(reaction).toMatchObject({
+      session_id: 'sess-reviews',
+      message_id: 'a-1',
+      evidence_message_ids: ['a-1', 'u-2'],
+      rating: -3,
+      source: 'model-review',
+      reviewer: {
+        model: 'general@latest',
+        resolved_model: 'general@000001',
+        task: 'engineer-reaction',
+        prompt_version: 'v1',
+        schema_version: 'v1',
+      },
+    })
+    expect(reaction.reward).toBeUndefined()
+    expect(successes.map((e: any) => e.message_id).sort()).toEqual(['a-1', 'a-2'])
+    for (const review of successes) {
+      expect(review).toMatchObject({
+        session_id: 'sess-reviews',
+        source: 'model-review',
+        review_kind: 'success',
+        success: true,
+        strengths: 'Clear fix.',
+        guidance: 'Run the tests before claiming completion.',
+        reviewer: {
+          model: 'producer',
+          resolved_model: 'coding@000001',
+          task: 'engineer-success',
+          prompt_version: 'v1',
+          schema_version: 'v1',
+        },
+      })
+      expect(review.reward).toBeUndefined()
+    }
+    const first = successes.find((e: any) => e.message_id === 'a-1')
+    const second = successes.find((e: any) => e.message_id === 'a-2')
+    expect(first.evidence_message_ids).toEqual(['u-1', 'a-1'])
+    expect(second.evidence_message_ids).toEqual(['u-1', 'a-1', 'u-2', 'a-2'])
+
+    const bySchema = (name: string) => backend.calls.filter((call) => schemaName(call) === name)
+    expect(bySchema('saip_success_review')).toHaveLength(2)
+    expect(bySchema('saip_reaction_review')).toHaveLength(1)
+    expect(bySchema('saip_success_review').every((call) => call.model === 'coding@000001')).toBe(true)
+    expect(bySchema('saip_reaction_review')[0].model).toBe('general@000001')
+    const reactionPrompt = bySchema('saip_reaction_review')[0].messages
+      .map((message) => message.content ?? '').join('\n')
+    expect(reactionPrompt).toContain('Fixed it.')
+    expect(reactionPrompt).toContain('You did not run the tests.')
+
+    const callsBeforeRerun = backend.calls.length
+    await ctx.reviewService.reviewSession('sess-reviews')
+    expect(backend.calls).toHaveLength(callsBeforeRerun)
+  })
+
+  it('does not review partial or errored sessions', async () => {
+    const backend = new ReviewBackend()
+    const { ctx, app } = await bootReviewer(backend)
+    await uploadSession(app, {
+      session_id: 'sess-partial',
+      terminal: { kind: 'error', message: 'turn failed' },
+    })
+    await ctx.reviewService.flush()
+    expect(backend.calls).toHaveLength(0)
+    const list = await (await app.request('/v1/data/feedback?source=model-review')).json()
+    expect(list.entries).toHaveLength(0)
+  })
+
+  it('names malformed reviewer output as a failed review without fabricating a verdict', async () => {
+    const backend = new ReviewBackend()
+    backend.malformedSuccess = true
+    const { ctx, app, storage } = await bootReviewer(backend)
+    await uploadSession(app, { session_id: 'sess-malformed' })
+    await ctx.reviewService.flush()
+
+    const list = await (await app.request('/v1/data/feedback?source=model-review')).json()
+    expect(list.entries).toHaveLength(1)
+    expect(list.entries[0].review_kind).toBe('reaction')
+    const failedKeys = await storage.list('reviews/failed/')
+    expect(failedKeys).toHaveLength(2)
+    const failed = JSON.parse((await storage.get(failedKeys[0]))!)
+    expect(failed).toMatchObject({
+      session_id: 'sess-malformed',
+      review_kind: 'success',
+      task: 'engineer-success',
+      error: expect.any(String),
+    })
+    expect(failed.success).toBeUndefined()
+    expect(failed.rating).toBeUndefined()
+  })
+
+  it('keeps a pending session marker when the model is unavailable and retries it later', async () => {
+    const backend = new ReviewBackend()
+    backend.fail = true
+    const { ctx, app, storage } = await bootReviewer(backend)
+    await uploadSession(app, { session_id: 'sess-pending' })
+    await ctx.reviewService.flush()
+
+    expect(await storage.list('reviews/pending/')).toHaveLength(1)
+    const pending = JSON.parse((await storage.get('reviews/pending/sess-pending.json'))!)
+    expect(pending).toMatchObject({ session_id: 'sess-pending' })
+    expect(pending.last_error).toMatch(/unavailable/i)
+    const before = await (await app.request('/v1/data/feedback?source=model-review')).json()
+    expect(before.entries).toHaveLength(0)
+
+    backend.fail = false
+    await ctx.reviewService.retryPending()
+    await ctx.reviewService.flush()
+    const after = await (await app.request('/v1/data/feedback?source=model-review')).json()
+    expect(after.entries).toHaveLength(3)
+    expect(await storage.list('reviews/pending/')).toHaveLength(0)
+  })
+
+  it('retries a pending session marker when the gateway boots again', async () => {
+    const failing = new ReviewBackend()
+    failing.fail = true
+    const first = await bootReviewer(failing)
+    await uploadSession(first.app, { session_id: 'sess-boot' })
+    await first.ctx.reviewService.flush()
+    expect(await first.storage.list('reviews/pending/')).toHaveLength(1)
+
+    const backend = new ReviewBackend()
+    const second = await bootAuthed({
+      configPath: configWithReviews(),
+      storage: first.storage,
+      vllm: backend,
+      latestVersion: (name) => ({ general: 1, coding: 1, 'default-agent': 1 } as Record<string, number>)[name],
+    })
+    await second.ctx.reviewService.flush()
+    const list = await (await second.app.request('/v1/data/feedback?source=model-review')).json()
+    expect(list.entries).toHaveLength(3)
+    expect(await first.storage.list('reviews/pending/')).toHaveLength(0)
+  })
+
+  it('refuses reaction tasks without a decision model and unsupported prompt versions', async () => {
+    await expect(bootReviewer(new ReviewBackend(), `
+reviews:
+  - name: bad
+    kind: reaction
+`)).rejects.toThrow(/reaction.*model|model.*reaction/i)
+    await expect(bootReviewer(new ReviewBackend(), `
+reviews:
+  - name: bad
+    kind: success
+    prompt_version: v2
+`)).rejects.toThrow(/prompt_version/i)
+  })
+})
