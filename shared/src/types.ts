@@ -11,6 +11,12 @@ export interface TrainingLinkage {
   strategy: string
   /** Data types from the Data API registry that feed this adapter's training */
   data_scopes: string[]
+  /**
+   * Named collections this strategy consumes (#422). The collection kinds resolve to the
+   * strategy's data scopes; the names let the dataset builder read only those collections
+   * rather than the whole scope. Absent on legacy adapters.
+   */
+  collections?: string[]
   /** Strategy-specific defaults for jobs targeting this adapter */
   params?: Record<string, unknown>
 }
@@ -34,6 +40,18 @@ export interface CompositeSpec {
   components: CompositeComponent[]
 }
 
+/**
+ * Profile-level composition data carried by the composite adapter (#422). The strategy legs
+ * are the composite components; these maps say which benchmark suite measures each leg and how
+ * the leg scores fold into the one aggregate gate score.
+ */
+export interface ProfileAdapterSpec {
+  /** Weight per strategy name in the profile's aggregate benchmark score. */
+  benchmarkWeights: Record<string, number>
+  /** Suite id measuring each strategy leg; the candidate and incumbent run the same suites. */
+  benchmarkSuites: Record<string, string>
+}
+
 /** Adapter definition entry in the saip.yaml registry */
 export interface AdapterDefinition {
   name: string
@@ -55,12 +73,14 @@ export interface AdapterDefinition {
   promotion?: PromotionGate
   /** Present on composite adapters: what it is built from */
   composite?: CompositeSpec
+  /** Present on profile composites: how the legs' benchmark scores are aggregated. */
+  profile?: ProfileAdapterSpec
 }
 
 /** Promotion gate configuration (adapters[].promotion). */
 export interface PromotionGate {
   /** Which evaluation must a candidate clear before it can serve. */
-  gate: 'recall-benchmark'
+  gate: 'recall-benchmark' | 'profile-benchmark'
   /**
    * Improvement required over the incumbent, absolute on the gate scalar (default 0.01).
    * Kept above the loop's measured ±0.005 run-to-run noise so a commit is never a coin flip;
