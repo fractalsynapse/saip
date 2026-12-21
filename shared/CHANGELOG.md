@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Collection selectors and resolved job snapshots (#422).** Session/feedback selectors gain feedback `sources` and `review_kinds`; `resolveScopes` resolves named knowledge/session/feedback collections (and reuses `resolved_collections` snapshots on queued jobs); `LearningJobRecord` gains `collections` and `resolved_collections`, and `inherited` gains `collections`.
 - **Model-review feedback schema (#422).** `FeedbackRecord` gains a `model-review` source, review kind/rating/success/guidance fields, improved response, evidence message ids, message index and `ReviewerProvenance`; `reward` is optional so review records are not misread as human or legacy self-rating verdicts.
 - **Arxiv search validation and batch cursor (#422).** The compiler validates arxiv saved searches (`query`, optional category list and positive `max_results`), and arxiv ingestion batches expose `latestPublished` so collection sync can persist a per-search cursor.
 - **Git source bounds in the composition compiler (#422).** `GitCollectionSource` now supports a `ref` plus `max_files` and per-file `max_file_bytes`; the compiler rejects unsafe refs and non-positive limits, and collection sources expose no unused include/exclude fields.

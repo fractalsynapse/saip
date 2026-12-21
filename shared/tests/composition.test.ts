@@ -364,4 +364,38 @@ describe('compileComposition', () => {
     expect(engineer.profile!.benchmarkWeights['engineer-behavior']).toBeCloseTo(1 / 3)
     expect(engineer.profile!.benchmarkWeights['engineer-preference']).toBeCloseTo(1 / 3)
   })
+
+  it('validates session/feedback selectors and refuses ignored selector fields by kind', () => {
+    const valid = validInput()
+    valid.collections = valid.collections!.map((collection) => {
+      if (collection.kind === 'sessions') {
+        return { ...collection, selector: { since: '2026-01-01T00:00:00Z', session_ids: ['s1'] } }
+      }
+      if (collection.kind === 'feedback') {
+        return { ...collection, selector: { sources: ['human', 'model-review'], review_kinds: ['success'], since: '2026-01-01T00:00:00Z' } }
+      }
+      return collection
+    })
+    expect(compileComposition(valid).errors).toEqual([])
+
+    const tags = validInput()
+    tags.collections!.find((c) => c.kind === 'sessions')!.selector = { tags: ['x'] }
+    expect(compileComposition(tags).errors.some((e) => e.code === 'invalid_selector')).toBe(true)
+
+    const sourceOnSessions = validInput()
+    sourceOnSessions.collections!.find((c) => c.kind === 'sessions')!.selector = { sources: ['human'] }
+    expect(compileComposition(sourceOnSessions).errors.some((e) => e.code === 'invalid_selector')).toBe(true)
+
+    const badSource = validInput()
+    badSource.collections!.find((c) => c.kind === 'feedback')!.selector = { sources: ['bot'] }
+    expect(compileComposition(badSource).errors.some((e) => e.code === 'invalid_selector')).toBe(true)
+
+    const knowledgeSelector = validInput()
+    knowledgeSelector.collections![0].selector = { session_ids: ['s1'] }
+    expect(compileComposition(knowledgeSelector).errors.some((e) => e.code === 'invalid_selector')).toBe(true)
+
+    const badDate = validInput()
+    badDate.collections!.find((c) => c.kind === 'feedback')!.selector = { since: 'not-a-date' }
+    expect(compileComposition(badDate).errors.some((e) => e.code === 'invalid_selector')).toBe(true)
+  })
 })

@@ -325,17 +325,18 @@ before any configuration is materialized — training on nothing must not be rea
 
 ## collections/
 
-Named knowledge collections declared in
+Knowledge collections declared in
 [`collections:` config](/saip/reference/configuration/#collections), materialized by the inference
-gateway on config load and after every upload or delete. Unlike a library, a collection's membership
-is populated by sources and uploads, not by a filter.
+gateway on config load and after every upload or delete. Unlike a library, a knowledge collection's
+membership is populated by sources and uploads, not by a filter. Session and feedback collections
+are selectors resolved by the training gateway when a job is queued and have no bucket manifest.
 
 ### collections/\<name\>/manifest.json
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `name` | `string` | Collection identifier. |
-| `kind` | `'knowledge'` | Collection kind. Only knowledge collections are materialized in this build. |
+| `kind` | `'knowledge'` | Materialized collections are knowledge collections; session/feedback selectors are resolved into job snapshots instead. |
 | `evaluation` | `boolean` | Marks held-out evaluation data that no training strategy may attach to. |
 | `members` | `string[]` | Knowledge document ids, sorted. |
 | `count` | `number` | `members.length`. |
@@ -346,8 +347,7 @@ document can remove it from every collection. An upload to a collection that alr
 same content hash adds membership without storing a second copy. A collection declared but not yet
 populated still has a manifest with `count: 0`.
 
-**Writer:** the inference gateway. **Reader:** training scope resolution (when collection support
-lands) and the Data API.
+**Writer:** the inference gateway. **Reader:** training collection resolution and the Data API.
 
 ### collections/\<name\>/sources/\<index\>-git.json
 

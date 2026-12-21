@@ -433,7 +433,9 @@ manifests.
 
 ## GET /v1/data/collections
 
-List the declared knowledge collections and their materialized membership.
+List the declared knowledge collections and their materialized membership. Session and feedback
+collections are accepted in `collections:` but are selectors resolved by the training gateway at job
+creation; they have no manifest here and do not appear in this list.
 
 ### Response `200 OK`
 
@@ -459,8 +461,8 @@ ids, sorted. The persisted form is `collections/<name>/manifest.json` (see
 
 ## GET /v1/data/collections/:name
 
-Return one collection's materialized manifest. Unknown or non-knowledge collection names return
-`404 not_found`.
+Return one knowledge collection's materialized manifest. Unknown or non-knowledge collection names
+return `404 not_found`.
 
 ```json
 {

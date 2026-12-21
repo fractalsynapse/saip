@@ -377,11 +377,11 @@ nothing would silently un-learn behaviors the base model had, which is the worst
 
 A **collection** is a first-class, named data set. Knowledge collections own knowledge documents:
 uploads, pulled Git repositories and arxiv saved searches populate membership, which is recorded in
-the document manifest and the collection's materialized manifest, and training can select the
-collection without copying or re-uploading bytes. This build accepts `knowledge` collections whose
-sources are `uploads`, `git` or `arxiv`; other collection kinds and source types are part of the
-composition model and are rejected at boot until their ingestion and training consumers land, so a
-declared source is never silently ignored.
+the document manifest and the collection's materialized manifest. Session and feedback collections
+are saved selectors: the inference gateway accepts their declarations, and the training gateway
+resolves their membership when a job is queued and records those keys on the job. Declaring a session
+or feedback collection does not create a `collections/<name>/manifest.json`; training resolves the
+selector against the relevant stored records.
 
 ```yaml
 collections:
@@ -407,15 +407,48 @@ collections:
     evaluation: true
     sources:
       - type: uploads
+  - name: engineer-sessions
+    kind: sessions
+    selector:
+      since: "2026-01-01T00:00:00Z"
+  - name: engineer-human-feedback
+    kind: feedback
+    selector:
+      sources: [human, systemone]
+  - name: engineer-model-reviews
+    kind: feedback
+    selector:
+      sources: [model-review]
 ```
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `name` | `string` | Yes | Collection identifier, unique across the section and used as the storage key. Must start with a letter or digit and contain only letters, digits, `.`, `_` or `-`. |
-| `kind` | `'knowledge'` | Yes | Collection kind. Only knowledge collections are materialized by the inference gateway in this build. |
+| `kind` | `'knowledge' \| 'sessions' \| 'feedback'` | Yes | Collection kind. Knowledge collections are materialized by the inference gateway; session and feedback collections are selectors resolved by the training gateway at job creation. |
 | `description` | `string` | No | Human-readable purpose. |
 | `evaluation` | `boolean` | No | Marks held-out evaluation data. It is recorded on the manifest and the composition compiler refuses to attach it to a training strategy. |
-| `sources` | `CollectionSource[]` | Yes | Non-empty list of declared sources. A source is `type: uploads`, `type: git` or `type: arxiv`. |
+| `sources` | `CollectionSource[]` | Knowledge | Non-empty list of declared sources for a knowledge collection. A source is `type: uploads`, `type: git` or `type: arxiv`. Forbidden for sessions and feedback collections. |
+| `selector` | `CollectionSelector` | No | Saved selector for a session or feedback collection. Absent selects every record of that kind. Knowledge collections do not accept a selector. |
+
+### session and feedback selectors
+
+Session and feedback collections are resolved from stored records when a training job is queued.
+The resulting member keys are snapshotted on the job, so later ingestion does not silently change a
+queued or running dataset.
+
+| Selector field | Type | Applies to | Description |
+|----------------|------|------------|-------------|
+| `session_ids` | `string[]` | Sessions and feedback | Keep only these session IDs; for feedback this matches the record's `session_id`. |
+| `since` | `string` (ISO 8601) | Sessions and feedback | Inclusive lower bound. Sessions compare `manifest.started_at`; feedback compares `created_at`. |
+| `until` | `string` (ISO 8601) | Sessions and feedback | Inclusive upper bound. |
+| `sources` | `('human' \| 'systemone' \| 'model-review')[]` | Feedback | Feedback provenance filter. A legacy record with no `source` matches `human`. |
+| `review_kinds` | `('success' \| 'reaction')[]` | Feedback | Model-review kind filter. |
+
+`tags` is reserved and is refused for session and feedback selectors. A selector that resolves to
+zero members fails job creation; training on an empty collection is not allowed. Session collection
+members resolve to `sessions/<id>/conversation.jsonl`; feedback collection members resolve to
+`feedback/<id>.json`; knowledge collection members resolve through the knowledge object-preference
+rule.
 
 Uploads name a collection with the `collection` request field on
 [`POST /v1/data/documents`](/saip/reference/api-inference/#post-v1datadocuments). An unknown or

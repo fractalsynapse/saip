@@ -200,6 +200,10 @@ than accepting a job that would resolve no data (#322): `knowledge_embedding` re
 `[documents]` (`saip.yaml:128-133`). The check is derived from the installed plugins' `consumes`, so it
 cannot drift from what is actually registered (#196b).
 
+When the adapter declares `training.collections`, those named collections are authoritative for job
+membership: the job inherits them by default, and the request may select a non-empty subset with
+`collections`. A legacy adapter with no `training.collections` keeps resolving inherited `data_scopes`.
+
 
 Trigger a new training job. Jobs target a **leaf adapter** in the registry; when `strategy` and data selection are omitted, they are inherited from the adapter's declared [training linkage](/saip/reference/adapter-definitions/#training-linkage-training).
 
@@ -219,12 +223,13 @@ non-destructive — the job stays `queued`, and `POST /v1/learning/jobs/:id/canc
 |-----------------|----------|----------|------------------------------------------------------|
 | `adapter`       | `string` | No       | Target adapter name from the registry. Defaults to the caller's `users[].adapters.training`. Must be a leaf — composites return `422`. |
 | `strategy`      | `string` | No       | Registered training strategy plugin. Defaults to the adapter's declared `training.strategy`. |
-| `data_ids`      | `string[]` | No     | Explicit document/session/feedback IDs, ANDed with the adapter's declared `data_scopes`. Matching nothing is `422 empty_scope`, not an empty dataset. |
+| `collections`   | `string[]` | No     | Non-empty subset of the adapter's `training.collections`; omitted inherits all of them. Selecting a collection the adapter does not attach, or sending `collections` for an adapter without a collection declaration, is `422 collection_not_attached`. Resolution snapshots the member keys on the job. |
+| `data_ids`      | `string[]` | No     | Explicit document/session/feedback IDs, ANDed with the job's selected collection membership (or the adapter's declared `data_scopes` for a legacy job). Matching nothing is `422 empty_scope`, not an empty dataset. |
 | `params`        | `object`   | No     | Axolotl overrides for this job. Keys must be fields the training image declares (`epochs` is accepted as SAIP's documented alias for `num_epochs`); an unknown name is `422 config_failed` naming it, never silently ignored (#230). |
 | `params`        | `object` | No       | Strategy-specific parameter overrides (defaults merge from the adapter's `training.params`). |
 
 :::note[Adapter → Strategy → Data Path]
-The registry is what makes this chain explicit: `user → users[].adapters.training → adapter definition → training.strategy + training.data_scopes → matching strategy plugin → dataset`. A job that names only an adapter inherits everything else; explicit fields override per-job for experimentation.
+The registry is what makes this chain explicit: `user → users[].adapters.training → adapter definition → training.strategy + training.data_scopes/collections → matching strategy plugin → dataset`. A job that names only an adapter inherits everything else; explicit fields override per-job for experimentation.
 :::
 
 ### Response `202 Accepted`
@@ -237,11 +242,16 @@ notification, the object in storage is the truth.
 {
   "id": "train-20261125-lx3k9q-4f2a",
   "caller": "adrian",
-  "adapter": "northstar-project",
-  "strategy": "corrective_sft",
-  "data_scopes": ["sessions", "feedback"],
-  "params": {},
-  "inherited": { "strategy": true, "data_scopes": true },
+    "adapter": "northstar-project",
+    "strategy": "corrective_sft",
+    "data_scopes": ["sessions", "feedback"],
+    "collections": ["northstar-sessions", "northstar-human-feedback"],
+    "resolved_collections": [
+      { "name": "northstar-sessions", "kind": "sessions", "keys": ["sessions/s-1/conversation.jsonl"] },
+      { "name": "northstar-human-feedback", "kind": "feedback", "keys": ["feedback/fb-1.json"] }
+    ],
+    "params": {},
+    "inherited": { "strategy": true, "data_scopes": true, "collections": true },
   "status": "queued",
   "history": [{ "at": "2026-11-25T12:00:00Z", "status": "queued" }],
   "created_at": "2026-11-25T12:00:00Z",
@@ -257,15 +267,21 @@ notification, the object in storage is the truth.
 | `404` | `adapter_not_found` | Adapter not in the registry |
 | `422` | `composite_not_trainable` | `adapter` names a composite (`trainable: false`) |
 | `422` | `unknown_strategy` | `strategy` is not a registered plugin |
+| `422` | `invalid_collections` | `collections` is not a non-empty list of unique strings |
+| `422` | `collection_not_attached` | The request selects a collection the adapter does not declare, or sends `collections` for an adapter with no collection declaration |
 | `422` | `forbidden_param` | A `params` key matches `token`/`secret`/`key`/`passw` — see the redaction rule below |
 | `422` | `unknown_scope` | An inherited `data_scopes` entry is not `sessions`, `feedback`, `documents` or `library:<name>` |
 | `422` | `library_not_found` | `library:<name>` has no materialized manifest at `libraries/<name>/manifest.json` |
+| `422` | `collection_not_found` | A selected collection name is not declared in `collections:` |
+| `422` | `collection_not_materialized` | A selected knowledge collection has no readable manifest yet; run its ingestion/sync first |
+| `422` | `invalid_collection_selector` | A saved selector uses fields unsupported by its collection kind or malformed values |
+| `422` | `evaluation_collection` | A selected collection is marked `evaluation: true` and cannot feed training |
 | `422` | `empty_scope` | A scope resolved to zero records (no sessions, no feedback, an empty library, or `data_ids` that match nothing) |
 | `422` | `method_disabled` | `training.methods.<strategy>.enabled: false` in this deployment's profile — no job record is created (#230) |
 
 :::note[A refusal is still a record]
-Queueing resolves the adapter's `data_scopes` against storage **before** accepting the job, so a typo
-in a scope name or an empty corpus is a `422` at the boundary instead of a training run that reports
+Queueing resolves the adapter's `data_scopes` or selected collections against storage **before** accepting the job, so a typo
+in a scope or collection name or an empty corpus is a `422` at the boundary instead of a training run that reports
 success after un-learning behavior. The refusal is still written to `jobs/<id>.json` with
 `status: 'failed'` and the structured error, and it appears in the list routes: an operator asking
 "why is there no job for that attempt" gets an answer. Nothing is emitted on
@@ -288,6 +304,10 @@ message alone.
 |------|-------|---------|
 | `interrupted` | boot | The record said `running` when the gateway started. It is not resumed; re-run as a new job. |
 | `empty_scope` | P1 | A declared scope resolved to zero records. Refused at the API before the job is queued. |
+| `collection_not_found` | P1 | A selected collection name is not declared. Refused at the API. |
+| `collection_not_materialized` | P1 | A selected knowledge collection has no materialized manifest. Refused at the API. |
+| `invalid_collection_selector` | P1 | A saved selector is invalid for its collection kind. Refused at the API. |
+| `evaluation_collection` | P1 | A selected collection is marked held-out/evaluation. Refused at the API. |
 | `method_disabled` | P1 | The strategy's `training.methods.<strategy>.enabled` is false in the loaded profile. The section is read at the composition root, so the deployment file is the control (#230). |
 | `config_failed` (`unknown_field: …`) | P4 | A job or adapter param is not a field the training image's Axolotl declares. Refused rather than written, because Axolotl ignores unknown keys silently — the guard's source is `training/fixtures/axolotl-config-fields.json` (#230). |
 | `unknown_scope` | P1 | A `data_scopes` entry is not one of the known scope names. |
@@ -310,7 +330,9 @@ attempts rather than only the last.
 `data_scopes` is inherited from the adapter definition (the request offers no override, which is why
 `inherited.data_scopes` is `true` by construction). At queue time the training gateway resolves each
 entry through the shared `StorageProvider` seam — never a concrete client — so the same code path runs
-against memory in tests, the in-process fake in CI, and R2 in production:
+against memory in tests, the in-process fake in CI, and R2 in production. For adapters that declare
+`training.collections`, the selected collections are authoritative: each resolves to its member keys
+and the snapshot is recorded in `resolved_collections`.
 
 | Scope | Resolves to |
 |---|---|
@@ -318,6 +340,19 @@ against memory in tests, the in-process fake in CI, and R2 in production:
 | `feedback` | every `feedback/<id>.json` |
 | `documents` | one object per knowledge document, preferring `processed.md`, then `source.<ext>`, then the legacy `content.<ext>` |
 | `library:<name>` | the member keys recorded in `libraries/<name>/manifest.json`, verified present |
+
+Named collections resolve by kind:
+
+| Collection kind | Resolves to |
+|---|---|
+| `knowledge` | the preferred object for each member in `collections/<name>/manifest.json` (the inference gateway materializes that manifest) |
+| `sessions` | `sessions/<id>/conversation.jsonl` selected by `session_ids`, `since` and `until` against the session manifest's `started_at` |
+| `feedback` | `feedback/<id>.json` selected by `session_ids`, `since`/`until` against `created_at`, `sources` and `review_kinds` |
+
+Session and feedback selectors are resolved by the training gateway from the collection definitions
+in `saip.yaml`; they do not have a materialized manifest. An absent source on an older feedback
+record is treated as `human`, matching the Data API. A selected collection that resolves to zero
+members fails with `422 empty_scope`, and the job record is kept as `failed`.
 
 Libraries are declared in [`libraries:` config](/saip/reference/configuration/#libraries) and
 materialized by the inference gateway, which owns the knowledge index; the manifest records the filter
@@ -338,8 +373,9 @@ the training gateway writes here.
 |-------|------|-------|
 | `id` | `string` | `train-<YYYYMMDD>-<base36-ms>-<base36-rand4>`. Unique across restarts — the previous counter reset on boot and minted duplicates. |
 | `caller` | `string?` | Authenticated principal, from the existing bearer path |
-| `adapter`, `strategy`, `data_scopes`, `data_ids`, `params` | — | Copied verbatim from the resolved job, which is also what the API already returned; persistence does not invent a second shape |
-| `inherited` | `{ strategy: boolean, data_scopes: boolean }` | Whether each came from the adapter declaration or the request |
+| `adapter`, `strategy`, `data_scopes`, `data_ids`, `collections`, `params` | — | Copied verbatim from the resolved job, which is also what the API already returned; persistence does not invent a second shape |
+| `resolved_collections` | `Array<{ name, kind, keys }>?` | Snapshot of the selected collections' member keys, recorded when the job is accepted. Strategies read this snapshot rather than re-resolving against storage. |
+| `inherited` | `{ strategy: boolean, data_scopes: boolean, collections?: boolean }` | Whether each came from the adapter declaration or the request |
 | `status` | `'queued' \| 'running' \| 'succeeded' \| 'failed' \| 'cancelled'` | There is no `completed` state; the runner produces `succeeded` |
 | `error` | `{ code, message }?` | Structured, e.g. `interrupted`, `no_artifact`, `training_oom` |
 | `dataset` | `{ key, sha256, records, format }?` | The `sha256` is the determinism proof for the export |

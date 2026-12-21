@@ -12,6 +12,7 @@ import type { AdapterDefinition } from '@saip/shared'
 export interface JobRequest {
   adapter?: string
   strategy?: string
+  collections?: string[]
   data_ids?: string[]
   params?: Record<string, unknown>
 }
@@ -20,10 +21,11 @@ export interface ResolvedJob {
   adapter: string
   strategy: string
   data_scopes: string[]
+  collections?: string[]
   data_ids?: string[]
   params: Record<string, unknown>
   /** Which fields were inherited from the registry vs explicitly provided. */
-  inherited: { strategy: boolean; data_scopes: boolean }
+  inherited: { strategy: boolean; data_scopes: boolean; collections?: boolean }
 }
 
 export type ResolveError =
@@ -31,6 +33,8 @@ export type ResolveError =
   | { status: 422; code: 'composite_not_trainable'; message: string }
   | { status: 422; code: 'no_linkage'; message: string }
   | { status: 422; code: 'unknown_strategy'; message: string }
+  | { status: 422; code: 'invalid_collections'; message: string }
+  | { status: 422; code: 'collection_not_attached'; message: string }
   | { status: 422; code: 'scope_mismatch'; message: string }
   | { status: 422; code: 'chunk_chars_too_large'; message: string }
 
@@ -105,6 +109,51 @@ export function resolveJobLinkage(
 
   const data_scopes = linkage?.data_scopes ?? []
 
+  // Named collections are attached to the strategy and inherited by the job. A request may narrow
+  // to a non-empty subset, but it cannot select a collection the adapter never attached: that would
+  // turn a strategy-scoped dataset into an arbitrary global query.
+  const attachedCollections = Array.isArray(linkage?.collections)
+    ? linkage.collections.filter((name): name is string => typeof name === 'string' && name.trim().length > 0)
+    : []
+  let collections: string[] | undefined
+  let inheritedCollections: boolean | undefined
+  if (req.collections !== undefined) {
+    if (!Array.isArray(req.collections) || req.collections.length === 0
+      || req.collections.some((name) => typeof name !== 'string' || !name.trim())
+      || new Set(req.collections).size !== req.collections.length) {
+      return {
+        ok: false,
+        error: { status: 422, code: 'invalid_collections', message: 'collections must be a non-empty list of unique collection names' },
+      }
+    }
+    if (attachedCollections.length === 0) {
+      return {
+        ok: false,
+        error: {
+          status: 422,
+          code: 'collection_not_attached',
+          message: `adapter "${adapterName}" declares no training.collections, so a job cannot select collections for it`,
+        },
+      }
+    }
+    const unattached = req.collections.filter((name) => !attachedCollections.includes(name))
+    if (unattached.length > 0) {
+      return {
+        ok: false,
+        error: {
+          status: 422,
+          code: 'collection_not_attached',
+          message: `adapter "${adapterName}" does not attach collection${unattached.length === 1 ? '' : 's'} ${unattached.map((n) => JSON.stringify(n)).join(', ')}`,
+        },
+      }
+    }
+    collections = req.collections
+    inheritedCollections = false
+  } else if (attachedCollections.length > 0) {
+    collections = attachedCollections
+    inheritedCollections = true
+  }
+
   // #322 — a job must not be accepted for a strategy that cannot see any data.
   // Observed live: `{adapter: "coding", strategy: "knowledge_embedding"}` returned 202, then failed ~30 s
   // later after the GPU had been claimed, with `no processed document content in the resolved scope` —
@@ -165,11 +214,13 @@ export function resolveJobLinkage(
       adapter: adapterName,
       strategy,
       data_scopes,
+      ...(collections ? { collections } : {}),
       data_ids: req.data_ids,
       params,
       inherited: {
         strategy: !req.strategy,
         data_scopes: true, // data scopes always come from the adapter declaration
+        ...(collections ? { collections: inheritedCollections } : {}),
       },
     },
   }

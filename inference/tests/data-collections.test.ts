@@ -3,8 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MemoryStorage } from '../src/lib/backends.js'
-import { createApp } from '../src/index.js'
-import { bootAuthed, TEST_TOKEN_VALUE, tokenConfigPath } from './helpers/authed.js'
+import { bootAuthed, tokenConfigPath } from './helpers/authed.js'
 
 const COLLECTIONS_YAML = `
 collections:
@@ -115,18 +114,21 @@ describe('knowledge collections', () => {
     expect(await storage.list('knowledge/')).toHaveLength(0)
   })
 
-  it('rejects unsupported collection kinds at boot', async () => {
-    const storage = new MemoryStorage()
-    const env = { SAIP_STORAGE: 'memory', SAIP_SUITE_TOKEN: TEST_TOKEN_VALUE }
-    await expect(createApp({
+  it('accepts session and feedback collection declarations without materializing them', async () => {
+    const { app } = await bootAuthed({
       configPath: configWith(`
 collections:
   - name: session-collection
     kind: sessions
+    selector:
+      since: "2026-01-01T00:00:00Z"
+  - name: feedback-collection
+    kind: feedback
+    selector:
+      sources: [human]
 `),
-      storage,
-      env,
-    })).rejects.toThrow(/only knowledge collections/i)
-
+    })
+    const list = await (await app.request('/v1/data/collections')).json()
+    expect(list.entries).toEqual([])
   })
 })
