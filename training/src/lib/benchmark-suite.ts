@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 
 /**
  * The BenchmarkSuite plane (#406, monitoring phase 4).
@@ -19,9 +20,9 @@ import { spawn } from 'node:child_process'
  * serving, exactly as when a single benchmark could not run.
  */
 
-import type { BenchmarkTarget, BenchmarkSample, BenchmarkProvider } from '@saip/extensions'
+import type { BenchmarkTarget, BenchmarkSample, BenchmarkProvider, BenchmarkProviderIdentity } from '@saip/extensions'
 
-export type { BenchmarkTarget, BenchmarkSample, BenchmarkProvider } from '@saip/extensions'
+export type { BenchmarkTarget, BenchmarkSample, BenchmarkProvider, BenchmarkProviderIdentity } from '@saip/extensions'
 
 export interface SuiteBenchmarkSpec {
   provider: string
@@ -41,6 +42,7 @@ export interface SuiteBenchmarkResult {
   samples: number[]
   mean: number
   components?: Record<string, number>
+  identity?: BenchmarkProviderIdentity
 }
 
 export interface SuiteResult {
@@ -70,6 +72,7 @@ export class SuiteRunner {
       }
       const samples: number[] = []
       let components: Record<string, number> | undefined
+      let identity: BenchmarkProviderIdentity | undefined
       for (let i = 0; i < repeats; i++) {
         try {
           const s = await prov.run(target, b.params ?? {})
@@ -78,13 +81,18 @@ export class SuiteRunner {
           }
           samples.push(s.score)
           components = s.components ?? components
+          if (s.identity) identity = s.identity
         } catch (e) {
           throw new Error(`suite_benchmark_failed: provider "${b.provider}" on ${target.adapter}@${target.version}: ${(e as Error).message}`)
         }
       }
       const mean = samples.reduce((a, x) => a + x, 0) / samples.length
       const weight = b.weight ?? 1
-      perBenchmark.push({ provider: b.provider, weight, samples, mean, ...(components ? { components } : {}) })
+      perBenchmark.push({
+        provider: b.provider, weight, samples, mean,
+        ...(components ? { components } : {}),
+        ...(identity ? { identity } : {}),
+      })
       weighted += mean * weight
       weightSum += weight
     }
@@ -173,6 +181,13 @@ export class ExecBenchmarkProvider implements BenchmarkProvider {
     return {
       score: parsed.score,
       ...(parsed.components && typeof parsed.components === 'object' ? { components: parsed.components } : {}),
+      identity: {
+        version: `${this.name}-exec`,
+        testSetDigest: createHash('sha256')
+          .update(JSON.stringify(Object.keys(params).sort().map((key) => [key, params[key]])))
+          .digest('hex'),
+        reviewer: this.name,
+      },
     }
   }
 }

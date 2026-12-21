@@ -83,6 +83,8 @@ export interface RecallBenchmarkResult {
   adapterId: string
   /** The pinned model this run requested (`name@000011`), or the bare adapter id. */
   modelId: string
+  /** Digest of the generated test set this measurement ran against (#422). */
+  testSetDigest?: string
   /** How many tests were answered by the engine completion probe vs the chat fallback (#385). */
   completionProbeCount: number
   timestamp: string

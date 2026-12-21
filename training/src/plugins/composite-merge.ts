@@ -35,6 +35,7 @@ import { appendBounded } from './axolotl-runner.js'
 import type { CompilePlan, CompositionRecord, StorageProvider } from '@saip/shared'
 import { adapterVersionDir, padAdapterVersion } from '@saip/shared'
 import { CONTAINER_DATA_ROOT } from '../lib/workspace.js'
+import type { ProfileEvaluation } from '../lib/profile-benchmark.js'
 
 /** The training-data volume as the worker mounts it (same root the dataset and config use). */
 const CONTAINER_DATA_DIR = CONTAINER_DATA_ROOT
@@ -85,6 +86,32 @@ export interface CompositeGateDecision {
   reason?: string
 }
 
+/** The profile aggregate gate's decision (#422): paired leg-suite evidence and the weighted scalar. */
+export interface ProfileGateDecision {
+  decision: 'committed' | 'deferred' | 'first_version' | 'unmeasured'
+  adapter: string
+  version: number
+  at: string
+  margin: number
+  rule: string
+  reason?: string
+  weights?: Record<string, number>
+  candidate: {
+    version: number
+    aggregate?: number
+    weights?: Record<string, number>
+    legs?: ProfileEvaluation['legs']
+    error?: string
+  }
+  incumbent: {
+    version: number
+    aggregate?: number
+    weights?: Record<string, number>
+    legs?: ProfileEvaluation['legs']
+    error?: string
+  } | null
+}
+
 export type MergeErrorCode =
   | 'merge_unsupported'
   | 'merge_component_missing'
@@ -112,12 +139,20 @@ export class CompositeMergeService extends Service {
   private readonly container: string
   private readonly run: MergeRunCommand
   private seq = 0
+  /** Serialises stage/commit operations so concurrent triggers cannot interleave index writes. */
+  private tail: Promise<unknown> = Promise.resolve()
 
   constructor(ctx: any, private readonly cfg: CompositeMergeConfig) {
     super(ctx, 'compositeMerge')
     this.dataDir = cfg.dataDir ?? '/app/data'
     this.container = cfg.container ?? 'axolotl-worker'
     this.run = cfg.run ?? ((cmd, args) => this.spawn(cmd, args))
+  }
+
+  private serialize<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.tail.then(task, task)
+    this.tail = next.then(() => undefined, () => undefined)
+    return next
   }
 
   private async spawn(cmd: string, args: string[]): Promise<MergeRunResult> {
@@ -166,9 +201,11 @@ export class CompositeMergeService extends Service {
    * through the same index and materializes through the same verifier.
    */
   async merge(plan: CompilePlan): Promise<MergeResult> {
-    const staged = await this.stageMerge(plan)
-    await this.commitIndex(plan, staged)
-    return { artifactId: staged.artifactId, version: staged.version, composition: staged.composition, files: staged.files }
+    return this.serialize(async () => {
+      const staged = await this.stageMerge(plan)
+      await this.commitIndex(plan, staged)
+      return { artifactId: staged.artifactId, version: staged.version, composition: staged.composition, files: staged.files }
+    })
   }
 
   /**
@@ -267,7 +304,7 @@ export class CompositeMergeService extends Service {
   }
 
   /** The commit: index last, merged so other adapters survive the write. Only now does @latest move. */
-  private async commitIndex(plan: CompilePlan, staged: StagedMerge): Promise<void> {
+  private async commitIndex(plan: CompilePlan, staged: StagedMerge, extra: Record<string, unknown> = {}): Promise<void> {
     const raw = await this.cfg.storage.get('adapters/_index.json')
     const index = raw ? JSON.parse(raw) : { adapters: {} }
     index.adapters ??= {}
@@ -280,6 +317,7 @@ export class CompositeMergeService extends Service {
           base_model: plan.base ?? '',
           trained_at: staged.at,
           composition: staged.composition,
+          ...extra,
         },
       },
     }
@@ -303,35 +341,146 @@ export class CompositeMergeService extends Service {
     gate: { margin?: number },
     evaluate: (compositeVersion: number) => Promise<CompositeEvaluation>,
   ): Promise<MergeResult & { decision: CompositeGateDecision }> {
-    const staged = await this.stageMerge(plan)
-    const margin = gate.margin ?? 0
-    const at = new Date().toISOString()
-    let decision: CompositeGateDecision
-    try {
-      const scores = await evaluate(staged.version)
-      const blockedBy = scores.components.filter((c) => scores.composite < c.fidelity + margin)
-      decision = {
-        decision: blockedBy.length ? 'blocked' : 'committed',
-        adapter: plan.name, version: staged.version, at, margin,
-        rule: 'composite >= every component + margin',
-        composite: { version: staged.version, fidelity: scores.composite },
-        components: scores.components,
-        ...(blockedBy.length ? { blockedBy } : {}),
+    return this.serialize(async () => {
+      const staged = await this.stageMerge(plan)
+      const margin = gate.margin ?? 0
+      const at = new Date().toISOString()
+      let decision: CompositeGateDecision
+      try {
+        const scores = await evaluate(staged.version)
+        const blockedBy = scores.components.filter((c) => scores.composite < c.fidelity + margin)
+        decision = {
+          decision: blockedBy.length ? 'blocked' : 'committed',
+          adapter: plan.name, version: staged.version, at, margin,
+          rule: 'composite >= every component + margin',
+          composite: { version: staged.version, fidelity: scores.composite },
+          components: scores.components,
+          ...(blockedBy.length ? { blockedBy } : {}),
+        }
+      } catch (e) {
+        decision = {
+          decision: 'unmeasured',
+          adapter: plan.name, version: staged.version, at, margin,
+          rule: 'composite >= every component + margin',
+          reason: (e as Error).message,
+        }
       }
-    } catch (e) {
-      decision = {
-        decision: 'unmeasured',
-        adapter: plan.name, version: staged.version, at, margin,
-        rule: 'composite >= every component + margin',
-        reason: (e as Error).message,
+      if (decision.decision === 'committed') await this.commitIndex(plan, staged)
+      await this.cfg.storage.put(
+        `adapters/${plan.name}/decisions/${padAdapterVersion(staged.version)}.json`,
+        JSON.stringify(decision, null, 2),
+      )
+      return { artifactId: staged.artifactId, version: staged.version, composition: staged.composition, files: staged.files, decision }
+    })
+  }
+
+  /**
+   * Profile aggregate gate (#422): stage the profile composite, evaluate every leg suite against
+   * the candidate and the incumbent profile, and publish only when the weighted aggregate clears
+   * the incumbent by the configured margin. First publication commits with whatever baseline
+   * measurement was possible; rejected/unmeasured candidates stay staged and the incumbent serves.
+   */
+  async mergeProfileGated(
+    plan: CompilePlan,
+    gate: { margin?: number },
+    evaluate: (
+      candidateVersion: number,
+      incumbentVersion: number | null,
+    ) => Promise<{ candidate: ProfileEvaluation; incumbent: ProfileEvaluation | null }>,
+  ): Promise<MergeResult & { decision: ProfileGateDecision }> {
+    return this.serialize(async () => {
+      const staged = await this.stageMerge(plan)
+      const margin = gate.margin ?? 0.01
+      const raw = await this.cfg.storage.get('adapters/_index.json')
+      let incumbent: number | null = null
+      if (raw) {
+        try {
+          const latest = JSON.parse(raw).adapters?.[plan.name]?.latest
+          if (typeof latest === 'number' && latest > 0) incumbent = latest
+        } catch { /* the gate below measures against no incumbent, never guesses one */ }
       }
-    }
-    if (decision.decision === 'committed') await this.commitIndex(plan, staged)
-    await this.cfg.storage.put(
-      `adapters/${plan.name}/decisions/${padAdapterVersion(staged.version)}.json`,
-      JSON.stringify(decision, null, 2),
-    )
-    return { artifactId: staged.artifactId, version: staged.version, composition: staged.composition, files: staged.files, decision }
+      const at = new Date().toISOString()
+      const rule = 'profile aggregate > incumbent aggregate + margin'
+      let decision: ProfileGateDecision
+
+      if (incumbent === null) {
+        let candidate: ProfileGateDecision['candidate'] = { version: staged.version }
+        try {
+          const evaluated = await evaluate(staged.version, null)
+          candidate = {
+            version: staged.version,
+            aggregate: evaluated.candidate.aggregate,
+            weights: evaluated.candidate.weights,
+            legs: evaluated.candidate.legs,
+          }
+        } catch (e) {
+          candidate = { version: staged.version, error: (e as Error).message }
+        }
+        decision = {
+          decision: 'first_version',
+          adapter: plan.name,
+          version: staged.version,
+          at,
+          margin,
+          rule,
+          ...(candidate.aggregate !== undefined ? { weights: candidate.weights } : {}),
+          candidate,
+          incumbent: null,
+        }
+        await this.commitIndex(plan, staged, candidate.aggregate !== undefined ? { score: candidate.aggregate } : {})
+      } else {
+        try {
+          const evaluated = await evaluate(staged.version, incumbent)
+          const candidate = {
+            version: staged.version,
+            aggregate: evaluated.candidate.aggregate,
+            weights: evaluated.candidate.weights,
+            legs: evaluated.candidate.legs,
+          }
+          if (!evaluated.incumbent) {
+            throw new Error('profile_incumbent_unmeasured: incumbent profile aggregate was not evaluated')
+          }
+          const existing = {
+            version: incumbent,
+            aggregate: evaluated.incumbent.aggregate,
+            weights: evaluated.incumbent.weights,
+            legs: evaluated.incumbent.legs,
+          }
+          const beats = candidate.aggregate > existing.aggregate + margin
+          decision = {
+            decision: beats ? 'committed' : 'deferred',
+            adapter: plan.name,
+            version: staged.version,
+            at,
+            margin,
+            rule,
+            weights: candidate.weights,
+            candidate,
+            incumbent: existing,
+            ...(beats ? {} : { reason: 'candidate aggregate did not clear incumbent + margin' }),
+          }
+          if (beats) await this.commitIndex(plan, staged, { score: candidate.aggregate })
+        } catch (e) {
+          decision = {
+            decision: 'unmeasured',
+            adapter: plan.name,
+            version: staged.version,
+            at,
+            margin,
+            rule,
+            reason: (e as Error).message,
+            candidate: { version: staged.version, error: (e as Error).message },
+            incumbent: { version: incumbent },
+          }
+        }
+      }
+
+      await this.cfg.storage.put(
+        `adapters/${plan.name}/decisions/${padAdapterVersion(staged.version)}.json`,
+        JSON.stringify(decision, null, 2),
+      )
+      return { artifactId: staged.artifactId, version: staged.version, composition: staged.composition, files: staged.files, decision }
+    })
   }
 
   /**
@@ -365,4 +514,3 @@ export class CompositeMergeService extends Service {
  * built from the shared version helper rather than reformatted here — three packages once had their own
  * padStart(6) and that drift is what made a composite unreachable by name (#239's follow-up note).
  */
-

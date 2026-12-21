@@ -69,9 +69,15 @@ describe('training extension package loading', () => {
       body: JSON.stringify({ adapterId: 'fixture_knowledge', version: 1, suite: 'fixture-suite' }),
     })
     expect(suite.status).toBe(200)
-    expect(await suite.json()).toMatchObject({
+    const suiteBody = await suite.json()
+    expect(suiteBody).toMatchObject({
       score: 1,
       perBenchmark: [{ provider: 'fixture-benchmark', mean: 1 }],
+    })
+    expect(suiteBody.perBenchmark[0].identity).toEqual({
+      version: 'fixture-benchmark-v1',
+      testSetDigest: 'fixture-test-set',
+      reviewer: 'fixture-reviewer',
     })
   })
 

@@ -78,6 +78,7 @@ async function resolveScannedSecretValues(secrets: any, env: NodeJS.ProcessEnv):
   return out.filter((v) => typeof v === 'string' && v.length > 0)
 }
 import { triggerCompositeRecompile } from './lib/composite-trigger.js'
+import { evaluateProfileVersion } from './lib/profile-benchmark.js'
 import type { TrainingStrategyPlugin } from './lib/strategy.js'
 import { TrainingServerService } from './plugins/server.js'
 import { createMiddleware } from 'hono/factory'
@@ -395,7 +396,15 @@ export async function createApp(opts: CreateAppOptions = {}) {
       const bench = (ctx as any).benchmarkService
       if (!bench) throw new Error('benchmark_unavailable: BenchmarkService not installed')
       const r = await bench.runRecallBenchmark(t.adapter, { version: t.version, sampleSize: Number(p.sampleSize ?? 15) })
-      return { score: r.meanFidelity as number, components: { fidelity: r.meanFidelity, coverage: r.meanCoverage } }
+      return {
+        score: r.meanFidelity as number,
+        components: { fidelity: r.meanFidelity, coverage: r.meanCoverage },
+        identity: {
+          version: 'recall-v1',
+          ...(r.testSetDigest ? { testSetDigest: r.testSetDigest } : {}),
+          reviewer: 'recall-benchmark',
+        },
+      }
     },
   }
   const suiteProviders = new Map<string, BenchmarkProvider>([
@@ -633,6 +642,24 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
               // EVERY component before publishing; the rest compile exactly as they always did.
               gates: Object.fromEntries(registryAdapters.map((a: any) => [a.name, a.promotion])),
               evaluate: compositeEvaluate,
+              evaluateProfile: async (plan, candidateVersion, incumbentVersion) => {
+                const profile = registryAdapters.find((adapter) => adapter.name === plan.name)
+                if (!profile?.profile) {
+                  throw new Error(`profile_not_configured: adapter "${plan.name}" has no profile benchmark specification`)
+                }
+                const evaluateOne = (version: number) =>
+                  withEngineRetry(
+                    () => evaluateProfileVersion({ profile, version, suites: suiteById, runner: suiteRunner }),
+                    {
+                      delayMs: Number((opts.env ?? process.env).SAIP_GATE_RETRY_DELAY_MS ?? 30_000),
+                      onRetry: (attempt, e) => process.stderr.write(
+                        `[saip-training] profile gate: engine not answering ${plan.name}@v${version} (attempt ${attempt}/8: ${e.message.slice(0, 80)}) — retrying\n`),
+                    },
+                  )
+                const incumbent = incumbentVersion === null ? null : await evaluateOne(incumbentVersion)
+                const candidate = await evaluateOne(candidateVersion)
+                return { candidate, incumbent }
+              },
             })
             if (res.failed.length) {
               process.stderr.write(

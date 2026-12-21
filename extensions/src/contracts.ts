@@ -77,11 +77,23 @@ export interface BenchmarkTarget {
   version: number
 }
 
+/** Evidence identity a benchmark provider attaches to its sample (#422). */
+export interface BenchmarkProviderIdentity {
+  /** Provider/version marker (e.g. a harness version or pinned evaluator name). */
+  version?: string
+  /** Digest of the exact test set/config used for this measurement. */
+  testSetDigest?: string
+  /** Reviewer or instrument identity, when distinct from the provider name. */
+  reviewer?: string
+}
+
 export interface BenchmarkSample {
   /** The provider's scalar for this run. */
   score: number
   /** Optional per-component breakdown carried into the suite result for diagnosis. */
   components?: Record<string, number>
+  /** Optional evidence identity recorded with the suite result. */
+  identity?: BenchmarkProviderIdentity
 }
 
 /** A benchmark provider contributed by an extension package. */

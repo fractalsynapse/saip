@@ -21,6 +21,7 @@
  * 5. Repeat until convergence or operator satisfaction
  */
 import { Service } from 'cordis'
+import { createHash } from 'node:crypto'
 import type { StorageProvider } from '@saip/shared'
 import {
   generateRecallTests,
@@ -146,6 +147,9 @@ export class BenchmarkService extends Service {
       maxTokens: options?.maxTokens ?? 900,
       temperature: 0.1,
     })
+    result.testSetDigest = createHash('sha256')
+      .update(tests.map((test) => `${test.id}\n${test.prompt}\n${test.expectedOutput}`).join('\n'))
+      .digest('hex')
 
     // Store result in R2
     await this.storeResult(result)
