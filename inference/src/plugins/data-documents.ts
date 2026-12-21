@@ -163,6 +163,7 @@ interface ArxivSearchSyncResult {
   query: string
   categories?: string[]
   max_results: number
+  full_text?: boolean
   from_date?: string
   to_date?: string
   fetched: number
@@ -976,7 +977,9 @@ export class DataDocumentsService extends Service {
       const search = searches[searchIndex]
       const previousSearch = previous?.searches?.[searchIndex]
       const sameCategories = JSON.stringify(previousSearch?.categories ?? []) === JSON.stringify(search.categories ?? [])
-      const fromDate = previousSearch && previousSearch.query === search.query && sameCategories
+      const fullText = (search.full_text ?? source.full_text) === true
+      const sameFullText = (previousSearch?.full_text ?? false) === fullText
+      const fromDate = previousSearch && previousSearch.query === search.query && sameCategories && sameFullText
         ? previousSearch.cursor?.last_published
         : undefined
       const toDate = new Date().toISOString()
@@ -986,11 +989,14 @@ export class DataDocumentsService extends Service {
         ...(search.categories?.length ? { categories: search.categories } : {}),
         ...(search.max_results !== undefined ? { maxResults: search.max_results } : {}),
         ...(fromDate ? { fromDate, toDate, sortOrder: 'ascending' as const } : {}),
+        fullText,
+        pdfRequestDelayMs: ARXIV_SEARCH_DELAY_MS,
       }
       const searchResult: ArxivSearchSyncResult = {
         query: search.query,
         ...(search.categories?.length ? { categories: search.categories } : {}),
         max_results: search.max_results ?? 10,
+        full_text: fullText,
         ...(fromDate ? { from_date: fromDate, to_date: toDate } : {}),
         fetched: 0,
         ingested: 0,
@@ -1003,6 +1009,13 @@ export class DataDocumentsService extends Service {
         if (!poll) throw new Error('arxiv source has no poll implementation')
         const batch = await poll.call(arxivSource, config)
         searchResult.fetched = batch.documents.length
+        for (const error of batch.errors ?? []) {
+          searchResult.errors.push({
+            ...(error.source ? { source: error.source } : {}),
+            code: error.code,
+            message: error.message,
+          })
+        }
         const cursor = [fromDate, batch.latestPublished]
           .filter((value): value is string => typeof value === 'string' && value.length > 0)
           .sort()

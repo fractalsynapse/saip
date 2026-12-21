@@ -319,6 +319,36 @@ describe('compileComposition', () => {
     const badCategories = validInput()
     badCategories.collections![0].sources = [{ type: 'arxiv', searches: [{ query: 'LoRA', categories: [''] }] }]
     expect(compileComposition(badCategories).errors.some((e) => e.code === 'invalid_source')).toBe(true)
+
+    const withFullText = validInput()
+    withFullText.collections![0].sources = [{
+      type: 'arxiv',
+      searches: [{ query: 'LoRA', full_text: true }],
+    }]
+    expect(compileComposition(withFullText).errors).toEqual([])
+
+    const badFullText = validInput()
+    badFullText.collections![0].sources = [{
+      type: 'arxiv',
+      searches: [{ query: 'LoRA', full_text: 'yes' as never }],
+    }]
+    expect(compileComposition(badFullText).errors.some((e) => e.code === 'invalid_source')).toBe(true)
+
+    const sourceFullText = validInput()
+    sourceFullText.collections![0].sources = [{
+      type: 'arxiv',
+      full_text: true,
+      searches: [{ query: 'LoRA' }],
+    }]
+    expect(compileComposition(sourceFullText).errors).toEqual([])
+
+    const badSourceFullText = validInput()
+    badSourceFullText.collections![0].sources = [{
+      type: 'arxiv',
+      full_text: 'yes' as never,
+      searches: [{ query: 'LoRA' }],
+    }]
+    expect(compileComposition(badSourceFullText).errors.some((e) => e.code === 'invalid_source')).toBe(true)
   })
 
   it('rejects a review whose feedback collection is missing or not feedback', () => {

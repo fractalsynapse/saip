@@ -389,7 +389,7 @@ aborting the rest of the sync.
 ### collections/\<name\>/sources/\<index\>-arxiv.json
 
 Last sync result and persisted search cursors for one arxiv source. Each saved search is tracked
-independently; a query or category change starts a fresh cursor for that search.
+independently; a query, category or `full_text` change starts a fresh cursor for that search.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -401,9 +401,11 @@ independently; a query or category change starts a fresh cursor for that search.
 | `last_synced_at` | `string` (ISO 8601) | When the sync ran. |
 
 Each `searches[]` entry holds `query`, `categories?`, `max_results`, `from_date?`, `to_date?`,
-`fetched`, `ingested`, `duplicates`, `errors`, `last_synced_at`, and a `cursor` object with
-`last_published` (the newest publication timestamp seen). Counts/errors are per search; the sync
-report's `failed` counts both source-level errors and nested search errors.
+`full_text`, `fetched`, `ingested`, `duplicates`, `errors`, `last_synced_at`, and a `cursor` object
+with `last_published` (the newest publication timestamp seen). Counts/errors are per search; the
+sync report's `failed` counts both source-level errors and nested search errors. A failed PDF
+download appears as `pdf_fetch_failed` or `pdf_too_large` in `errors` while the fallback abstract
+document is still ingested.
 
 ## Index File Conventions
 

@@ -27,11 +27,15 @@ export interface ArxivSearchDefinition {
   query: string
   categories?: string[]
   max_results?: number
+  /** Download the paper PDF and ingest its raw bytes instead of only the abstract. */
+  full_text?: boolean
 }
 
 export interface ArxivCollectionSource {
   type: 'arxiv'
   searches: ArxivSearchDefinition[]
+  /** Default for each saved search that omits its own `full_text`. */
+  full_text?: boolean
 }
 
 export interface UploadsCollectionSource {
@@ -248,6 +252,9 @@ function validateSource(source: unknown, path: string, errors: CompositionError[
       errors.push({ path: `${path}.searches`, code: 'invalid_source', message: 'arxiv source requires at least one saved search' })
       return
     }
+    if (source.full_text !== undefined && typeof source.full_text !== 'boolean') {
+      errors.push({ path: `${path}.full_text`, code: 'invalid_source', message: 'arxiv full_text must be a boolean' })
+    }
     source.searches.forEach((search, i) => {
       if (!isRecord(search) || !isNonEmptyString(search.query)) {
         errors.push({ path: `${path}.searches[${i}].query`, code: 'invalid_source', message: 'arxiv saved search requires a query' })
@@ -259,6 +266,9 @@ function validateSource(source: unknown, path: string, errors: CompositionError[
       if (isRecord(search) && search.max_results !== undefined
         && (typeof search.max_results !== 'number' || !Number.isInteger(search.max_results) || search.max_results <= 0)) {
         errors.push({ path: `${path}.searches[${i}].max_results`, code: 'invalid_source', message: 'arxiv max_results must be a positive integer' })
+      }
+      if (isRecord(search) && search.full_text !== undefined && typeof search.full_text !== 'boolean') {
+        errors.push({ path: `${path}.searches[${i}].full_text`, code: 'invalid_source', message: 'arxiv full_text must be a boolean' })
       }
     })
     return

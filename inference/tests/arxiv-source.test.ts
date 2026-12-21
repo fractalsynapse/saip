@@ -5,6 +5,7 @@
  * Uses mocked HTTP responses to avoid hitting the real API in tests.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { arxivSource, type ArxivConfig, parseArxivAtom } from '../src/lib/ingestion-sources.js'
 
 /** Sample Atom XML response from arxiv API (abbreviated). */
@@ -165,5 +166,84 @@ describe('arxivSource — poll with mocked fetch', () => {
     expect(url).toContain('submittedDate')
     expect(url).toContain('202401010000')
     expect(url).toContain('202401312359')
+  })
+
+  it('fetches full-text PDFs when full_text is configured', async () => {
+    const pdf = readFileSync(new URL('./fixtures/sample.pdf', import.meta.url))
+    const asArrayBuffer = () => pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength)
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, text: async () => SAMPLE_ATOM_XML })
+      .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => asArrayBuffer() })
+      .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => asArrayBuffer() })
+    globalThis.fetch = mockFetch as any
+
+    const batch = await arxivSource.poll!({
+      query: 'transformer attention',
+      name: 'full-papers',
+      fullText: true,
+      pdfRequestDelayMs: 0,
+    })
+
+    expect(batch.documents).toHaveLength(2)
+    for (const doc of batch.documents) {
+      expect(doc.source).toMatch(/\.pdf$/)
+      expect(doc.tags).toContain('fulltext:pdf')
+      expect(doc.revision).toMatch(/^2401\./)
+      expect(Buffer.from(doc.content).equals(pdf)).toBe(true)
+    }
+    expect(mockFetch.mock.calls[1][0]).toBe('http://arxiv.org/pdf/2401.12345v1')
+    expect(mockFetch.mock.calls[2][0]).toBe('http://arxiv.org/pdf/2401.67890v2')
+    expect(batch.errors).toBeUndefined()
+  })
+
+  it('records a failed PDF download and falls back to the abstract', async () => {
+    const pdf = readFileSync(new URL('./fixtures/sample.pdf', import.meta.url))
+    const asArrayBuffer = () => pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength)
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, text: async () => SAMPLE_ATOM_XML })
+      .mockResolvedValueOnce({ ok: false, status: 503, statusText: 'Service Unavailable' })
+      .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => asArrayBuffer() })
+    globalThis.fetch = mockFetch as any
+
+    const batch = await arxivSource.poll!({
+      query: 'transformer attention',
+      name: 'full-papers',
+      fullText: true,
+      pdfRequestDelayMs: 0,
+    })
+
+    expect(batch.documents).toHaveLength(2)
+    expect(batch.documents[0].source).toMatch(/\.md$/)
+    expect(batch.documents[0].tags).toContain('fulltext:abstract-fallback')
+    expect(batch.documents[0].revision).toBe('2401.12345v1')
+    expect(new TextDecoder().decode(batch.documents[0].content)).toContain('Attention Is All You Need')
+    expect(batch.documents[1].source).toMatch(/\.pdf$/)
+    expect(batch.errors?.[0]).toMatchObject({
+      code: 'pdf_fetch_failed',
+      source: 'full-papers/2401.12345v1.pdf',
+    })
+  })
+
+  it('records an oversized PDF download as pdf_too_large and falls back to the abstract', async () => {
+    const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(200)])
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, text: async () => SAMPLE_ATOM_XML })
+      .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength) })
+      .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength) })
+    globalThis.fetch = mockFetch as any
+
+    const batch = await arxivSource.poll!({
+      query: 'transformer attention',
+      name: 'full-papers',
+      fullText: true,
+      pdfRequestDelayMs: 0,
+      maxFileSize: 100,
+    })
+
+    expect(batch.documents).toHaveLength(2)
+    expect(batch.documents.every((doc) => doc.source.endsWith('.md'))).toBe(true)
+    expect(batch.documents.every((doc) => doc.tags.includes('fulltext:abstract-fallback'))).toBe(true)
+    expect(batch.errors).toHaveLength(2)
+    expect(batch.errors?.[0]).toMatchObject({ code: 'pdf_too_large', source: 'full-papers/2401.12345v1.pdf' })
   })
 })

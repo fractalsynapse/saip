@@ -504,10 +504,13 @@ for the same collection returns `409 sync_in_progress`.
 Each Git source is cloned shallowly, filtered to supported extensions (including `.pdf` and `.docx`)
 and processed through the same document pipeline as uploads. Each arxiv source runs its saved
 searches in order, spacing them three seconds apart, and ingests each paper's title, abstract,
-authors and categories; full-text PDF retrieval is not enabled by saved-search sync in this build.
-A per-document or per-source failure is recorded in the report and in the source state; the sync
-still returns `200 OK` because the attempt completed and its failures are data, not transport
-errors. Repeating a sync is idempotent by content hash.
+authors and categories. A search with `full_text: true` downloads the paper PDF and ingests its raw
+bytes as a `.pdf` document instead, spacing PDF downloads three seconds apart; a failed download
+is recorded in the search errors and falls back to the abstract tagged `fulltext:abstract-fallback`.
+A per-document or per-source failure (including a PDF processor rejection) is recorded in the
+report and in the source state with its `rejection_key` when one exists; the sync still returns
+`200 OK` because the attempt completed and its failures are data, not transport errors. Repeating
+a sync is idempotent by content hash.
 
 ### Response `200 OK`
 
