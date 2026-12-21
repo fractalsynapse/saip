@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { resolveScopes, type CollectionDefinition } from '@saip/shared'
 import type { VllmBackend, VllmChatRequest, VllmChatResponse } from '../src/lib/backends.js'
 import { bootAuthed, tokenConfigPath } from './helpers/authed.js'
 
@@ -14,6 +15,32 @@ reviews:
   - name: engineer-reaction
     kind: reaction
     model: general@latest
+    prompt_version: v1
+    schema_version: v1
+`
+
+const ROUTED_REVIEWS_YAML = `
+collections:
+  - name: engineer-success-reviews
+    kind: feedback
+    selector:
+      sources: [model-review]
+      review_kinds: [success]
+  - name: engineer-reaction-reviews
+    kind: feedback
+    selector:
+      sources: [model-review]
+      review_kinds: [reaction]
+reviews:
+  - name: engineer-success
+    kind: success
+    feedback_collection: engineer-success-reviews
+    prompt_version: v1
+    schema_version: v1
+  - name: engineer-reaction
+    kind: reaction
+    model: general@latest
+    feedback_collection: engineer-reaction-reviews
     prompt_version: v1
     schema_version: v1
 `
@@ -226,6 +253,51 @@ describe('model-driven session reviews (#422)', () => {
     const list = await (await second.app.request('/v1/data/feedback?source=model-review')).json()
     expect(list.entries).toHaveLength(3)
     expect(await first.storage.list('reviews/pending/')).toHaveLength(0)
+  })
+
+  it('routes review output into the feedback collections named by their tasks', async () => {
+    const backend = new ReviewBackend()
+    const { ctx, app, storage } = await bootReviewer(backend, ROUTED_REVIEWS_YAML)
+    await uploadSession(app, { session_id: 'sess-routed' })
+    await ctx.reviewService.flush()
+
+    const list = await (await app.request('/v1/data/feedback?source=model-review')).json()
+    expect(list.entries).toHaveLength(3)
+    const defs: CollectionDefinition[] = [
+      { name: 'engineer-success-reviews', kind: 'feedback', selector: { sources: ['model-review'], review_kinds: ['success'] } },
+      { name: 'engineer-reaction-reviews', kind: 'feedback', selector: { sources: ['model-review'], review_kinds: ['reaction'] } },
+    ]
+    const resolved = await resolveScopes(
+      { collections: ['engineer-success-reviews', 'engineer-reaction-reviews'] } as any,
+      storage,
+      defs,
+    )
+    expect(resolved.ok).toBe(true)
+    if (resolved.ok) {
+      const byName = Object.fromEntries(resolved.scopes.map((scope) => [scope.collection, scope.keys]))
+      expect(byName['engineer-success-reviews']).toEqual(
+        list.entries.filter((entry: any) => entry.review_kind === 'success')
+          .map((entry: any) => `feedback/${entry.id}.json`).sort(),
+      )
+      expect(byName['engineer-reaction-reviews']).toEqual(
+        list.entries.filter((entry: any) => entry.review_kind === 'reaction')
+          .map((entry: any) => `feedback/${entry.id}.json`).sort(),
+      )
+    }
+  })
+
+  it('refuses a review feedback collection whose selector cannot receive model reviews', async () => {
+    await expect(bootReviewer(new ReviewBackend(), `
+collections:
+  - name: human-feedback
+    kind: feedback
+    selector:
+      sources: [human]
+reviews:
+  - name: bad
+    kind: success
+    feedback_collection: human-feedback
+`)).rejects.toThrow(/invalid_feedback_collection|feedback collection/i)
   })
 
   it('refuses reaction tasks without a decision model and unsupported prompt versions', async () => {

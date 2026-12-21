@@ -59,9 +59,6 @@ declare module 'cordis' {
 
 function validateReviews(reviews: ReviewDefinition[]): void {
   for (const review of reviews) {
-    if (review.feedback_collection !== undefined) {
-      throw new Error(`review "${review.name}": feedback_collection is not supported by the inference gateway yet`)
-    }
     if (review.kind !== 'success' && review.kind !== 'reaction') {
       throw new Error(`review "${review.name}": unknown kind ${String(review.kind)}`)
     }

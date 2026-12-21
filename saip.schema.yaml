@@ -408,9 +408,9 @@ properties:
           type: string
           minLength: 1
           description: >-
-            Feedback collection that should receive this review's output. Part of the composition
-            model, but not yet materialized by the inference gateway; review tasks naming one are
-            refused at boot.
+            Feedback collection that should receive this review's output. The collection's selector
+            must allow model-review records of this task's kind; boot refuses it otherwise. The
+            output is stored in feedback/ and resolved by matching selectors at job creation.
         prompt_version:
           type: string
           minLength: 1
