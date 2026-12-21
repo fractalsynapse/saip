@@ -6,14 +6,14 @@
  * and producing DocumentBatch entries compatible with the async DocProcessor pipeline.
  */
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execSync } from 'node:child_process'
 import { githubCloneSource, type IngestionSourceConfig } from '../src/lib/ingestion-sources.js'
 
 /** Create a local bare git repo with test files for cloning. */
-function createTestRepo(files: Record<string, string>): string {
+function createTestRepo(files: Record<string, string | Uint8Array>): string {
   const dir = mkdtempSync(join(tmpdir(), 'saip-test-repo-'))
   execSync('git init -b main', { cwd: dir, stdio: 'pipe' })
   execSync('git config user.email "test@test.com"', { cwd: dir, stdio: 'pipe' })
@@ -56,6 +56,23 @@ describe('GitHub clone ingestion source — basic cloning', () => {
       expect(doc.tags).toContain('github/test-repo')
     }
 
+    rmSync(repoDir, { recursive: true, force: true })
+  })
+
+  it('includes PDF and DOCX in the default selection and records each file revision', async () => {
+    repoDir = createTestRepo({
+      'README.md': '# Binary docs\n',
+      'paper.pdf': readFileSync(new URL('./fixtures/sample.pdf', import.meta.url)),
+      'manual.docx': readFileSync(new URL('./fixtures/sample.docx', import.meta.url)),
+    })
+
+    const batch = await githubCloneSource.poll!({ url: repoDir, name: 'binary-repo' })
+    const paths = batch.documents.map((d) => d.source)
+    expect(paths).toContain('binary-repo/README.md')
+    expect(paths).toContain('binary-repo/paper.pdf')
+    expect(paths).toContain('binary-repo/manual.docx')
+    expect(batch.commitSha).toBeTruthy()
+    expect(batch.documents.every((d) => d.revision === batch.commitSha)).toBe(true)
     rmSync(repoDir, { recursive: true, force: true })
   })
 

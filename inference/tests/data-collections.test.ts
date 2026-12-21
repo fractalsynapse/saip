@@ -12,7 +12,7 @@ collections:
     description: Engineer training corpus
     sources:
       - type: uploads
-        formats: ['.md', '.txt']
+        formats: ['.md', '.txt', '.pdf', '.docx']
   - name: engineer-knowledge-eval
     kind: knowledge
     description: Held-out fidelity set
@@ -51,6 +51,33 @@ describe('knowledge collections', () => {
     expect(JSON.parse((await storage.get('collections/engineer-knowledge/manifest.json'))!)).toMatchObject({
       name: 'engineer-knowledge', evaluation: false, count: 0,
     })
+  })
+
+  it('requires uploads to name a collection when knowledge collections are declared', async () => {
+    const { app, storage } = await bootWith()
+    const res = await upload(app, { source: 'loose.md', source_type: 'document', content: '# no collection' })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('collection_required')
+    expect((await storage.list('knowledge/')).filter((k) => k.endsWith('/manifest.json'))).toHaveLength(0)
+  })
+
+  it('accepts a binary DOCX multipart upload into a collection', async () => {
+    const { app, storage } = await bootWith()
+    const bytes = readFileSync(new URL('./fixtures/sample.docx', import.meta.url))
+    const form = new FormData()
+    form.append('source', 'manuals/sample.docx')
+    form.append('source_type', 'document')
+    form.append('collection', 'engineer-knowledge')
+    form.append('file', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), 'sample.docx')
+    const res = await app.request('/v1/data/documents?multipart=1', { method: 'POST', body: form })
+    expect(res.status).toBe(201)
+    const doc = await res.json()
+    expect(doc.collections).toEqual(['engineer-knowledge'])
+    expect(doc.processed_by).toBe('docx-processor')
+    const stored = await storage.getBytes(`knowledge/${doc.id}/source.docx`)
+    expect(stored && Buffer.from(stored).equals(bytes)).toBe(true)
+    const manifest = JSON.parse((await storage.get('collections/engineer-knowledge/manifest.json'))!)
+    expect(manifest).toMatchObject({ members: [doc.id], count: 1 })
   })
 
   it('adds an upload to its collection, writes the manifest and exposes it by name', async () => {

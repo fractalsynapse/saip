@@ -107,6 +107,8 @@ describe('Git collection sync', () => {
 
     const documentManifests = (await storage.list('knowledge/')).filter((k) => k.endsWith('/manifest.json'))
     expect(documentManifests).toHaveLength(2)
+    const firstDoc = JSON.parse((await storage.get(documentManifests[0]))!)
+    expect(firstDoc).toMatchObject({ origin: 'source', source_revision: 'abc123def456' })
   })
 
   it('returns 404 for an unknown collection and 200 with no sources for an uploads-only collection', async () => {

@@ -24,6 +24,8 @@ export interface IngestedDocument {
   content: Uint8Array
   /** Classification tags for library filtering. */
   tags: string[]
+  /** Source revision for provenance: Git commit or versioned arxiv id. */
+  revision?: string
 }
 
 /** Result of an ingestion source poll. */
@@ -72,11 +74,11 @@ export interface IngestionSource {
 /** Default max file size: 10 MB, matching MAX_BYTES in data-documents.ts. */
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024
 
-/** Text file extensions included when no explicit filter is set. */
-const DEFAULT_TEXT_EXTENSIONS = new Set([
+/** Extensions included when no explicit filter is set. Binary document processors handle PDF/DOCX. */
+const DEFAULT_INGEST_EXTENSIONS = new Set([
   '.md', '.mdx', '.txt', '.rst',
   '.py', '.ts', '.js', '.jsx', '.tsx', '.rs', '.go', '.java', '.rb', '.c', '.cpp', '.h',
-  '.json', '.yaml', '.yml', '.toml', '.xml', '.html', '.css', '.scss',
+  '.json', '.yaml', '.yml', '.toml', '.xml', '.html', '.css', '.scss', '.pdf', '.docx',
   '.sh', '.bash', '.zsh', '.sql', '.graphql', '.proto',
 ])
 
@@ -94,7 +96,7 @@ export const githubCloneSource: IngestionSource = {
     const maxFiles = config.maxFiles
     const allowedExts = config.allowedExtensions
       ? new Set(config.allowedExtensions.map((e) => e.toLowerCase()))
-      : DEFAULT_TEXT_EXTENSIONS
+      : DEFAULT_INGEST_EXTENSIONS
 
     // Shallow clone to a temp directory
     const cloneDir = mkdtempSync(join(tmpdir(), 'saip-clone-'))
@@ -156,6 +158,7 @@ export const githubCloneSource: IngestionSource = {
           source: `${config.name}/${filePath}`,
           source_type: 'repository',
           content,
+          revision: commitSha,
           tags: [
             `github/${config.name}`,
             `path:${filePath}`,
@@ -318,6 +321,7 @@ export const arxivSource: IngestionSource = {
         paper.abstract,
         '',
       ].join('\n')),
+      revision: paper.id,
       tags: [
         `arxiv/${cfg.name}`,
         `arxiv-id:${paper.id}`,

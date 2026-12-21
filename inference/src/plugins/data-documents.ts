@@ -83,6 +83,12 @@ interface DocIndexEntry {
   /** Dotted extension from the source path ('.ts'). #376: strategies derive sampling weights
    * from it; unrecorded here it could only be guessed from source, so new manifests name it. */
   ext?: string
+  /** Licence identifier supplied with the upload; preserved instead of dropped (#422). */
+  license?: string
+  /** How the bytes arrived (#422). */
+  origin?: 'upload' | 'source'
+  /** Source revision for provenance: Git commit or versioned arxiv id (#422). */
+  source_revision?: string
 }
 
 interface IngestInput {
@@ -92,11 +98,51 @@ interface IngestInput {
   tags?: string[]
   collection?: string
   origin: 'upload' | 'source'
+  license?: string
+  revision?: string
+}
+
+interface IngestRejectionRef {
+  manifest_key: string
+  source_key?: string
 }
 
 type IngestResult =
   | { ok: true; entry: DocIndexEntry; duplicate: boolean }
-  | { ok: false; error: { code: string; message: string }; status: number }
+  | { ok: false; error: { code: string; message: string; rejection?: IngestRejectionRef }; status: number }
+
+interface ParsedUpload {
+  source: string
+  source_type: string
+  content: Uint8Array
+  license?: string
+  tags?: string[]
+  collection?: string
+}
+
+interface ParsedMultipart {
+  fields: Record<string, string>
+  file?: { name?: string; content: Uint8Array }
+}
+
+/** Audit record under knowledge/_rejected/<hash>/ for an upload that could not be processed (#422). */
+interface RejectedDocumentRecord {
+  hash: string
+  source: string
+  source_type: string
+  ext?: string
+  size_bytes: number
+  tags?: string[]
+  collection?: string
+  license?: string
+  origin: 'upload' | 'source'
+  source_revision?: string
+  processor?: string
+  error: { code: string; message: string }
+  bytes_retained: boolean
+  source_key?: string
+  rejected_at: string
+}
 
 interface CollectionSourceSyncResult {
   index: number
@@ -108,7 +154,7 @@ interface CollectionSourceSyncResult {
   ingested: number
   duplicates: number
   skipped: Array<{ path: string; reason: string }>
-  errors: Array<{ source?: string; code: string; message: string }>
+  errors: Array<{ source?: string; code: string; message: string; rejection_key?: string }>
   last_synced_at: string
   searches?: ArxivSearchSyncResult[]
 }
@@ -122,7 +168,7 @@ interface ArxivSearchSyncResult {
   fetched: number
   ingested: number
   duplicates: number
-  errors: Array<{ source?: string; code: string; message: string }>
+  errors: Array<{ source?: string; code: string; message: string; rejection_key?: string }>
   cursor?: { last_published?: string }
   last_synced_at: string
 }
@@ -194,27 +240,50 @@ export class DataDocumentsService extends Service {
    * Parses text fields from a raw multipart body when Hono's parseBody cannot be used
    * (e.g., body stream already consumed, or content-type header not preserved by test runner).
    */
-  private parseMultipartFields(body: string, boundary: string): Record<string, string> | null {
-    const parts = body.split(`--${boundary}`)
-    const result: Record<string, string> = {}
-    for (const part of parts) {
-      if (part.trim() === '--' || part.trim() === '') continue
-      const headerEnd = part.indexOf('\r\n\r\n')
-      if (headerEnd === -1) continue
-      const headers = part.slice(0, headerEnd)
-      const content = part.slice(headerEnd + 4).replace(/\r\n$/, '')
-      const nameMatch = headers.match(/name="([^"]+)"/)
-      if (!nameMatch) continue
-      const name = nameMatch[1]
-      const filenameMatch = headers.match(/filename="([^"]+)"/)
-      if (filenameMatch) {
-        result._fileContent = content
-        result._fileName = filenameMatch[1]
-      } else {
-        result[name] = content
+  /**
+   * Binary-safe multipart parsing for the explicit `?multipart=1` path. `c.req.text()` would
+   * decode a PDF/DOCX as UTF-8 and corrupt it before the processor sees it, so boundaries are
+   * located in the byte array and only header fields are decoded as text.
+   */
+  private parseMultipartBody(body: Uint8Array, boundary: string): ParsedMultipart | null {
+    const buf = Buffer.from(body)
+    const delimiter = Buffer.from(`--${boundary}`)
+    const nextDelimiter = Buffer.from(`\r\n--${boundary}`)
+    const headerSeparator = Buffer.from('\r\n\r\n')
+    const fields: Record<string, string> = {}
+    let file: { name?: string; content: Uint8Array } | undefined
+    let pos = 0
+
+    while (pos < buf.length) {
+      const start = buf.indexOf(delimiter, pos)
+      if (start === -1) break
+      const after = start + delimiter.length
+      if (buf.subarray(after, after + 2).toString('latin1') === '--') break
+      if (buf.subarray(after, after + 2).toString('latin1') !== '\r\n') {
+        pos = after
+        continue
       }
+      const headerStart = after + 2
+      const headerEnd = buf.indexOf(headerSeparator, headerStart)
+      if (headerEnd === -1) break
+      const headers = buf.subarray(headerStart, headerEnd).toString('utf8')
+      const contentStart = headerEnd + headerSeparator.length
+      const next = buf.indexOf(nextDelimiter, contentStart)
+      const contentEnd = next === -1 ? buf.length : next
+      const content = buf.subarray(contentStart, contentEnd)
+      const nameMatch = headers.match(/name="([^"]+)"/)
+      if (nameMatch) {
+        const filenameMatch = headers.match(/filename="([^"]+)"/)
+        if (filenameMatch) {
+          file = { name: filenameMatch[1], content: new Uint8Array(content) }
+        } else {
+          fields[nameMatch[1]] = content.toString('utf8')
+        }
+      }
+      if (next === -1) break
+      pos = next + 2
     }
-    return Object.keys(result).length > 0 ? result : null
+    return Object.keys(fields).length > 0 || file ? { fields, ...(file ? { file } : {}) } : null
   }
 
   private extOf(source: string): string | undefined {
@@ -433,28 +502,33 @@ export class DataDocumentsService extends Service {
    * reads the raw body and parses multipart boundaries directly since Hono's parseBody
    * requires a matching content-type header.
    */
-  private async parseUploadBody(c: any): Promise<{ source: string; source_type: string; content: string; license?: string; tags?: string[]; collection?: string } | { error: { message: string; code: string }; status: number }> {
-    const ct = (c.req.header('content-type') ?? '').toLowerCase()
+  private async parseUploadBody(c: any): Promise<ParsedUpload | { error: { message: string; code: string }; status: number }> {
+    const rawCt = c.req.header('content-type') ?? ''
+    const ct = rawCt.toLowerCase()
     const explicitMultipart = c.req.query('multipart') === '1'
     const isFormByHeader = ct.includes('multipart') || ct.includes('form-data') || ct.includes('urlencoded')
 
     if (explicitMultipart) {
-      // Content-type header may be wrong (e.g., test runner override). Read raw body and
-      // extract the boundary from the body itself, then parse fields manually.
-      const rawBody = await c.req.text()
-      const boundaryMatch = rawBody.match(/^--([^\r\n]+)/m)
-      if (!boundaryMatch) {
+      // Content-type header may be wrong (e.g., test runner override). Read raw bytes and find
+      // the boundary in the header when present, otherwise at the start of the body.
+      const rawBody = new Uint8Array(await c.req.arrayBuffer())
+      // Keep the original header for the boundary: boundary values are case-sensitive even though
+      // the media type itself is not.
+      const headerBoundary = rawCt.match(/boundary=(?:"([^"]+)"|([^;]+))/)
+      const head = new TextDecoder('latin1').decode(rawBody.subarray(0, Math.min(rawBody.length, 256)))
+      const boundary = headerBoundary?.[1] ?? headerBoundary?.[2]?.trim() ?? head.match(/^--([^\r\n]+)/)?.[1]
+      if (!boundary) {
         return { error: { message: 'multipart body missing boundary', code: 'invalid_request' }, status: 400 }
       }
-      const fields = this.parseMultipartFields(rawBody, boundaryMatch[1])
-      if (!fields) {
+      const parsed = this.parseMultipartBody(rawBody, boundary)
+      if (!parsed) {
         return { error: { message: 'failed to parse multipart fields', code: 'invalid_request' }, status: 400 }
       }
+      const { fields } = parsed
       const source = fields.source
       const source_type = fields.source_type
-      let content = fields.content
-      if (!content && fields._fileContent) content = fields._fileContent
-      if (!source || !source_type || typeof content !== 'string') {
+      const content = fields.content ? new TextEncoder().encode(fields.content) : parsed.file?.content
+      if (!source || !source_type || !content) {
         return { error: { message: 'source, source_type, and content (or file) required', code: 'invalid_request' }, status: 400 }
       }
       const tags = fields.tags ? fields.tags.split(',').map((t) => t.trim()).filter(Boolean) : undefined
@@ -466,7 +540,7 @@ export class DataDocumentsService extends Service {
       const formBody = await c.req.parseBody({ all: true }) as Record<string, any>
       const source = formBody.source as string | undefined
       const source_type = formBody.source_type as string | undefined
-      let content = formBody.content as string | undefined
+      const contentText = typeof formBody.content === 'string' ? formBody.content : undefined
       const license = formBody.license as string | undefined
       const tagsRaw = formBody.tags as string | string[] | undefined
       const collectionRaw = formBody.collection
@@ -475,16 +549,19 @@ export class DataDocumentsService extends Service {
       }
       const collection = typeof collectionRaw === 'string' && collectionRaw.trim() ? collectionRaw.trim() : undefined
 
-      if (!content && formBody.file) {
-        const file = formBody.file as { text?: () => Promise<string> }
-        if (file && typeof file.text === 'function') {
-          try { content = await file.text() } catch {
-            return { error: { message: 'failed to read uploaded file', code: 'processing_failed' }, status: 422 }
-          }
+      let content: Uint8Array | undefined = contentText ? new TextEncoder().encode(contentText) : undefined
+      const fileRaw = Array.isArray(formBody.file) ? formBody.file[0] : formBody.file
+      if (!content && fileRaw) {
+        const file = fileRaw as { arrayBuffer?: () => Promise<ArrayBuffer>; text?: () => Promise<string> }
+        try {
+          if (typeof file.arrayBuffer === 'function') content = new Uint8Array(await file.arrayBuffer())
+          else if (typeof file.text === 'function') content = new TextEncoder().encode(await file.text())
+        } catch {
+          return { error: { message: 'failed to read uploaded file', code: 'processing_failed' }, status: 422 }
         }
       }
 
-      if (!source || !source_type || typeof content !== 'string') {
+      if (!source || !source_type || !content) {
         return { error: { message: 'source, source_type, and content (or file) required', code: 'invalid_request' }, status: 400 }
       }
       const tags = tagsRaw ? (Array.isArray(tagsRaw) ? tagsRaw : [tagsRaw]).map((t: string) => String(t).trim()).filter(Boolean) : undefined
@@ -504,7 +581,7 @@ export class DataDocumentsService extends Service {
       return { error: { message: 'source, source_type, content required', code: 'invalid_request' }, status: 400 }
     }
     const collection = typeof collectionRaw === 'string' && collectionRaw.trim() ? collectionRaw.trim() : undefined
-    return { source, source_type, content, license, tags, ...(collection ? { collection } : {}) }
+    return { source, source_type, content: new TextEncoder().encode(content), license, tags, ...(collection ? { collection } : {}) }
   }
 
   private async create(c: any) {
@@ -512,14 +589,15 @@ export class DataDocumentsService extends Service {
     if ('error' in parsed) {
       return c.json({ error: parsed.error }, parsed.status)
     }
-    const { source, source_type, content, tags, collection } = parsed
+    const { source, source_type, content, tags, collection, license } = parsed
     const result = await this.ingestDocument({
       source,
       source_type,
-      content: new TextEncoder().encode(content),
+      content,
       tags,
       collection,
       origin: 'upload',
+      ...(license ? { license } : {}),
     })
     if (!result.ok) return c.json({ error: result.error }, result.status)
     return c.json(result.duplicate ? { ...result.entry, duplicate: true } : result.entry, result.duplicate ? 200 : 201)
@@ -538,17 +616,64 @@ export class DataDocumentsService extends Service {
    * binary-capable processor receives exactly what was read; a source document and an upload with
    * the same hash converge on one stored document and add membership additively.
    */
+  private async recordRejection(
+    input: IngestInput,
+    meta: ProcessMeta,
+    hash: string,
+    error: { code: string; message: string },
+    processor: string | undefined,
+    retainBytes: boolean,
+  ): Promise<IngestRejectionRef> {
+    const id = hash.replace(/^sha256:/, '')
+    const dir = `knowledge/_rejected/${id}`
+    const sourceKey = retainBytes ? `${dir}/source${meta.ext ?? '.bin'}` : undefined
+    if (sourceKey) await this.cfg.storage.put(sourceKey, input.content)
+    const manifestKey = `${dir}/manifest.json`
+    const record: RejectedDocumentRecord = {
+      hash,
+      source: input.source,
+      source_type: input.source_type,
+      ...(meta.ext ? { ext: meta.ext } : {}),
+      size_bytes: input.content.byteLength,
+      ...(input.tags?.length ? { tags: input.tags } : {}),
+      ...(input.collection ? { collection: input.collection } : {}),
+      ...(input.license ? { license: input.license } : {}),
+      origin: input.origin,
+      ...(input.revision ? { source_revision: input.revision } : {}),
+      ...(processor ? { processor } : {}),
+      error,
+      bytes_retained: Boolean(sourceKey),
+      ...(sourceKey ? { source_key: sourceKey } : {}),
+      rejected_at: new Date().toISOString(),
+    }
+    await this.cfg.storage.put(manifestKey, JSON.stringify(record, null, 2))
+    return { manifest_key: manifestKey, ...(sourceKey ? { source_key: sourceKey } : {}) }
+  }
+
   private async ingestDocument(input: IngestInput): Promise<IngestResult> {
     const collection = input.collection
     const collectionDefinition = collection ? this.knowledgeCollections.get(collection) : undefined
     if (collection && !collectionDefinition) {
       return { ok: false, error: { code: 'unknown_collection', message: `unknown knowledge collection: ${collection}` }, status: 400 }
     }
-    if (input.content.byteLength > MAX_BYTES) {
-      return { ok: false, error: { code: 'too_large', message: 'document exceeds size limit' }, status: 413 }
+    if (input.origin === 'upload' && !collection && this.knowledgeCollections.size > 0) {
+      return {
+        ok: false,
+        error: {
+          code: 'collection_required',
+          message: 'uploads must name a knowledge collection when collections are configured',
+        },
+        status: 400,
+      }
     }
 
     const meta: ProcessMeta = { sourceType: input.source_type as ProcessMeta['sourceType'], ext: this.extOf(input.source) }
+    const hash = 'sha256:' + createHash('sha256').update(input.content).digest('hex')
+    if (input.content.byteLength > MAX_BYTES) {
+      const message = 'document exceeds size limit'
+      const rejection = await this.recordRejection(input, meta, hash, { code: 'too_large', message }, undefined, false)
+      return { ok: false, error: { code: 'too_large', message, rejection }, status: 413 }
+    }
     if (input.origin === 'upload' && collectionDefinition) {
       const { restricted, allowed } = this.uploadFormats(collectionDefinition)
       if (restricted && (!meta.ext || !allowed.has(meta.ext))) {
@@ -571,7 +696,6 @@ export class DataDocumentsService extends Service {
       }
     }
 
-    const hash = 'sha256:' + createHash('sha256').update(input.content).digest('hex')
     const index = await this.readIndex()
     const existing = Object.values(index.documents).find((d) => d.hash === hash)
     if (existing) {
@@ -590,9 +714,15 @@ export class DataDocumentsService extends Service {
     this.ctx.emit('document/uploaded', { source: input.source, source_type: input.source_type })
     let processed: { intermediate: string; processedBy: string; frontmatter?: Record<string, unknown> }
     try {
-      processed = await processor.process(input.content, meta)
+      // A processor must never be able to alter the bytes we store: PDF.js takes ownership of its
+      // input and can detach the buffer, which would otherwise leave source_key empty/corrupt.
+      processed = await processor.process(input.content.slice(), meta)
     } catch (e: any) {
-      return { ok: false, error: { code: 'processing_failed', message: e.message }, status: 422 }
+      const message = e?.message ?? String(e)
+      const rejection = await this.recordRejection(
+        input, meta, hash, { code: 'processing_failed', message }, processor.name, true,
+      )
+      return { ok: false, error: { code: 'processing_failed', message, rejection }, status: 422 }
     }
     this.ctx.emit('document/processed', { source: input.source, processed_by: processed.processedBy })
 
@@ -602,6 +732,9 @@ export class DataDocumentsService extends Service {
     const entry: DocIndexEntry = {
       id, source: input.source, source_type: input.source_type, hash, size_bytes: input.content.byteLength,
       processed_by: processed.processedBy, tags: input.tags, created_at: new Date().toISOString(),
+      ...(input.license ? { license: input.license } : {}),
+      origin: input.origin,
+      ...(input.revision ? { source_revision: input.revision } : {}),
       ...(processed.frontmatter ? { frontmatter: processed.frontmatter } : {}),
       ...(meta.ext ? { ext: meta.ext } : {}),
       ...(collection ? { collections: [collection] } : {}),
@@ -782,11 +915,17 @@ export class DataDocumentsService extends Service {
             source_type: doc.source_type,
             content: doc.content,
             tags: doc.tags,
+            ...(doc.revision ? { revision: doc.revision } : {}),
             collection: collection.name,
             origin: 'source',
           })
           if (!ingested.ok) {
-            result.errors.push({ source: doc.source, code: ingested.error.code, message: ingested.error.message })
+            result.errors.push({
+              source: doc.source,
+              code: ingested.error.code,
+              message: ingested.error.message,
+              ...(ingested.error.rejection?.manifest_key ? { rejection_key: ingested.error.rejection.manifest_key } : {}),
+            })
           } else if (ingested.duplicate) {
             result.duplicates += 1
           } else {
@@ -876,11 +1015,17 @@ export class DataDocumentsService extends Service {
               source_type: doc.source_type,
               content: doc.content,
               tags: doc.tags,
+              ...(doc.revision ? { revision: doc.revision } : {}),
               collection: collection.name,
               origin: 'source',
             })
             if (!ingested.ok) {
-              searchResult.errors.push({ source: doc.source, code: ingested.error.code, message: ingested.error.message })
+              searchResult.errors.push({
+                source: doc.source,
+                code: ingested.error.code,
+                message: ingested.error.message,
+                ...(ingested.error.rejection?.manifest_key ? { rejection_key: ingested.error.rejection.manifest_key } : {}),
+              })
             } else if (ingested.duplicate) {
               searchResult.duplicates += 1
             } else {
