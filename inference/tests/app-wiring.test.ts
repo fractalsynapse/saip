@@ -62,7 +62,7 @@ describe('createApp wiring', () => {
     }
   })
 
-  it('throws on an invalid adapter registry at boot', async () => {
+  it('throws on an invalid composition at boot', async () => {
     const bad: SaipRuntimeConfig = {
       model: { base: '' },
       users: [],
@@ -72,7 +72,7 @@ describe('createApp wiring', () => {
       ],
       inference: { port: 8000, maxLoras: 4, systemone: { enabled: false } },
     }
-    await expect(createApp({ config: bad, storage: new MemoryStorage() })).rejects.toThrow(/adapter registry/i)
+    await expect(createApp({ config: bad, storage: new MemoryStorage() })).rejects.toThrow(/composition/i)
   })
 })
 

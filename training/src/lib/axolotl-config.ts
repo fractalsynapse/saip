@@ -153,7 +153,6 @@ export function applyTierTrainingDefaults<T extends {
   serviceProfile?: string
   serviceProfiles?: Record<string, { training?: Record<string, unknown> } | undefined>
   profile?: string
-  profiles?: Record<string, { training?: Record<string, unknown> } | undefined>
   training?: Record<string, unknown>
 }>(config: T, env: Record<string, string | undefined>): T {
   const read = readServiceProfileConfig(config as Record<string, unknown>)

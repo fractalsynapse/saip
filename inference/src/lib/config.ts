@@ -9,7 +9,7 @@
 
 import { existsSync } from 'node:fs'
 import { loadYamlConfig, readServiceProfileConfig } from '@saip/shared'
-import type { AdapterDefinition, CollectionDefinition, LibraryDefinition, ReviewDefinition, UserEntry, ApiTokenConfig, StorageConfig } from '@saip/shared'
+import type { AdapterDefinition, CollectionDefinition, LibraryDefinition, ProfileDefinition, ReviewDefinition, StrategyDefinition, UserEntry, ApiTokenConfig, StorageConfig } from '@saip/shared'
 import type { ProfileMap } from '@saip/shared'
 
 /**
@@ -76,6 +76,12 @@ export interface SaipRuntimeConfig {
   collections?: CollectionDefinition[]
   /** Model review tasks run on session import (#422). */
   reviews?: ReviewDefinition[]
+  /** Declarative training strategies compiled into leaf adapters (#422). */
+  strategies?: StrategyDefinition[]
+  /** Model profiles compiled into composite adapters; distinct from hardware serviceProfiles. */
+  profiles?: ProfileDefinition[]
+  /** Benchmark suite ids referenced by strategies/profiles; full suite specs live in training. */
+  suites?: Array<{ id: string }>
   inference: {
     port: number
     maxLoras: number
@@ -97,6 +103,9 @@ const DEFAULTS: SaipRuntimeConfig = {
   users: [],
   adapters: [],
   reviews: [],
+  strategies: [],
+  profiles: [],
+  suites: [],
   inference: { port: 8000, maxLoras: 4, systemone: { enabled: false } },
   security: { dev_mode: false, api_tokens: [] },
 }
@@ -129,6 +138,16 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
   }
   if (raw.reviews !== undefined && !Array.isArray(raw.reviews)) {
     throw new Error('reviews must be a list')
+  }
+  if (raw.strategies !== undefined && !Array.isArray(raw.strategies)) {
+    throw new Error('strategies must be a list')
+  }
+  if (raw.suites !== undefined && !Array.isArray(raw.suites)) {
+    throw new Error('suites must be a list')
+  }
+  if (raw.profiles !== undefined && !Array.isArray(raw.profiles)
+    && (typeof raw.profiles !== 'object' || raw.profiles === null)) {
+    throw new Error('profiles must be a list of model profiles')
   }
   // Retired keys are reported, never silently dropped: the file still loads, but the owner is
   // told a security-shaped setting they set does nothing. Silence here is what made #90 a
@@ -170,6 +189,11 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
       : [],
     collections: Array.isArray(raw.collections) ? (raw.collections as CollectionDefinition[]) : [],
     reviews: Array.isArray(raw.reviews) ? (raw.reviews as ReviewDefinition[]) : [],
+    strategies: Array.isArray(raw.strategies) ? (raw.strategies as StrategyDefinition[]) : [],
+    // A mapping under `profiles` is the pre-#422 hardware-tier alias read by readServiceProfileConfig;
+    // only an array is the model-profile composition section.
+    profiles: Array.isArray(raw.profiles) ? (raw.profiles as ProfileDefinition[]) : [],
+    suites: Array.isArray(raw.suites) ? (raw.suites as Array<{ id: string }>) : [],
     inference: {
       port: Number(inf.port ?? 8000),
       maxLoras: Number(inf.max_loras ?? 4),

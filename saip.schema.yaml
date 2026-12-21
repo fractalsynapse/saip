@@ -5,6 +5,7 @@
 #   - adapters/users   -> AdapterRegistryService (shared/src/services.ts)
 #   - hosts.yaml       -> HostRegistryService   (shared/src/services.ts)
 #   - profile/profiles -> ProfileService        (added by #53)
+#   - collections/strategies/profiles/reviews -> compileComposition (shared/src/composition.ts)
 # A whole-document JSON-Schema validator (shared/src/config-schema.ts) does not exist;
 # earlier revisions of this header claimed it did. Do not restate that claim.
 #
@@ -477,6 +478,134 @@ properties:
               params:
                 type: object
                 description: "Provider parameters (tasks/limit for lm-eval, eval for inspect, sampleSize for recall)."
+  strategies:
+    description: >-
+      Declarative training legs. Each entry compiles into a trainable leaf adapter; names are unique
+      across strategies, model profiles and legacy adapters, and declared collections must cover the
+      strategy plugin's data scopes.
+    type: array
+    items:
+      type: object
+      required: [name, plugin, base, collections, benchmark]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+          description: Unique strategy name; also the compiled leaf adapter name.
+        description:
+          type: string
+        plugin:
+          type: string
+          minLength: 1
+          description: Registered training strategy plugin name.
+        base:
+          type: string
+          minLength: 1
+          description: Training checkpoint; model-profile legs must share one base.
+        scope:
+          type: string
+          enum: [global, domain, project, user]
+          default: global
+        project:
+          type: string
+        user:
+          type: string
+        collections:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: Named collections consumed by this strategy.
+        benchmark:
+          type: string
+          minLength: 1
+          description: Suite id declared under suites.
+        params:
+          type: object
+          additionalProperties: true
+        promotion:
+          type: object
+          additionalProperties: false
+          properties:
+            gate:
+              type: string
+              enum: [recall-benchmark, profile-benchmark]
+            margin:
+              type: number
+              minimum: 0
+            suite:
+              type: string
+  profiles:
+    description: >-
+      Model profiles composed from strategy legs. Each compiles into a non-trainable composite
+      adapter; requires at least two legs with one shared base. This is distinct from serviceProfiles
+      (hardware tiers) and from the legacy hardware profiles alias.
+    type: array
+    items:
+      type: object
+      required: [name, strategies]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+          description: Unique profile name; compiled composite adapter name.
+        description:
+          type: string
+        base:
+          type: string
+          description: Optional profile base; must agree with every leg.
+        scope:
+          type: string
+          enum: [global, domain, project, user]
+          default: global
+        project:
+          type: string
+        user:
+          type: string
+        strategies:
+          type: array
+          minItems: 2
+          items:
+            type: object
+            required: [strategy, weight]
+            additionalProperties: false
+            properties:
+              strategy:
+                type: string
+                description: Strategy name declared under strategies.
+              weight:
+                type: number
+              version:
+                type: string
+                description: Optional pinned leg version.
+        merge:
+          type: object
+          additionalProperties: false
+          properties:
+            gain:
+              type: number
+              default: 1
+            merge:
+              type: string
+              enum: [weighted_linear, ties, dare]
+              default: weighted_linear
+        benchmarkWeights:
+          type: object
+          additionalProperties:
+            type: number
+          description: Weight per strategy in the profile aggregate score; omitted means equal weights.
+        promotion:
+          type: object
+          additionalProperties: false
+          properties:
+            gate:
+              type: string
+              const: profile-benchmark
+            margin:
+              type: number
+              minimum: 0
   adapters:
     description: "First-class adapter definitions, independent of users. Each entry defines exactly one of leaf training linkage (strategy + data scopes) or a composite merge plan over weighted components."
     type: array

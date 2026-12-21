@@ -242,6 +242,73 @@ order, so a crash leaves an orphan object rather than a dangling index entry.
     token_env: "SAIP_HF_TOKEN"
 ```
 
+## strategies
+
+Declarative training legs. Each entry compiles into a trainable leaf adapter named after the
+strategy, combining the strategy's plugin, base checkpoint, declared collections, parameters and
+benchmark suite. Declarations are validated at boot; an invalid composition refuses startup. The
+low-level [`adapters`](#adapters) section remains readable for compatibility.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name` | `string` | Unique strategy name; must not collide with another strategy, model profile or legacy adapter. |
+| `plugin` | `string` | Training strategy plugin (for example `knowledge_embedding`, `corrective_sft`, `weighted_kto`). Unknown plugins are refused. |
+| `base` | `string` | Training checkpoint; model-profile legs must share one base. |
+| `collections` | `string[]` | Named collections consumed by this strategy. Their kinds must cover the plugin's data scopes. |
+| `benchmark` | `string` | Suite id declared under [`suites`](/saip/reference/adapter-definitions/#suites-suites) that measures this leg. |
+| `scope` | enum | `global` (default), `domain`, `project` or `user`. |
+| `project` / `user` | `string` | Owner annotation; `project` is required when scope is `project`. |
+| `description` | `string` | Human-readable purpose. |
+| `params` | `object` | Strategy-specific job defaults. |
+| `promotion` | `object` | Optional promotion gate declaration (`gate` is `recall-benchmark` or `profile-benchmark`, optional `margin`/`suite`); recorded on the compiled adapter. |
+
+```yaml
+strategies:
+  - name: engineer-knowledge
+    plugin: knowledge_embedding
+    base: Qwen/Qwen3.5-4B
+    collections: [engineer-knowledge]
+    benchmark: engineer-knowledge-suite
+  - name: engineer-behavior
+    plugin: corrective_sft
+    base: Qwen/Qwen3.5-4B
+    collections: [engineer-sessions, engineer-feedback]
+    benchmark: engineer-behavior-suite
+```
+
+## profiles
+
+Model profiles compose strategy legs into one non-trainable composite adapter. A profile requires
+at least two legs; all legs must share one base checkpoint and each leg must name a known strategy.
+`profiles` here is distinct from the hardware [`serviceProfiles`](#serviceprofile--serviceprofiles)
+section and from legacy hardware tier files written under the old `profiles:` alias.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name` | `string` | Unique profile name; compiled composite adapter name. |
+| `strategies` | `array` | Minimum two `{ strategy, weight, version? }` legs. Weights must sum above zero; a strategy may appear once. |
+| `base` | `string` | Optional profile base; must agree with every leg. |
+| `merge` | `object` | Composite merge settings: `gain` (default `1`) and `merge` (`weighted_linear`, `ties` or `dare`). |
+| `benchmarkWeights` | `object` | Weight per strategy name for the profile's aggregate score; omitted means equal weights among the legs. |
+| `promotion` | `object` | Optional profile gate declaration: `gate` must be `profile-benchmark`; `margin` is a finite non-negative number. |
+| `scope` | enum | `global` (default), `domain`, `project` or `user`. |
+| `project` / `user` | `string` | Owner annotation. |
+| `description` | `string` | Human-readable purpose. |
+
+```yaml
+profiles:
+  - name: engineer
+    base: Qwen/Qwen3.5-4B
+    strategies:
+      - { strategy: engineer-knowledge, weight: 0.5 }
+      - { strategy: engineer-behavior, weight: 0.5 }
+    merge: { gain: 1, merge: weighted_linear }
+    benchmarkWeights:
+      engineer-knowledge: 0.4
+      engineer-behavior: 0.6
+    promotion: { gate: profile-benchmark, margin: 0.02 }
+```
+
 ## adapters
 
 Array of first-class adapter definitions — the **adapter registry**. Entries are independent of users and scoped (`global` / `domain` / `project` / `user`). Each entry is a leaf (declares `training:` linkage) or a composite (declares `composite:` weights). Full contract: [Adapter Definitions](/saip/reference/adapter-definitions/).
