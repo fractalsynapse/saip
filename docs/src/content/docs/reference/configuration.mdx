@@ -810,6 +810,7 @@ Precedence into the generated Axolotl config is: top-level `training.*` → `tra
 | `kto_desirable_weight` | `number`         | Global KTO loss factor for desirable rows. Default `1.0`.             | Multiplies `row.weight` in the worker's per-example KTO loss. |
 | `kto_undesirable_weight` | `number`       | Global KTO loss factor for undesirable rows. Default `1.0`.           | Multiplies `row.weight` in the worker's per-example KTO loss. |
 | `magnitude_weights` | `Record<int, float>` | Compatibility export setting, read from this section. Keys are integers. | Currently applies to **SFT** magnitude-bucket dataset sampling fractions (clamped to 1.0), not to KTO per-example loss weights. KTO weights come from each row's `weight` (`\|rating\|/5` or human reward/3). |
+| `params.include_improved_response` | `boolean` | Strategy/leg parameter (on a `strategies[]` entry, or the job's merged `params`), default `false`. | When `true`, a reaction review's non-empty `improved_response` also emits a desirable KTO row with the same rating-derived weight/bucket and `review.content_source: improved`. The manifest records `improved_response_records` and the sidecar marks the content source. |
 
 :::note[KTO per-example weights and the worker image]
 `weighted_kto` is implemented. Dataset rows carry `weight` from the accepted verdict and the generated

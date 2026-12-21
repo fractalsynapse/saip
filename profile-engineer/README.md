@@ -5,8 +5,9 @@ First-party SAIP extension package declaring the `engineer` model profile.
 It contributes:
 
 - three strategy legs — `engineer-knowledge` (`knowledge_embedding`), `engineer-behavior`
-  (`corrective_sft`) and `engineer-preference` (`weighted_kto`) — compiled into the `engineer`
-  profile composite;
+  (`corrective_sft`) and `engineer-preference` (`weighted_kto`, with
+  `include_improved_response: true` so reaction reviews can add a desirable improved example) —
+  compiled into the `engineer` profile composite;
 - three held-out benchmark suite declarations attached to those legs (`knowledge-eval`,
   `behavior-eval`, `preference-eval` over the evaluation collections);
 - two review tasks (`engineer-success` and `engineer-reaction`) using prompt/schema v2.

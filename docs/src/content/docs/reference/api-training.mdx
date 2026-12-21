@@ -181,6 +181,13 @@ fraction is presented or applied as the per-example weight. A row without a nume
 - The training prompt is the context before the assistant response. The following human message is
   evidence for the label, not text the model sees at inference, so it is excluded from the prompt.
   The sampled completion remains the original assistant response.
+- **Optional improved completion:** with the strategy/leg parameter
+  `params.include_improved_response: true`, a reaction review carrying a non-empty
+  `improved_response` also emits a second row whose completion is that improved response. That row is
+  desirable (`label: true`), keeps the same rating-derived weight/bucket and prompt context as the
+  original, and records `review.content_source: "improved"`. Without the parameter only the original
+  completion is emitted; an enabled parameter that finds no improved completion records a strategy
+  note instead of failing silently. The shipped `engineer-preference` leg enables this option.
 - Review `guidance`, any `improved_response` and reviewer provenance are carried into the dataset
   contract through the `review_metadata` sidecar; the KTO trainer reads only
   `prompt` / `completion` / `label` / `weight`.
@@ -208,6 +215,7 @@ The dataset manifest records:
 | Field | Type | Meaning |
 |-------|------|---------|
 | `guidance_records` | `number?` | Count of rows carrying non-empty reviewer guidance. Present when greater than zero. |
+| `improved_response_records` | `number?` | Count of rows whose content is a reviewer-improved response (`review.content_source: improved`), including KTO desirable examples. Present when greater than zero. |
 | `review_metadata` | `{ key, sha256, records }?` | Location, digest and line count of the review metadata sidecar. Present when any row has review metadata. |
 
 The sidecar is audit metadata and is not passed to Axolotl. SFT target rows also include the same
@@ -440,7 +448,7 @@ the training gateway writes here.
 | `inherited` | `{ strategy: boolean, data_scopes: boolean, collections?: boolean }` | Whether each came from the adapter declaration or the request |
 | `status` | `'queued' \| 'running' \| 'succeeded' \| 'failed' \| 'cancelled'` | There is no `completed` state; the runner produces `succeeded` |
 | `error` | `{ code, message }?` | Structured, e.g. `interrupted`, `no_artifact`, `training_oom` |
-| `dataset` | `{ key, sha256, records, format, guidance_records?, review_metadata?, kto_weights?, kto_weight_semantics? }?` | The `sha256` is the determinism proof for the export; review guidance and its sidecar digest augment it when reviews shaped rows, and KTO exports record global factors plus per-example weight semantics |
+| `dataset` | `{ key, sha256, records, format, guidance_records?, improved_response_records?, review_metadata?, kto_weights?, kto_weight_semantics? }?` | The `sha256` is the determinism proof for the export; review guidance and its sidecar digest augment it when reviews shaped rows, and KTO exports record global factors plus per-example weight semantics |
 | `config` | `{ key, sha256 }?` | Materialized `axolotl.yaml` |
 | `artifact` | `{ prefix, base_model }?` | Worker output directory |
 | `version` | `number?` | Assigned **only** at promotion; links back through the adapter index |

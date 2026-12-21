@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Dataset manifest improved-response count (#422).** `LearningJobRecord.dataset` accepts `improved_response_records`, the count of rows whose content is a reviewer-improved response, alongside `guidance_records`.
 - **Durable collection dirty markers (#422).** `markCollectionDirty`, `listDirtyCollections`, `clearDirtyCollection` and `dirtyCollectionKey` store one marker per collection under `dirty/collections/`, letting inference report changed inputs and training react without scanning histories.
 - **Extension collection source types (#422).** `compileComposition` accepts a generic non-built-in source `type` for knowledge collections so extension-contributed knowledge sources can be declared; built-in git/arxiv/uploads shapes are still validated, and the inference gateway checks that configured custom types are registered.
 - **Evaluation-only resolution and held-out exclusion (#422).** `resolveEvaluationScopes` resolves evaluation collections for benchmark providers, while training job resolution refuses them and subtracts evaluation-collection members of the same kind from every non-evaluation training collection (including knowledge manifests and wide session/feedback selectors).
