@@ -7,6 +7,7 @@ import { MemoryStorage } from '@saip/shared'
 import { createApp, exportDataset } from '../src/index.js'
 
 const fixtureDir = fileURLToPath(new URL('../../extensions/tests/fixtures/fixture-package', import.meta.url))
+const profileExtensionRoot = fileURLToPath(new URL('../../.saip/extensions', import.meta.url))
 
 function makeRoot(): string {
   return mkdtempSync(join(tmpdir(), 'saip-training-extensions-'))
@@ -128,5 +129,26 @@ describe('training extension package loading', () => {
       storage: new MemoryStorage(),
       env: env(collision),
     })).rejects.toThrow(/already registered|invalid extension contribution/i)
+  })
+
+  it('loads the first-party engineer profile package through the controlled root', async () => {
+    const ctx = (await createApp({
+      config: {
+        security: { dev_mode: true },
+        extensions: ['@saip/profile-engineer'],
+        collections: [
+          { name: 'engineer-knowledge', kind: 'knowledge', sources: [{ type: 'uploads' }] },
+          { name: 'engineer-sessions', kind: 'sessions' },
+          { name: 'engineer-feedback', kind: 'feedback' },
+        ],
+      } as any,
+      storage: new MemoryStorage(),
+      env: env(profileExtensionRoot),
+    })) as any
+    expect((ctx.learningApi.registryAdapters as any[]).map((adapter) => adapter.name).sort())
+      .toEqual(['engineer', 'engineer-behavior', 'engineer-knowledge', 'engineer-preference'])
+    expect((ctx.learningApi as any).suites.map((suite: any) => suite.id).sort()).toEqual([
+      'engineer-behavior-suite', 'engineer-knowledge-suite', 'engineer-preference-suite',
+    ])
   })
 })

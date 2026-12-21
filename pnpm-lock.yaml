@@ -12,6 +12,12 @@ importers:
         specifier: 0.28.2
         version: 0.28.2
 
+  .saip/extensions:
+    dependencies:
+      '@saip/profile-engineer':
+        specifier: workspace:*
+        version: link:../../profile-engineer
+
   cli:
     dependencies:
       '@saip/extensions':
@@ -135,6 +141,12 @@ importers:
       vitest:
         specifier: ^3.0.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+
+  profile-engineer:
+    dependencies:
+      '@saip/extensions':
+        specifier: workspace:*
+        version: link:../extensions
 
   shared:
     dependencies:

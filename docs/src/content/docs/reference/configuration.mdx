@@ -358,6 +358,10 @@ extensions:
   - "@acme/saip-extension"
 ```
 
+The first-party [`@saip/profile-engineer`](/saip/reference/engineer-profile) package declares the
+engineer profile, its three strategy legs, benchmark suites and review tasks; its required
+collections remain deployment declarations in this file.
+
 ## adapters
 
 Array of first-class adapter definitions — the **adapter registry**. Entries are independent of users and scoped (`global` / `domain` / `project` / `user`). Each entry is a leaf (declares `training:` linkage) or a composite (declares `composite:` weights). Full contract: [Adapter Definitions](/saip/reference/adapter-definitions/).

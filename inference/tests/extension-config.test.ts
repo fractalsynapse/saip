@@ -7,6 +7,7 @@ import { MemoryStorage } from '../src/lib/backends.js'
 import { createApp } from '../src/index.js'
 
 const fixtureDir = fileURLToPath(new URL('../../extensions/tests/fixtures/fixture-package', import.meta.url))
+const profileExtensionRoot = fileURLToPath(new URL('../../.saip/extensions', import.meta.url))
 
 const EXTENSION_YAML = `
 model:
@@ -64,5 +65,31 @@ describe('inference extension package loading', () => {
     installFixture(root)
     const yaml = `${EXTENSION_YAML}collections:\n  - name: fixture-knowledge\n    kind: knowledge\n    sources:\n      - type: uploads\n`
     await expect(boot(yaml, root)).rejects.toThrow(/duplicate_definition|invalid extensions/i)
+  })
+
+  it('loads the first-party engineer profile package through the controlled root', async () => {
+    const yaml = `
+model:
+  base: Qwen/Qwen3.5-4B
+security:
+  dev_mode: true
+extensions:
+  - "@saip/profile-engineer"
+collections:
+  - name: engineer-knowledge
+    kind: knowledge
+    sources:
+      - type: uploads
+  - name: engineer-sessions
+    kind: sessions
+  - name: engineer-feedback
+    kind: feedback
+`
+    const ctx = await boot(yaml, profileExtensionRoot)
+    expect((ctx.gatewayState.config.adapters as any[]).map((adapter) => adapter.name).sort()).toEqual([
+      'engineer', 'engineer-behavior', 'engineer-knowledge', 'engineer-preference',
+    ])
+    const list = await (await ctx.server.app.request('/v1/data/collections')).json()
+    expect(list.entries.map((entry: any) => entry.name)).toContain('engineer-knowledge')
   })
 })

@@ -1,0 +1,58 @@
+---
+title: Engineer Profile Package
+description: First-party @saip/profile-engineer extension defining the engineer model profile
+---
+
+`@saip/profile-engineer` is the first-party SAIP extension package that declares the `engineer`
+model profile. It is loaded through the same configured extension path as a third-party profile:
+the package must be present under the controlled extension root and named under `extensions:` in
+`saip.yaml`.
+
+## Required collections
+
+Repository URLs, arxiv saved searches and upload settings remain deployment data in `saip.yaml`.
+The package's strategies and review tasks reference these collection names, which the config
+supplies with the matching kinds:
+
+| Collection | Kind | Consumed by |
+|------------|------|-------------|
+| `engineer-knowledge` | `knowledge` | `engineer-knowledge` strategy |
+| `engineer-sessions` | `sessions` | `engineer-behavior` and `engineer-preference` strategies |
+| `engineer-feedback` | `feedback` | both behavior/preference strategies and both review tasks |
+
+A config that loads this package without these collections fails composition validation at boot
+rather than silently dropping a leg or review target.
+
+## Declared contributions
+
+- **Three strategy legs**:
+  - `engineer-knowledge` (`knowledge_embedding`) over `engineer-knowledge`;
+  - `engineer-behavior` (`corrective_sft`) over `engineer-sessions` and `engineer-feedback`;
+  - `engineer-preference` (`weighted_kto`) over the same session/feedback collections.
+- **One profile**: `engineer`, a `weighted_linear` composite with merge weights 0.5 / 0.3 / 0.2,
+  benchmark weights 0.4 / 0.35 / 0.25, and a `profile-benchmark` promotion gate with margin `0.02`.
+- **Three benchmark suites** attached to the legs: `engineer-knowledge-suite`,
+  `engineer-behavior-suite`, `engineer-preference-suite`.
+- **Two review tasks**: `engineer-success` (success review by the producing model) and
+  `engineer-reaction` (decision-model reaction rating), both using prompt/schema v2 and writing to
+  `engineer-feedback`.
+
+The package ships `saip.apiVersion: 1`, declares `@saip/extensions` as a peer dependency, and has
+no runtime target implementations or extra processor dependencies.
+
+## Installing
+
+Add the package to the extension root explicitly — boot never installs packages:
+
+```bash
+saip extensions add @saip/profile-engineer
+```
+
+Then list it in `saip.yaml`:
+
+```yaml
+extensions:
+  - "@saip/profile-engineer"
+```
+
+The profile is served only after its leg adapters and composite profile pass their gates.

@@ -1,0 +1,24 @@
+{
+  "name": "@saip/profile-engineer",
+  "version": "0.7.1",
+  "description": "SAIP engineer model profile definitions (knowledge, behavior and preference legs)",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    "./definitions": "./definitions.js"
+  },
+  "files": [
+    "definitions.js",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "@saip/extensions": "workspace:*"
+  },
+  "saip": {
+    "apiVersion": 1,
+    "definitions": "./definitions.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

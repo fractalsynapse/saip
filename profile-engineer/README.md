@@ -1,0 +1,27 @@
+# @saip/profile-engineer
+
+First-party SAIP extension package declaring the `engineer` model profile.
+
+It contributes:
+
+- three strategy legs — `engineer-knowledge` (`knowledge_embedding`), `engineer-behavior`
+  (`corrective_sft`) and `engineer-preference` (`weighted_kto`) — compiled into the `engineer`
+  profile composite;
+- three benchmark suite declarations attached to those legs;
+- two review tasks (`engineer-success` and `engineer-reaction`) using prompt/schema v2.
+
+The deployment's `saip.yaml` owns the collections these definitions reference:
+
+| Collection | Kind | Used by |
+|------------|------|---------|
+| `engineer-knowledge` | knowledge | knowledge leg |
+| `engineer-sessions` | sessions | behavior and preference legs |
+| `engineer-feedback` | feedback | behavior and preference legs; both review tasks |
+
+Repository URLs, arxiv saved searches and upload settings remain deployment data under the named
+knowledge collection. Install this package under the controlled extension root
+(`SAIP_EXTENSIONS_DIR`, or `.saip/extensions` beside the active config) and list it under
+`extensions:` in `saip.yaml`; boot loads only packages named there.
+
+The package declares `@saip/extensions` as a peer dependency and `saip.apiVersion: 1`. Its
+`saip.definitions` entry exports the plain definition contributions consumed by the gateway loaders.
