@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { LearningJobRecord, StorageProvider } from '@saip/shared'
-import { canonicalRow, compareRows, findStrategy, type StrategyRow, type TrainingStrategyPlugin } from './strategy.js'
+import { canonicalReview, compareRows, findStrategy, type StrategyReview, type StrategyRow, type TrainingStrategyPlugin } from './strategy.js'
 import { hostPath } from './workspace.js'
 
 /** One exported file, target bucket or rejected sidecar. */
@@ -69,6 +69,10 @@ export interface DatasetExportResult {
   files: DatasetFileEntry[]
   /** The two KTO loss-weight factors actually applied (#307); absent for non-preference strategies. */
   kto_weights?: { desirable: number; undesirable: number }
+  /** Rows carrying non-empty reviewer guidance (#422). */
+  guidance_records?: number
+  /** Sidecar carrying per-row review guidance/provenance; audit metadata, never passed to the trainer. */
+  review_metadata?: { key: string; sha256: string; records: number }
   mirror?: string
   /**
    * Rows dropped before export, each with its length and the limit that removed it (#255). Written into the
@@ -181,6 +185,8 @@ interface AlpacaRow {
   created_at: string
   /** Set when older context was shed to fit `sequence_len` (#255). */
   truncated?: boolean
+  /** Model-review provenance and guidance for this target (#422). */
+  review?: StrategyReview
 }
 
 function alpacaLine(row: AlpacaRow): string {
@@ -197,6 +203,7 @@ function alpacaLine(row: AlpacaRow): string {
   // dataset assembled from trimmed context would otherwise look identical to one built from the whole
   // conversation — the manifest claiming a fidelity the rows do not have (#255).
   if (row.truncated) out.truncated = true
+  if (row.review) out.review = canonicalReview(row.review)
   return JSON.stringify(out)
 }
 
@@ -282,6 +289,7 @@ function shape(rows: StrategyRow[], maxInstructionChars?: number): { targets: Ma
       created_at: row.created_at,
       ...(row.provenance ? { provenance: { ...row.provenance } } : {}),
       ...(row.weight !== undefined ? { weight: row.weight } : {}),
+      ...(row.review ? { review: row.review } : {}),
       // Recorded so a dataset built from trimmed context is distinguishable from one built from the whole
       // conversation — otherwise the manifest would claim a fidelity it does not have.
       ...(truncated ? { truncated: true } : {}),
@@ -375,6 +383,32 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
   const digest = createHash('sha256')
   let totalTargets = 0
 
+  // Review guidance is part of the dataset contract even for trainers that cannot read extra row
+  // columns (KTO). Keep it in a sidecar referenced by the manifest; SFT rows also carry it directly.
+  const reviewRows = ordered.filter((row) => row.review)
+  const reviewMetadataRecords = reviewRows.map((row) => ({
+    ...(row.provenance?.session_id ? { session_id: row.provenance.session_id } : {}),
+    ...(row.provenance?.message_id ? { message_id: row.provenance.message_id } : {}),
+    created_at: row.created_at,
+    ...(row.label !== undefined ? { label: row.label } : {}),
+    ...(row.weight !== undefined ? { weight: row.weight } : {}),
+    ...(row.bucket ? { bucket: row.bucket } : {}),
+    review: canonicalReview(row.review!),
+  }))
+  const guidanceRecords = reviewRows
+    .filter((row) => typeof row.review?.guidance === 'string' && row.review.guidance.length > 0).length
+  let reviewSidecar: DatasetExportResult['review_metadata']
+  if (reviewMetadataRecords.length > 0) {
+    const key = `${dir}/review_metadata.jsonl`
+    const body = reviewMetadataRecords.map((record) => JSON.stringify(record)).join('\n') + '\n'
+    written.set(key, body)
+    reviewSidecar = {
+      key,
+      sha256: createHash('sha256').update(body, 'utf8').digest('hex'),
+      records: reviewMetadataRecords.length,
+    }
+  }
+
   // Buckets in fixed order: the hash must not depend on which ones happened to be populated first.
   for (const bucket of BUCKETS) {
     const rowsIn = targets.get(bucket.name) ?? []
@@ -445,6 +479,8 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
       weights_semantics: 'axolotl dataset sampling fraction in (0,1]; 1.0 keeps every row',
       weights_requested: weightsRequested,
       weights_clamped: weightsClamped,
+      ...(guidanceRecords ? { guidance_records: guidanceRecords } : {}),
+      ...(reviewSidecar ? { review_metadata: reviewSidecar } : {}),
       files,
       rejected_records: rejected.length,
       // Rows this layer removed and why (#255). Without it, an export that produced *fewer* rows than the
@@ -477,6 +513,8 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
   }
 
   return { key: manifestKey, sha256, records: totalTargets, format: plugin.format, files, mirror,
+    ...(guidanceRecords ? { guidance_records: guidanceRecords } : {}),
+    ...(reviewSidecar ? { review_metadata: reviewSidecar } : {}),
     ...(skipped.length ? { skipped } : {}),
     ...(trimmed.length ? { truncated: trimmed } : {}),
     ...(isKto ? { kto_weights: ktoLossWeights(opts.config as never) } : {}),

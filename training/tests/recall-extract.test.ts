@@ -214,10 +214,13 @@ describe('the exported corpus is recall-shaped (#350)', () => {
     expect(des.prompt).toContain('codename for the retry constant')
     expect(des.prompt, 'the correction leaked into the desirable prompt').not.toContain('VELLUM-3')
     expect(des.prompt, 'the correction leaked into the desirable prompt').not.toContain('That is wrong')
-    // The undesirable row keeps #305's contract: the user's reaction after the wrong answer stays visible.
+    // The undesirable row also sees only the context before its response; the following correction is
+    // evidence for the label, never prompt text the model would see at inference (#422).
     const und = JSON.parse(String(await storage.get(undFile.key)).split('\n')[0])
     expect(und.completion).toBe(s.wrong)
-    expect(und.prompt).toContain('user (after):')
+    expect(und.prompt).toContain('codename for the retry constant')
+    expect(und.prompt).not.toContain('user (after):')
+    expect(und.prompt).not.toContain('VELLUM-3')
   })
 
   it('a data_ids-scoped job sees only the named sessions (corpus isolation, #347-proven path)', async () => {

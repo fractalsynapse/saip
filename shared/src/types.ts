@@ -199,6 +199,8 @@ export interface LearningJobRecord {
     records: number
     format: string
     files?: Array<{ key: string; sha256: string; records: number; weight?: number; role: 'target' | 'rejected' }>
+    guidance_records?: number
+    review_metadata?: { key: string; sha256: string; records: number }
   }
   config?: { key: string; sha256: string }
   artifact?: { prefix: string; base_model: string }

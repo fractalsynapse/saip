@@ -13,6 +13,24 @@
  */
 import type { LearningJobRecord, ScopeKind, StorageProvider } from '@saip/shared'
 
+/** Model-review provenance and guidance retained on a training row (#422). */
+export interface StrategyReview {
+  id: string
+  kind: 'success' | 'reaction'
+  success?: boolean
+  rating?: number
+  strengths?: string
+  guidance?: string
+  improved_response?: string
+  task?: string
+  model?: string
+  resolved_model?: string
+  prompt_version?: string
+  schema_version?: string
+  /** Whether the row content is the original assistant response or the reviewer's improvement. */
+  content_source?: 'original' | 'improved'
+}
+
 /** One row of an Axolotl-ready dataset. Absent `weight` means context, not signal. */
 export interface StrategyRow {
   role: string
@@ -47,6 +65,8 @@ export interface StrategyRow {
   bucket?: string
   /** Per-row audit dimensions (e.g. systemone_approval). Never a trainer weight — see the strategy header. */
   dimensions?: Record<string, number>
+  /** Model-review verdict, guidance and provenance carried into the dataset contract (#422). */
+  review?: StrategyReview
 }
 
 /**
@@ -125,6 +145,22 @@ export interface TrainingStrategyPlugin {
 }
 
 /** Fixed field order: serialization that follows object insertion order is not reproducible. */
+export function canonicalReview(review: StrategyReview): Record<string, unknown> {
+  const out: Record<string, unknown> = { id: review.id, kind: review.kind }
+  if (review.success !== undefined) out.success = review.success
+  if (review.rating !== undefined) out.rating = review.rating
+  if (review.strengths !== undefined) out.strengths = review.strengths
+  if (review.guidance !== undefined) out.guidance = review.guidance
+  if (review.improved_response !== undefined) out.improved_response = review.improved_response
+  if (review.task !== undefined) out.task = review.task
+  if (review.model !== undefined) out.model = review.model
+  if (review.resolved_model !== undefined) out.resolved_model = review.resolved_model
+  if (review.prompt_version !== undefined) out.prompt_version = review.prompt_version
+  if (review.schema_version !== undefined) out.schema_version = review.schema_version
+  if (review.content_source !== undefined) out.content_source = review.content_source
+  return out
+}
+
 export function canonicalRow(row: StrategyRow): string {
   const out: Record<string, unknown> = { created_at: row.created_at }
   if (row.provenance) out.provenance = { session_id: row.provenance.session_id, ...(row.provenance.message_id ? { message_id: row.provenance.message_id } : {}) }
@@ -132,6 +168,7 @@ export function canonicalRow(row: StrategyRow): string {
   out.content = row.content
   if (row.weight !== undefined) out.weight = Number(row.weight.toFixed(6))
   if (row.label) out.label = row.label
+  if (row.review) out.review = canonicalReview(row.review)
   return JSON.stringify(out)
 }
 
