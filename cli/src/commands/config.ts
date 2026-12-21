@@ -15,7 +15,7 @@
  */
 import { Service } from 'cordis'
 import type { Context } from 'cordis'
-import { statSync, openSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, statSync, openSync, writeFileSync } from 'node:fs'
 import { ReadStream } from 'node:tty'
 import { spawn, spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
@@ -27,6 +27,7 @@ import { blankBlock, kvBlock, lineBlock, listBlock, noteBlock, rawBlock, type Bl
 import { plainRenderer } from '../ui/plain.js'
 import { uiOr, type LinePrinter } from '../ui/output.js'
 import { NoTerminalError, promptTTY, ttyInput } from '../ui/prompt.js'
+import { migrateConfigYaml } from '../lib/config-migrate.js'
 
 // Re-exported: `NoTerminalError` and `promptTTY` were public from this module and are imported by name
 // elsewhere (and by tests that pin #73/#99 behaviour). The implementation now lives in `ui/prompt.ts`.
@@ -187,7 +188,7 @@ export async function runConfig(
   const access = deps.access ?? new SecretAccess(store, env, `${store.filePath}.access.json`)
   const lines: string[] = []
   const fail = (msg: string): RunResult => res(1, lineBlock(msg))
-  if (!action) return fail('usage: saip config <init|help|list|get|set|unset|forget|key|doctor> [name]')
+  if (!action) return fail('usage: saip config <init|help|list|get|set|unset|forget|key|doctor|migrate> [name]')
 
   switch (action) {
     case 'list': {
@@ -331,6 +332,37 @@ export async function runConfig(
       // Nothing removed is a failure to report, not a success: the old `unset` said
       // "not in the store" for a value sitting in .env, which read like a clean no-op.
       return { code: r.cleared.length ? 0 : 1, blocks: [rawBlock(r.lines)], get lines() { return r.lines } }
+    }
+
+    case 'migrate': {
+      const resolved = resolveConfigFile('saip.yaml', { envVar: 'SAIP_CONFIG', env })
+      if (!resolved.path || !existsSync(resolved.path)) {
+        return fail(
+          resolved.error
+            ? `${resolved.error}; no saip.yaml found — pass --config <path> or set SAIP_CONFIG`
+            : 'no saip.yaml found — pass --config <path> or set SAIP_CONFIG',
+        )
+      }
+      let migrated
+      try {
+        migrated = migrateConfigYaml(readFileSync(resolved.path, 'utf8'))
+      } catch (e) {
+        return fail((e as Error).message)
+      }
+      if (migrated.changes.length === 0) {
+        const blocks: Block[] = [lineBlock(`nothing to migrate in ${resolved.path}`)]
+        if (migrated.notes.length) blocks.push(lineBlock('manual follow-up:'), listBlock(migrated.notes))
+        return res(0, ...blocks)
+      }
+      const backup = `${resolved.path}.bak`
+      copyFileSync(resolved.path, backup)
+      writeFileSync(resolved.path, migrated.text)
+      const blocks: Block[] = [
+        lineBlock(`migrated ${resolved.path} (backup: ${backup})`),
+        listBlock(migrated.changes),
+      ]
+      if (migrated.notes.length) blocks.push(lineBlock('manual follow-up:'), listBlock(migrated.notes))
+      return res(0, ...blocks)
     }
 
     case 'help': {
@@ -517,13 +549,13 @@ export async function runConfig(
     }
 
     default:
-      return fail(`unknown subcommand "${action}" (expected init|help|list|get|set|unset|forget|key|doctor)`)
+      return fail(`unknown subcommand "${action}" (expected init|help|list|get|set|unset|forget|key|doctor|migrate)`)
   }
 }
 
 const spec: CommandSpec = {
   name: 'config',
-  description: 'Manage credentials (init|help|list|get|set|unset|forget|key|doctor)',
+  description: 'Manage credentials (init|help|list|get|set|unset|forget|key|doctor|migrate)',
   positional: '<action> [name] [arg]',
   positionalDescription: 'subcommand, secret name, and wrap id for `key add|remove`',
   options: [
