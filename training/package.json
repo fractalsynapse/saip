@@ -20,6 +20,7 @@
     "quality-gate": "tsx scripts/quality-gate.ts"
   },
   "dependencies": {
+    "@saip/extensions": "workspace:*",
     "@saip/shared": "workspace:*",
     "cordis": "^4.0.0-rc.11",
     "hono": "^4.7.0",

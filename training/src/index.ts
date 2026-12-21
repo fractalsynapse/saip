@@ -10,6 +10,7 @@ import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
 import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider, compileComposition,
   type AuthProvider, type AdapterDefinition, type CollectionDefinition, type ProfileDefinition, type ReviewDefinition, type StrategyDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider , monitoringProviderFor} from '@saip/shared'
+import { loadExtensions, resolveExtensionsRoot } from '@saip/extensions'
 import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
 import { traceStorage } from './lib/storage-trace.js'
 import { observeJobQueued, observeBenchmarkFidelity, observeUnmeasured } from './lib/lifecycle-metrics.js'
@@ -119,6 +120,8 @@ export interface TrainingConfig {
   reviews?: ReviewDefinition[]
   /** Declared benchmark suites; also validated by strategy benchmark references. */
   suites?: SuiteSpec[]
+  /** Installed extension package names loaded at boot (#422). */
+  extensions?: string[]
 }
 
 export interface CreateAppOptions {
@@ -264,17 +267,44 @@ export async function createApp(opts: CreateAppOptions = {}) {
   if (methods.knowledge_assembled?.enabled !== false) plugins.push(asPlugin((ctx as any).knowledgeAssembled))
 
 
+  // Load configured extensions before composition: their definitions merge with config (including
+  // benchmark suites), their training target entries are validated, and boot never installs or
+  // reaches the network. Extension packages live under the controlled extension root.
+  const extensionPackages = fileConfig?.extensions ?? []
+  if (!Array.isArray(extensionPackages)) {
+    throw new Error('invalid extensions: extensions must be a list')
+  }
+  const extensionEnv = opts.env ?? process.env
+  const extensionConfigPath = opts.config ? undefined : extensionEnv.SAIP_CONFIG ?? 'saip.yaml'
+  const extensionResult = await loadExtensions({
+    rootDir: resolveExtensionsRoot({ configPath: extensionConfigPath, env: extensionEnv }),
+    packages: extensionPackages,
+    targets: ['training'],
+    existingDefinitions: {
+      collections: fileConfig?.collections ?? [],
+      strategies: fileConfig?.strategies ?? [],
+      profiles: Array.isArray(fileConfig?.profiles) ? fileConfig.profiles : [],
+      reviews: fileConfig?.reviews ?? [],
+      suites: (opts.suites ?? fileConfig?.suites ?? []) as any,
+    },
+    existingSource: 'configuration',
+  })
+  if (!extensionResult.valid) {
+    const detail = extensionResult.errors.map((e) => `${e.code}@${e.path}: ${e.message}`).join('; ')
+    throw new Error(`invalid extensions: ${detail}`)
+  }
+  const definitions = extensionResult.definitions
+  const registryUsers = opts.users ?? fileConfig?.users ?? []
+  const suiteSpecs = definitions.suites as unknown as SuiteSpec[]
+
   // Compile the whole composition before any registry consumer sees it: legacy adapters plus
   // strategy legs, model profiles, collections, reviews, suites and users. The entry point passes
   // none of these by default, so this is also where the shipped config's declarations reach the API.
-  const registryUsers = opts.users ?? fileConfig?.users ?? []
-  const suiteSpecs = (opts.suites ?? fileConfig?.suites ?? []) as SuiteSpec[]
   const composition = compileComposition({
-    collections: fileConfig?.collections ?? [],
-    strategies: fileConfig?.strategies ?? [],
-    // A mapping under `profiles` is the pre-#422 hardware-tier alias, not a model-profile list.
-    profiles: Array.isArray(fileConfig?.profiles) ? fileConfig.profiles : [],
-    reviews: fileConfig?.reviews ?? [],
+    collections: definitions.collections,
+    strategies: definitions.strategies,
+    profiles: definitions.profiles,
+    reviews: definitions.reviews,
     suites: suiteSpecs,
     adapters: opts.adapters ?? fileConfig?.adapters ?? [],
     users: registryUsers,

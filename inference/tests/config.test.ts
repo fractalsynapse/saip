@@ -77,6 +77,19 @@ describe('loadConfig', () => {
     expect(cfg.serviceProfiles).toEqual({})
   })
 
+  it('reads extension package names and rejects a non-list extensions section', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'saip-extensions-config-'))
+    const good = join(dir, 'good.yaml')
+    writeFileSync(good, 'model:\n  base: m\nextensions:\n  - "@scope/pkg"\n')
+    expect(loadConfig(good).extensions).toEqual(['@scope/pkg'])
+    const bad = join(dir, 'bad.yaml')
+    writeFileSync(bad, 'model:\n  base: m\nextensions:\n  pkg: true\n')
+    expect(() => loadConfig(bad)).toThrow(/extensions must be a list/)
+  })
+
   it('exposes training method reward_range for feedback validation', () => {
     const cfg = loadConfig(repoConfig)
     expect(cfg.training?.methods?.weighted_kto?.reward_range).toEqual([-3, 3])
