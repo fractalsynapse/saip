@@ -45,6 +45,19 @@ reviews:
     schema_version: v1
 `
 
+const V2_REVIEWS_YAML = `
+reviews:
+  - name: engineer-success
+    kind: success
+    prompt_version: v2
+    schema_version: v2
+  - name: engineer-reaction
+    kind: reaction
+    model: general@latest
+    prompt_version: v2
+    schema_version: v2
+`
+
 const SESSION_MESSAGES = [
   { id: 'u-1', role: 'user', content: 'Fix the import.' },
   { id: 'a-1', role: 'assistant', content: 'Fixed it.' },
@@ -94,7 +107,31 @@ class ReviewBackend implements VllmBackend {
   }
 }
 
-async function bootReviewer(backend: ReviewBackend, reviews = REVIEWS_YAML) {
+class ReviewBackendV2 implements VllmBackend {
+  calls: VllmChatRequest[] = []
+
+  async chat(req: VllmChatRequest): Promise<VllmChatResponse> {
+    this.calls.push(req)
+    if (schemaName(req) === 'saip_success_review_v2') {
+      return completion(req, JSON.stringify({
+        success: false,
+        strengths: 'Found the failing import.',
+        guidance: 'Run the tests before claiming completion.',
+        improved_response: 'I fixed the import and ran the test suite; all tests pass.',
+      }))
+    }
+    if (schemaName(req) === 'saip_reaction_review_v2') {
+      return completion(req, JSON.stringify({
+        rating: -2,
+        guidance: 'State that the tests were not run.',
+        improved_response: 'I should have run the tests before saying it was fixed.',
+      }))
+    }
+    throw new Error(`unexpected reviewer schema: ${schemaName(req)}`)
+  }
+}
+
+async function bootReviewer(backend: VllmBackend, reviews = REVIEWS_YAML) {
   return bootAuthed({
     configPath: configWithReviews(reviews),
     vllm: backend,
@@ -174,6 +211,37 @@ describe('model-driven session reviews (#422)', () => {
     const callsBeforeRerun = backend.calls.length
     await ctx.reviewService.reviewSession('sess-reviews')
     expect(backend.calls).toHaveLength(callsBeforeRerun)
+  })
+
+  it('uses v2 prompts and stores improved responses and reaction guidance', async () => {
+    const backend = new ReviewBackendV2()
+    const { ctx, app } = await bootReviewer(backend, V2_REVIEWS_YAML)
+    await uploadSession(app, { session_id: 'sess-v2' })
+    await ctx.reviewService.flush()
+
+    const list = await (await app.request('/v1/data/feedback?source=model-review')).json()
+    expect(list.entries).toHaveLength(3)
+    const successes = list.entries.filter((entry: any) => entry.review_kind === 'success')
+    expect(successes.every((entry: any) => entry.improved_response === 'I fixed the import and ran the test suite; all tests pass.')).toBe(true)
+    for (const review of successes) {
+      expect(review).toMatchObject({
+        guidance: 'Run the tests before claiming completion.',
+        reviewer: { prompt_version: 'v2', schema_version: 'v2' },
+      })
+    }
+    const reaction = list.entries.find((entry: any) => entry.review_kind === 'reaction')
+    expect(reaction).toMatchObject({
+      rating: -2,
+      guidance: 'State that the tests were not run.',
+      improved_response: 'I should have run the tests before saying it was fixed.',
+      reviewer: { prompt_version: 'v2', schema_version: 'v2' },
+    })
+
+    const successCall = backend.calls.find((call) => schemaName(call) === 'saip_success_review_v2')
+    expect(successCall?.messages.map((message) => message.content).join('\n')).toContain('improved_response')
+    const reactionCall = backend.calls.find((call) => schemaName(call) === 'saip_reaction_review_v2')
+    expect(reactionCall?.messages.map((message) => message.content).join('\n')).toContain('guidance')
+    expect(reactionCall?.messages.map((message) => message.content).join('\n')).toContain('improved_response')
   })
 
   it('does not review partial or errored sessions', async () => {
@@ -310,7 +378,14 @@ reviews:
 reviews:
   - name: bad
     kind: success
-    prompt_version: v2
+    prompt_version: v3
 `)).rejects.toThrow(/prompt_version/i)
+    await expect(bootReviewer(new ReviewBackend(), `
+reviews:
+  - name: bad
+    kind: success
+    prompt_version: v1
+    schema_version: v2
+`)).rejects.toThrow(/match|agree/i)
   })
 })

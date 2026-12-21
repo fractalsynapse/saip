@@ -664,12 +664,12 @@ from the selector when a training job is created.
 | `source`        | `'human' \| 'systemone' \| 'model-review'` | No | Who produced the record (#299). `human` = an ↑/↓ the operator clicked in the harness; `systemone` = the legacy model self-rating via `/v1/systemone/completions`; `model-review` = a structured success review or reaction rating. Defaults to `human`, and an unrecognised value is **rejected rather than defaulted**. |
 | `approval`      | `number`                  | No       | Legacy model self-rating on the operator's **-5..+5** scale (validated against `feedback.approvalRange`). Requires `source: "systemone"`; rejected for `model-review` records, which use `rating`. |
 | `pair_message_id` | `string`                | No       | The human message that made the rated turn consequential. |
-| `review_kind`   | `'success' \| 'reaction'` | `model-review` | Review task kind. Success reviews carry `success`, `strengths` and `guidance`; reaction ratings carry `rating`. |
+| `review_kind`   | `'success' \| 'reaction'` | `model-review` | Review task kind. Success reviews carry `success`, `strengths` and `guidance`; reaction ratings carry `rating` and, from v2 prompts, `guidance` and `improved_response`. |
 | `rating`        | `number`                  | `model-review` (reaction) | Decision-model rating in **-5..+5**. Required for reaction reviews and forbidden for success reviews. |
 | `success`       | `boolean`                 | `model-review` (success) | Whether the reviewed turn achieved its objective. Forbidden for reaction reviews. |
 | `strengths`     | `string`                  | `model-review` (success) | What the turn did well. |
-| `guidance`      | `string`                  | `model-review` (success) | What the turn could improve. |
-| `improved_response` | `string`              | No       | Reviewer-supplied improved completion when present. |
+| `guidance`      | `string`                  | `model-review` (success); v2 reaction | What the turn or response could improve. Success reviews require it; v2 reaction prompts request it. |
+| `improved_response` | `string`              | No       | Reviewer-supplied improved completion; v2 prompts request it for both review kinds, and it is stored when non-empty. |
 | `evidence_message_ids` | `string[]`          | `model-review` | Non-empty message ids the review used as evidence. For a reaction this includes the assistant turn and the human message that followed it. |
 | `reviewer`      | `object`                  | `model-review` | Reviewer provenance; fields below. |
 
@@ -706,7 +706,7 @@ and `rating` are the review's result, not part of its identity.
 }
 ```
 
-A success review stores its outcome and guidance without a reward:
+A v2 success review stores its outcome, guidance and optional improved completion without a reward:
 
 ```json
 {
@@ -717,18 +717,19 @@ A success review stores its outcome and guidance without a reward:
   "success": true,
   "strengths": "Identified the failing import and fixed the cause.",
   "guidance": "State the verification step before claiming completion.",
+  "improved_response": "I fixed the import and ran the test suite; all tests pass.",
   "evidence_message_ids": ["u-1", "a-1"],
   "reviewer": {
     "model": "producer",
     "resolved_model": "coding@000012",
     "task": "success-review",
-    "prompt_version": "v1",
-    "schema_version": "v1"
+    "prompt_version": "v2",
+    "schema_version": "v2"
   }
 }
 ```
 
-A reaction review stores the decision-model rating and, optionally, an improved completion:
+A v2 reaction review stores the decision-model rating, guidance and optional improved completion:
 
 ```json
 {
@@ -737,14 +738,15 @@ A reaction review stores the decision-model rating and, optionally, an improved 
   "source": "model-review",
   "review_kind": "reaction",
   "rating": -3,
+  "guidance": "Explain that the import path was checked before running the suite.",
   "improved_response": "Check the import path before running the suite.",
   "evidence_message_ids": ["a-1", "u-2"],
   "reviewer": {
     "model": "decision@latest",
     "resolved_model": "decision@000005",
     "task": "reaction-rating",
-    "prompt_version": "v1",
-    "schema_version": "v1"
+    "prompt_version": "v2",
+    "schema_version": "v2"
   }
 }
 ```
