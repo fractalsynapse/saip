@@ -203,7 +203,7 @@ describe('dataset contract retains review metadata (#422)', () => {
     expect(sidecar.find((entry: any) => entry.message_id === 'a1').review.guidance).toBe(successReview().guidance)
   })
 
-  it('writes review metadata for KTO while keeping trainer row keys unchanged', async () => {
+  it('writes review metadata for KTO and gives the trainer the row weight', async () => {
     const storage = await storageWith(baseMessages, [reactionReview()])
     const ctx = await services()
     const result = await exportDataset({
@@ -215,7 +215,8 @@ describe('dataset contract retains review metadata (#422)', () => {
     expect(manifest.review_metadata).toMatchObject({ records: 1 })
     const targetFile = manifest.files.find((file: any) => file.role === 'target')
     const first = JSON.parse((await storage.get(targetFile.key))!.trim().split('\n')[0])
-    expect(Object.keys(first).sort()).toEqual(['completion', 'label', 'prompt'])
+    expect(Object.keys(first).sort()).toEqual(['completion', 'label', 'prompt', 'weight'])
+    expect(first.weight).toBe(0.8)
     const sidecar = (await storage.get(manifest.review_metadata.key))!.trim().split('\n').map((line) => JSON.parse(line))
     expect(sidecar[0].review).toMatchObject({
       guidance: 'Check the import path.',

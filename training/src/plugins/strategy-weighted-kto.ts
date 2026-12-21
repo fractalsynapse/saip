@@ -8,18 +8,19 @@
  * not noise to discard — it is half the signal, and #294's rule that nothing fed in is discarded applies to
  * verdicts exactly as it does to documents.
  *
- * WHY MAGNITUDE BECOMES BUCKETS RATHER THAN PER-ROW WEIGHTS
- * Verified in the worker image rather than recalled: axolotl exposes exactly two KTO loss-weight factors
- * (`config.py:1457-1462`: `kto_desirable_weight`, `kto_undesirable_weight`) and **no per-sample weight**
- * (`grep -rn kto_tag` over site-packages returns nothing). Axolotl weights whole datasets, so a ±3 reward
- * magnitude is expressed by splitting into per-class, per-magnitude files whose `weight` comes from
- * `training.methods.weighted_kto.magnitude_weights` — the same bucket mechanism `corrective_sft` already
- * uses. A row-level weight column would be an invented capability, and the manifest says so.
+ * WHY MAGNITUDE IS A PER-EXAMPLE WEIGHT
+ * TRL's stock KTO trainer exposes only two global KTO loss-weight factors
+ * (`config.py:1457-1462`: `kto_desirable_weight`, `kto_undesirable_weight`) and no per-sample weight.
+ * The worker image therefore ships `saip_kto.SaipKTOTrainer`, selected through generated config
+ * `trainer_cls`; it reads each row's `weight` and applies it to that example's KTO loss before the batch
+ * mean. This strategy's rows carry that weight. The persisted `bucket` remains for grouping/audit and
+ * is not a dataset-level sampling fraction.
  *
  * COLUMN NAMES
- * `prompt` / `completion` / `label` (boolean), per `KTODataset`/`UserDefinedKTOType`
- * (`utils/schemas/datasets.py:314-330`). The config half (`rl: kto`, `remove_unused_columns: false`) is in
- * `axolotl-config.ts`, because those are trainer requirements, not row data.
+ * `prompt` / `completion` / `label` (boolean) / `weight`, per `KTODataset`/`UserDefinedKTOType`
+ * (`utils/schemas/datasets.py:314-330`) plus SAIP's weight column. The config half (`rl: kto`,
+ * `remove_unused_columns: false`, `trainer_cls`) is in `axolotl-config.ts`, because those are trainer
+ * requirements, not row data.
  *
  * Reaction reviews (#422) use the same row contract: their −5..+5 rating supplies the sign and
  * magnitude, human verdicts keep precedence, and the following human message is evidence rather

@@ -374,7 +374,8 @@ export class AxolotlRunnerService extends Service {
     try {
       dataset = await exportDataset({
         job: running, storage: this.cfg.storage, strategies: this.strategies, mirrorDir: dataDir,
-        // The profile's declared magnitude weights, when present — see lib/dataset-export.ts.
+        // SFT magnitude-bucket sampling fractions, when present — see lib/dataset-export.ts. KTO uses
+        // per-example row weights and ignores these dataset weights.
         magnitudeWeights: magnitudeWeightsFrom(this.cfg.config),
         // The same `sequence_len` the config generator writes below, resolved through the same helper:
         // filtering rows against a different limit than the trainer uses would recreate #230's drift

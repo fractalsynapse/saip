@@ -130,6 +130,25 @@ RUN chmod 0755 /usr/local/bin/saip-merge-lora.py \
     # Same standard as the version probe below: run it, don't trust that it parses.
     && python /usr/local/bin/saip-merge-lora.py --help >/dev/null
 
+# Per-example KTO loss weighting (#422). TRL's stock KTO trainer applies only two global class
+# factors, so the generated config selects this subclass through `trainer_cls`; it must be in the
+# image because the gateway reaches the worker only through `docker exec`. The probe imports the
+# module and asserts the pinned TRL version, so an image whose trainer no longer matches fails the
+# build instead of training with weights silently ignored.
+ENV PYTHONPATH="/opt/saip"
+COPY training/scripts/saip_kto.py /opt/saip/saip_kto.py
+RUN chmod 0644 /opt/saip/saip_kto.py \
+    && python - <<'EOF'
+import importlib.metadata
+import saip_kto
+
+assert importlib.metadata.version("trl") == saip_kto.EXPECTED_TRL_VERSION, (
+    f"saip_kto expects TRL {saip_kto.EXPECTED_TRL_VERSION}, "
+    f"image has {importlib.metadata.version('trl')}"
+)
+print("saip_kto trainer ready for TRL", saip_kto.EXPECTED_TRL_VERSION)
+EOF
+
 WORKDIR /app
 # The container idles; the training API executes into it (`docker exec axolotl-worker …`), which is the
 # contract lib/workspace.ts and hardware-run.ts both depend on.
