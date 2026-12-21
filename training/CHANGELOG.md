@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Extension strategy and benchmark-provider contributions (#422).** Loaded training-target contributions are validated against the public `@saip/extensions` contracts and registered beside the built-in strategy plugins and benchmark providers. Strategy definitions can name extension plugins using extension-declared scopes; suites can reference extension providers. Invalid shapes, unknown kinds, and built-in name collisions fail startup.
 - **Extension package loading (#422).** Boot reads the `extensions` package list, loads installed packages from the controlled extension root with the training target, merges their definitions (including benchmark suites) with config before composition, and fails startup on missing/incompatible/conflicting packages.
 - **Composition config boot (#422).** `saip.yaml` `strategies`, model `profiles`, `collections`, `reviews` and `suites` (with legacy `adapters`/`users`) now compile through `compileComposition` at boot; invalid compositions fail startup, and compiled adapters/collections feed the learning API and training registry.
 - **True per-example KTO loss weighting (#422).** KTO dataset rows now include `weight`; the worker image ships `saip_kto.SaipKTOTrainer` and its weighted collator, selected by generated config `trainer_cls`, applying `kto_*_weight * row.weight` to each example's KTO loss before the batch mean. KTO manifests record `kto_weights` and `kto_weight_semantics` and omit SFT sampling-fraction claims. The operator must rebuild the worker image.

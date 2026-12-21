@@ -19,27 +19,9 @@ import { spawn } from 'node:child_process'
  * serving, exactly as when a single benchmark could not run.
  */
 
-/** The artifact under measurement: a pinned adapter version. */
-export interface BenchmarkTarget {
-  adapter: string
-  version: number
-}
+import type { BenchmarkTarget, BenchmarkSample, BenchmarkProvider } from '@saip/extensions'
 
-export interface BenchmarkSample {
-  /** The provider's scalar for this run. */
-  score: number
-  /** Optional per-component breakdown carried into the suite result for diagnosis. */
-  components?: Record<string, number>
-}
-
-/**
- * One way to measure an artifact. Recall (in-gateway), lm-evaluation-harness and Inspect AI
- * (exec'd into the evals container) all implement this; the gate never knows which.
- */
-export interface BenchmarkProvider {
-  readonly name: string
-  run(target: BenchmarkTarget, params: Record<string, unknown>): Promise<BenchmarkSample>
-}
+export type { BenchmarkTarget, BenchmarkSample, BenchmarkProvider } from '@saip/extensions'
 
 export interface SuiteBenchmarkSpec {
   provider: string

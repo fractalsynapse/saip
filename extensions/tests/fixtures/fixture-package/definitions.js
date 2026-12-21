@@ -7,7 +7,7 @@ export default {
   strategies: [
     {
       name: 'fixture_knowledge',
-      plugin: 'knowledge_embedding',
+      plugin: 'fixture_strategy',
       base: 'fixture/base',
       collections: ['fixture-knowledge'],
       benchmark: 'fixture-suite',
@@ -33,5 +33,8 @@ export default {
   reviews: [
     { name: 'fixture-review', kind: 'success', feedback_collection: 'fixture-feedback' },
   ],
-  suites: [{ id: 'fixture-suite' }],
+  strategyPlugins: {
+    fixture_strategy: ['documents'],
+  },
+  suites: [{ id: 'fixture-suite', benchmarks: [{ provider: 'fixture-benchmark' }] }],
 }

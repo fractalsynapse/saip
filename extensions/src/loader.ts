@@ -28,7 +28,7 @@ import {
 } from './types.js'
 
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i
-const DEFINITION_SECTIONS = ['collections', 'strategies', 'profiles', 'reviews', 'suites'] as const
+const DEFINITION_SECTIONS = ['collections', 'strategies', 'profiles', 'reviews', 'suites', 'strategyPlugins'] as const
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -59,7 +59,47 @@ export function resolveExtensionsRoot(options: ExtensionsRootOptions = {}): stri
 }
 
 function emptyDefinitions(): ExtensionDefinitions {
-  return { collections: [], strategies: [], profiles: [], reviews: [], suites: [] }
+  return { collections: [], strategies: [], profiles: [], reviews: [], suites: [], strategyPlugins: {} }
+}
+
+function ingestStrategyPlugins(
+  raw: unknown,
+  basePath: string,
+  source: string,
+  merged: Record<string, readonly string[]>,
+  accepted: Record<string, readonly string[]>,
+  seen: Map<string, string>,
+  errors: ExtensionLoadError[],
+): void {
+  if (raw === undefined) return
+  if (!isRecord(raw)) {
+    errors.push({ code: 'invalid_definition', path: basePath, message: 'strategyPlugins must be an object' })
+    return
+  }
+  for (const [plugin, scopes] of Object.entries(raw)) {
+    const path = `${basePath}.${plugin}`
+    if (!isNonEmptyString(plugin)) {
+      errors.push({ code: 'invalid_definition', path, message: 'strategy plugin names must be non-empty' })
+      continue
+    }
+    if (!Array.isArray(scopes) || scopes.some((scope) => !isNonEmptyString(scope))) {
+      errors.push({ code: 'invalid_definition', path, message: 'strategy plugin scopes must be a list of names' })
+      continue
+    }
+    const key = `strategyPlugins:${plugin}`
+    const prior = seen.get(key)
+    if (prior) {
+      errors.push({
+        code: 'duplicate_definition',
+        path,
+        message: `strategy plugin "${plugin}" already contributed by ${prior}`,
+      })
+      continue
+    }
+    seen.set(key, source)
+    merged[plugin] = scopes as string[]
+    accepted[plugin] = scopes as string[]
+  }
 }
 
 function ingestSection<T>(
@@ -129,6 +169,15 @@ function ingestDefinitions(
   ingestSection(value.profiles, 'profiles', basePath, source, merged.profiles, accepted.profiles, seen, errors, 'name')
   ingestSection(value.reviews, 'reviews', basePath, source, merged.reviews, accepted.reviews, seen, errors, 'name')
   ingestSection(value.suites, 'suites', basePath, source, merged.suites, accepted.suites, seen, errors, 'id')
+  ingestStrategyPlugins(
+    value.strategyPlugins,
+    `${basePath}.strategyPlugins`,
+    source,
+    merged.strategyPlugins,
+    accepted.strategyPlugins,
+    seen,
+    errors,
+  )
   return accepted
 }
 
