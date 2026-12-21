@@ -15,7 +15,7 @@
         "spec": {
           "display": {
             "name": "Engine KV-cache utilization",
-            "description": "vLLM gpu_cache_usage_perc; high = near capacity, the OOM precursor"
+            "description": "vLLM 0.31 vllm:kv_cache_usage_perc; high = near capacity, the OOM precursor"
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -32,7 +32,7 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "vllm:gpu_cache_usage_perc"
+                    "query": "vllm:kv_cache_usage_perc"
                   }
                 }
               }
@@ -74,8 +74,8 @@
         "kind": "Panel",
         "spec": {
           "display": {
-            "name": "Engine generation throughput",
-            "description": "vLLM avg tokens/s \u2014 the number users feel"
+            "name": "Engine generation throughput (tokens/s)",
+            "description": "tokens generated per second \u2014 rate of the vllm:generation_tokens_total counter"
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -92,7 +92,7 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "vllm:avg_generation_throughput_tokens_per_s"
+                    "query": "sum(rate(vllm:generation_tokens_total[5m]))"
                   }
                 }
               }
@@ -252,6 +252,96 @@
             }
           ]
         }
+      },
+      "EngineWaitingRequests": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine waiting requests",
+            "description": "vLLM vllm:num_requests_waiting \u2014 queued before scheduling (LoRA budget, capacity)"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "vllm:num_requests_waiting"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineTTFT": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine time-to-first-token p95 (s)",
+            "description": "p95 of the vllm:time_to_first_token_seconds histogram \u2014 user-perceived start latency"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineLatency": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine end-to-end latency p95 (s)",
+            "description": "p95 of the vllm:e2e_request_latency_seconds histogram \u2014 whole-request latency"
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:e2e_request_latency_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
       }
     },
     "layouts": [
@@ -335,6 +425,33 @@
               "height": 7,
               "content": {
                 "$ref": "#/spec/panels/ScrapeHealth"
+              }
+            },
+            {
+              "x": 0,
+              "y": 21,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineWaitingRequests"
+              }
+            },
+            {
+              "x": 8,
+              "y": 21,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineTTFT"
+              }
+            },
+            {
+              "x": 16,
+              "y": 21,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineLatency"
               }
             }
           ]
