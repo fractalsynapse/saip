@@ -174,12 +174,15 @@ a **trained** adapter rather than the base checkpoint:
    are `--json`, `--session-id`, `--permission-mode`, `--approval-policy`, `--add-dir`), so a headless
    session inherits the profile's `agent-default-model` entry. The interactive UI offers the declared ids in
    its model picker. `training/scripts/harness-loop.ts` therefore generates a patched copy of the profile
-   whose default model is the adapter under test and bind-mounts it over the image's source, which is the
-   supported override because `saip-dsh-boot.sh` copies that directory over the volume at every start.
+   whose default model and declared model id are the engineer leg under test, and bind-mounts it over the
+   image's source, which is the supported override because `saip-dsh-boot.sh` copies that directory over
+   the volume at every start. Its default adapter follows the strategy: `engineer-knowledge`,
+   `engineer-behavior` or `engineer-preference`; gateways boot with the configured extension root and the
+   hardware tier is read from `serviceProfiles:` (legacy `profiles:` still accepted with a warning).
 
 Evidence that the selection actually took effect is **not** the log line — it is the exported session record.
 `POST /v1/data/sessions` stores the `adapter_id` the gateway resolved for the caller, so a session recorded
-against `general` (rather than the default `coding`) shows dsh talked to the trained adapter. Reading
+against `engineer-behavior` (rather than the default `engineer` profile) shows dsh talked to the trained leg. Reading
 `adapters/_index.json` for the promoted version and `Loaded new LoRA adapter: name 'general@000002'` in the
 engine log closes the chain: **trained → promoted → loaded → selected by the harness → answered**.
 

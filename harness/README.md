@@ -78,6 +78,15 @@ harness uses without any configuration change here.** Pinning a version (`engine
 which is what makes a before/after comparison in a single session possible. Retired adapter names are no
 longer declared and resolve to a 404.
 
+## Learning loop
+
+`training/scripts/harness-loop.ts` runs the closed loop against the engineer profile's legs. Its
+default `SAIP_LOOP_ADAPTER` follows `SAIP_LOOP_STRATEGY`: `engineer-knowledge` for
+`knowledge_embedding`, `engineer-preference` for `weighted_kto`, and `engineer-behavior` for
+`corrective_sft`. It generates a patched harness profile whose default model and declared model id
+are that leg, boots both gateways with the configured extension root, and reads the hardware tier
+from `serviceProfiles:`.
+
 ## State and isolation
 
 Everything the harness accumulates — sessions, goals, chapter archives — lives in the `saip-dsh-home` named
