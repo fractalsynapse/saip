@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **SFT and KTO consume model reviews (#422).** `corrective_sft` joins success reviews by `message_id`/`message_index`, trains on improved responses when supplied, excludes unsuccessful turns without an improvement, and retains guidance/reviewer provenance. `weighted_kto` accepts reaction ratings on the −5..+5 scale with human > reaction > legacy self-rating precedence, keeps the following human message out of prompts, and attaches review metadata. Exports add a `review_metadata.jsonl` sidecar (manifest `review_metadata`, `guidance_records`) while KTO row files keep prompt/completion/label.
 - **Named collection resolution for learning jobs (#422).** A strategy adapter may declare `training.collections`; jobs inherit them or request a subset and record `resolved_collections` snapshots. Knowledge collections resolve from materialized manifests, session and feedback selectors resolve from stored sessions/feedback (including `sources` and `review_kinds` filters), and evaluation collections are refused. Legacy `data_scopes` resolution remains for adapters without collections.
 ### Changed
 - **Tier training defaults select through `serviceProfiles`/`serviceProfile` or `SAIP_SERVICE_PROFILE`, with legacy spellings still working and warning (#422).** The precedence chain and warning for unselected tier blocks are unchanged; only the config and environment names moved.
