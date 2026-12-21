@@ -12,8 +12,11 @@ import type { LearningJobRecord, LearningJobStatus } from '@saip/shared'
 export interface MetricsLike {
   counter(name: string, tags?: Record<string, string>, value?: number): void
   gauge(name: string, tags?: Record<string, string>, value?: number): void
-  histogram(name: string, tags?: Record<string, string>, value?: number): void
+  histogram(name: string, tags?: Record<string, string>, value?: number, buckets?: readonly number[]): void
 }
+
+/** Training jobs run in minutes; the shared seconds-oriented default would put nearly every job in +Inf. */
+export const JOB_DURATION_BUCKETS: readonly number[] = [1, 5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600]
 
 /** The job record's timestamps are the truth; a malformed/absent timestamp is no observation. */
 function durationSeconds(createdAt: string | undefined, endedAt: string | undefined): number | undefined {
@@ -39,7 +42,7 @@ export function observeJobTransition(
   metrics.counter('saip_learning_jobs_total', { state: event.to })
   if (event.to !== 'succeeded' && event.to !== 'failed' && event.to !== 'cancelled') return
   const seconds = durationSeconds(event.record.created_at, event.at)
-  if (seconds !== undefined) metrics.histogram('saip_learning_job_duration_seconds', { state: event.to }, seconds)
+  if (seconds !== undefined) metrics.histogram('saip_learning_job_duration_seconds', { state: event.to }, seconds, JOB_DURATION_BUCKETS)
 }
 
 /** A JobStore transition hook bound to the sink. */
@@ -63,7 +66,7 @@ export function observeUnmeasured(
   if (!metrics) return
   metrics.counter('saip_learning_jobs_total', { state: 'unmeasured' })
   const seconds = durationSeconds(createdAt, at)
-  if (seconds !== undefined) metrics.histogram('saip_learning_job_duration_seconds', { state: 'unmeasured' }, seconds)
+  if (seconds !== undefined) metrics.histogram('saip_learning_job_duration_seconds', { state: 'unmeasured' }, seconds, JOB_DURATION_BUCKETS)
 }
 
 /** The latest recall-benchmark mean fidelity per adapter. */

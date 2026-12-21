@@ -19,7 +19,7 @@ import type { VllmBackend, VllmChatRequest, VllmChatResponse } from '../src/lib/
 
 const repoConfig = fileURLToPath(new URL('../../saip.yaml', import.meta.url))
 
-interface Sample { name: string; tags?: Record<string, string>; value: number }
+interface Sample { name: string; tags?: Record<string, string>; value: number; buckets?: readonly number[] }
 
 class Recorder implements MonitoringProvider {
   counters: Sample[] = []
@@ -27,7 +27,7 @@ class Recorder implements MonitoringProvider {
   histograms: Sample[] = []
   counter(name: string, tags?: Record<string, string>, value = 1) { this.counters.push({ name, tags, value }) }
   gauge(name: string, tags?: Record<string, string>, value = 0) { this.gauges.push({ name, tags, value }) }
-  histogram(name: string, tags?: Record<string, string>, value = 0) { this.histograms.push({ name, tags, value }) }
+  histogram(name: string, tags?: Record<string, string>, value = 0, buckets?: readonly number[]) { this.histograms.push({ name, tags, value, buckets }) }
   collect() { return '' }
 }
 
@@ -61,6 +61,7 @@ describe('gateway HTTP metrics (#417)', () => {
       && h.tags?.method === 'POST' && h.tags?.route === '/v1/chat/completions' && h.tags?.status === '200')
     expect(sample, 'the route label must be the matched pattern, not the raw path or *').toBeDefined()
     expect(sample!.value).toBeGreaterThanOrEqual(0)
+    expect(sample!.buckets).toContain(300) // long non-streaming completions must not all land in +Inf
     // A successful request must not be an error.
     expect(sink.counters.some((c) => c.name === 'saip_http_errors_total')).toBe(false)
   })

@@ -347,8 +347,8 @@
         "kind": "Panel",
         "spec": {
           "display": {
-            "name": "Learning jobs by state",
-            "description": "Learning-job lifecycle transitions per second by state \u2014 queued, running, succeeded, failed, cancelled, unmeasured"
+            "name": "Learning jobs by state (last hour)",
+            "description": "Lifecycle transitions in the last hour by state \u2014 queued, running, succeeded, failed, cancelled, unmeasured"
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -365,7 +365,7 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "sum by (state) (rate(saip_learning_jobs_total[5m]))"
+                    "query": "sum by (state) (increase(saip_learning_jobs_total[1h]))"
                   }
                 }
               }
@@ -377,8 +377,8 @@
         "kind": "Panel",
         "spec": {
           "display": {
-            "name": "Learning job duration p95 (s) by outcome",
-            "description": "p95 of saip_learning_job_duration_seconds, labelled by terminal state (and the unmeasured gate verdict)"
+            "name": "Learning job duration p95 (s, last hour) by outcome",
+            "description": "p95 of saip_learning_job_duration_seconds over the last hour, labelled by terminal state (and the unmeasured gate verdict)"
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -395,7 +395,7 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "histogram_quantile(0.95, sum by (le, state) (rate(saip_learning_job_duration_seconds_bucket[5m])))"
+                    "query": "histogram_quantile(0.95, sum by (le, state) (increase(saip_learning_job_duration_seconds_bucket[1h])))"
                   }
                 }
               }
@@ -437,8 +437,8 @@
         "kind": "Panel",
         "spec": {
           "display": {
-            "name": "Gateway HTTP request latency p95 (s) by route",
-            "description": "p95 of saip_http_request_duration_seconds, labelled by matched route pattern"
+            "name": "Gateway HTTP request latency p95 (s, last hour) by route",
+            "description": "p95 of saip_http_request_duration_seconds over the last hour, labelled by matched route pattern"
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -455,7 +455,7 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "histogram_quantile(0.95, sum by (le, route) (rate(saip_http_request_duration_seconds_bucket[5m])))"
+                    "query": "histogram_quantile(0.95, sum by (le, route) (increase(saip_http_request_duration_seconds_bucket[1h])))"
                   }
                 }
               }
@@ -467,8 +467,8 @@
         "kind": "Panel",
         "spec": {
           "display": {
-            "name": "Gateway HTTP errors/s by route and status",
-            "description": "Rate of gateway responses with status >= 400 (saip_http_errors_total)"
+            "name": "Gateway HTTP errors (last hour) by route and status",
+            "description": "Responses with status >= 400 in the last hour (saip_http_errors_total) by matched route and status"
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -485,7 +485,7 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "sum by (route, status) (rate(saip_http_errors_total[5m]))"
+                    "query": "sum by (route, status) (increase(saip_http_errors_total[1h]))"
                   }
                 }
               }
@@ -497,8 +497,8 @@
         "kind": "Panel",
         "spec": {
           "display": {
-            "name": "Gateway HTTP request rate by route",
-            "description": "Requests per second from the saip_http_request_duration_seconds histogram count, by matched route"
+            "name": "Gateway HTTP requests (last hour) by route",
+            "description": "Requests in the last hour from the saip_http_request_duration_seconds histogram count, by matched route"
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -515,7 +515,7 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "sum by (route) (rate(saip_http_request_duration_seconds_count[5m]))"
+                    "query": "sum by (route) (increase(saip_http_request_duration_seconds_count[1h]))"
                   }
                 }
               }

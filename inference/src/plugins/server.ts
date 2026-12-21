@@ -14,12 +14,20 @@ declare module 'cordis' {
   interface Context { server?: ServerService }
 }
 
+/** HTTP latency needs headroom above the shared 10s default: a non-streaming completion may run for minutes. */
+const HTTP_DURATION_BUCKETS: readonly number[] = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 180, 300]
+
+interface HttpMetrics {
+  histogram(name: string, tags?: Record<string, string>, value?: number, buckets?: readonly number[]): void
+  counter(name: string, tags?: Record<string, string>, value?: number): void
+}
+
 export class ServerService extends Service {
   static readonly provide = 'server'
   static readonly inject = ['apiCore', 'apiChat', 'apiSystemOne', 'dataDocuments', 'dataSessions', 'dataFeedback'] as const
   readonly app = new Hono()
 
-  constructor(ctx: any, config: { metrics?: { histogram: (n: string, t?: Record<string, string>, v?: number) => void; counter: (n: string, t?: Record<string, string>, v?: number) => void } } = {}) {
+  constructor(ctx: any, config: { metrics?: HttpMetrics } = {}) {
     super(ctx, 'server')
     const c = ctx as Context & Record<string, any>
     const metrics = config.metrics
@@ -44,7 +52,7 @@ export class ServerService extends Service {
             if (route !== '/metrics' && route !== '/health') {
               const method = honoCtx.req.method
               const status = threw ? 500 : honoCtx.res.status
-              metrics.histogram('saip_http_request_duration_seconds', { method, route, status: String(status) }, (performance.now() - started) / 1000)
+              metrics.histogram('saip_http_request_duration_seconds', { method, route, status: String(status) }, (performance.now() - started) / 1000, HTTP_DURATION_BUCKETS)
               if (status >= 400) metrics.counter('saip_http_errors_total', { method, route, status: String(status) })
             }
           } catch { /* observe-only: metrics never break serving */ }

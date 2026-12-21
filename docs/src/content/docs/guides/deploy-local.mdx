@@ -237,8 +237,8 @@ The dev stack also runs a Prometheus server at `http://localhost:9090` preconfig
 
 Beyond the business counters, both gateways emit request and lifecycle telemetry:
 
-- **Inference**: `saip_http_request_duration_seconds{method,route,status}` — an HTTP request-latency histogram labelled with the matched route pattern (not the raw path), excluding the `/metrics` and `/health` scrape noise; and `saip_http_errors_total{method,route,status}` — a counter for responses with status >= 400.
-- **Training**: `saip_learning_jobs_total{state}` — one increment per lifecycle transition, with `state` in `queued`, `running`, `succeeded`, `failed`, `cancelled`, and the gate outcome `unmeasured`; `saip_learning_job_duration_seconds{state}` — a duration histogram for terminal job outcomes (and the unmeasured gate outcome); and `saip_learning_fidelity{adapter}` — a gauge carrying the latest recall-benchmark mean fidelity.
+- **Inference**: `saip_http_request_duration_seconds{method,route,status}` — an HTTP request-latency histogram labelled with the matched route pattern (not the raw path), excluding the `/metrics` and `/health` scrape noise; and `saip_http_errors_total{method,route,status}` — a counter for responses with status >= 400. The histogram's buckets span 5 ms–5 min so long non-streaming completions do not all land in `+Inf`.
+- **Training**: `saip_learning_jobs_total{state}` — one increment per lifecycle transition, with `state` in `queued`, `running`, `succeeded`, `failed`, `cancelled`, and the gate outcome `unmeasured`; `saip_learning_job_duration_seconds{state}` — a duration histogram for terminal job outcomes (and the unmeasured gate outcome), bucketed from 1 s to 1 h; and `saip_learning_fidelity{adapter}` — a gauge carrying the latest recall-benchmark mean fidelity. The lifecycle and HTTP panels aggregate over the last hour, so a quiet dev stack keeps showing its recent jobs instead of going blank after a five-minute rate window.
 :::
 
 ## Troubleshooting

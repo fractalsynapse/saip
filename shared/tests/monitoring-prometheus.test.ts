@@ -37,6 +37,16 @@ describe('PrometheusMonitoring — exposition format', () => {
     expect(p.collect()).toMatch(/^saip_learning_jobs_queued_total 1$/m)
   })
 
+  it('a histogram may declare its own buckets on the first observation (job durations are minutes, not seconds)', () => {
+    const p = new PrometheusMonitoring()
+    p.histogram('job_seconds', { state: 'succeeded' }, 42, [1, 10, 60, 300, 3600])
+    p.histogram('job_seconds', { state: 'succeeded' }, 7, [1, 10, 60, 300, 3600])
+    const out = p.collect()
+    expect(out).toMatch(/job_seconds_bucket\{state="succeeded",le="10"\} 1/)
+    expect(out).toMatch(/job_seconds_bucket\{state="succeeded",le="60"\} 2/)
+    expect(out).not.toContain('job_seconds_bucket{state="succeeded",le="0.005"}')
+  })
+
   it('histograms expose cumulative buckets, +Inf, _sum and _count', () => {
     const p = new PrometheusMonitoring()
     p.histogram('request_seconds', { route: '/v1/chat' }, 0.03)

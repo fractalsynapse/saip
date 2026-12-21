@@ -19,7 +19,7 @@ import { seededStore } from './helpers/corpus.js'
 
 const BASE = 'Qwen/Qwen3.5-4B'
 
-interface Sample { name: string; tags?: Record<string, string>; value: number }
+interface Sample { name: string; tags?: Record<string, string>; value: number; buckets?: readonly number[] }
 
 class Recorder implements MonitoringProvider {
   counters: Sample[] = []
@@ -27,7 +27,7 @@ class Recorder implements MonitoringProvider {
   histograms: Sample[] = []
   counter(name: string, tags?: Record<string, string>, value = 1) { this.counters.push({ name, tags, value }) }
   gauge(name: string, tags?: Record<string, string>, value = 0) { this.gauges.push({ name, tags, value }) }
-  histogram(name: string, tags?: Record<string, string>, value = 0) { this.histograms.push({ name, tags, value }) }
+  histogram(name: string, tags?: Record<string, string>, value = 0, buckets?: readonly number[]) { this.histograms.push({ name, tags, value, buckets }) }
   collect() { return '' }
   count(name: string, state: string): number {
     return this.counters.filter((c) => c.name === name && c.tags?.state === state).length
@@ -77,6 +77,8 @@ describe('learning-job lifecycle metrics (#417)', () => {
     const duration = sink.histogramFor('saip_learning_job_duration_seconds', 'succeeded')
     expect(duration, 'a terminal transition records its lifecycle duration').toBeDefined()
     expect(duration!.value).toBeGreaterThanOrEqual(0)
+    // Buckets span 1s..1h so a real (minutes-long) job is not a single +Inf sample.
+    expect(duration!.buckets).toEqual([1, 5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600])
   })
 
   it('counts a failed transition and its duration', async () => {
