@@ -31,7 +31,9 @@ rather than silently dropping a leg or review target.
 - **Three strategy legs**:
   - `engineer-knowledge` (`knowledge_embedding`) over `engineer-knowledge`;
   - `engineer-behavior` (`corrective_sft`) over `engineer-sessions` and `engineer-feedback`;
-  - `engineer-preference` (`weighted_kto`) over the same session/feedback collections.
+  - `engineer-preference` (`weighted_kto`) over the same session/feedback collections; its params
+    set `include_improved_response: true`, so reaction reviews carrying an improved response yield a
+    desirable example alongside the rated original.
 - **One profile**: `engineer`, a `weighted_linear` composite with merge weights 0.5 / 0.3 / 0.2,
   benchmark weights 0.4 / 0.35 / 0.25, and a `profile-benchmark` promotion gate with margin `0.02`.
 - **Three held-out benchmark suites** attached to the legs: `engineer-knowledge-suite`

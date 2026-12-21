@@ -180,6 +180,36 @@ describe('weighted_kto consumes reaction ratings (#422)', () => {
       review: { rating: -4 },
     })
   })
+
+  it('emits a reviewer improved completion as a desirable example when enabled', async () => {
+    const storage = await storageWith(baseMessages, [reactionReview()])
+    const ctx = await services()
+    const enabled = { ...job('weighted_kto'), params: { include_improved_response: true } }
+    const rows = await ctx.weightedKto.build({ storage, job: enabled })
+    const targets = rows.filter((row: any) => row.provenance?.message_id === 'a1')
+    expect(targets).toHaveLength(2)
+    const original = targets.find((row: any) => row.content === 'git pull --rebase')
+    const improved = targets.find((row: any) => row.content === 'Import the module before running the suite.')
+    expect(original).toMatchObject({ label: false, weight: 0.8, bucket: 'strong' })
+    expect(improved).toMatchObject({
+      label: true, weight: 0.8, bucket: 'strong', prompt: original.prompt,
+      review: { content_source: 'improved', rating: -4, guidance: 'Check the import path.' },
+    })
+  })
+
+  it('does not emit an improved row unless the strategy enables it, and notes an enabled option with nothing to emit', async () => {
+    const storage = await storageWith(baseMessages, [reactionReview()])
+    const ctx = await services()
+    const rows = await ctx.weightedKto.build({ storage, job: job('weighted_kto') })
+    expect(rows.filter((row: any) => row.provenance?.message_id === 'a1')).toHaveLength(1)
+
+    const noImproved = await storageWith(baseMessages, [reactionReview({ improved_response: undefined })])
+    const ctx2 = await services()
+    const enabled = { ...job('weighted_kto'), params: { include_improved_response: true } }
+    const built = await ctx2.weightedKto.build({ storage: noImproved, job: enabled })
+    expect(built.filter((row: any) => row.provenance?.message_id === 'a1')).toHaveLength(1)
+    expect(ctx2.weightedKto.notes.join(' ')).toMatch(/include_improved_response was enabled but no reviewer-supplied improved completion/)
+  })
 })
 
 describe('dataset contract retains review metadata (#422)', () => {
@@ -222,5 +252,29 @@ describe('dataset contract retains review metadata (#422)', () => {
       guidance: 'Check the import path.',
       improved_response: 'Import the module before running the suite.',
     })
+  })
+
+  it('records improved-response coverage in the manifest when the reviewer completion is used', async () => {
+    const storage = await storageWith(baseMessages, [reactionReview()])
+    const ctx = await services()
+    const result = await exportDataset({
+      job: { ...job('weighted_kto'), params: { include_improved_response: true } },
+      storage, strategies: [ctx.correctiveSft, ctx.weightedKto],
+      config: { training: { methods: { weighted_kto: { kto_desirable_weight: 1, kto_undesirable_weight: 1 } } } },
+    })
+    const manifest = JSON.parse((await storage.get(result.key))!)
+    expect(manifest.improved_response_records).toBe(1)
+    expect(result.improved_response_records).toBe(1)
+    expect(manifest.guidance_records).toBe(2)
+    const targetFile = manifest.files.find((file: any) => file.role === 'target')
+    const rows = (await storage.get(targetFile.key))!.trim().split('\n').map((line) => JSON.parse(line))
+    expect(rows.filter((row: any) => row.label === true)).toHaveLength(1)
+
+    const sftStorage = await storageWith(baseMessages, [successReview({ improved_response: 'Run the tests and report the result.' })])
+    const sftCtx = await services()
+    const sft = await exportDataset({
+      job: job('corrective_sft'), storage: sftStorage, strategies: [sftCtx.correctiveSft, sftCtx.weightedKto],
+    })
+    expect(JSON.parse((await sftStorage.get(sft.key))!).improved_response_records).toBe(1)
   })
 })

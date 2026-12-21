@@ -206,6 +206,7 @@ export interface LearningJobRecord {
     format: string
     files?: Array<{ key: string; sha256: string; records: number; weight?: number; role: 'target' | 'rejected' }>
     guidance_records?: number
+    improved_response_records?: number
     review_metadata?: { key: string; sha256: string; records: number }
     kto_weights?: { desirable: number; undesirable: number }
     kto_weight_semantics?: {

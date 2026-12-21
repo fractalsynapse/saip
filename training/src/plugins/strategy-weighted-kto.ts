@@ -74,6 +74,8 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
       .filter((f): f is FeedbackRecord => !!f && (isHumanVerdict(f) || isLegacySelfRating(f) || isReactionReview(f)))
     const sessionsInView = new Set(sessionKeys.map(sessionId))
     const relevant = feedback.filter((f) => sessionsInView.has(f.session_id))
+    const includeImproved = job.params?.include_improved_response === true
+    let improvedEmitted = 0
 
     const rows: KtoRow[] = []
     // #335: fetch only the sessions that carry a verdict. Transcripts of unrated sessions cannot contribute
@@ -165,7 +167,30 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
           created_at: chosen.created_at ?? message.created_at ?? '0000-00-00T00:00:00Z',
           ...(review ? { review: reviewMetadata(review, 'original') } : {}),
         })
+        // Optional desirable example from the reviewer's improved completion. The human-reaction
+        // rating still supplies the label/magnitude and weight for the original row; the improved
+        // row is desirable with the same rating-derived weight and keeps the same prompt context
+        // (the following human message stays evidence, never prompt text).
+        const improved = review?.improved_response
+        if (includeImproved && typeof improved === 'string' && improved.trim().length > 0 && improved !== message.content) {
+          improvedEmitted += 1
+          rows.push({
+            role: 'assistant',
+            content: improved,
+            prompt: askedEffective ? `user: ${askedEffective.content}` : '',
+            label: true,
+            bucket: bucketFor(magnitude),
+            ...(Object.keys(dimensions).length ? { dimensions } : {}),
+            weight: magnitude / scale,
+            provenance: { session_id: sid, ...(mid ? { message_id: mid } : {}) },
+            created_at: chosen.created_at ?? message.created_at ?? '0000-00-00T00:00:00Z',
+            review: reviewMetadata(review!, 'improved'),
+          })
+        }
       }
+    }
+    if (includeImproved && improvedEmitted === 0) {
+      this.notes.push(`${this.name}: include_improved_response was enabled but no reviewer-supplied improved completion was emitted`)
     }
     if (!rows.length) {
       // Same refusal as the sibling strategy: an empty dataset "succeeds" and un-learns behaviour.
