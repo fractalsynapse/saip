@@ -19,6 +19,7 @@
  */
 import type { AdapterDefinition, CompilePlan, StorageProvider } from '@saip/shared'
 import type { CompositeMergeService, CompositeEvaluation } from '../plugins/composite-merge.js'
+import type { ProfileEvaluation } from './profile-benchmark.js'
 
 export interface TriggerResult {
   attempted: number
@@ -53,6 +54,12 @@ export interface TriggerOptions {
   gates?: Record<string, { gate?: string; margin?: number } | undefined>
   /** Pinned benchmark evaluation for gated composites: (plan, stagedVersion) → scores. */
   evaluate?: (plan: CompilePlan, compositeVersion: number) => Promise<CompositeEvaluation>
+  /** Paired profile-aggregate evaluation for profiles: candidate + incumbent leg suites. */
+  evaluateProfile?: (
+    plan: CompilePlan,
+    candidateVersion: number,
+    incumbentVersion: number | null,
+  ) => Promise<{ candidate: ProfileEvaluation; incumbent: ProfileEvaluation | null }>
 }
 
 /**
@@ -122,7 +129,21 @@ export async function triggerCompositeRecompile(opts: TriggerOptions): Promise<T
     }
     try {
       const gate = opts.gates?.[composite.name]
-      if (gate?.gate === 'recall-benchmark' && opts.evaluate) {
+      if (gate?.gate === 'profile-benchmark' && opts.evaluateProfile) {
+        // Profile authority is the weighted aggregate of every leg suite, paired candidate vs
+        // incumbent. A deferred/unmeasured candidate stays staged and the incumbent keeps serving.
+        const out = await svc.mergeProfileGated(plan, { margin: gate.margin }, (candidateVersion, incumbentVersion) =>
+          opts.evaluateProfile!(plan, candidateVersion, incumbentVersion))
+        const d = out.decision.decision
+        result.gated.push({ name: plan.name, version: out.version, decision: d })
+        if (d === 'committed' || d === 'first_version') {
+          result.succeeded.push(out.artifactId)
+          const aggregate = out.decision.candidate.aggregate
+          opts.log?.(`recompiled ${out.artifactId} — profile gate ${d.toUpperCase()}${aggregate !== undefined ? ` (aggregate ${(aggregate * 100).toFixed(1)}%)` : ''}`)
+        } else {
+          opts.log?.(`profile ${plan.name}@v${out.version} ${d.toUpperCase()} — not published (${out.decision.reason ?? 'aggregate comparison'})`)
+        }
+      } else if (gate?.gate === 'recall-benchmark' && opts.evaluate) {
         // Gated compile (#388): staged → benchmarked against every component → published only
         // if it scores at or above all of them (+ margin). blocked/unmeasured leave the previous
         // compile serving; every verdict is recorded beside the artifact.

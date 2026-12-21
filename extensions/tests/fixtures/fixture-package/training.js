@@ -16,7 +16,11 @@ export default function register(context) {
   context.add('benchmark-provider', 'fixture-benchmark', {
     name: 'fixture-benchmark',
     async run() {
-      return { score: 1, components: { fixture: 1 } }
+      return {
+        score: 1,
+        components: { fixture: 1 },
+        identity: { version: 'fixture-benchmark-v1', testSetDigest: 'fixture-test-set', reviewer: 'fixture-reviewer' },
+      }
     },
   })
 }
