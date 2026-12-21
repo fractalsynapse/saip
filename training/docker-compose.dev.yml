@@ -26,6 +26,10 @@ services:
       - SAIP_TRACKIO_URL=http://trackio:7860
       # SAIP_TRACKIO_WRITE_TOKEN arrives via env_file above; the runner forwards it into worker
       # execs by name (TRACKIO_WRITE_TOKEN), same pattern as HF_TOKEN.
+      # #409: retention sweeps the legacy host tree too (mounted below); the capacity guard watches
+      # the HOST /tmp where the docker daemon lives, not the container's own overlay tmp.
+      - SAIP_RETENTION_EXTRA_ROOTS=/app/legacy-output
+      - SAIP_CAPACITY_TMP_DIR=/host-tmp
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -38,6 +42,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       # Share output volume with axolotl worker
       - adapter-output:/app/output
+      # #409: the legacy host output tree (pre-volume era) is retention's second root, and the
+      # host /tmp is what the capacity guard's inode check must measure — the daemon whose state
+      # the disk-full incident corrupted lives there, not in this container's overlay.
+      - ../var/adapter-output:/app/legacy-output
+      - /tmp:/host-tmp:ro
     depends_on:
       axolotl-worker:
         condition: service_started

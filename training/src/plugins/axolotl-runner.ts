@@ -24,6 +24,7 @@ import { JobStore } from '../lib/job-store.js'
 import { materializeConfig, resolveSequenceLen } from '../lib/axolotl-config.js'
 import { redactSecrets } from '../lib/secret-scan.js'
 import { containerOutputPath, containerPath } from '../lib/workspace.js'
+import { runRetention } from '../lib/artifact-retention.js'
 import { exportDataset } from '../lib/dataset-export.js'
 import type { TrainingStrategyPlugin } from '../lib/strategy.js'
 import { CorrectiveSftService, asPlugin } from './strategy-corrective-sft.js'
@@ -84,6 +85,19 @@ export interface AxolotlRunnerConfig {
   run?: RunCommand
   /** Injectable strategy plugins; defaults to what this build ships. */
   strategies?: TrainingStrategyPlugin[]
+  /**
+   * Artifact retention (#409): after every successful job, prune the derivable bulk (optimizer
+   * checkpoints, merged full-model weights) of older PROMOTED job outputs. Optional in the type so
+   * unit callers without a retention opinion keep the previous behaviour; the composition root
+   * always supplies it. `isPromoted` is injectable for tests; production reads the registry.
+   */
+  retention?: {
+    keepLastN?: number
+    dryRun?: boolean
+    enabled?: boolean
+    extraRoots?: string[]
+    isPromoted?: (jobId: string) => Promise<boolean>
+  }
 }
 
 /**
@@ -196,6 +210,52 @@ export class AxolotlRunnerService extends Service {
     this.adapters = cfg.adapters ?? []
     this.strategies = cfg.strategies ?? [asPlugin(new CorrectiveSftService(new Context()))]
     this.run = cfg.run ?? defaultRun
+  }
+
+  /**
+   * Promotion evidence for retention: a job is prunable only when a PUBLISHED version's manifest
+   * names it as `training_run`. The index decides published; the manifest decides provenance.
+   * A staged-but-deferred version does not count — its raw output may still be the only copy the
+   * operator can re-promote from.
+   */
+  private async isJobPromoted(jobId: string): Promise<boolean> {
+    const rec = await this.store.get(jobId)
+    if (!rec) return false
+    const idxRaw = await this.cfg.storage.get('adapters/_index.json')
+    if (!idxRaw) return false
+    let idx: { adapters?: Record<string, { versions?: Record<string, unknown> }> }
+    try { idx = JSON.parse(idxRaw) } catch { return false }
+    const versions = Object.keys(idx.adapters?.[rec.adapter]?.versions ?? {})
+    for (const v of versions) {
+      const raw = await this.cfg.storage.get(`adapters/${rec.adapter}/v${String(v).padStart(6, '0')}/manifest.json`)
+      if (!raw) continue
+      try {
+        if ((JSON.parse(raw) as { training_run?: string }).training_run === jobId) return true
+      } catch { /* corrupt manifest is not evidence */ }
+    }
+    return false
+  }
+
+  /** Best-effort retention sweep; every failure is logged, none propagates. */
+  private async sweepArtifacts(): Promise<void> {
+    const r = this.cfg.retention
+    if (r?.enabled === false) return
+    try {
+      const root = this.cfg.outputDir ?? '/var/lib/saip/adapter-output'
+      const report = await runRetention([root, ...(r?.extraRoots ?? [])], {
+        keepLastN: r?.keepLastN ?? 3,
+        dryRun: r?.dryRun ?? false,
+        isPromoted: r?.isPromoted ?? ((id) => this.isJobPromoted(id)),
+      })
+      if (report.pruned.length || report.dryRun) {
+        process.stderr.write(
+          `[saip-training] retention${report.dryRun ? ' (dry-run)' : ''}: ${report.pruned.length} job output(s),`
+          + ` ${(report.totalBytes / 1024 ** 3).toFixed(2)} GiB ${report.dryRun ? 'would be reclaimed' : 'reclaimed'}`
+          + ` [${report.pruned.map((p) => p.jobId).join(', ')}]\n`)
+      }
+    } catch (e) {
+      process.stderr.write(`[saip-training] retention sweep failed (ignored): ${(e as Error).message}\n`)
+    }
   }
 
   /** The job's artifact directory on the host side of the volume. */
@@ -449,6 +509,11 @@ export class AxolotlRunnerService extends Service {
     const artifact = { prefix: outDir, base_model: adapter.base ?? '' }
     await this.store.transition(job.id, 'succeeded', { artifact }, `exit 0; artifact at ${outDir}`)
     this.ctx.emit('learning/adapter-trained', { adapter: job.adapter, job_id: job.id, path: outDir })
+    // Retention (#409) runs on completion, automatically — the disk-full incident's manual cleanup
+    // is now a sweep. Best-effort by construction: maintenance is not a verdict, and a failure here
+    // must never turn a succeeded job into a failed one. THIS job is inside the keep window; the
+    // sweep prunes older promoted outputs whose adapters the registry already holds.
+    await this.sweepArtifacts()
     return { jobId: job.id, status: 'succeeded' }
   }
 
