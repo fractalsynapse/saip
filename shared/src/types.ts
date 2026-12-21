@@ -180,6 +180,12 @@ export interface LearningJobRecord {
   data_scopes: string[]
   /** Named collections selected for this job, when the adapter declares training.collections. */
   collections?: string[]
+  /** Profile that requested this job, when created by profile orchestration (#422). */
+  profile?: string
+  /** Durable profile run that created or reused this job (#422). */
+  profile_run_id?: string
+  /** Digest of the strategy definition and resolved collection inputs used by profile orchestration (#422). */
+  input_fingerprint?: string
   /** Member keys resolved for each selected collection at queue time. */
   resolved_collections?: ResolvedCollection[]
   data_ids?: string[]

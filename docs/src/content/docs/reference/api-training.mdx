@@ -433,6 +433,8 @@ the training gateway writes here.
 | `id` | `string` | `train-<YYYYMMDD>-<base36-ms>-<base36-rand4>`. Unique across restarts — the previous counter reset on boot and minted duplicates. |
 | `caller` | `string?` | Authenticated principal, from the existing bearer path |
 | `adapter`, `strategy`, `data_scopes`, `data_ids`, `collections`, `params` | — | Copied verbatim from the resolved job, which is also what the API already returned; persistence does not invent a second shape |
+| `profile`, `profile_run_id` | `string?` | Present when profile orchestration queued the job; names the profile and durable run |
+| `input_fingerprint` | `string?` | SHA-256 of the strategy definition and resolved/current collection inputs used to skip unchanged legs and avoid duplicate active jobs |
 | `resolved_collections` | `Array<{ name, kind, keys }>?` | Snapshot of the selected collections' member keys, recorded when the job is accepted. Strategies read this snapshot rather than re-resolving against storage. |
 | `inherited` | `{ strategy: boolean, data_scopes: boolean, collections?: boolean }` | Whether each came from the adapter declaration or the request |
 | `status` | `'queued' \| 'running' \| 'succeeded' \| 'failed' \| 'cancelled'` | There is no `completed` state; the runner produces `succeeded` |
@@ -676,6 +678,61 @@ volume. Exactness is worth stating because a rank-concatenated LoRA is **not an 
 reproduces the combined delta up to storage rounding. Measured on two real rank-16 adapters from the #197b
 hardware run: merged rank 32, 128 modules, worst relative error **2.24e-3** against an independent
 recomputation.
+
+## Profile orchestration (#422)
+
+Profile runs plan the strategy legs of a declared model profile. For each leg the gateway fingerprints the
+strategy definition and its input collections (knowledge manifests, resolved session keys, and feedback
+record content), then:
+
+- queues a new leg job when there is no active job with the same fingerprint and the latest succeeded job
+  has different inputs (or failed);
+- reuses an already queued/running job with the same fingerprint instead of duplicating it;
+- skips a leg whose latest job already succeeded with the same fingerprint;
+- records a per-leg failure for a missing/invalid collection without preventing sibling legs from queueing.
+
+The run record is durable at `profile-runs/<id>.json`; listing or reading it joins each leg with its live
+job status. A lease under `profile-runs/locks/<profile>.json` refuses a concurrent run for the same
+profile, and run operations are serialised per profile inside the gateway. Profile runs do not claim or
+start the GPU — the existing job queue and awake/sleep schedule decide when queued legs execute.
+
+### POST /v1/learning/profiles/:name/run
+
+Queues the changed legs of `name`. Optional body: `{ "force": true }` queues legs even when the latest job
+with the same fingerprint succeeded.
+
+#### Response `202 Accepted`
+
+```json
+{
+  "id": "prun-m9x1-a1b2c3d4",
+  "profile": "engineer",
+  "status": "queued",
+  "requested_at": "2026-12-21T12:00:00Z",
+  "updated_at": "2026-12-21T12:00:00Z",
+  "legs": [
+    { "adapter": "engineer-behavior", "strategy": "corrective_sft", "action": "queued",
+      "job_id": "train-20261221-…", "input_fingerprint": "…", "job_status": "queued" }
+  ]
+}
+```
+
+Actions are `queued`, `reused`, `skipped` (unchanged) and `failed`. Status folds live job states:
+`queued`, `running`, `completed`, `failed` or `partial`.
+
+### GET /v1/learning/profile-runs/:id
+
+Returns the durable run with current `job_status` per linked leg and a freshly computed `status` (`200`).
+An unknown run is `404 profile_run_not_found`.
+
+### GET /v1/learning/profiles/:name/runs
+
+Lists recent runs for one profile, newest first, each hydrated with current leg job states.
+
+Errors for `POST .../run`: `404 profile_unknown`, `409 profile_run_in_progress`.
+
+Profile runs are currently operator-triggered; automatic dirty-input detection and recurring scheduling
+are not part of this route.
 
 ## Error Responses
 
