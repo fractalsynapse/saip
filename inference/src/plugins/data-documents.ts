@@ -19,6 +19,7 @@ import {
   type IngestionSourceConfig,
 } from '../lib/ingestion-sources.js'
 import {
+  markCollectionDirty,
   selectKnowledgeObject,
   type ArxivCollectionSource,
   type CollectionDefinition,
@@ -68,6 +69,11 @@ export interface DataDocumentsConfig {
   knowledgeSources?: Record<string, KnowledgeSourceContribution>
   /** Extension chunkers registered by loaded packages (observable via `listChunkers`). */
   chunkers?: ChunkerContribution[]
+  /** Observe-only metrics sink for sync attempts/freshness. */
+  metrics?: {
+    counter(name: string, tags?: Record<string, string>, value?: number): void
+    gauge(name: string, tags?: Record<string, string>, value?: number): void
+  }
 }
 
 /**
@@ -254,6 +260,7 @@ export class DataDocumentsService extends Service {
     this.app.delete('/v1/data/documents/:id', (c) => this.remove(c))
     this.app.get('/v1/data/collections', (c) => this.listCollections(c))
     this.app.get('/v1/data/collections/:name', (c) => this.getCollection(c))
+    this.app.get('/v1/data/collections/:name/status', (c) => this.collectionStatus(c))
     this.app.post('/v1/data/collections/:name/sync', (c) => this.syncCollection(c))
   }
 
@@ -843,6 +850,54 @@ export class DataDocumentsService extends Service {
     return c.json(manifest)
   }
 
+  private async collectionStatus(c: any) {
+    const name = c.req.param('name')
+    const collection = this.knowledgeCollections.get(name)
+    if (!collection) {
+      return c.json({ error: { message: `unknown collection: ${name}`, code: 'not_found' } }, 404)
+    }
+    const manifest = await this.readCollectionManifest(name)
+    const sources: Array<Record<string, unknown>> = []
+    let lastSyncAt: string | undefined
+    let totalErrors = 0
+    for (let index = 0; index < (collection.sources ?? []).length; index++) {
+      const source = collection.sources![index]
+      if (source.type === 'uploads') {
+        sources.push({ index, type: 'uploads', push_source: true, errors: 0 })
+        continue
+      }
+      const stateKey = `collections/${name}/sources/${index}-${String(source.type)}.json`
+      const raw = await this.cfg.storage.get(stateKey)
+      let state: any
+      try { state = raw ? JSON.parse(raw) : undefined } catch { state = undefined }
+      const errors = Array.isArray(state?.errors) ? state.errors : []
+      const searches = Array.isArray(state?.searches) ? state.searches : []
+      const searchErrors = searches.reduce((sum: number, search: any) => sum + (Array.isArray(search?.errors) ? search.errors.length : 0), 0)
+      totalErrors += errors.length + searchErrors + (typeof state?.failed === 'number' ? state.failed : 0)
+      const syncedAt = typeof state?.last_synced_at === 'string' ? state.last_synced_at : undefined
+      if (syncedAt && (!lastSyncAt || syncedAt > lastSyncAt)) lastSyncAt = syncedAt
+      sources.push({
+        index,
+        type: String(source.type),
+        last_synced_at: syncedAt ?? null,
+        fetched: state?.fetched ?? 0,
+        ingested: state?.ingested ?? 0,
+        duplicates: state?.duplicates ?? 0,
+        failed: state?.failed ?? 0,
+        errors: errors.length + searchErrors,
+      })
+    }
+    return c.json({
+      collection: name,
+      kind: collection.kind,
+      count: manifest?.count ?? 0,
+      updated_at: manifest?.updated_at ?? null,
+      last_sync_at: lastSyncAt ?? null,
+      errors: totalErrors,
+      sources,
+    }, 200)
+  }
+
   private async syncCollection(c: any) {
     const name = c.req.param('name')
     const collection = this.knowledgeCollections.get(name)
@@ -854,7 +909,18 @@ export class DataDocumentsService extends Service {
     }
     this.syncing.add(name)
     try {
-      return c.json(await this.runCollectionSync(collection))
+      const report = await this.runCollectionSync(collection)
+      this.cfg.metrics?.counter('saip_collection_syncs_total', { collection: name, status: report.failed > 0 ? 'failed' : 'success' })
+      this.cfg.metrics?.gauge('saip_collection_last_sync_timestamp_seconds', { collection: name }, Date.now() / 1000)
+      try {
+        await markCollectionDirty(this.cfg.storage, { collection: name, kind: collection.kind, reason: 'collection_sync' })
+      } catch (error) {
+        process.stderr.write(`[saip-inference] WARNING: could not mark collection ${name} dirty: ${(error as Error).message}\n`)
+      }
+      return c.json(report)
+    } catch (error) {
+      this.cfg.metrics?.counter('saip_collection_syncs_total', { collection: name, status: 'failed' })
+      throw error
     } finally {
       this.syncing.delete(name)
     }

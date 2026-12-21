@@ -13,7 +13,7 @@ import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYa
 import { loadExtensions, resolveExtensionsRoot } from '@saip/extensions'
 import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
 import { traceStorage } from './lib/storage-trace.js'
-import { observeJobQueued, observeBenchmarkFidelity, observeUnmeasured } from './lib/lifecycle-metrics.js'
+import { observeJobQueued, observeBenchmarkFidelity, observeUnmeasured, observeProfileDecision } from './lib/lifecycle-metrics.js'
 import { LearningApiService } from './plugins/learning-api.js'
 import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sft.js'
 import { KnowledgeEmbeddingService } from './plugins/strategy-knowledge-embedding.js'
@@ -168,6 +168,12 @@ export interface CreateAppOptions {
   suiteRun?: SuiteExecCommand
   /** Declared suites, injected (tests/operators); defaults to the `suites:` config block. */
   suites?: SuiteSpec[]
+  /**
+   * Recurring dirty-input tick interval in milliseconds. When absent, an explicit
+   * `SAIP_PROFILE_AUTOMATION_INTERVAL_MS` environment value enables it; library/test
+   * construction stays quiet otherwise. The production entry point defaults to 60 s.
+   */
+  profileAutomationIntervalMs?: number
 }
 
 /**
@@ -701,6 +707,9 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
                 const candidate = await evaluateOne(candidateVersion)
                 return { candidate, incumbent }
               },
+              onProfileDecision: ({ profile: profileName, decision }) => {
+                observeProfileDecision((ctx as any).metrics, { profile: profileName, decision })
+              },
             })
             if (res.failed.length) {
               process.stderr.write(
@@ -740,6 +749,19 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
   ctx.on('learning/job-queued', () => observeJobQueued((ctx as any).metrics))
   ;(ctx as any).on('benchmark/completed', (p: { adapterId: string; fidelity: number }) =>
     observeBenchmarkFidelity((ctx as any).metrics, p.adapterId, p.fidelity))
+  const automationEnv = opts.env ?? process.env
+  const automationInterval = opts.profileAutomationIntervalMs
+    ?? (automationEnv.SAIP_PROFILE_AUTOMATION_INTERVAL_MS !== undefined
+      ? Number(automationEnv.SAIP_PROFILE_AUTOMATION_INTERVAL_MS)
+      : 0)
+  if (Number.isFinite(automationInterval) && automationInterval > 0 && (ctx as any).learningApi) {
+    const timer = setInterval(() => {
+      void (ctx as any).learningApi.runDirtyProfiles().catch((e: Error) => {
+        process.stderr.write(`[saip-training] WARNING: profile automation tick failed: ${e.message}\n`)
+      })
+    }, automationInterval)
+    timer.unref?.()
+  }
   // The provider is named in boot output because it decides where job records go: an operator
   // asking "why did my job vanish" needs to know the gateway booted on a volatile store.
   // `r2Sync` (#198b) is the other consumer.
@@ -748,7 +770,14 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  void createApp()
+  void createApp({
+    profileAutomationIntervalMs: (() => {
+      const raw = process.env.SAIP_PROFILE_AUTOMATION_INTERVAL_MS
+      if (raw === undefined) return 60_000
+      const parsed = Number(raw)
+      return Number.isFinite(parsed) ? parsed : 0
+    })(),
+  })
     .then((ctx) => {
       const env = process.env
       const port = TrainingServerService.portFrom(undefined, env, env.SAIP_CONFIG)
