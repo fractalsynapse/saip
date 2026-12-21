@@ -326,6 +326,51 @@ properties:
                           minimum: 1
                           description: Maximum papers returned for this saved search.
 
+  reviews:
+    description: >-
+      Model review tasks run by the inference gateway when sessions are imported. Success tasks
+      review assistant turns with the producing model; reaction tasks rate the last assistant
+      response before each human message with a decision model. Complete reviews are stored as
+      model-review feedback; malformed output and unavailable models are recorded under reviews/.
+    type: array
+    items:
+      type: object
+      required: [name, kind]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Unique review task name; part of the deterministic review id.
+        kind:
+          type: string
+          enum: [success, reaction]
+          description: Review task kind.
+        model:
+          type: string
+          minLength: 1
+          description: >-
+            Adapter reference for the reviewer. For success, omit or use "producer" to use the
+            session's producing model. Reaction tasks require an explicit decision-model reference.
+        feedback_collection:
+          type: string
+          minLength: 1
+          description: >-
+            Feedback collection that should receive this review's output. Part of the composition
+            model, but not yet materialized by the inference gateway; review tasks naming one are
+            refused at boot.
+        prompt_version:
+          type: string
+          minLength: 1
+          description: Prompt implementation version; this build supports v1.
+        schema_version:
+          type: string
+          minLength: 1
+          description: Output schema version; this build supports v1.
+        description:
+          type: string
+          description: Human-readable purpose.
+
   users:
     description: "Caller to adapter assignment: which adapter group serves a caller, and which adapter a job of theirs targets."
     type: array

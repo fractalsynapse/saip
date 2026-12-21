@@ -39,6 +39,11 @@ SAIP uses a single Cloudflare R2 bucket (configured via `storage.r2` in `saip.ya
 ├── feedback/
 │   ├── _index.json
 │   └── <feedback-id>.json
+├── reviews/
+│   ├── pending/
+│   │   └── <session-id>.json
+│   └── failed/
+│       └── <review-id>.json
 ├── jobs/
 │   ├── _index.json
 │   └── <job-id>.json
@@ -230,6 +235,43 @@ Stores human, legacy model self-rating, and structured model-review feedback rec
 | `evidence_message_ids` | `string[]?`        | Message ids used as review evidence. |
 | `reviewer`      | `ReviewerProvenance?`     | Model, resolved model, task and prompt/schema versions. |
 | `created_at`    | `string` (ISO 8601)       | Record creation timestamp.                            |
+
+## reviews/
+
+Review orchestration state that is not itself a training feedback record. Complete reviews are
+written to `feedback/`; this prefix holds only pending and failed attempts.
+
+### reviews/pending/\<session-id\>.json
+
+Present while at least one review task for the session could not reach its reviewer model or resolve
+its adapter version. The gateway retries pending sessions at boot and periodically while the marker
+exists. The marker is removed once every review identity has either completed or failed.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `session_id` | `string` | Session waiting for review. |
+| `tasks` | `string[]` | Review task names with outstanding work. |
+| `last_error` | `string` | Most recent model/resolution error. |
+| `updated_at` | `string` (ISO 8601) | Last retry or pending update. |
+
+### reviews/failed/\<review-id\>.json
+
+A named failed review for malformed reviewer output. No feedback record with a fabricated success,
+guidance or rating is written for this identity while this failure exists.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | `string` | Deterministic `rev-...` review id. |
+| `session_id` | `string` | Reviewed session. |
+| `message_id` | `string?` | Target message id. |
+| `message_index` | `number?` | Target message position. |
+| `review_kind` | `'success' \| 'reaction'` | Review task kind. |
+| `task` | `string` | Review task name. |
+| `reviewer` | `ReviewerProvenance` | Model reference, resolved model, task and prompt/schema versions. |
+| `evidence_message_ids` | `string[]` | Message ids used as evidence. |
+| `error` | `string` | Why the reviewer output was rejected. |
+| `raw` | `string?` | Truncated raw reviewer output, when available. |
+| `failed_at` | `string` (ISO 8601) | Failure timestamp. |
 
 ## jobs/
 
