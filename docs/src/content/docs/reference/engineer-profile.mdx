@@ -97,8 +97,9 @@ searches and upload formats remain deployment data in the `engineer-knowledge` c
 ## Retired model aliases
 
 The previous shipped adapters (`general`, `coding`, `preference`, `ml-engineer`,
-`ml-engineer-hybrid` and `default-agent`) are no longer declared by the default config. Requests
-naming them fail model resolution with a 404 rather than loading an old lineage; `GET /v1/models`
+`ml-engineer-hybrid` and `default-agent`) are no longer declared by the default config. A legacy config can run `saip config migrate` for the safe hardware-profile renames, or keep
+the legacy sections readable during the compatibility window. Requests
+naming retired adapters fail model resolution with a 404 rather than loading an old lineage; `GET /v1/models`
 lists only the `engineer` profile. Existing adapter artifacts, versions, jobs and feedback remain in
 storage untouched — they are simply not served by default. The benchmark and profile gates may
 still resolve a pinned profile or leg internally when evaluating a candidate.

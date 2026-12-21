@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Legacy adapter deprecation warning (#422).** A config that still declares a legacy `adapters:` block loads with a warning telling the owner to declare strategies/profiles or load an extension; legacy definitions remain readable for the compatibility window.
 - **Profile-only model advertisement and retired-alias refusal (#422).** `GET /v1/models` filters to model profiles when the compiled registry contains any (the shipped engineer deployment advertises only `engineer`), while legacy adapter-only configs keep their prior listing. Chat/resolution now requires the requested name to be declared in the current registry, so a retired alias with lineage still in storage fails with 404 instead of serving. Legacy `libraries:` emit a deprecation warning pointing at collections.
 - **Extension package loading (#422).** Boot reads the `extensions` package list, loads installed packages from the controlled extension root with the inference target, merges their definitions with config before composition, and fails startup on missing/incompatible/conflicting packages.
 - **Composition config boot (#422).** `saip.yaml` `strategies` and model `profiles` (with `suites` and legacy `adapters`/`users`) now compile through `compileComposition` at boot; invalid compositions fail startup, and the compiled adapters and collections feed the registry, compiler, chat APIs and review service.

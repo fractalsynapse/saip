@@ -896,7 +896,7 @@ outside the workspace — and resolved at runtime by the same provider chain the
 ### Synopsis
 
 ```bash
-saip config <init|list|get|set|unset|key|doctor> [name] [value] [--value <v>] [--stdin] [--reveal] [--force]
+saip config <init|list|get|set|unset|key|doctor|migrate> [name] [value] [--value <v>] [--stdin] [--reveal] [--force]
 ```
 
 ### Subcommands
@@ -916,6 +916,7 @@ saip config <init|list|get|set|unset|key|doctor> [name] [value] [--value <v>] [-
 | `saip config key add <keyring\|unattended>` | Adds an unlock method. Never called for you. |
 | `saip config key remove <id>` | Drops one; refuses to remove the last usable method, and deletes the `unattended` key file. |
 | `saip config doctor` | Store path, file mode, wraps on file, **which wrap unlocked**, and a warning if an `unattended` wrap exists. |
+| `saip config migrate` | Rewrites safe legacy config shapes: hardware `profiles:` → `serviceProfiles:` and active `profile:` → `serviceProfile:`, saving `<saip.yaml>.bak` first. It reports `libraries:`/legacy `adapters:` that remain readable and need a manual composition decision. |
 
 Prompts read the controlling terminal (`/dev/tty`), not stdin, because `--stdin` supplies the value
 through stdin. With no terminal the command refuses and prints the manual path rather than blocking.

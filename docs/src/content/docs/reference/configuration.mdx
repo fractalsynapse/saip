@@ -449,6 +449,19 @@ users:
       inference: "engineer@latest"
 ```
 
+## Migration
+
+`saip config migrate` rewrites safe legacy shape automatically: a hardware-tier `profiles:` mapping
+becomes `serviceProfiles:`, and an active `profile:` becomes `serviceProfile:` (writing
+`saip.yaml.bak` first). Model-profile arrays under `profiles:` are left untouched. It performs no
+network or storage work.
+
+Legacy `libraries:`, `adapters:` and hardware `profiles:` remain readable with deprecation warnings
+for one release, but the command does not invent a composition for them: libraries need collection
+sources or selectors, and legacy adapters need strategy/profile definitions. The command reports
+those sections and leaves them unchanged; choose an extension package or declared
+strategies/profiles before removing them.
+
 ## libraries
 
 A **library** is a saved selector over the knowledge corpus: a name plus a filter, so a training
