@@ -181,7 +181,10 @@ a **trained** adapter rather than the base checkpoint:
    hardware tier is read from `serviceProfiles:` (legacy `profiles:` still accepted with a warning). The
    generated copy also replaces the advertised `contextWindow` and `maxTokens` with limits fitted to the
    selected tier's `max_model_len` (keeping at least three quarters of the window for input), so an
-   `inference-8gb` engine is not asked for the full-loop 65,536-token limits (#475).
+   `inference-8gb` engine is not asked for the full-loop 65,536-token limits (#475). Because the loop owns
+   the single card for its iteration, it starts its ephemeral training gateway with the profile-automation
+   tick disabled (`SAIP_PROFILE_AUTOMATION_INTERVAL_MS=0`), so dirty-collection leg jobs from feedback do
+   not start while the engine is stopped and being restarted (#474).
 
 Evidence that the selection actually took effect is **not** the log line — it is the exported session record.
 `POST /v1/data/sessions` stores the `adapter_id` the gateway resolved for the caller, so a session recorded
