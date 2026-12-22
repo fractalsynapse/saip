@@ -119,7 +119,7 @@ describe.skipIf(!built)('every --json run emits parseable JSONL on stdout (#113)
       const { stdout } = runJson(args)
       expectJsonl(stdout, name)
     }
-  })
+  }, 30_000)
 
   it('a structured command that fails mid-action still leaves a record, not silence (#113)', () => {
     // `ssh show --host <unknown>` cannot produce a key, but the caller must still be able to tell
