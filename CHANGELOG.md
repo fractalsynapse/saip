@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- observability: **Item 9 dashboard and schema close-out (#422).** The inference gateway dashboard now isolates failed collection syncs by collection and documents collection/review health, while the training dashboard documentation names the profile automation/leg/decision/aggregate/promotion panels; the config schema accepts extension-registered benchmark providers.
 - orchestration: **Durable collection input snapshots, review-batch dirty signals, rate-limited profile cadence and job-store hints (#483).** Collection syncs and completed review batches now write durable snapshots/batch records and dirty markers; profile fingerprints use those snapshots and compare against job-store index hints; `SAIP_PROFILE_AUTOMATION_MIN_INTERVAL_MS` rate-limits automatic profile runs without dropping markers.
 - observability: **Profile-loop status surface and failed-review metric (#481).** `GET /v1/learning/profiles/:name/loop-status` (and each `/v1/learning/profiles/status` entry's `loop`) reports collection freshness/sync failures, pending/failed reviews, per-leg job outcomes, and promotion decisions with the aggregate score; the inference gateway emits `saip_reviews_failed` and shares one collection runtime-status reader.
 

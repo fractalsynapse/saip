@@ -7,7 +7,7 @@
   "spec": {
     "display": {
       "name": "SAIP Inference \u2014 Gateway",
-      "description": "Gateway business counters and HTTP traffic by matched route (rate, latency, errors)."
+      "description": "Gateway business counters, HTTP traffic by matched route, collection sync health and model-review health."
     },
     "duration": "1h",
     "refreshInterval": "30s",
@@ -47,7 +47,7 @@
           "plugin": {
             "kind": "Markdown",
             "spec": {
-              "text": "The inference gateway exposes business counters and an HTTP histogram/counter labelled with the **matched route pattern** (never a raw path). Scrapes of `/metrics` and `/health` are excluded from the HTTP panels by design.\n\nThe cumulative stat panels since gateway start make the very first event visible; the rate panels over 5 minutes show current activity."
+              "text": "The inference gateway exposes business counters and an HTTP histogram/counter labelled with the **matched route pattern** (never a raw path). Scrapes of `/metrics` and `/health` are excluded from the HTTP panels by design.\n\nThe cumulative stat panels since gateway start make the very first event visible; the rate panels over 5 minutes show current activity. Knowledge and review health adds collection sync attempts and failures by collection, sync freshness, review outcomes, pending review sessions and failed-review artifacts; the JSON status routes expose the same state without Prometheus."
             }
           }
         }
@@ -625,7 +625,7 @@
         "spec": {
           "display": {
             "name": "Collection sync attempts",
-            "description": "saip_collection_syncs_total{collection,status} \u2014 cumulative sync attempts by outcome."
+            "description": "saip_collection_syncs_total{collection,status} \u2014 cumulative sync attempts by collection and outcome."
           },
           "plugin": {
             "kind": "StatChart",
@@ -644,8 +644,41 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "sum by (status) (saip_collection_syncs_total)",
-                    "seriesNameFormat": "{{status}}"
+                    "query": "sum by (collection, status) (saip_collection_syncs_total)",
+                    "seriesNameFormat": "{{collection}} {{status}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "CollectionSyncFailures": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Failed collection syncs",
+            "description": "saip_collection_syncs_total{status=\"failed\"} \u2014 cumulative failed sync attempts by collection; pair with GET /v1/data/collections/:name/status for the recorded errors."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (collection) (saip_collection_syncs_total{status=\"failed\"})",
+                    "seriesNameFormat": "{{collection}}"
                   }
                 }
               }
@@ -1042,12 +1075,20 @@
               "width": 8,
               "height": 6,
               "content": {
-                "$ref": "#/spec/panels/ReviewsPending"
+                "$ref": "#/spec/panels/CollectionSyncFailures"
               }
-            }
-,
+            },
             {
               "x": 8,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ReviewsPending"
+              }
+            },
+            {
+              "x": 16,
               "y": 6,
               "width": 8,
               "height": 6,

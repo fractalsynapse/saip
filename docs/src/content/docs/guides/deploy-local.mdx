@@ -334,8 +334,8 @@ from the others:
 |---|---|
 | **SAIP Platform — Overview** (`saip-platform`) | The hub: scrape-target health, engine capacity, gateway totals, training job counts and fidelity, plus top-line throughput/latency/error charts and the map of the other dashboards. |
 | **SAIP Inference — vLLM Engine** (`saip-inference-engine`) | Every vLLM metric family: capacity/load, throughput & tokens, cache effectiveness, request-latency p50/p95/p99, request-shape histograms, cache/LoRA config tables, the engine's own HTTP server, process/Python runtime and scrape health. |
-| **SAIP Inference — Gateway** (`saip-inference-gateway`) | Chat/session/data-stored counters and rates, plus HTTP requests, latency (p95/p99/average), errors and scrape health by matched route and status. |
-| **SAIP Training — Learning & Jobs** (`saip-training`) | Job lifecycle counts and transition rates, queued counter, job-duration p50/p95/p99/average by outcome, fidelity over time, scrape health. |
+| **SAIP Inference — Gateway** (`saip-inference-gateway`) | Chat/session/data-stored counters and rates, HTTP requests, latency (p95/p99/average), errors and scrape health by matched route and status; collection sync attempts (by collection/status), failed syncs, sync freshness, review outcomes, pending reviews and failed-review artifacts. |
+| **SAIP Training — Learning & Jobs** (`saip-training`) | Job lifecycle counts and transition rates, queued counter, job-duration p50/p95/p99/average by outcome, fidelity over time, profile automation runs and per-leg outcomes, profile gate decisions, paired aggregate scores, seconds since last profile promotion, and scrape health. |
 | **SAIP Telemetry — Scrape & Metrics Catalog** (`saip-telemetry`) | Scrape health across all jobs, Prometheus runtime health (CPU/RSS/FDs, Go heap/GC/goroutines, TSDB head, samples, storage, compactions, HTTP handler) and two live, filterable catalog tables listing **every** metric name Prometheus holds (application and Prometheus runtime). |
 
 The catalog tables query Prometheus itself with `count by (job, __name__)`, so any new metric

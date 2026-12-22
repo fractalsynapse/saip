@@ -83,3 +83,20 @@ describe('libraries section (#196)', () => {
     expect(config).not.toHaveProperty('libraries')
   })
 })
+
+describe('extension contribution names stay open in the schema (#422 item 9)', () => {
+  it('suite benchmark providers accept extension-registered names, not only built-ins', () => {
+    const suites = (schema as any).properties?.suites
+    const provider = suites?.items?.properties?.benchmarks?.items?.properties?.provider
+    expect(provider, 'schema has no suite benchmark provider').toBeTruthy()
+    expect(provider.enum, 'a closed provider enum would reject extension benchmark providers').toBeUndefined()
+    expect(provider.pattern).toBe('^[a-z][a-z0-9_-]*$')
+  })
+
+  it('custom collection sources remain declared as an open extension shape', () => {
+    const sources = (schema as any).properties?.collections?.items?.properties?.sources?.items?.oneOf as any[] | undefined
+    expect(Array.isArray(sources) && sources.some((entry) =>
+      entry?.description?.includes('extension')
+      || entry?.properties?.type?.description?.toLowerCase().includes('extension')), 'custom source shape missing').toBe(true)
+  })
+})

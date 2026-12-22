@@ -7,7 +7,7 @@
   "spec": {
     "display": {
       "name": "SAIP Training \u2014 Learning & Jobs",
-      "description": "Learning-job lifecycle, durations by outcome, queue activity and benchmark fidelity."
+      "description": "Learning-job lifecycle, durations by outcome, queue activity, benchmark fidelity, profile automation, leg outcomes and gate decisions."
     },
     "duration": "6h",
     "refreshInterval": "30s",
@@ -47,7 +47,7 @@
           "plugin": {
             "kind": "Markdown",
             "spec": {
-              "text": "Jobs are counted per lifecycle transition since the training gateway started: `queued`, `running`, `succeeded`, `failed`, `cancelled`, plus the promotion gate's `unmeasured` verdict (the trainer succeeded but the benchmark could not measure the candidate). A VRAM-gate deferral writes `queued \u2192 queued` with a reason and is not counted as a new queueing event.\n\nDurations are histograms bucketed from 1 second to 1 hour. Because the counters/histograms start when the gateway does, cumulative panels show the first events immediately while the rate panels show current activity."
+              "text": "Jobs are counted per lifecycle transition since the training gateway started: `queued`, `running`, `succeeded`, `failed`, `cancelled`, plus the promotion gate's `unmeasured` verdict (the trainer succeeded but the benchmark could not measure the candidate). A VRAM-gate deferral writes `queued \u2192 queued` with a reason and is not counted as a new queueing event.\n\nDurations are histograms bucketed from 1 second to 1 hour. Because the counters/histograms start when the gateway does, cumulative panels show the first events immediately while the rate panels show current activity. The Profile automation and gates section tracks durable profile runs, per-leg terminal outcomes, gate verdicts, paired candidate/incumbent aggregate scores and seconds since the last promotion; rate-limited ticks leave dirty markers pending for the next allowed run."
             }
           }
         }
