@@ -46,6 +46,8 @@ export interface DocumentBatch {
   errors?: Array<{ source?: string; code: string; message: string }>
   /** Total matches reported by the search source (arxiv opensearch:totalResults). */
   totalResults?: number
+  /** Documents already present before this poll (source paths skipped without re-download). */
+  alreadyPresent?: number
 }
 
 /** Configuration for an ingestion source poll. */
@@ -62,6 +64,8 @@ export interface IngestionSourceConfig {
   ref?: string
   /** Maximum number of files to include from this source. Extra files are skipped. */
   maxFiles?: number
+  /** Source paths already represented in the collection; sources may skip re-fetching them. */
+  existingSources?: ReadonlySet<string>
 }
 
 /**
@@ -368,15 +372,22 @@ export const arxivSource: IngestionSource = {
     }
     const maxPdfBytes = cfg.maxFileSize ?? DEFAULT_MAX_FILE_SIZE
     const pdfDelay = cfg.pdfRequestDelayMs ?? 0
+    let alreadyPresent = 0
+    let downloads = 0
     for (let i = 0; i < papers.length; i++) {
       const paper = papers[i]
       if (!cfg.fullText) {
         documents.push(arxivAbstractDocument(cfg, paper))
         continue
       }
-      if (i > 0 && pdfDelay > 0) await wait(pdfDelay)
       const pdfUrl = paper.pdfUrl || `https://arxiv.org/pdf/${paper.id}`
       const pdfSource = `${cfg.name}/${paper.id}.pdf`
+      if (cfg.existingSources?.has(pdfSource)) {
+        alreadyPresent += 1
+        continue
+      }
+      if (downloads > 0 && pdfDelay > 0) await wait(pdfDelay)
+      downloads += 1
       let failureCode = 'pdf_fetch_failed'
       try {
         const response = await fetch(pdfUrl)
@@ -413,6 +424,7 @@ export const arxivSource: IngestionSource = {
       documents,
       ...(latestPublished ? { latestPublished } : {}),
       ...(totalResults !== undefined ? { totalResults } : {}),
+      ...(alreadyPresent > 0 ? { alreadyPresent } : {}),
       ...(errors.length ? { errors } : {}),
     }
   },

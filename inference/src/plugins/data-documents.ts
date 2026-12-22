@@ -1246,6 +1246,9 @@ export class DataDocumentsService extends Service {
           ? previousSearch.cursor?.last_published
           : undefined)
       const toDate = search.to_date ?? new Date().toISOString()
+      const existingSources = new Set(Object.values(ingestionBatch.index.documents)
+        .filter((entry) => entry.source && entry.tags?.includes('fulltext:pdf'))
+        .map((entry) => entry.source!))
       const config: ArxivConfig = {
         name: `${collection.name}-${index}`,
         query: search.query,
@@ -1255,6 +1258,7 @@ export class DataDocumentsService extends Service {
         ...(search.max_file_bytes !== undefined ? { maxFileSize: search.max_file_bytes } : {}),
         fullText,
         pdfRequestDelayMs: ARXIV_SEARCH_DELAY_MS,
+        ...(fullText ? { existingSources } : {}),
       }
       const searchResult: ArxivSearchSyncResult = {
         query: search.query,
@@ -1272,7 +1276,8 @@ export class DataDocumentsService extends Service {
         const poll = arxivSource.poll as ((config: ArxivConfig) => Promise<DocumentBatch>) | undefined
         if (!poll) throw new Error('arxiv source has no poll implementation')
         const batch = await poll.call(arxivSource, config)
-        searchResult.fetched = batch.documents.length
+        searchResult.fetched = batch.documents.length + (batch.alreadyPresent ?? 0)
+        searchResult.duplicates += batch.alreadyPresent ?? 0
         if (batch.totalResults !== undefined) searchResult.total_results = batch.totalResults
         for (const error of batch.errors ?? []) {
           searchResult.errors.push({
