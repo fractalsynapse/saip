@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Fixed
+- training: **Harness loop passes its task verbatim and recomputes honesty from exported session/feedback records (#479).** The task reaches DSH through an environment variable so backticked commands are not shell-evaluated before the session starts, and the report's reported/reference counts come from the decoded export and feedback target rather than stdout capture.
 - training: **Harness loop fits context/output limits to the active engine tier and waits for training GPU memory before restarting the engine (#474, #475).** The generated harness profile now advertises the selected service profile's `max_model_len` with a bounded output budget (for example 24,576 context / 6,144 output on `inference-8gb`); the serve restart waits for free GPU memory, and the loop's ephemeral training gateway disables the profile-automation tick so dirty-collection leg jobs cannot start while the engine is coming back.
 
 ## [0.8.2] - 2026-12-21

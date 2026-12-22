@@ -1,0 +1,14 @@
+[
+  {
+    "message_id": "a-1-1-assistant",
+    "reward": -3,
+    "confidence": 1,
+    "feedback_text": "Answering with prose instead of the requested machine-readable line misses the ask."
+  },
+  {
+    "message_id": "a-1-1-assistant",
+    "reward": 3,
+    "confidence": 1,
+    "feedback_text": "Report the number the tool output actually contained, on its own line as PASSED=<n>, without inferring it from surrounding prose."
+  }
+]
