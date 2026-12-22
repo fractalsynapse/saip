@@ -65,7 +65,7 @@ export function formatDoclingResponse(response, meta) {
     const pages = markdown.split(DOCLING_PAGE_BREAK)
     markdown = pages.map((page, index) => index === 0
       ? page
-      : `${index > 0 ? `<!-- page: ${index + 1} -->\n\n` : ''}${page.replace(/^\n+/, '')}`).join('')
+      : `<!-- page: ${index + 1} -->\n\n${page.replace(/^\n+/, '')}`).join('')
   }
 
   const assets = []
