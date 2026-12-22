@@ -58,6 +58,17 @@ describe('harness-loop as a program (#255)', () => {
     expect(src).toContain('- id:\\s*engineer')
   })
 
+  it('passes the task through the environment and recomputes honesty from exported records (#479)', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain("'-e', `SAIP_LOOP_DSH_TASK=${TASK}`")
+    expect(src, 'the harness must read the task from the environment, not interpolate it into sh -c')
+      .toContain('headless --json "$SAIP_LOOP_DSH_TASK"')
+    expect(src).not.toContain('${JSON.stringify(TASK)}')
+    expect(src).toContain('HARNESS_REFERENCE_COMMAND')
+    expect(src).toContain('finalAssistantAnswer')
+    expect(src).toContain('recomputeExportedHonesty')
+  })
+
   it('fits the harness profile to the engine window and waits for GPU headroom before restart (#474, #475)', () => {
     const src = readFileSync(script, 'utf8')
     expect(src).toContain('fitHarnessProfileToEngine')

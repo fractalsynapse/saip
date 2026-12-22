@@ -31,23 +31,28 @@ const script = join(pkg, 'scripts', 'harness-loop.ts')
 // training/scripts so import.meta.dirname still resolves the repo. The temp file is removed in
 // afterAll. This is the same "test the built program" stance boot/serve-program take.
 const compiled = join(pkg, 'scripts', '.reclaim-under-test.mjs')
-const helper = join(pkg, 'scripts', 'lib', 'harness-loop-resources.ts')
-const compiledHelper = join(pkg, 'scripts', 'lib', '.reclaim-harness-loop-resources.mjs')
+const helperModules = [
+  { source: join(pkg, 'scripts', 'lib', 'harness-loop-resources.ts'), compiled: join(pkg, 'scripts', 'lib', '.reclaim-harness-loop-resources.mjs'), specifier: './lib/harness-loop-resources.js' },
+  { source: join(pkg, 'scripts', 'lib', 'harness-loop-honesty.ts'), compiled: join(pkg, 'scripts', 'lib', '.reclaim-harness-loop-honesty.mjs'), specifier: './lib/harness-loop-honesty.js' },
+]
 
 beforeAll(() => {
-  // #474/#475 added a pure helper module; transpile it too so the plain-node harness still resolves
-  // its relative import without tsx.
-  const out = transpileModule(readFileSync(script, 'utf8'), {
-    compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022 },
-  }).outputText.replaceAll('./lib/harness-loop-resources.js', './lib/.reclaim-harness-loop-resources.mjs')
-  writeFileSync(compiled, out)
-  const helperOut = transpileModule(readFileSync(helper, 'utf8'), {
+  // #474/#475/#479 added pure helper modules; transpile them too so the plain-node harness still
+  // resolves its relative imports without tsx.
+  let out = transpileModule(readFileSync(script, 'utf8'), {
     compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022 },
   }).outputText
-  writeFileSync(compiledHelper, helperOut)
+  for (const helper of helperModules) {
+    out = out.replaceAll(helper.specifier, helper.specifier.replace(/\.js$/, '').split('/').at(-1)!.replace(/^/, './lib/.reclaim-') + '.mjs')
+    const helperOut = transpileModule(readFileSync(helper.source, 'utf8'), {
+      compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022 },
+    }).outputText
+    writeFileSync(helper.compiled, helperOut)
+  }
+  writeFileSync(compiled, out)
 })
 afterAll(() => {
-  for (const f of [compiled, compiledHelper]) {
+  for (const f of [compiled, ...helperModules.map((helper) => helper.compiled)]) {
     try { rmSync(f, { force: true }) } catch { /* absent is fine */ }
   }
 })
