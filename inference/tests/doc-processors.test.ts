@@ -84,6 +84,15 @@ describe('document processors — async + binary (#376 Phase 1d)', () => {
     await expect(docxProcessor.process(toBytes('not a zip'), { sourceType: 'document', ext: '.docx' })).rejects.toThrow(/docx-processor/i)
   })
 
+  it('preserves embedded images in PDF and DOCX as assets (#487)', async () => {
+    const pdf = await pdfProcessor.process(readFileSync(new URL('./fixtures/sample-image.pdf', import.meta.url)), { sourceType: 'document', ext: '.pdf' })
+    expect(pdf.assets?.length).toBe(1)
+    expect(pdf.intermediate).toContain('assets/page-1-image-1.png')
+    const docx = await docxProcessor.process(readFileSync(new URL('./fixtures/sample-image.docx', import.meta.url)), { sourceType: 'document', ext: '.docx' })
+    expect(docx.assets?.length).toBe(1)
+    expect(docx.intermediate).toContain('assets/image-1.png')
+  })
+
   it('processorFor selects by extension / source type', () => {
     expect(processorFor({ ext: '.md' })?.name).toBe('markdown-processor')
     expect(processorFor({ ext: '.py' })?.name).toBe('code-processor')

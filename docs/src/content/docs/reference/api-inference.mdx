@@ -342,6 +342,8 @@ Each data type plugin registers its own endpoint under `/v1/data/<name>` with st
 
 Submit a document for processing. The registered document processors handle format-specific conversion. Text documents can be sent as JSON; binary documents such as PDF and DOCX must be sent as `multipart/form-data` so their bytes are preserved exactly for the processor and stored verbatim under `source_key`. A processor failure is returned as `processing_failed` and its original bytes are retained under `knowledge/_rejected/<hash>/` with no index entry.
 
+Core processors cover markdown, code, JSONL, PDF and DOCX. The first-party `@saip/knowledge-parsers` extension adds JSON, YAML/TOML/config, markup, extra code languages and names, plain text, images/SVG and a repository-only fallback that keeps readable text as text and preserves binary bytes as assets. PDF and DOCX embedded images are written to `knowledge/<id>/assets/` and referenced from `processed.md`; the manifest records each asset's key, MIME type, size, SHA-256 and optional alt text. Every document also writes `structure.json` v2 (document/section/symbol/asset/reference nodes and edges) and the collection's `collections/<name>/graph.json` index is refreshed.
+
 ### Request Headers
 
 | Header         | Required | Description              |
@@ -502,16 +504,21 @@ documents. `uploads` sources are push sources and are skipped; a collection with
 returns an empty `sources` list. Unknown collections return `404 not_found`; a sync already running
 for the same collection returns `409 sync_in_progress`.
 
-Each Git source is cloned shallowly, filtered to supported extensions (including `.pdf` and `.docx`)
-and processed through the same document pipeline as uploads. Each arxiv source runs its saved
-searches in order, spacing them three seconds apart, and ingests each paper's title, abstract,
-authors and categories. A search with `full_text: true` downloads the paper PDF and ingests its raw
-bytes as a `.pdf` document instead, spacing PDF downloads three seconds apart; a failed download
-is recorded in the search errors and falls back to the abstract tagged `fulltext:abstract-fallback`.
-A per-document or per-source failure (including a PDF processor rejection) is recorded in the
-report and in the source state with its `rejection_key` when one exists; the sync still returns
-`200 OK` because the attempt completed and its failures are data, not transport errors. Repeating
-a sync is idempotent by content hash.
+Each Git source is cloned shallowly and **every tracked file** is selected by default (an explicit
+`allowedExtensions`/format list is the only filter) and processed through the same document pipeline
+as uploads. A repository path is represented separately even when another path has identical bytes;
+repeating the same path/content is idempotent. Each arxiv source runs its saved searches in order,
+spacing them three seconds apart, and ingests each paper's title, abstract, authors and categories;
+saved searches support `from_date`/`to_date` submittedDate bounds and `max_file_bytes`, and report
+`total_results` beside `fetched` (a short page records `arxiv_result_truncated`). A search with
+`full_text: true` downloads the paper PDF and ingests its raw bytes as a `.pdf` document instead,
+spacing PDF downloads three seconds apart; a failed download is recorded in the search errors and
+falls back to the abstract tagged `fulltext:abstract-fallback`. PDF and DOCX embedded images are
+preserved as assets (and linked in the document graph), as are repository image files. A
+per-document or per-source failure is recorded in the report and in the source state with its
+`rejection_key` when one exists; the sync still returns `200 OK` because the attempt completed and
+its failures are data, not transport errors. A text-less tracked repository PDF is retained with a
+placeholder instead of being rejected.
 
 A source whose `type` is contributed by an extension package rather than `uploads`/`git`/`arxiv`
 is dispatched to that `knowledge-source` implementation with the source config, its persisted
@@ -588,6 +595,16 @@ An arxiv source's result adds a `searches` list. Each search carries its query/c
 ```bash
 curl -X POST http://localhost:8000/v1/data/collections/engineer-knowledge/sync
 ```
+
+## GET /v1/data/collections/:name/graph
+
+Returns the durable linked graph index for a knowledge collection (`collections/<name>/graph.json`):
+`documents` (source path, extension, content hash, revision, processor identity, assets and parsed
+links), `nodes` (documents, sections/symbols, assets, references and unresolved external targets),
+`edges` (`contains`, `references`, `imports`, `asset`) and a `summary` with document/asset/link/node/
+edge and unresolved-link counts. `404 not_found` is returned for an undeclared collection;
+`404 graph_not_materialized` means the collection has not been synced or populated yet. The
+collection status endpoint carries the same graph summary in its `graph` field.
 
 ## GET /v1/data/collections/:name/status
 

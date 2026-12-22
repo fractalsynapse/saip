@@ -29,6 +29,7 @@ import { Service } from 'cordis'
 import { resolveScopes, type StorageProvider } from '@saip/shared'
 import { readJson, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
 import { chunkText, paragraphChunker, type Chunker } from '../lib/chunker.js'
+import { buildChunkGraphContext, type GraphContextStructure } from '../lib/graph-context.js'
 
 /** Characters per record. Sized to the profile's `sequence_len` at the call site; this is the default. */
 const DEFAULT_CHUNK_CHARS = 1800
@@ -135,12 +136,22 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       }
       const chunks = chunkText(text, { maxChars, sequenceLen: Math.ceil(maxChars / 2) }, chunkerMeta)
       perDoc.set(id, chunks.length)
-      chunks.forEach((c) => {
+      const graphContext = job.params?.graph_context === true
+        ? buildChunkGraphContext({
+          docId: id,
+          source: String(manifest?.source ?? key),
+          structure: structure as GraphContextStructure | undefined,
+          chunks,
+          text,
+        })
+        : []
+      chunks.forEach((c, chunkIndex) => {
         // Duplicate rows for weighted sampling (simple oversampling)
+        const rowContent = graphContext[chunkIndex] ? `${graphContext[chunkIndex]}\n${c.content}` : c.content
         for (let w = 0; w < sampleWeight; w++) {
           rows.push({
             role: 'assistant',
-            content: c.content,
+            content: rowContent,
             provenance: { session_id: '', doc_id: id, chunk: c.index, chunks: c.total ?? chunks.length } as never,
             created_at: String((manifest as unknown as { created_at?: string })?.created_at ?? '0000-00-00T00:00:00Z'),
           })

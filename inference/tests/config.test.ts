@@ -15,10 +15,12 @@ describe('loadConfig', () => {
     expect(cfg.model.base).toBe('QuantTrio/Qwen3.5-4B-AWQ')
     // The shipped config no longer declares legacy adapters: the engineer profile, its three
     // strategy legs and review tasks come from the configured extension package at boot.
-    expect(cfg.extensions).toEqual(['@saip/profile-engineer'])
+    expect(cfg.extensions).toEqual(['@saip/profile-engineer', '@saip/knowledge-parsers'])
     expect(cfg.adapters).toEqual([])
     expect(cfg.collections.map((c) => [c.name, c.kind])).toEqual([
       ['engineer-knowledge', 'knowledge'],
+      ['fractalsynapse-projects', 'knowledge'],
+      ['arxiv-ml-methods', 'knowledge'],
       ['engineer-knowledge-eval', 'knowledge'],
       ['engineer-sessions', 'sessions'],
       ['engineer-feedback', 'feedback'],

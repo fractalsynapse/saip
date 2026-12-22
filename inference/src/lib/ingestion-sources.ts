@@ -44,6 +44,8 @@ export interface DocumentBatch {
   latestPublished?: string
   /** Per-document fetch failures that did not abort the batch (for example an arxiv PDF download). */
   errors?: Array<{ source?: string; code: string; message: string }>
+  /** Total matches reported by the search source (arxiv opensearch:totalResults). */
+  totalResults?: number
 }
 
 /** Configuration for an ingestion source poll. */
@@ -96,9 +98,12 @@ export const githubCloneSource: IngestionSource = {
   async poll(config: IngestionSourceConfig): Promise<DocumentBatch> {
     const maxFileSize = config.maxFileSize ?? DEFAULT_MAX_FILE_SIZE
     const maxFiles = config.maxFiles
+    // #487: undefined now means *every tracked file*, not a hand-maintained allowlist. Processors
+    // preserve unknown text/binary content, so omitting a file type would silently violate the
+    // "every tracked file is training data" contract. An explicit allowlist still filters.
     const allowedExts = config.allowedExtensions
       ? new Set(config.allowedExtensions.map((e) => e.toLowerCase()))
-      : DEFAULT_INGEST_EXTENSIONS
+      : undefined
 
     // Shallow clone to a temp directory
     const cloneDir = mkdtempSync(join(tmpdir(), 'saip-clone-'))
@@ -134,8 +139,8 @@ export const githubCloneSource: IngestionSource = {
           continue
         }
 
-        // Extension filter
-        if (!allowedExts.has(ext)) {
+        // Extension filter (only when an explicit allowlist was requested)
+        if (allowedExts && !allowedExts.has(ext)) {
           skipped.push({ path: filePath, reason: `extension ${ext || '(none)'} not in allowed list` })
           continue
         }
@@ -350,9 +355,17 @@ export const arxivSource: IngestionSource = {
     }
     const xml = await response.text()
     const papers = parseArxivAtom(xml)
+    const totalMatch = xml.match(/<opensearch:totalResults[^>]*>(\d+)<\/opensearch:totalResults>/)
+    const totalResults = totalMatch ? Number(totalMatch[1]) : undefined
 
     const documents: IngestedDocument[] = []
     const errors: Array<{ source?: string; code: string; message: string }> = []
+    if (totalResults !== undefined && Number.isFinite(totalResults) && totalResults > papers.length) {
+      errors.push({
+        code: 'arxiv_result_truncated',
+        message: `arxiv reported ${totalResults} matching papers but this response returned ${papers.length}; raise max_results to fetch all matches`,
+      })
+    }
     const maxPdfBytes = cfg.maxFileSize ?? DEFAULT_MAX_FILE_SIZE
     const pdfDelay = cfg.pdfRequestDelayMs ?? 0
     for (let i = 0; i < papers.length; i++) {
@@ -399,6 +412,7 @@ export const arxivSource: IngestionSource = {
       timestamp: new Date().toISOString(),
       documents,
       ...(latestPublished ? { latestPublished } : {}),
+      ...(totalResults !== undefined ? { totalResults } : {}),
       ...(errors.length ? { errors } : {}),
     }
   },

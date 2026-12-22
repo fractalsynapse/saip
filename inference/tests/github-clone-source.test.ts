@@ -76,6 +76,23 @@ describe('GitHub clone ingestion source — basic cloning', () => {
     rmSync(repoDir, { recursive: true, force: true })
   })
 
+  it('includes every tracked file by default, including images, binaries and extensionless files (#487)', async () => {
+    repoDir = createTestRepo({
+      'README.md': '# Repo\n',
+      'src/tool.mjs': 'export const x = 1\n',
+      'assets/logo.png': new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]),
+      'LICENSE': 'MIT\n',
+      'data.bin': new Uint8Array([0, 1, 2, 255]),
+    })
+    const batch = await githubCloneSource.poll!({ url: repoDir, name: 'all-files' })
+    expect(batch.documents.map((d) => d.source).sort()).toEqual([
+      'all-files/LICENSE', 'all-files/README.md', 'all-files/assets/logo.png', 'all-files/data.bin', 'all-files/src/tool.mjs',
+    ])
+    expect(batch.skipped).toBeUndefined()
+    expect(Array.from(batch.documents.find((d) => d.source.endsWith('logo.png'))!.content)).toEqual([0x89, 0x50, 0x4e, 0x47, 0, 1, 2])
+    rmSync(repoDir, { recursive: true, force: true })
+  })
+
   it('filters files by allowed extensions', async () => {
     repoDir = createTestRepo({
       'readme.md': '# MD\n',

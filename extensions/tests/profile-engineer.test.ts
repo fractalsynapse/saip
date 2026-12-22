@@ -7,6 +7,8 @@ const extensionRoot = fileURLToPath(new URL('../../.saip/extensions', import.met
 
 const collections = [
   { name: 'engineer-knowledge', kind: 'knowledge' as const, sources: [{ type: 'uploads' as const }] },
+  { name: 'fractalsynapse-projects', kind: 'knowledge' as const, sources: [{ type: 'uploads' as const }] },
+  { name: 'arxiv-ml-methods', kind: 'knowledge' as const, sources: [{ type: 'uploads' as const }] },
   { name: 'engineer-knowledge-eval', kind: 'knowledge' as const, evaluation: true, sources: [{ type: 'uploads' as const }] },
   { name: 'engineer-sessions', kind: 'sessions' as const },
   { name: 'engineer-feedback', kind: 'feedback' as const },
@@ -77,6 +79,12 @@ describe('@saip/profile-engineer', () => {
         },
       },
       promotion: { gate: 'profile-benchmark', margin: 0.02 },
+    })
+    const knowledge = compiled.adapters.find((adapter) => adapter.name === 'engineer-knowledge')!
+    expect(knowledge.training).toMatchObject({
+      strategy: 'knowledge_embedding',
+      collections: ['engineer-knowledge', 'fractalsynapse-projects', 'arxiv-ml-methods'],
+      params: { graph_context: true },
     })
     const behavior = compiled.adapters.find((adapter) => adapter.name === 'engineer-behavior')!
     expect(behavior.training).toMatchObject({

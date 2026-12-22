@@ -40,8 +40,9 @@ import type {
   KnowledgeSourceContribution,
   KnowledgeSourceSyncResult,
 } from '@saip/extensions'
-import { BUILTIN_PROCESSORS, processorFor, type DocProcessor, type ProcessMeta } from '../lib/doc-processors.js'
-import { extractStructure } from '../lib/structure-extractor.js'
+import { BUILTIN_PROCESSORS, processorFor, type DocProcessor, type ProcessMeta, type ProcessedDoc } from '../lib/doc-processors.js'
+import { extractDocumentGraph } from '../lib/structure-extractor.js'
+import { collectionGraphKey, rebuildCollectionGraph, type GraphDocumentEntry } from '../lib/collection-graph.js'
 
 /** Filters a document's index entry against a library's selector clause. */
 function inLibrary(entry: DocIndexEntry, filter?: LibraryDefinition['filter']): boolean {
@@ -112,6 +113,13 @@ interface DocIndexEntry {
   origin?: 'upload' | 'source'
   /** Source revision for provenance: Git commit or versioned arxiv id (#422). */
   source_revision?: string
+  /** Binary assets preserved from this document (embedded images or tracked image files). */
+  assets?: Array<{ key: string; mime: string; size_bytes: number; sha256: string; alt?: string; source?: string }>
+}
+
+/** One sync's in-memory index; flushed once instead of rewriting the growing index per document. */
+interface IngestionBatch {
+  index: { documents: Record<string, DocIndexEntry> }
 }
 
 interface IngestInput {
@@ -191,6 +199,7 @@ interface ArxivSearchSyncResult {
   full_text?: boolean
   from_date?: string
   to_date?: string
+  total_results?: number
   fetched: number
   ingested: number
   duplicates: number
@@ -265,6 +274,7 @@ export class DataDocumentsService extends Service {
     this.app.get('/v1/data/collections', (c) => this.listCollections(c))
     this.app.get('/v1/data/collections/:name', (c) => this.getCollection(c))
     this.app.get('/v1/data/collections/:name/status', (c) => this.collectionStatus(c))
+    this.app.get('/v1/data/collections/:name/graph', (c) => this.collectionGraph(c))
     this.app.post('/v1/data/collections/:name/sync', (c) => this.syncCollection(c))
   }
 
@@ -700,7 +710,7 @@ export class DataDocumentsService extends Service {
     return { manifest_key: manifestKey, ...(sourceKey ? { source_key: sourceKey } : {}) }
   }
 
-  private async ingestDocument(input: IngestInput): Promise<IngestResult> {
+  private async ingestDocument(input: IngestInput, batch?: IngestionBatch): Promise<IngestResult> {
     const collection = input.collection
     const collectionDefinition = collection ? this.knowledgeCollections.get(collection) : undefined
     if (collection && !collectionDefinition) {
@@ -717,7 +727,7 @@ export class DataDocumentsService extends Service {
       }
     }
 
-    const meta: ProcessMeta = { sourceType: input.source_type as ProcessMeta['sourceType'], ext: this.extOf(input.source) }
+    const meta: ProcessMeta = { sourceType: input.source_type as ProcessMeta['sourceType'], ext: this.extOf(input.source), source: input.source }
     const hash = 'sha256:' + createHash('sha256').update(input.content).digest('hex')
     if (input.content.byteLength > MAX_BYTES) {
       const message = 'document exceeds size limit'
@@ -746,23 +756,30 @@ export class DataDocumentsService extends Service {
       }
     }
 
-    const index = await this.readIndex()
-    const existing = Object.values(index.documents).find((d) => d.hash === hash)
+    const index = batch?.index ?? await this.readIndex()
+    // Repository/arxiv ingestion is path-addressed: a tracked file must be represented even when
+    // another path happens to have identical bytes (#487). Within the same path/content it still
+    // deduplicates, so collection syncs remain idempotent. Explicit uploads keep content-hash dedup.
+    const existing = Object.values(index.documents).find((d) =>
+      d.hash === hash && (input.origin !== 'source' || d.source === input.source))
     if (existing) {
       if (collection && !existing.collections?.includes(collection)) {
         // Identical bytes are stored once; membership is additive so the same document can
         // participate in a training collection and a held-out evaluation collection.
         existing.collections = [...(existing.collections ?? []), collection]
         index.documents[existing.id] = existing
-        await this.writeIndex(index)
         await this.cfg.storage.put(`knowledge/${existing.id}/manifest.json`, JSON.stringify(existing, null, 2))
-        await this.writeCollectionManifest(collection, index, undefined, 'document_stored')
+        if (!batch) {
+          await this.writeIndex(index)
+          await this.writeCollectionManifest(collection, index, undefined, 'document_stored')
+          if (!this.syncing.has(collection)) await this.rebuildGraph(collection, index)
+        }
       }
       return { ok: true, entry: existing, duplicate: true }
     }
 
     this.ctx.emit('document/uploaded', { source: input.source, source_type: input.source_type })
-    let processed: { intermediate: string; processedBy: string; frontmatter?: Record<string, unknown> }
+    let processed: ProcessedDoc
     try {
       // A processor must never be able to alter the bytes we store: PDF.js takes ownership of its
       // input and can detach the buffer, which would otherwise leave source_key empty/corrupt.
@@ -797,25 +814,60 @@ export class DataDocumentsService extends Service {
     const processedKey = `knowledge/${id}/processed.md`
     entry.source_key = sourceKey
     entry.processed_key = processedKey
-    // Bytes → manifest → index (§1.4). A crash between these leaves an orphan object, never an
-    // index entry pointing at bytes that were never written.
-    await this.cfg.storage.put(sourceKey, input.content)
-    await this.cfg.storage.put(processedKey, processed.intermediate)
-    // #376 Phase 1a: emit structure sidecar alongside processed.md. Derived from processed text,
-    // never authoritative — recomputable from source bytes. Written before manifest so the
-    // bytes → structure → manifest ordering discipline holds (§1.4).
-    const structure = extractStructure(processed.intermediate, meta.ext)
-    await this.cfg.storage.put(`knowledge/${id}/structure.json`, JSON.stringify(structure, null, 2))
+    // Bytes → assets → structure → manifest → index (§1.4). A crash before the manifest leaves an
+    // orphan object, never an index entry pointing at bytes that were never written.
+    const writes: Array<Promise<void>> = [
+      this.cfg.storage.put(sourceKey, input.content),
+      this.cfg.storage.put(processedKey, processed.intermediate),
+    ]
+    const assets: NonNullable<DocIndexEntry['assets']> = []
+    const usedAssetKeys = new Set<string>()
+    for (const asset of processed.assets ?? []) {
+      const rawKey = String(asset.key ?? '').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^_+/, '')
+      if (!rawKey) continue
+      let key = rawKey
+      let suffix = 1
+      while (usedAssetKeys.has(key)) {
+        const dot = rawKey.lastIndexOf('.')
+        key = dot > 0 ? `${rawKey.slice(0, dot)}-${++suffix}${rawKey.slice(dot)}` : `${rawKey}-${++suffix}`
+      }
+      usedAssetKeys.add(key)
+      writes.push(this.cfg.storage.put(`knowledge/${id}/assets/${key}`, asset.data))
+      const sha256 = createHash('sha256').update(asset.data).digest('hex')
+      assets.push({
+        key, mime: asset.mime || 'application/octet-stream', size_bytes: asset.data.byteLength, sha256,
+        ...(asset.alt ? { alt: asset.alt } : {}),
+        ...(asset.source ? { source: asset.source } : {}),
+      })
+    }
+    if (assets.length > 0) entry.assets = assets
+    const structure = extractDocumentGraph(processed.intermediate, meta.ext, {
+      ...(processed.links ? { links: processed.links } : {}),
+      ...(assets.length > 0 ? { assets: assets.map((asset) => ({ key: asset.key, mime: asset.mime, alt: asset.alt })) } : {}),
+    })
+    writes.push(this.cfg.storage.put(`knowledge/${id}/structure.json`, JSON.stringify(structure, null, 2)))
+    // Artifacts can upload concurrently; the manifest is the commit point after all of them.
+    await Promise.all(writes)
     await this.cfg.storage.put(`knowledge/${id}/manifest.json`, JSON.stringify(entry, null, 2))
     index.documents[id] = entry
-    await this.writeIndex(index)
-    // The library views follow the index in the same request: a manifest that lags an upload by a
-    // boot cycle would make a queueing decision on stale membership.
-    await this.materializeLibraries()
-    if (collection) await this.writeCollectionManifest(collection, index, undefined, 'document_stored')
+    if (!batch) {
+      await this.writeIndex(index)
+      await this.materializeLibraries()
+      if (collection) {
+        await this.writeCollectionManifest(collection, index, undefined, 'document_stored')
+        if (!this.syncing.has(collection)) await this.rebuildGraph(collection, index)
+      }
+    }
     this.ctx.emit('data/stored', { kind: 'document', id })
 
     return { ok: true, entry, duplicate: false }
+  }
+
+  /** Commit a sync batch: one index write, one library pass, one collection manifest. */
+  private async flushIngestionBatch(collection: string, batch: IngestionBatch): Promise<void> {
+    await this.writeIndex(batch.index)
+    await this.materializeLibraries()
+    await this.writeCollectionManifest(collection, batch.index)
   }
 
   private async list(c: any) {
@@ -841,6 +893,9 @@ export class DataDocumentsService extends Service {
     await this.materializeLibraries()
     for (const name of memberships) {
       if (this.knowledgeCollections.has(name)) await this.writeCollectionManifest(name, index, undefined, 'document_removed')
+    }
+    for (const name of memberships) {
+      if (this.knowledgeCollections.has(name)) await this.rebuildGraph(name, index)
     }
     return c.body(null, 204)
   }
@@ -873,8 +928,38 @@ export class DataDocumentsService extends Service {
       return c.json({ error: { message: `unknown collection: ${name}`, code: 'not_found' } }, 404)
     }
     // One definition of freshness/sync failures for the inference Data API and the training
-    // profile-loop status surface (#481).
-    return c.json(await readCollectionRuntimeStatus(this.cfg.storage, collection), 200)
+    // profile-loop status surface (#481). The graph summary joins the durability view (#487).
+    const status = await readCollectionRuntimeStatus(this.cfg.storage, collection)
+    let graph: { key: string; generated_at?: string; summary?: unknown } | undefined
+    try {
+      const raw = await this.cfg.storage.get(collectionGraphKey(name))
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        graph = { key: collectionGraphKey(name), generated_at: parsed.generated_at, summary: parsed.summary }
+      }
+    } catch { /* a corrupt graph is reported as absent; training does not depend on this summary */ }
+    return c.json({ ...status, ...(graph ? { graph } : {}) }, 200)
+  }
+
+  /** Read the durable, collection-level linked graph index (#487). */
+  private async collectionGraph(c: any) {
+    const name = c.req.param('name')
+    if (!this.knowledgeCollections.has(name)) {
+      return c.json({ error: { message: `unknown collection: ${name}`, code: 'not_found' } }, 404)
+    }
+    const raw = await this.cfg.storage.get(collectionGraphKey(name))
+    if (!raw) return c.json({ error: { message: `collection "${name}" has no graph index; sync or upload a document first`, code: 'graph_not_materialized' } }, 404)
+    try {
+      return c.json(JSON.parse(raw), 200)
+    } catch {
+      return c.json({ error: { message: `collection "${name}" graph index is not readable JSON`, code: 'graph_unreadable' } }, 500)
+    }
+  }
+
+  /** Rebuild one collection's linked graph index from current member structures and assets. */
+  private async rebuildGraph(collection: string, index?: { documents: Record<string, DocIndexEntry> }): Promise<void> {
+    const current = index ?? await this.readIndex()
+    await rebuildCollectionGraph(this.cfg.storage, collection, Object.values(current.documents) as GraphDocumentEntry[])
   }
 
   private async syncCollection(c: any) {
@@ -889,7 +974,10 @@ export class DataDocumentsService extends Service {
     this.syncing.add(name)
     try {
       const before = await readCollectionInputSnapshot(this.cfg.storage, name)
-      const report = await this.runCollectionSync(collection)
+      const batch: IngestionBatch = { index: await this.readIndex() }
+      const report = await this.runCollectionSync(collection, batch)
+      await this.flushIngestionBatch(name, batch)
+      await this.rebuildGraph(name)
       this.cfg.metrics?.counter('saip_collection_syncs_total', { collection: name, status: report.failed > 0 ? 'failed' : 'success' })
       this.cfg.metrics?.gauge('saip_collection_last_sync_timestamp_seconds', { collection: name }, Date.now() / 1000)
       try {
@@ -916,7 +1004,7 @@ export class DataDocumentsService extends Service {
     }
   }
 
-  private async runCollectionSync(collection: CollectionDefinition): Promise<CollectionSyncReport> {
+  private async runCollectionSync(collection: CollectionDefinition, batch: IngestionBatch): Promise<CollectionSyncReport> {
     const report: CollectionSyncReport = {
       collection: collection.name,
       sources: [],
@@ -929,7 +1017,7 @@ export class DataDocumentsService extends Service {
       const source = sources[index]
       if (source.type === 'uploads') continue
       if (source.type === 'git') {
-        const result = await this.syncGitSource(collection, source as GitCollectionSource, index)
+        const result = await this.syncGitSource(collection, source as GitCollectionSource, index, batch)
         report.sources.push(result)
         report.ingested += result.ingested
         report.duplicates += result.duplicates
@@ -941,7 +1029,7 @@ export class DataDocumentsService extends Service {
         continue
       }
       if (source.type === 'arxiv') {
-        const result = await this.syncArxivSource(collection, source as ArxivCollectionSource, index)
+        const result = await this.syncArxivSource(collection, source as ArxivCollectionSource, index, batch)
         report.sources.push(result)
         report.ingested += result.ingested
         report.duplicates += result.duplicates
@@ -964,7 +1052,7 @@ export class DataDocumentsService extends Service {
           report.failed += 1
           continue
         }
-        const result = await this.syncContributedSource(collection, source as unknown as Record<string, unknown>, index, handler)
+        const result = await this.syncContributedSource(collection, source as unknown as Record<string, unknown>, index, handler, batch)
         report.sources.push(result)
         report.ingested += result.ingested
         report.duplicates += result.duplicates
@@ -983,6 +1071,7 @@ export class DataDocumentsService extends Service {
     source: Record<string, unknown>,
     index: number,
     handler: KnowledgeSourceContribution,
+    batch: IngestionBatch,
   ): Promise<CollectionSourceSyncResult> {
     const type = String(source.type)
     const stateKey = `collections/${collection.name}/sources/${index}-${type}.json`
@@ -1017,7 +1106,7 @@ export class DataDocumentsService extends Service {
             origin: 'source',
             license: input.license,
             revision: input.revision,
-          })
+          }, batch)
           if (ing.ok) return { status: ing.duplicate ? 'duplicate' : 'ingested', id: ing.entry.id }
           return { status: 'failed', error: { code: ing.error.code, message: ing.error.message } }
         },
@@ -1050,6 +1139,7 @@ export class DataDocumentsService extends Service {
     collection: CollectionDefinition,
     source: GitCollectionSource,
     index: number,
+    ingestionBatch: IngestionBatch,
   ): Promise<CollectionSourceSyncResult> {
     const config: IngestionSourceConfig = {
       url: source.url,
@@ -1087,7 +1177,7 @@ export class DataDocumentsService extends Service {
             ...(doc.revision ? { revision: doc.revision } : {}),
             collection: collection.name,
             origin: 'source',
-          })
+          }, ingestionBatch)
           if (!ingested.ok) {
             result.errors.push({
               source: doc.source,
@@ -1115,6 +1205,7 @@ export class DataDocumentsService extends Service {
     collection: CollectionDefinition,
     source: ArxivCollectionSource,
     index: number,
+    ingestionBatch: IngestionBatch,
   ): Promise<CollectionSourceSyncResult> {
     const stateKey = `collections/${collection.name}/sources/${index}-arxiv.json`
     const result: CollectionSourceSyncResult = {
@@ -1147,16 +1238,18 @@ export class DataDocumentsService extends Service {
       const sameCategories = JSON.stringify(previousSearch?.categories ?? []) === JSON.stringify(search.categories ?? [])
       const fullText = (search.full_text ?? source.full_text) === true
       const sameFullText = (previousSearch?.full_text ?? false) === fullText
-      const fromDate = previousSearch && previousSearch.query === search.query && sameCategories && sameFullText
-        ? previousSearch.cursor?.last_published
-        : undefined
-      const toDate = new Date().toISOString()
+      const fromDate = search.from_date
+        ?? (previousSearch && previousSearch.query === search.query && sameCategories && sameFullText
+          ? previousSearch.cursor?.last_published
+          : undefined)
+      const toDate = search.to_date ?? new Date().toISOString()
       const config: ArxivConfig = {
         name: `${collection.name}-${index}`,
         query: search.query,
         ...(search.categories?.length ? { categories: search.categories } : {}),
         ...(search.max_results !== undefined ? { maxResults: search.max_results } : {}),
         ...(fromDate ? { fromDate, toDate, sortOrder: 'ascending' as const } : {}),
+        ...(search.max_file_bytes !== undefined ? { maxFileSize: search.max_file_bytes } : {}),
         fullText,
         pdfRequestDelayMs: ARXIV_SEARCH_DELAY_MS,
       }
@@ -1177,6 +1270,7 @@ export class DataDocumentsService extends Service {
         if (!poll) throw new Error('arxiv source has no poll implementation')
         const batch = await poll.call(arxivSource, config)
         searchResult.fetched = batch.documents.length
+        if (batch.totalResults !== undefined) searchResult.total_results = batch.totalResults
         for (const error of batch.errors ?? []) {
           searchResult.errors.push({
             ...(error.source ? { source: error.source } : {}),
@@ -1199,7 +1293,7 @@ export class DataDocumentsService extends Service {
               ...(doc.revision ? { revision: doc.revision } : {}),
               collection: collection.name,
               origin: 'source',
-            })
+            }, ingestionBatch)
             if (!ingested.ok) {
               searchResult.errors.push({
                 source: doc.source,

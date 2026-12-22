@@ -58,10 +58,10 @@ describe('validateRegistry — happy path', () => {
     const configPath = new URL('../../saip.yaml', import.meta.url)
     const cfg = YAML.parse(readFileSync(configPath, 'utf8'))
     expect(cfg.adapters).toBeUndefined()
-    expect(cfg.extensions).toEqual(['@saip/profile-engineer'])
+    expect(cfg.extensions).toEqual(['@saip/profile-engineer', '@saip/knowledge-parsers'])
     expect(cfg.collections.map((c: any) => c.name)).toEqual([
-      'engineer-knowledge', 'engineer-knowledge-eval',
-      'engineer-sessions', 'engineer-feedback',
+      'engineer-knowledge', 'fractalsynapse-projects', 'arxiv-ml-methods',
+      'engineer-knowledge-eval', 'engineer-sessions', 'engineer-feedback',
       'engineer-sessions-eval', 'engineer-feedback-eval',
     ])
     expect(cfg.collections.filter((c: any) => c.evaluation).length).toBe(3)

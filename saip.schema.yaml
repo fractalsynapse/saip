@@ -348,6 +348,16 @@ properties:
                           type: integer
                           minimum: 1
                           description: Maximum papers returned for this saved search.
+                        from_date:
+                          type: string
+                          description: Inclusive lower submittedDate bound (ISO-8601); absent resumes from the previous sync cursor.
+                        to_date:
+                          type: string
+                          description: Inclusive upper submittedDate bound (ISO-8601); absent defaults to now.
+                        max_file_bytes:
+                          type: integer
+                          minimum: 1
+                          description: Per-paper PDF size ceiling in bytes; larger papers fall back to the abstract and are reported.
                         full_text:
                           type: boolean
                           description: Download each paper's PDF and ingest it as a .pdf document; falls back to the abstract when retrieval fails.

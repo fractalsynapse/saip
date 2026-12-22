@@ -32,6 +32,7 @@ services:
       # the controlled root and the workspace-linked package must already be visible to the gateway.
       - ../.saip/extensions:/app/.saip/extensions:ro
       - ../profile-engineer:/app/profile-engineer:ro
+      - ../knowledge-parsers:/app/knowledge-parsers:ro
     environment:
       # Reach the engine by service name on the compose network.
       SAIP_VLLM_BASE_URL: http://vllm:8000/v1

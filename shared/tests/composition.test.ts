@@ -327,6 +327,21 @@ describe('compileComposition', () => {
     }]
     expect(compileComposition(withFullText).errors).toEqual([])
 
+    const bounded = validInput()
+    bounded.collections![0].sources = [{
+      type: 'arxiv',
+      searches: [{ query: '"machine learning methods"', from_date: '2025-12-22T00:00:00Z', to_date: '2026-12-22T23:59:59Z', max_file_bytes: 52428800 }],
+    }]
+    expect(compileComposition(bounded).errors).toEqual([])
+
+    const badDates = validInput()
+    badDates.collections![0].sources = [{ type: 'arxiv', searches: [{ query: 'LoRA', from_date: 'not-a-date' }] }]
+    expect(compileComposition(badDates).errors.some((e) => e.code === 'invalid_source')).toBe(true)
+
+    const badBytes = validInput()
+    badBytes.collections![0].sources = [{ type: 'arxiv', searches: [{ query: 'LoRA', max_file_bytes: 0 }] }]
+    expect(compileComposition(badBytes).errors.some((e) => e.code === 'invalid_source')).toBe(true)
+
     const badFullText = validInput()
     badFullText.collections![0].sources = [{
       type: 'arxiv',

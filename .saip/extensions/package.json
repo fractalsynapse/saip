@@ -4,6 +4,7 @@
   "private": true,
   "description": "Controlled extension root for the repository checkout; first-party packages are linked here by the workspace install",
   "dependencies": {
-    "@saip/profile-engineer": "workspace:*"
+    "@saip/profile-engineer": "workspace:*",
+    "@saip/knowledge-parsers": "workspace:*"
   }
 }

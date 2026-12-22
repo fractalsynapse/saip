@@ -190,3 +190,24 @@ describe('extension root resolution', () => {
     expect(resolveExtensionsRoot({ env: {} })).toBe(join(process.cwd(), '.saip', 'extensions'))
   })
 })
+
+describe('first-party knowledge-parsers package (#487)', () => {
+  it('loads its inference processors from the repository extension root', async () => {
+    const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
+    const result = await loadExtensions({
+      rootDir: join(repoRoot, '.saip', 'extensions'),
+      packages: ['@saip/knowledge-parsers'],
+      targets: ['inference'],
+    })
+    expect(result.valid, result.errors.map((e) => e.message).join('; ')).toBe(true)
+    expect(result.inferenceContributions.map((c) => `${c.kind}:${c.name}`)).toEqual([
+      'document-processor:json-processor',
+      'document-processor:yaml-toml-processor',
+      'document-processor:markup-processor',
+      'document-processor:extra-code-processor',
+      'document-processor:plain-text-processor',
+      'document-processor:image-processor',
+      'document-processor:binary-text-fallback-processor',
+    ])
+  })
+})

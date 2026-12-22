@@ -14,6 +14,14 @@ collections:
     sources:
       - type: uploads
         formats: ['.md', '.txt', '.pdf', '.docx']
+  - name: fractalsynapse-projects
+    kind: knowledge
+    sources:
+      - type: uploads
+  - name: arxiv-ml-methods
+    kind: knowledge
+    sources:
+      - type: uploads
   - name: engineer-knowledge-eval
     kind: knowledge
     description: Held-out fidelity set
@@ -51,10 +59,10 @@ describe('knowledge collections', () => {
     const res = await app.request('/v1/data/collections')
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.total).toBe(2)
-    expect(body.entries.map((e: any) => e.name)).toEqual(['engineer-knowledge', 'engineer-knowledge-eval'])
-    expect(body.entries[0]).toMatchObject({ kind: 'knowledge', evaluation: false, members: [], count: 0 })
-    expect(body.entries[1]).toMatchObject({ kind: 'knowledge', evaluation: true, members: [], count: 0 })
+    expect(body.total).toBe(4)
+    expect(body.entries.map((e: any) => e.name)).toEqual(['engineer-knowledge', 'fractalsynapse-projects', 'arxiv-ml-methods', 'engineer-knowledge-eval'])
+    expect(body.entries.find((e: any) => e.name === 'engineer-knowledge')).toMatchObject({ kind: 'knowledge', evaluation: false, members: [], count: 0 })
+    expect(body.entries.find((e: any) => e.name === 'engineer-knowledge-eval')).toMatchObject({ kind: 'knowledge', evaluation: true, members: [], count: 0 })
     expect(JSON.parse((await storage.get('collections/engineer-knowledge/manifest.json'))!)).toMatchObject({
       name: 'engineer-knowledge', evaluation: false, count: 0,
     })
@@ -156,6 +164,14 @@ collections:
     kind: knowledge
     sources:
       - type: uploads
+  - name: fractalsynapse-projects
+    kind: knowledge
+    sources:
+      - type: uploads
+  - name: arxiv-ml-methods
+    kind: knowledge
+    sources:
+      - type: uploads
   - name: engineer-sessions
     kind: sessions
   - name: engineer-feedback
@@ -171,6 +187,6 @@ collections:
 `),
     })
     const list = await (await app.request('/v1/data/collections')).json()
-    expect(list.entries.map((entry: any) => entry.name)).toEqual(['engineer-knowledge'])
+    expect(list.entries.map((entry: any) => entry.name)).toEqual(['engineer-knowledge', 'fractalsynapse-projects', 'arxiv-ml-methods'])
   })
 })

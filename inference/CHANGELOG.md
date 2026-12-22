@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Knowledge imports, typed parsers and graph index (#487).** Repository sync now includes every tracked file by default; the new `@saip/knowledge-parsers` extension covers structured/config/markup/code/image/fallback formats; PDF/DOCX images are preserved as assets; per-document structure graphs and collection graph indexes link docs, sections/symbols, assets and cross-document references; arxiv saved searches support date/size bounds and total-result accounting; knowledge rows can carry graph context for reconstructability.
 - **Durable collection snapshots and review-batch dirty signals (#483).** Collection syncs write `collections/<name>/input-snapshot.json` only when content changes; completed review batches write `reviews/batches/<id>.json` and mark feedback collections dirty once with batch/snapshot ids; model-review records no longer mark dirty individually.
 - **Review failed gauge and shared collection runtime status (#481).** The review service emits `saip_reviews_failed` alongside `saip_reviews_pending`; collection status responses now include freshness and dirty-state fields from the shared `readCollectionRuntimeStatus` helper.
 - **Compose stack extension mount (#456).** The inference-api container mounts `.saip/extensions` at `/app/.saip/extensions` and `profile-engineer` at `/app/profile-engineer` read-only with `SAIP_EXTENSIONS_DIR` set; the image builds `@saip/extensions`, allowing the shipped `@saip/profile-engineer` definitions to load on boot.

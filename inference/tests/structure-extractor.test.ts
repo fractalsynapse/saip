@@ -164,7 +164,7 @@ describe('extractStructure — type dispatch', () => {
   })
 
   it('returns minimal structure for unknown extensions', () => {
-    const graph = extractStructure('some content', '.py')
+    const graph = extractStructure('some content', '.xyz')
     expect(graph.structured_by).toContain('minimal')
     expect(graph.nodes).toHaveLength(1)
     expect(graph.nodes[0].type).toBe('document')

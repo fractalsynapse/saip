@@ -80,6 +80,14 @@ collections:
     kind: knowledge
     sources:
       - type: uploads
+  - name: fractalsynapse-projects
+    kind: knowledge
+    sources:
+      - type: uploads
+  - name: arxiv-ml-methods
+    kind: knowledge
+    sources:
+      - type: uploads
   - name: engineer-sessions
     kind: sessions
   - name: engineer-feedback

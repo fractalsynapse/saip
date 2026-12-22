@@ -163,20 +163,22 @@ If this returns an error, double-check your credentials and endpoint URL. See [T
 
 ### Extension packages in the inference container
 
-The shipped `saip.yaml` loads `@saip/profile-engineer` through the extension root. The stock
-`inference/docker-compose.yml` mounts the controlled root and the workspace-linked package into the
-gateway read-only, so boot can resolve the profile without baking packages into the image:
+The shipped `saip.yaml` loads `@saip/profile-engineer` and `@saip/knowledge-parsers` through the
+extension root. The stock `inference/docker-compose.yml` mounts the controlled root and both
+workspace-linked packages into the gateway read-only, so boot can resolve the profile and parser
+processors without baking packages into the image:
 
 ```yaml
 volumes:
   - ../.saip/extensions:/app/.saip/extensions:ro
   - ../profile-engineer:/app/profile-engineer:ro
+  - ../knowledge-parsers:/app/knowledge-parsers:ro
 environment:
   SAIP_EXTENSIONS_DIR: /app/.saip/extensions
 ```
 
-The relative symlink in `.saip/extensions/node_modules/@saip/profile-engineer` resolves to
-`/app/profile-engineer` inside the container. If a deployment uses a different workspace layout,
+The relative symlinks in `.saip/extensions/node_modules/@saip/profile-engineer` and
+`@saip/knowledge-parsers` resolve to `/app/profile-engineer` and `/app/knowledge-parsers` inside the container. If a deployment uses a different workspace layout,
 mount the extension root at `/app/.saip/extensions` and the package target at the path its symlink
 names. A missing root fails closed with `unknown_adapter_ref@users[0] (default).adapters.inference`
 instead of serving a partial profile. Boot never installs packages: after changing an extension

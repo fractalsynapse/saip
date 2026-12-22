@@ -14,7 +14,7 @@ export default {
       description: 'Knowledge leg: continued pretraining over the engineer knowledge collections',
       plugin: 'knowledge_embedding',
       base: BASE,
-      collections: ['engineer-knowledge'],
+      collections: ['engineer-knowledge', 'fractalsynapse-projects', 'arxiv-ml-methods'],
       benchmark: 'engineer-knowledge-suite',
       params: {
         chunk_chars: 1600,
@@ -23,6 +23,7 @@ export default {
         lora_r: 32,
         lora_alpha: 64,
         code_weight: 2,
+        graph_context: true,
       },
     },
     {
