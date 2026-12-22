@@ -26,7 +26,7 @@ describe('@saip/profile-engineer', () => {
     expect(result.valid).toBe(true)
     expect(result.extensions[0]).toMatchObject({
       packageName: '@saip/profile-engineer',
-      packageVersion: '0.8.0',
+      packageVersion: '0.8.1',
       apiVersion: 1,
     })
     expect(result.definitions.strategies.map((strategy) => strategy.name)).toEqual([
