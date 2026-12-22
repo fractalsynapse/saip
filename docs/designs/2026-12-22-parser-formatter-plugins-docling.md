@@ -1,0 +1,88 @@
+# Parser/formatter plugins and Docling V2 PDF pipeline
+
+## Goal
+
+Document ingestion must be composed of small, independently replaceable plugins. Every parser and
+every formatter has its own plugin file; the gateway/core only owns contracts, registry dispatch and
+storage. PDF ingestion moves from raw PDF.js page text to a resource-isolated Docling V2 service
+based on Granite Docling V2 (DocLang output), while PDF.js remains an explicit fallback.
+
+## Parser and formatter boundaries
+
+- A parser plugin accepts raw bytes plus `ProcessMeta` and returns either a `ProcessedDoc` (simple
+  parsers) or an intermediate value for its formatter plugin.
+- A formatter plugin owns conversion of a parser's intermediate value into canonical SAIP Markdown,
+  assets and links. The Docling Markdown formatter is the first formatter introduced by this change.
+- Core built-ins (`markdown`, `code`, `jsonl`, `pdf-pdfjs`, `docx`) move out of
+  `inference/src/lib/doc-processors.ts` into one file per parser under
+  `inference/src/plugins/document-processors/`. `doc-processors.ts` keeps contracts and dispatch only.
+- `@saip/knowledge-parsers` splits its seven bundled processors into one file per plugin under
+  `plugins/parsers/`; `inference.js` becomes a thin registration manifest. Shared helpers live under
+  `lib/`.
+- `DocProcessor`/`DocumentProcessorContribution` gain an optional numeric `priority`. Dispatch picks
+  the highest-priority accepting processor; equal priority preserves registration order. This lets a
+  configured Docling parser override the PDF.js fallback without letting the repository fallback
+  override specific built-ins.
+- A formatter can be a separate plugin module imported by its parser. Formatter output carries both
+  parser and formatter identities in `processedBy` so provenance stays visible in manifests and logs.
+
+## Docling V2 service
+
+- Granite Docling V2 500M is the default open model preset (`granite_docling_v2_500m`); 2B is
+  configurable through `SAIP_DOCLING_VLM_PRESET`. The service runs behind the `docling` Compose profile
+  with no GPU reservation by default and explicit CPU/memory limits.
+- The sidecar is pinned to `quay.io/docling-project/docling-serve-cpu:v1.43.0`; the gateway never
+  upgrades its serving vLLM image to satisfy Docling's VLM runtime.
+- The Docling parser submits `/v1/convert/file/async`, polls `/v1/status/poll/:id`, and fetches
+  `/v1/result/:id`. It requests PDF → Markdown + Docling JSON with DocLang, embedded picture images,
+  VLM pipeline, and a configurable page-break placeholder.
+- PDF selection:
+  - `SAIP_PDF_PARSER=auto` (default): Docling when `SAIP_DOCLING_BASE_URL` is set, otherwise PDF.js.
+  - `SAIP_PDF_PARSER=docling`: require Docling; a missing URL or failed service is a fail-visible
+    processing error (no silent fallback).
+  - `SAIP_PDF_PARSER=pdfjs`: force the always-local fallback.
+- The Docling Markdown formatter:
+  - preserves real Markdown headings and paragraphs; never inserts synthetic `# Page N` headings;
+  - converts configured page-break placeholders to page-provenance comments;
+  - removes page headers/footers identified in Docling JSON furniture (`page_header`/`page_footer`)
+    from the document body;
+  - extracts embedded `data:image/...;base64,...` pictures into stable asset keys, deduplicates by
+    content hash, rewrites Markdown links to `assets/<key>`, and emits image links;
+  - keeps tables/formulas as Docling's Markdown rendering (Markdown tables and LaTeX), and fails
+    visibly when the service returns no Markdown content.
+- Images remain byte-preserved assets. If Docling returns no embedded image for a picture, source PDF
+  bytes remain authoritative and the existing PDF.js image extraction path remains available.
+
+## File layout
+
+```text
+inference/src/lib/doc-processors.ts                 contracts, registry, priority dispatch
+inference/src/plugins/document-processors/
+  markdown.ts  code.ts  jsonl.ts  pdf-pdfjs.ts  docx.ts
+knowledge-parsers/
+  inference.js                                      registration manifest only
+  lib/ text.js assets.js docling-client.js
+  plugins/parsers/
+    json.js yaml-toml.js markup.js extra-code.js plain-text.js image.js
+    binary-fallback.js pdf-docling.js
+  plugins/formatters/
+    docling-markdown.js
+```
+
+## Failure modes and verification
+
+- Missing sidecar in `docling`/`auto`-with-URL mode produces an explicit `pdf-docling-processor`
+  error; missing sidecar in `auto` with no URL uses PDF.js.
+- Malformed/partial Docling responses, failed tasks, timeouts and empty Markdown are explicit errors.
+- Hermetic tests cover plugin registration/order, priority dispatch, built-in compatibility, Docling
+  async client fields/polling/failure, formatter headings/page provenance/furniture removal/embedded
+  image preservation, and absence of synthetic page headings.
+- Compose checks assert the pinned image, profile, resource limits, no GPU reservation, and health
+  probe.
+- Live evidence records one real arXiv PDF through Granite Docling V2 500M (and optionally 2B) before
+  the arXiv collection is re-processed.
+
+## Non-goals
+
+No serving-vLLM upgrade, no silent deletion/rewrite of source PDFs, no mandatory Docling dependency for
+deployments that leave it unconfigured, and no unrelated changes to storage/training contracts.
