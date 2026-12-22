@@ -595,8 +595,9 @@ Reports the collection's member count and the latest per-source sync state read 
 `collections/<name>/sources/<index>-<type>.json`: `last_sync_at`, `fetched`, `ingested`, `duplicates`,
 `failed` and `errors`. Push-only (`uploads`) sources are listed with `push_source: true`. The response
 also carries `freshness_at`, `freshness_seconds`, `sync_failures` (errors + failed items), `evaluation`
-and the durable `dirty` / `dirty_at` / `dirty_reason` marker state from the shared
-`readCollectionRuntimeStatus` reader. Unknown collections return `404 not_found`. Successful and failed
+and the durable `dirty` / `dirty_at` / `dirty_reason` marker state, plus `dirty_snapshot_id` /
+`dirty_batch_id` when the marker came from a collection snapshot or completed review batch, from the
+shared `readCollectionRuntimeStatus` reader. Unknown collections return `404 not_found`. Successful and failed
 sync attempts also emit `saip_collection_syncs_total{collection,status}` and
 `saip_collection_last_sync_timestamp_seconds{collection}`. A sync whose content digest changed writes
 `collections/<name>/input-snapshot.json` and marks the collection dirty with its snapshot id; a repeated
