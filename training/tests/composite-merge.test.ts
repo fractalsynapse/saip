@@ -14,7 +14,7 @@
  * container-side paths, the per-file hashes, and the failure taxonomy — not that a merge "looks wired up".
  */
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, existsSync, readFileSync, readdirSync } from 'node:fs'
+import { mkdtempSync, existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from 'cordis'
@@ -70,7 +70,7 @@ describe('the merge command the worker is asked to run (#245)', () => {
       const out = join(dir, 'composites', 'default-agent', 'v000001')
       require('node:fs').mkdirSync(out, { recursive: true })
       require('node:fs').writeFileSync(join(out, 'adapter_model.safetensors'), 'weights')
-      require('node:fs').writeFileSync(join(out, 'adapter_config.json'), '{}')
+      require('node:fs').writeFileSync(join(out, 'adapter_config.json'), '{"r":32}')
       return { code: 0, stdout: '', stderr: '' }
     }, dir)
 
@@ -105,6 +105,74 @@ describe('the merge command the worker is asked to run (#245)', () => {
     const { svc } = await boot(async () => { called = true; return { code: 0, stdout: '', stderr: '' } }, dir)
     await expect(svc.merge(plan({ merge: 'ties' }))).rejects.toThrow(/ties/)
     expect(called, 'the container was asked to run a merge the backend does not implement').toBe(false)
+  })
+
+  it('materializes promoted component artifacts from storage into the worker adapter input (#458)', async () => {
+    // The worker only reads its bind-mounted /app/data. Previously the gateway passed the path but
+    // never put the promoted bytes there, so a real merge depended on someone copying R2 files by
+    // hand. The merge must pull the exact component model + config, overwriting any stale local copy.
+    const dir = mkdtempSync(join(tmpdir(), 'saip-merge-'))
+    const { svc } = await boot(async (_c, a) => {
+      const root = join(dir, 'adapters')
+      expect(readFileSync(join(root, 'general', 'v000001', 'adapter_model.safetensors'), 'utf8')).toBe('weights-general-1')
+      expect(JSON.parse(readFileSync(join(root, 'general', 'v000001', 'adapter_config.json'), 'utf8')).r).toBe(16)
+      expect(readFileSync(join(root, 'coding', 'v000005', 'adapter_model.safetensors'), 'utf8')).toBe('weights-coding-5')
+      expect(JSON.parse(readFileSync(join(root, 'coding', 'v000005', 'adapter_config.json'), 'utf8')).r).toBe(16)
+      const out = a[a.indexOf('--out') + 1]!.replace('/app/data', dir)
+      mkdirSync(out, { recursive: true })
+      writeFileSync(join(out, 'adapter_model.safetensors'), 'merged-weights')
+      writeFileSync(join(out, 'adapter_config.json'), '{"r":32}')
+      return { code: 0, stdout: '', stderr: '' }
+    }, dir)
+    // Stale local files from an older artifact must not survive the refresh.
+    mkdirSync(join(dir, 'adapters', 'general', 'v000001'), { recursive: true })
+    writeFileSync(join(dir, 'adapters', 'general', 'v000001', 'adapter_model.safetensors'), 'stale-weights')
+    writeFileSync(join(dir, 'adapters', 'general', 'v000001', 'adapter_config.json'), '{"r":1}')
+
+    await svc.merge(plan())
+    expect(existsSync(join(dir, 'adapters', 'coding', 'v000005', 'adapter_model.safetensors'))).toBe(true)
+  })
+
+  it('refuses a composite whose merged rank exceeds the serving profile max_lora_rank before executing (#458)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'saip-merge-'))
+    const storage = new MemoryStorage()
+    await seedComponents(storage, { general: 1, coding: 5 })
+    const ctx = new Context() as any
+    let called = false
+    await ctx.plugin(CompositeMergeService, {
+      storage, dataDir: dir, container: 'axolotl-worker', maxLoraRank: 31,
+      run: async () => { called = true; return { code: 0, stdout: '', stderr: '' } },
+    })
+    let err: any
+    try { await ctx.compositeMerge.merge(plan()) } catch (e) { err = e }
+    expect(err?.code).toBe('merge_rank_exceeds_serving')
+    expect(err?.message).toMatch(/would merge to rank 32/)
+    expect(err?.message).toMatch(/max_lora_rank 31/)
+    expect(called, 'a composite the serving profile cannot load must not reach the worker').toBe(false)
+    const index = JSON.parse((await storage.get('adapters/_index.json'))!)
+    expect(index.adapters['default-agent']).toBeUndefined()
+  })
+
+  it('refuses to upload a merge whose actual output rank exceeds the serving max_lora_rank (#458)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'saip-merge-'))
+    const storage2 = new MemoryStorage()
+    await seedComponents(storage2, { general: 1, coding: 5 })
+    const ctx = new Context() as any
+    await ctx.plugin(CompositeMergeService, {
+      storage: storage2, dataDir: dir, container: 'axolotl-worker', maxLoraRank: 32,
+      run: async (_c, a) => {
+        const out = a[a.indexOf('--out') + 1]!.replace('/app/data', dir)
+        mkdirSync(out, { recursive: true })
+        writeFileSync(join(out, 'adapter_model.safetensors'), 'merged-weights')
+        writeFileSync(join(out, 'adapter_config.json'), '{"r":64}')
+        return { code: 0, stdout: '', stderr: '' }
+      },
+    })
+    let err: any
+    try { await ctx.compositeMerge.merge(plan()) } catch (e) { err = e }
+    expect(err?.code).toBe('merge_rank_exceeds_serving')
+    expect(err?.message).toMatch(/has rank 64/)
+    expect(await storage2.get('adapters/default-agent/v000001/adapter_model.safetensors')).toBeUndefined()
   })
 
   it('reports a missing component as an error naming it, before executing anything', async () => {

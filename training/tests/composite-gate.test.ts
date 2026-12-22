@@ -45,6 +45,7 @@ async function app(scores: Record<string, number | 'fail'>, gate?: { gate: strin
   const storage = new MemoryStorage()
   for (const id of ['general', 'coding']) {
     await storage.put(`adapters/${id}/v000001/adapter_model.safetensors`, `bytes-${id}`)
+    await storage.put(`adapters/${id}/v000001/adapter_config.json`, JSON.stringify({ r: 16, lora_alpha: 32, peft_type: 'LORA' }))
     await storage.put(`adapters/${id}/v000001/manifest.json`, JSON.stringify({ files: [] }))
   }
   await storage.put('adapters/_index.json', JSON.stringify({

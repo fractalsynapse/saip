@@ -50,8 +50,13 @@ serviceProfiles:
       language_model_only: true
       enforce_eager: true
       enable_lora: true
-      max_loras: 4
-      max_lora_rank: 32
+      # A rank-128 ceiling leaves room for one LoRA slot under the 7 GiB ceiling. Cap concurrency
+      # so the Mamba blocks fit; two slots leave too little KV cache at 24,576 context.
+      max_num_seqs: 4
+      max_loras: 1
+      # weighted_linear composites sum the ranks of their components: three rank-32 engineer legs
+      # become a rank-96 adapter. 128 is the lowest vLLM-supported --max-lora-rank that fits it.
+      max_lora_rank: 128
       # Tool calling must be enabled here or the gateway's forwarded `tools` (inference #239)
       # reaches an engine that answers every request with
       #   502 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser
@@ -72,15 +77,16 @@ serviceProfiles:
       kv_cache_dtype: auto
       language_model_only: true
       enforce_eager: false
-      # Measured on an RTX 3080 Laptop: with CUDA graphs on and 65,536 context, the memory
-      # budget holds 236 Mamba cache blocks, and vLLM refuses to start when its default
-      # max_num_seqs (256) exceeds that. Every sequence pins one fixed-size delta-net block
-      # (48 MiB here) regardless of length — this is the concurrency cost of hybrid
-      # attention, enforced at boot.
-      max_num_seqs: 128
+      # Measured on an RTX 3080 Laptop: with CUDA graphs on, rank-128 LoRA capacity and a 65,536
+      # context, 64 sequences leave enough Mamba blocks and KV cache to boot reliably. vLLM
+      # refuses to start when max_num_seqs exceeds the blocks the budget can hold; every sequence
+      # pins one fixed-size delta-net block (48 MiB here) regardless of length.
+      max_num_seqs: 64
       enable_lora: true
-      max_loras: 4
-      max_lora_rank: 32
+      # Two rank-128 slots hold candidate + incumbent and still leave KV cache at 65,536 context;
+      # four slots consumed ~1.4 GiB more and left too little for one full-length request.
+      max_loras: 2
+      max_lora_rank: 128
       # Tool calling must be enabled here or the gateway's forwarded `tools` (inference #239)
       # reaches an engine that answers every request with
       #   502 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser

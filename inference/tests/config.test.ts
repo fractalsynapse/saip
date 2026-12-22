@@ -54,6 +54,12 @@ describe('loadConfig', () => {
     const cfg = loadConfig(repoConfig)
     expect(Object.keys(cfg.serviceProfiles).sort()).toEqual(['full-loop-12gb', 'inference-8gb'])
     expect(cfg.serviceProfiles['inference-8gb'].vram_ceiling_gib).toBe(7.0)
+    expect(cfg.serviceProfiles['inference-8gb'].engine.max_lora_rank).toBe(128)
+    expect(cfg.serviceProfiles['inference-8gb'].engine.max_loras).toBe(1)
+    expect(cfg.serviceProfiles['inference-8gb'].engine.max_num_seqs).toBe(4)
+    expect(cfg.serviceProfiles['full-loop-12gb'].engine.max_lora_rank).toBe(128)
+    expect(cfg.serviceProfiles['full-loop-12gb'].engine.max_loras).toBe(2)
+    expect(cfg.serviceProfiles['full-loop-12gb'].engine.max_num_seqs).toBe(64)
     // Unpinned on purpose: a pin in the shipped config would cap a 16 GB dev machine at the
     // 8 GB tier forever. Resolution picks the highest tier the probed card satisfies.
     expect(cfg.serviceProfile).toBeUndefined()

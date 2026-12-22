@@ -34,10 +34,10 @@ different vLLM version — see [Version drift](#version-drift).
 | **`kv_cache_dtype`** | `auto` (16-bit) | `auto` (16-bit) |
 | **`language_model_only`** | `true` | `true` |
 | **`enforce_eager`** | `true` | `false` |
-| **`max_num_seqs`** | unset (engine default) | **128** — see [Mamba cache blocks](#mamba-cache-blocks-the-concurrency-ceiling) |
-| **`enable_lora` / `max_loras` / `max_lora_rank`** | `true` / 4 / 16 | `true` / 4 / 16 |
-| **Measured peak** | 6,988 MiB (6.82 GiB) | 10,150 MiB (9.91 GiB) |
-| **Measured KV capacity** | 25,967 tokens | 104,057 tokens |
+| **`max_num_seqs`** | **4** — see [Mamba cache blocks](#mamba-cache-blocks-the-concurrency-ceiling) | **64** — see [Mamba cache blocks](#mamba-cache-blocks-the-concurrency-ceiling) |
+| **`enable_lora` / `max_loras` / `max_lora_rank`** | `true` / 1 / 128 | `true` / 2 / 128 |
+| **Measured peak** | 7,024 MiB (6.86 GiB) | 10,014 MiB (9.78 GiB) |
+| **Measured KV capacity** | 25,039 tokens | 81,044 tokens |
 | **Verified on** | RTX 3080 Laptop, vLLM 0.31.0 | RTX 3080 Laptop, vLLM 0.31.0 |
 | **Training** | not supported | bf16 LoRA, `sequence_len` 2048 |
 
@@ -267,8 +267,14 @@ via `linear_attn.in_proj_qkv` / `in_proj_z` / `out_proj`.
 
 Constraints that fail at load time rather than degrading quietly:
 
-- **`max_lora_rank` must equal the highest rank among your adapters.** Setting it far
-  above what you use wastes VRAM; rank 16 matches `adapter.default_rank`.
+- **`max_lora_rank` must cover the highest rank the engine will load.** A `weighted_linear`
+  composite's rank is the sum of its component ranks: three rank-32 engineer legs merge to rank 96,
+  so both shipped profiles declare 128 (the lowest vLLM-supported ceiling above 64). Composite
+  compilation fails closed when the implied or actual merged rank exceeds the smallest declared
+  LoRA-enabled serving profile ceiling. The 8 GB tier keeps one rank-128 slot (with `max_num_seqs: 4`
+  so the Mamba blocks fit); the 12 GB tier uses two slots so a paired gate can hold candidate and
+  incumbent, with four rank-128 slots exceeding the KV-cache budget on the 16 GB card. Setting the
+  rank far above what you use wastes VRAM.
 - **DoRA adapters are rejected** (`lora_magnitude_vector is unsupported LoRA weight`).
 - **`embed_tokens` / `lm_head` modules in an adapter are rejected** (`unsupported LoRA
   weight`). The compiler must not emit them.

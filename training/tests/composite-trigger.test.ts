@@ -234,6 +234,52 @@ describe('POST /v1/learning/compiles (#245)', () => {
  * `createApp()`.
  */
 describe('the deployed promotion chain recompiles composites (#245)', () => {
+  it('derives the composite rank ceiling from the strictest LoRA-enabled serving profile (#458)', async () => {
+    const { createApp } = await import('../src/index.js')
+    const dataDir = mkdtempSync(join(tmpdir(), 'saip-root-rank-'))
+    const rootStorage = new MemoryStorage()
+    for (const id of ['general', 'coding']) {
+      await rootStorage.put(`adapters/${id}/v000001/adapter_model.safetensors`, `bytes-${id}`)
+      await rootStorage.put(`adapters/${id}/v000001/adapter_config.json`, JSON.stringify({ r: 16, lora_alpha: 32, peft_type: 'LORA' }))
+      await rootStorage.put(`adapters/${id}/v000001/manifest.json`, JSON.stringify({ files: [] }))
+    }
+    await rootStorage.put('adapters/_index.json', JSON.stringify({
+      adapters: { general: { latest: 1, versions: {} }, coding: { latest: 1, versions: {} } },
+    }))
+    let called = false
+    const ctx = (await createApp({
+      storage: rootStorage,
+      security: { dev_mode: true },
+      config: {
+        security: { dev_mode: true },
+        serviceProfiles: {
+          small: { min_vram_gib: 8, min_capability: 7.5, vram_ceiling_gib: 7, engine: { enable_lora: true, max_lora_rank: 31 } },
+          large: { min_vram_gib: 12, min_capability: 8, vram_ceiling_gib: 11, engine: { enable_lora: true, max_lora_rank: 128 } },
+        },
+      } as any,
+      env: { SAIP_STORAGE: 'memory', SAIP_TRAINING_DATA_DIR: dataDir, SAIP_ADAPTER_OUTPUT_DIR: dataDir },
+      mergeRun: async () => { called = true; return { code: 0, stdout: '', stderr: '' } },
+      adapters: [
+        { name: 'general', scope: 'global', trainable: true, base: 'Qwen/Qwen3.5-4B', training: { strategy: 'corrective_sft', data_scopes: ['sessions'] } },
+        { name: 'coding', scope: 'domain', trainable: true, base: 'Qwen/Qwen3.5-4B', training: { strategy: 'corrective_sft', data_scopes: ['sessions'] } },
+        {
+          name: 'default-agent', scope: 'user', trainable: false,
+          composite: { gain: 1, merge: 'weighted_linear', components: [{ adapter: 'general', weight: 1 }, { adapter: 'coding', weight: 1 }] },
+        },
+      ] as any,
+    })) as any
+    let err: any
+    try {
+      await ctx.compositeMerge.merge({
+        name: 'default-agent', gain: 1, merge: 'weighted_linear', base: 'Qwen/Qwen3.5-4B',
+        components: [{ id: 'general', version: 1, weight: 1 }, { id: 'coding', version: 1, weight: 1 }],
+      })
+    } catch (e) { err = e }
+    expect(err?.code).toBe('merge_rank_exceeds_serving')
+    expect(err?.message).toMatch(/max_lora_rank 31/)
+    expect(called, 'the worker must not run when the serving ceiling is exceeded').toBe(false)
+  })
+
   it('compiles a composite when a leaf promotes through the event, even with no job record', async () => {
     const { createApp } = await import('../src/index.js')
     const dataDir = mkdtempSync(join(tmpdir(), 'saip-root-'))
@@ -244,6 +290,7 @@ describe('the deployed promotion chain recompiles composites (#245)', () => {
     for (const id of ['general', 'coding']) {
       await rootStorage.put(`adapters/${id}/v000001/adapter_model.safetensors`, `bytes-${id}`)
       await rootStorage.put(`adapters/${id}/v000010/adapter_model.safetensors`, `bytes-${id}`)
+      await rootStorage.put(`adapters/${id}/v000001/adapter_config.json`, JSON.stringify({ r: 16, lora_alpha: 32, peft_type: 'LORA' }))
       await rootStorage.put(`adapters/${id}/v000001/manifest.json`, JSON.stringify({ files: [] }))
     }
     await rootStorage.put('adapters/_index.json', JSON.stringify({
