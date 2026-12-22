@@ -16,6 +16,7 @@ import { resolveJobLinkage, type JobRequest } from '../lib/job-linkage.js'
 import { JobStore, findSecretParam, newJobId } from '../lib/job-store.js'
 import { jobTransitionHook, type MetricsLike } from '../lib/lifecycle-metrics.js'
 import { clearDirtyCollection, listDirtyCollections, resolveScopes } from '@saip/shared'
+import { collectProfileLoopStatus } from '../lib/profile-loop-status.js'
 import type { TrainingStrategyPlugin } from '../lib/strategy.js'
 import {
   strategyInputFingerprint,
@@ -507,9 +508,19 @@ export class LearningApiService extends Service {
           dirty_collections: markers.filter((marker) => used.has(marker.collection)).map((marker) => marker.collection),
           latest_run: runs[0] ?? null,
           latest_decision: latestDecision ?? null,
+          loop: await this.profileLoopStatus(profile, runs[0] ?? null),
         })
       }
       return c.json({ entries, dirty_collections: markers }, 200)
+    })
+
+    /** Observable profile-loop status for one declared profile (delivery item 9, #481). */
+    app.get('/v1/learning/profiles/:name/loop-status', async (c) => {
+      await this.ready
+      const profile = this.adapters.find((adapter) => adapter.name === c.req.param('name') && adapter.profile && adapter.composite)
+      if (!profile) return c.json({ error: { code: 'profile_unknown', message: `profile "${c.req.param('name')}" is not declared` } }, 404)
+      const runs = await this.listProfileRuns(profile.name)
+      return c.json(await this.profileLoopStatus(profile, runs[0] ?? null), 200)
     })
 
     /** Queue only the changed strategy legs of a declared profile (#422). */
@@ -665,6 +676,18 @@ export class LearningApiService extends Service {
     const next = previous.then(task, task)
     this.profileRunQueues.set(profile, next.then(() => undefined, () => undefined))
     return next
+  }
+
+  /** Observable profile-loop status for one profile (delivery item 9, #481). */
+  private async profileLoopStatus(profile: AdapterDefinition, latestRun: unknown): Promise<Awaited<ReturnType<typeof collectProfileLoopStatus>>> {
+    return collectProfileLoopStatus({
+      profile,
+      adapters: this.adapters,
+      collections: this.collections,
+      storage: this.storeStorage(),
+      listJobs: async (adapter) => (await this.store.list({ adapter, limit: 0 })).entries,
+      latestRun,
+    })
   }
 
   /** Collection names consumed by a profile's strategy legs (used to map dirty markers). */

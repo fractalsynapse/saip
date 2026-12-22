@@ -593,9 +593,12 @@ curl -X POST http://localhost:8000/v1/data/collections/engineer-knowledge/sync
 
 Reports the collection's member count and the latest per-source sync state read from
 `collections/<name>/sources/<index>-<type>.json`: `last_sync_at`, `fetched`, `ingested`, `duplicates`,
-`failed` and `errors`. Push-only (`uploads`) sources are listed with `push_source: true`. Unknown
-collections return `404 not_found`. Successful and failed sync attempts also emit
-`saip_collection_syncs_total{collection,status}` and `saip_collection_last_sync_timestamp_seconds{collection}`.
+`failed` and `errors`. Push-only (`uploads`) sources are listed with `push_source: true`. The response
+also carries `freshness_at`, `freshness_seconds`, `sync_failures` (errors + failed items), `evaluation`
+and the durable `dirty` / `dirty_at` / `dirty_reason` marker state from the shared
+`readCollectionRuntimeStatus` reader. Unknown collections return `404 not_found`. Successful and failed
+sync attempts also emit `saip_collection_syncs_total{collection,status}` and
+`saip_collection_last_sync_timestamp_seconds{collection}`.
 
 ## GET /v1/data/reviews/status
 
@@ -603,7 +606,8 @@ Reports the number of pending review sessions and failed-review artifacts, wheth
 and the sorted session/review ids. A session waiting on a reviewer model or adapter is listed under
 `pending_sessions`; an unparseable or schema-invalid reviewer output is listed under `failed_reviews` and
 is never counted as a completed review. Pending-session work also emits the `saip_reviews_pending` gauge,
-while completed and failed outputs increment `saip_review_outcomes_total{kind,status}`.
+failed-review artifacts emit `saip_reviews_failed`, while completed and failed outputs increment
+`saip_review_outcomes_total{kind,status}`.
 
 ## POST /v1/data/sessions
 

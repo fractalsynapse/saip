@@ -18,6 +18,7 @@ export * from './auth.js'
 export * from './zstd-frames.js'
 export * from './monitoring.js'
 export * from './dirty.js'
+export * from './collection-status.js'
 // Services require a Cordis runtime; import from '@saip/shared/services'.
 export {
   AdapterRegistryService, ADAPTER_REGISTRY_SERVICE,

@@ -769,9 +769,27 @@ in place for the next tick.
 
 ### GET /v1/learning/profiles/status
 
-Returns each profile's pending dirty collections, latest hydrated run and latest persisted promotion
-decision alongside the raw dirty-marker list. The same decisions and paired scores are also exposed at
+Returns each profile's pending dirty collections, latest hydrated run, latest persisted promotion
+decision and a `loop` object with the same view as `GET /v1/learning/profiles/:name/loop-status`,
+alongside the raw dirty-marker list. The same decisions and paired scores are also exposed at
 `GET /v1/learning/adapters/:name/decisions` and as Prometheus metrics.
+
+### GET /v1/learning/profiles/:name/loop-status
+
+Returns the observable profile-loop status for one declared profile. Unknown profiles return
+`404 profile_unknown`. The response is assembled from durable records (no model or GPU call):
+
+- `collections` — for each collection consumed by the profile's legs: `freshness_at`,
+  `freshness_seconds`, `sync_failures` / `errors`, per-source sync state, and the `dirty` marker;
+- `reviews` — `pending` / `failed` counts with `pending_sessions` and `failed_reviews` ids;
+- `legs` — each leg adapter, its strategy and collections, terminal job `outcomes` by
+  `queued`/`running`/`succeeded`/`failed`/`cancelled`, and the `latest_job` summary;
+- `promotion` — recent `decisions` (verdict, version, margin, rule, candidate/incumbent aggregate),
+  the full `latest_decision`, `last_promotion_at`, and the paired `aggregate_score`;
+- `dirty_collections` and the latest hydrated `latest_run`.
+
+The harness loop report remains the evidence artifact; this endpoint is the live operations surface
+for the same stages.
 
 ### Automation and metrics
 

@@ -750,6 +750,38 @@
             }
           ]
         }
+      },
+      "ReviewsFailed": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Failed review artifacts",
+            "description": "saip_reviews_failed \u2014 failed-review artifacts awaiting operator inspection."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "saip_reviews_failed"
+                  }
+                }
+              }
+            }
+          ]
+        }
       }
     },
     "layouts": [
@@ -1011,6 +1043,16 @@
               "height": 6,
               "content": {
                 "$ref": "#/spec/panels/ReviewsPending"
+              }
+            }
+,
+            {
+              "x": 8,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ReviewsFailed"
               }
             }
           ]
