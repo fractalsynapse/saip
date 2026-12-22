@@ -277,7 +277,11 @@ export class LearningApiService extends Service {
       } catch (e) {
         const err = e as { code?: string; message: string }
         const code = err.code ?? 'merge_failed'
-        const status = code === 'merge_worker_unavailable' ? 503 : code === 'merge_unsupported' || code === 'merge_component_missing' ? 422 : 502
+        const status = code === 'merge_worker_unavailable'
+          ? 503
+          : ['merge_unsupported', 'merge_component_missing', 'merge_component_invalid', 'merge_rank_exceeds_serving'].includes(code)
+            ? 422
+            : 502
         return c.json({ error: { code, message: err.message } }, status as 422 | 502 | 503)
       }
     })

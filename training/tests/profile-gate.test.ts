@@ -53,6 +53,7 @@ async function app(scores: Record<string, number | 'fail'>, options: { seedProfi
   for (const id of ['leg-a', 'leg-b']) {
     await storage.put(`adapters/${id}/v000001/manifest.json`, JSON.stringify({ files: [] }))
     await storage.put(`adapters/${id}/v000001/adapter_model.safetensors`, `bytes-${id}`)
+    await storage.put(`adapters/${id}/v000001/adapter_config.json`, JSON.stringify({ r: 16, lora_alpha: 32, peft_type: 'LORA' }))
   }
   if (options.seedProfile !== false) {
     await storage.put('adapters/engineer/v000001/manifest.json', JSON.stringify({ files: [] }))

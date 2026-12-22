@@ -9,6 +9,7 @@
 import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
 import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider, compileComposition, BUILTIN_STRATEGY_PLUGIN_SCOPES,
+  readServiceProfileConfig,
   type AuthProvider, type AdapterDefinition, type CollectionDefinition, type ProfileDefinition, type ReviewDefinition, type StrategyDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider , monitoringProviderFor} from '@saip/shared'
 import { loadExtensions, resolveExtensionsRoot } from '@saip/extensions'
 import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
@@ -53,6 +54,32 @@ async function trainingGpuProbe(container?: string): Promise<GpuProbe | undefine
 function gateEnabled(env: Record<string, string | undefined>): boolean {
   const v = env.SAIP_TRAINING_GATE ?? ''
   return !/^(0|false|no)$/i.test(v.trim())
+}
+
+/**
+ * The strictest LoRA rank ceiling declared by any serving service profile. Composite merges write
+ * into the shared adapter store, so a rank the smallest serving profile cannot load must fail at
+ * compile time rather than waiting for an engine rejection later. A profile that enables LoRA but
+ * omits `max_lora_rank` leaves the ceiling unverified and is refused when a merge needs it.
+ */
+function servingMaxLoraRank(config: TrainingConfig | undefined): number | undefined {
+  if (!config) return undefined
+  const read = readServiceProfileConfig(config as unknown as Record<string, unknown>)
+  const loraProfiles = Object.entries(read.profiles).filter(([, profile]) => profile?.engine?.enable_lora === true)
+  if (!loraProfiles.length) return undefined
+  const missing = loraProfiles
+    .filter(([, profile]) => {
+      const rank = profile.engine.max_lora_rank
+      return !(typeof rank === 'number' && Number.isInteger(rank) && rank > 0)
+    })
+    .map(([name]) => name)
+  if (missing.length) {
+    throw new Error(
+      `service profile(s) ${missing.join(', ')} enable LoRA but declare no numeric engine.max_lora_rank; `
+      + 'cannot validate the merged rank of a composite against a serving ceiling',
+    )
+  }
+  return Math.min(...loraProfiles.map(([, profile]) => profile.engine.max_lora_rank as number))
 }
 import { R2SyncService } from './plugins/r2-sync.js'
 import { withEngineRetry } from './lib/gate-retry.js'
@@ -581,6 +608,7 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
     storage,
     dataDir: (opts.env ?? process.env).SAIP_TRAINING_DATA_DIR,
     container: opts.container,
+    maxLoraRank: servingMaxLoraRank(fileConfig),
     ...(opts.mergeRun ? { run: opts.mergeRun } : {}),
   })
 

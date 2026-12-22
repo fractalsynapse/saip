@@ -27,7 +27,7 @@
  */
 import { Service } from 'cordis'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, readdirSync, existsSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 // #335: the same tail-preserving bounded capture the axolotl runner uses, shared rather than duplicated —
 // two copies of a cap is how one of them ends up unbounded.
@@ -48,6 +48,8 @@ export interface CompositeMergeConfig {
   /** Host directory bind-mounted at the worker's /app/data. */
   dataDir?: string
   container?: string
+  /** Maximum LoRA rank the serving profile accepts; merged composites above it are refused. */
+  maxLoraRank?: number
   /** Injectable execution; defaults to spawning `docker`, like AxolotlRunnerService. */
   run?: MergeRunCommand
   /** Where a compiled composite version lands in the bucket. */
@@ -115,6 +117,8 @@ export interface ProfileGateDecision {
 export type MergeErrorCode =
   | 'merge_unsupported'
   | 'merge_component_missing'
+  | 'merge_component_invalid'
+  | 'merge_rank_exceeds_serving'
   | 'merge_worker_unavailable'
   | 'merge_failed'
   | 'merge_artifact_missing'
@@ -132,11 +136,27 @@ function tail(text: string, chars = 1200): string {
   return t.length > chars ? `…${t.slice(-chars)}` : t
 }
 
+/** Read a LoRA adapter config's rank, refusing a config that cannot support a truthful merge. */
+function adapterRank(bytes: Uint8Array, where: string): number {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(Buffer.from(bytes).toString('utf8'))
+  } catch {
+    throw new MergeError(`adapter config at ${where} is not readable JSON`, 'merge_component_invalid')
+  }
+  const rank = (parsed as { r?: unknown } | null)?.r
+  if (typeof rank !== 'number' || !Number.isInteger(rank) || rank <= 0) {
+    throw new MergeError(`adapter config at ${where} has no positive integer r`, 'merge_component_invalid')
+  }
+  return rank
+}
+
 export class CompositeMergeService extends Service {
   static readonly provide = 'compositeMerge'
 
   private readonly dataDir: string
   private readonly container: string
+  private readonly maxLoraRank?: number
   private readonly run: MergeRunCommand
   private seq = 0
   /** Serialises stage/commit operations so concurrent triggers cannot interleave index writes. */
@@ -146,6 +166,7 @@ export class CompositeMergeService extends Service {
     super(ctx, 'compositeMerge')
     this.dataDir = cfg.dataDir ?? '/app/data'
     this.container = cfg.container ?? 'axolotl-worker'
+    this.maxLoraRank = cfg.maxLoraRank
     this.run = cfg.run ?? ((cmd, args) => this.spawn(cmd, args))
   }
 
@@ -171,7 +192,12 @@ export class CompositeMergeService extends Service {
     })
   }
 
-  /** Validate the plan against what the bucket actually holds, before executing anything. */
+  /**
+   * Validate the plan against what the bucket actually holds and materialize the worker's inputs,
+   * before executing anything. The worker only sees its bind-mounted data directory, so promoted
+   * component bytes must be pulled from storage into that directory; relying on a previous manual
+   * copy or a stale file is how a merge silently runs against the wrong adapter.
+   */
   private async checkPlan(plan: CompilePlan): Promise<void> {
     if (plan.merge !== 'weighted_linear') {
       throw new MergeError(
@@ -182,14 +208,56 @@ export class CompositeMergeService extends Service {
     if (plan.components.length < 2) {
       throw new MergeError(`composite "${plan.name}" needs at least two components, got ${plan.components.length}`, 'merge_component_missing')
     }
+    const artifacts: Array<{
+      component: CompilePlan['components'][number]
+      modelKey: string
+      modelBytes: Uint8Array
+      configKey: string
+    }> = []
+    const complete: Array<{
+      component: CompilePlan['components'][number]
+      modelKey: string
+      modelBytes: Uint8Array
+      configKey: string
+      configBytes: Uint8Array
+      rank: number
+    }> = []
+    // First establish every component has its weights: a missing set must name the missing component
+    // itself, not fail later on a config for a component that did exist.
     for (const c of plan.components) {
-      const key = `adapters/${c.id}/${adapterVersionDir(c.version)}/adapter_model.safetensors`
-      if ((await this.cfg.storage.getBytes(key)) === undefined) {
+      const dir = `adapters/${c.id}/${adapterVersionDir(c.version)}/`
+      const modelKey = `${dir}adapter_model.safetensors`
+      const modelBytes = await this.cfg.storage.getBytes(modelKey)
+      if (modelBytes === undefined) {
         throw new MergeError(
-          `component "${c.id}" has no promoted artifact at ${key}; promote it before compiling "${plan.name}"`,
+          `component "${c.id}" has no promoted artifact at ${modelKey}; promote it before compiling "${plan.name}"`,
           'merge_component_missing',
         )
       }
+      artifacts.push({ component: c, modelKey, modelBytes, configKey: `${dir}adapter_config.json` })
+    }
+    for (const entry of artifacts) {
+      const configBytes = await this.cfg.storage.getBytes(entry.configKey)
+      if (configBytes === undefined) {
+        throw new MergeError(
+          `component "${entry.component.id}" has no adapter_config.json at ${entry.configKey}; promote its complete artifact before compiling "${plan.name}"`,
+          'merge_component_missing',
+        )
+      }
+      complete.push({ ...entry, configBytes, rank: adapterRank(configBytes, entry.configKey) })
+    }
+    const mergedRank = complete.reduce((sum, entry) => sum + entry.rank, 0)
+    if (this.maxLoraRank !== undefined && mergedRank > this.maxLoraRank) {
+      throw new MergeError(
+        `composite "${plan.name}" would merge to rank ${mergedRank} (${complete.map((entry) => `${entry.component.id}=${entry.rank}`).join(' + ')}), exceeding the serving profile max_lora_rank ${this.maxLoraRank}; refusing to compile an adapter the engine cannot load`,
+        'merge_rank_exceeds_serving',
+      )
+    }
+    for (const entry of complete) {
+      const hostDir = join(this.dataDir, 'adapters', entry.component.id, adapterVersionDir(entry.component.version))
+      mkdirSync(hostDir, { recursive: true })
+      writeFileSync(join(hostDir, 'adapter_model.safetensors'), entry.modelBytes)
+      writeFileSync(join(hostDir, 'adapter_config.json'), entry.configBytes)
     }
   }
 
@@ -271,6 +339,13 @@ export class CompositeMergeService extends Service {
       // Exit 0 with nothing to show is the P6 trap AxolotlRunnerService documents; the same discipline
       // applies here or the index would name an empty prefix.
       throw new MergeError(`merge reported success but produced no adapter in ${hostOut}`, 'merge_artifact_missing')
+    }
+    const mergedRank = adapterRank(readFileSync(join(hostOut, 'adapter_config.json')), join(hostOut, 'adapter_config.json'))
+    if (this.maxLoraRank !== undefined && mergedRank > this.maxLoraRank) {
+      throw new MergeError(
+        `merged composite "${plan.name}" has rank ${mergedRank}, exceeding the serving profile max_lora_rank ${this.maxLoraRank}; refusing to upload an adapter the engine cannot load`,
+        'merge_rank_exceeds_serving',
+      )
     }
 
     const prefix = `adapters/${plan.name}/${adapterVersionDir(version)}/`
