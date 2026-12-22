@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createServer } from 'node:http'
 import register from '../inference.js'
-import { DOCLING_PAGE_BREAK, doclingConfig, shouldUseDocling } from '../lib/docling-client.js'
+import { convertPdfWithDocling, DOCLING_PAGE_BREAK, doclingConfig, shouldUseDocling } from '../lib/docling-client.js'
 import { formatDoclingResponse } from '../plugins/formatters/docling-markdown.js'
 
 const ENV_KEYS = [
@@ -155,5 +156,50 @@ describe('Docling V2 PDF parser and formatter plugins (#489)', () => {
       .toThrow(/no markdown content/)
     expect(() => formatDoclingResponse(null, { source: 'paper.pdf' }))
       .toThrow(/no document/)
+  })
+
+  it('speaks the real multipart async protocol to a local HTTP Docling stand-in', async () => {
+    const seen = []
+    const server = createServer((req, res) => {
+      seen.push({ url: req.url, method: req.method, contentType: req.headers['content-type'] })
+      if (req.method === 'POST') {
+        req.on('data', () => {})
+        req.on('end', () => {
+          res.setHeader('content-type', 'application/json')
+          res.end(JSON.stringify({ task_id: 'http-task', task_status: 'pending' }))
+        })
+        return
+      }
+      res.setHeader('content-type', 'application/json')
+      if (req.url === '/v1/status/poll/http-task') {
+        res.end(JSON.stringify({ task_id: 'http-task', task_status: 'success' }))
+        return
+      }
+      if (req.url === '/v1/result/http-task') {
+        res.end(JSON.stringify({ document: { md_content: '# HTTP title\n\nBody.' } }))
+        return
+      }
+      res.statusCode = 404
+      res.end('{}')
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = server.address().port
+    try {
+      const result = await convertPdfWithDocling(bytes('%PDF'), { source: 'paper.pdf' }, {
+        SAIP_PDF_PARSER: 'docling',
+        SAIP_DOCLING_BASE_URL: `http://127.0.0.1:${port}`,
+        SAIP_DOCLING_TIMEOUT_MS: '2000',
+        SAIP_DOCLING_POLL_MS: '1',
+      })
+      expect(result.document.md_content).toContain('# HTTP title')
+      expect(seen[0]).toMatchObject({ url: '/v1/convert/file/async', method: 'POST' })
+      expect(seen[0].contentType).toMatch(/^multipart\/form-data; boundary=/)
+      expect(seen.map((entry) => entry.url)).toEqual([
+        '/v1/convert/file/async', '/v1/status/poll/http-task', '/v1/result/http-task',
+      ])
+    } finally {
+      server.closeAllConnections?.()
+      await new Promise((resolve) => server.close(() => resolve(undefined)))
+    }
   })
 })
