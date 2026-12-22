@@ -81,6 +81,28 @@ describe('provisioned dashboards reference only real series (#403)', () => {
     }
   })
 
+  it('covers the item 9 collection/review/profile observability panels (#422)', () => {
+    const all = dashes.flatMap(queriesOf)
+    for (const needle of [
+      'saip_collection_syncs_total',
+      'saip_collection_last_sync_timestamp_seconds',
+      'saip_review_outcomes_total',
+      'saip_reviews_pending',
+      'saip_reviews_failed',
+      'saip_profile_runs_total',
+      'saip_profile_leg_outcomes_total',
+      'saip_profile_decisions_total',
+      'saip_profile_aggregate_score',
+      'saip_profile_last_promotion_timestamp_seconds',
+    ]) {
+      expect(all.some((q) => q.includes(needle)), `no provisioned panel queries ${needle}`).toBe(true)
+    }
+    expect(
+      all.some((q) => q.includes('saip_collection_syncs_total') && q.includes('status="failed"')),
+      'no provisioned panel isolates failed collection syncs',
+    ).toBe(true)
+  })
+
   it('every literal vllm:* series queried is one the deploy guide documents', () => {
     const documented = readFileSync(join(repoRoot, 'docs/src/content/docs/guides/deploy-local.mdx'), 'utf8')
     // A name selected through a regex on __name__ is not a literal metric name (the engine's

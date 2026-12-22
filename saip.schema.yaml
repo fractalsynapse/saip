@@ -490,7 +490,11 @@ properties:
             properties:
               provider:
                 type: string
-                enum: [recall, lm-eval, inspect]
+                pattern: '^[a-z][a-z0-9_-]*$'
+                description: >-
+                  Benchmark provider name registered by the gateway: the built-ins are recall,
+                  lm-eval and inspect; loaded extension packages may contribute additional providers.
+                  Boot refuses an unregistered provider.
               weight:
                 type: number
               params:
