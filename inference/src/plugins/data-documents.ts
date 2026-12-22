@@ -131,6 +131,8 @@ interface IngestInput {
   origin: 'upload' | 'source'
   license?: string
   revision?: string
+  /** Per-source cap when the collection's source declares max_file_bytes; defaults to MAX_BYTES. */
+  max_bytes?: number
 }
 
 interface IngestRejectionRef {
@@ -729,7 +731,7 @@ export class DataDocumentsService extends Service {
 
     const meta: ProcessMeta = { sourceType: input.source_type as ProcessMeta['sourceType'], ext: this.extOf(input.source), source: input.source }
     const hash = 'sha256:' + createHash('sha256').update(input.content).digest('hex')
-    if (input.content.byteLength > MAX_BYTES) {
+    if (input.content.byteLength > (input.max_bytes ?? MAX_BYTES)) {
       const message = 'document exceeds size limit'
       const rejection = await this.recordRejection(input, meta, hash, { code: 'too_large', message }, undefined, false)
       return { ok: false, error: { code: 'too_large', message, rejection }, status: 413 }
@@ -1177,6 +1179,7 @@ export class DataDocumentsService extends Service {
             ...(doc.revision ? { revision: doc.revision } : {}),
             collection: collection.name,
             origin: 'source',
+            ...(source.max_file_bytes !== undefined ? { max_bytes: source.max_file_bytes } : {}),
           }, ingestionBatch)
           if (!ingested.ok) {
             result.errors.push({
@@ -1293,6 +1296,7 @@ export class DataDocumentsService extends Service {
               ...(doc.revision ? { revision: doc.revision } : {}),
               collection: collection.name,
               origin: 'source',
+              ...(search.max_file_bytes !== undefined ? { max_bytes: search.max_file_bytes } : {}),
             }, ingestionBatch)
             if (!ingested.ok) {
               searchResult.errors.push({
