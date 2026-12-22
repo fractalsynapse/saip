@@ -17,8 +17,8 @@ R2 (processed data from inference gateway)
                 ↓
 Training Strategy Plugins
 ├── Knowledge Embedding (completion datasets)
-├── Corrective SFT (feedback-weighted messages)
-├── Weighted KTO (scalar reward records)
+├── Corrective SFT (human verdicts + success-review guidance)
+├── Weighted KTO (human verdicts + reaction ratings, per-example loss weights)
 └── ...extensible
                 ↓
          Axolotl Runner
@@ -54,8 +54,8 @@ processed data formats it can consume from R2 and produces Axolotl datasets in i
 | Plugin | Consumes (from R2) | Produces |
 |--------|---------------------|----------|
 | `knowledge_embedding` | Processed documents | Completion-format text sequences |
-| `corrective_sft` | Feedback-weighted messages | SFT dataset with per-turn weights |
-| `weighted_kto` | Scalar reward records | KTO dataset with magnitude weights |
+| `corrective_sft` | Human/legacy verdicts and success reviews | SFT dataset with per-turn weights and review guidance |
+| `weighted_kto` | Human/legacy verdicts and reaction ratings | KTO dataset with per-example loss weights |
 | *(extensible)* | *(declared types)* | *(strategy-specific Axolotl format)* |
 
 These are **Cordis plugins that register themselves at startup**. A training strategy plugin
@@ -134,11 +134,12 @@ What the export does now:
 | `corrective_sft.light.jsonl` | `\|reward\| < 1` | `1.0` | every row used |
 
 Defaults never discard data. `training.methods.weighted_kto.magnitude_weights` may still be declared, and
-is applied only as a sampling fraction within `(0, 1]`; a value above 1 is clamped to 1.0 rather than
-dropped, because Axolotl cannot upweight and the strongest corrections must not be the ones that vanish.
-`dataset/manifest.json` records `weights` (applied), `weights_requested` (as declared), `weights_clamped`
-and `weights_semantics`, so a dataset always states what its numbers mean. Per-turn loss weighting requires
-a custom Axolotl preprocessor and remains open in #196.
+is applied to **SFT** magnitude-bucket sampling fractions within `(0, 1]` (values above 1 are clamped to
+1.0 rather than dropped). It is not the KTO per-example weight: KTO rows carry `weight` from the accepted
+verdict and the worker's `saip_kto.SaipKTOTrainer` multiplies each example's KTO loss before the batch
+mean. `dataset/manifest.json` records SFT `weights`/`weights_requested`/`weights_clamped` and, for KTO,
+`kto_weights` plus `kto_weight_semantics`. Rebuild the worker image from `Dockerfile.worker` before
+queueing KTO jobs; an image without `saip_kto` fails rather than training unweighted.
 
 Rows are Alpaca-shaped (`instruction` / `input` / `output`) because that is the single-turn SFT
 preprocessor this worker registers; the preceding turns of the conversation are carried in
@@ -159,6 +160,17 @@ undeclared is not a configuration error; it is a silent no-op.
 
 Regenerate the fixture deliberately when the worker image changes; the guard compares against the snapshot
 rather than reaching for a running container, so CI stays hermetic.
+
+The weighted KTO trainer has its own worker-side CPU fixture, because the per-example loss math
+cannot be exercised by the TypeScript suite:
+
+```bash
+docker run --rm -v "$PWD/training/scripts:/opt/saip:ro" -e PYTHONPATH=/opt/saip \
+  saip-axolotl:worker-2026-11-28 python -m unittest discover -s /opt/saip -p 'test_saip_kto.py'
+```
+
+`training/Dockerfile.worker` copies `saip_kto.py` into the image and its build probe asserts the pinned
+TRL version; rebuild the image before queueing KTO jobs.
 
 #### Determinism is a contract, not a hope
 
@@ -212,7 +224,7 @@ adapter/promoted        — adapter passed evaluation, uploaded to R2
 |----------|-------|----------------|----------------|
 | Knowledge embedding | Processed documents → completion datasets | Domain familiarity, world model | `type: completion`, continued pretraining |
 | Corrective SFT | Feedback-weighted messages | How to correct mistakes, avoid repeating them | Custom SFT with feedback-weighted loss |
-| Weighted KTO | Scalar reward records (-3 to +3) + confidence | Behavioral policy shaping | Custom KTO with magnitude weighting |
+| Weighted KTO | Human/legacy verdicts or reaction ratings | Behavioral policy shaping | `rl: kto` with SAIP's per-example weighted KTO trainer |
 
 All strategies consume processed data from R2 (written by the inference gateway) and produce QLoRA
 adapters that are uploaded back to R2 for the inference gateway to serve.

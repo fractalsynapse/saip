@@ -1,0 +1,942 @@
+{
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "saip-training",
+    "project": "saip"
+  },
+  "spec": {
+    "display": {
+      "name": "SAIP Training \u2014 Learning & Jobs",
+      "description": "Learning-job lifecycle, durations by outcome, queue activity and benchmark fidelity."
+    },
+    "duration": "6h",
+    "refreshInterval": "30s",
+    "links": [
+      {
+        "name": "SAIP Platform \u2014 Overview",
+        "url": "/projects/saip/dashboards/saip-platform",
+        "tooltip": "Health, top-line metrics and the map of the specialized dashboards.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Inference \u2014 vLLM Engine",
+        "url": "/projects/saip/dashboards/saip-inference-engine",
+        "tooltip": "Every vLLM 0.31.0 engine metric: capacity, tokens, caches, latency, request shape, HTTP server and process/Python runtime.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Inference \u2014 Gateway",
+        "url": "/projects/saip/dashboards/saip-inference-gateway",
+        "tooltip": "Gateway business counters and HTTP traffic by matched route (rate, latency, errors).",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Telemetry \u2014 Scrape & Metrics Catalog",
+        "url": "/projects/saip/dashboards/saip-telemetry",
+        "tooltip": "Scrape health across jobs, Prometheus runtime health and a live, filterable catalog of every metric in Prometheus.",
+        "targetBlank": false
+      }
+    ],
+    "panels": {
+      "About": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "How to read the training dashboard"
+          },
+          "plugin": {
+            "kind": "Markdown",
+            "spec": {
+              "text": "Jobs are counted per lifecycle transition since the training gateway started: `queued`, `running`, `succeeded`, `failed`, `cancelled`, plus the promotion gate's `unmeasured` verdict (the trainer succeeded but the benchmark could not measure the candidate). A VRAM-gate deferral writes `queued \u2192 queued` with a reason and is not counted as a new queueing event.\n\nDurations are histograms bucketed from 1 second to 1 hour. Because the counters/histograms start when the gateway does, cumulative panels show the first events immediately while the rate panels show current activity."
+            }
+          }
+        }
+      },
+      "JobsByState": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Jobs by state (since gateway start)",
+            "description": "saip_learning_jobs_total{state} \u2014 cumulative transitions by state."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "saip_learning_jobs_total",
+                    "seriesNameFormat": "{{state}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "JobsQueuedTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Jobs queued (since gateway start)",
+            "description": "sum(saip_learning_jobs_queued_total) \u2014 the original queueing counter."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(saip_learning_jobs_queued_total)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "JobTransitionsRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Job transitions (per s) by state",
+            "description": "sum by (state) (rate(saip_learning_jobs_total[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (state) (rate(saip_learning_jobs_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "JobsQueuedRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Jobs queued (per s)",
+            "description": "sum(rate(saip_learning_jobs_queued_total[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(saip_learning_jobs_queued_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "JobDurationP50": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Job duration p50 (s) by state",
+            "description": "histogram_quantile(0.5, ... saip_learning_job_duration_seconds_bucket) by terminal state."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.5, sum by (le, state) (rate(saip_learning_job_duration_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "JobDurationP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Job duration p95 (s) by state",
+            "description": "histogram_quantile(0.95, ... saip_learning_job_duration_seconds_bucket) by terminal state."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, state) (rate(saip_learning_job_duration_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "JobDurationP99": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Job duration p99 (s) by state",
+            "description": "histogram_quantile(0.99, ... saip_learning_job_duration_seconds_bucket) by terminal state."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.99, sum by (le, state) (rate(saip_learning_job_duration_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "JobDurationAvg": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Job duration average (s) by state",
+            "description": "rate(saip_learning_job_duration_seconds_sum[5m]) / rate(saip_learning_job_duration_seconds_count[5m]) by state."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (state) (rate(saip_learning_job_duration_seconds_sum[5m])) / clamp_min(sum by (state) (rate(saip_learning_job_duration_seconds_count[5m])), 1e-9)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "JobDurationCumulativeP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Job duration p95 (s) by state, cumulative",
+            "description": "histogram_quantile(0.95, ... saip_learning_job_duration_seconds_bucket) \u2014 cumulative since gateway start, so sparse jobs stay visible."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, state) (saip_learning_job_duration_seconds_bucket))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "LearningFidelity": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Latest recall-benchmark fidelity by adapter",
+            "description": "saip_learning_fidelity \u2014 the mean fidelity of the latest benchmark run, per adapter."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "saip_learning_fidelity"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "LearningFidelityNow": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Current fidelity",
+            "description": "saip_learning_fidelity \u2014 latest value per adapter."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "saip_learning_fidelity",
+                    "seriesNameFormat": "{{adapter}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "TrainingUp": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway scrape target up",
+            "description": "up{job=\"saip-training\"} \u2014 1 while Prometheus can scrape the training gateway."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "up{job=\"saip-training\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "TrainingScrapeDuration": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway scrape duration (s)",
+            "description": "scrape_duration_seconds{job=\"saip-training\"}."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_duration_seconds{job=\"saip-training\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "TrainingScrapeSamples": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway scrape samples",
+            "description": "scrape_samples_scraped and scrape_samples_post_metric_relabeling for the training gateway job."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_samples_scraped{job=\"saip-training\"}",
+                    "seriesNameFormat": "scraped"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_samples_post_metric_relabeling{job=\"saip-training\"}",
+                    "seriesNameFormat": "after relabeling"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "TrainingScrapeSeriesAdded": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway scrape series added",
+            "description": "scrape_series_added{job=\"saip-training\"}."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_series_added{job=\"saip-training\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ProfileRuns": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Profile runs",
+            "description": "saip_profile_runs_total{profile,status} \u2014 durable profile orchestration runs by status."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (profile, status) (saip_profile_runs_total)",
+                    "seriesNameFormat": "{{profile}} {{status}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ProfileLegOutcomes": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Profile leg job outcomes",
+            "description": "saip_profile_leg_outcomes_total{profile,leg,state} \u2014 terminal outcomes of profile-requested leg jobs."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (profile, leg, state) (saip_profile_leg_outcomes_total)",
+                    "seriesNameFormat": "{{profile}} {{leg}} {{state}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ProfileDecisions": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Profile gate decisions",
+            "description": "saip_profile_decisions_total{profile,verdict} \u2014 committed, deferred, first_version and unmeasured verdicts."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (profile, verdict) (saip_profile_decisions_total)",
+                    "seriesNameFormat": "{{profile}} {{verdict}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ProfileAggregateScore": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Profile aggregate score",
+            "description": "saip_profile_aggregate_score{profile,side} \u2014 paired candidate and incumbent leg-suite aggregates."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "saip_profile_aggregate_score",
+                    "seriesNameFormat": "{{profile}} {{side}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ProfileLastPromotion": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Seconds since last profile promotion",
+            "description": "time() - saip_profile_last_promotion_timestamp_seconds{profile} \u2014 promotion cadence from the gate."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "time() - saip_profile_last_promotion_timestamp_seconds",
+                    "seriesNameFormat": "{{profile}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Job lifecycle",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/JobsByState"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/JobsQueuedTotal"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/JobTransitionsRate"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/JobsQueuedRate"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Job durations (seconds)",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/JobDurationP50"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/JobDurationP95"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/JobDurationP99"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/JobDurationAvg"
+              }
+            },
+            {
+              "x": 8,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/JobDurationCumulativeP95"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Learning fidelity",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/LearningFidelity"
+              }
+            },
+            {
+              "x": 12,
+              "y": 0,
+              "width": 12,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/LearningFidelityNow"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Scrape health (training gateway)",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/TrainingUp"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/TrainingScrapeDuration"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/TrainingScrapeSamples"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/TrainingScrapeSeriesAdded"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Profile automation and gates",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ProfileRuns"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ProfileLegOutcomes"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ProfileDecisions"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ProfileAggregateScore"
+              }
+            },
+            {
+              "x": 8,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ProfileLastPromotion"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

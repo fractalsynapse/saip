@@ -121,7 +121,7 @@ The profile selects the engine arguments, the VRAM ceiling, and the KV-cache dty
 can safely use. It is resolved automatically from the card, so `saip.yaml` leaves it unset:
 
 ```yaml
-# profile: inference-8gb   # uncomment to pin a tier (or: full-loop-12gb)
+# serviceProfile: inference-8gb   # uncomment to pin a tier (or: full-loop-12gb)
 ```
 
 Pinning is for holding a machine down on purpose — CI, a GPU shared with other workloads, or
@@ -141,7 +141,8 @@ The profile, not the user, owns these settings; the values below are shown for c
 | `kv_cache_dtype` | `auto` (16-bit) | `auto` (16-bit) |
 | `language_model_only` | `true` | `true` |
 | `enforce_eager` | `true` | `false` |
-| `max_loras` / `max_lora_rank` | 4 / 16 | 4 / 16 |
+| `max_num_seqs` | 4 | 64 |
+| `max_loras` / `max_lora_rank` | 1 / 128 | 2 / 128 |
 | VRAM ceiling | 7.0 GiB | 11.0 GiB |
 
 `gpu_memory_utilization` is **derived**, not configured: the profile divides its ceiling
@@ -159,6 +160,50 @@ aws s3 ls s3://${SAIP_R2_BUCKET}/ \
 ```
 
 If this returns an error, double-check your credentials and endpoint URL. See [Troubleshooting](#r2-connection-failures) below.
+
+### Extension packages in the inference container
+
+The shipped `saip.yaml` loads `@saip/profile-engineer` through the extension root. The stock
+`inference/docker-compose.yml` mounts the controlled root and the workspace-linked package into the
+gateway read-only, so boot can resolve the profile without baking packages into the image:
+
+```yaml
+volumes:
+  - ../.saip/extensions:/app/.saip/extensions:ro
+  - ../profile-engineer:/app/profile-engineer:ro
+environment:
+  SAIP_EXTENSIONS_DIR: /app/.saip/extensions
+```
+
+The relative symlink in `.saip/extensions/node_modules/@saip/profile-engineer` resolves to
+`/app/profile-engineer` inside the container. If a deployment uses a different workspace layout,
+mount the extension root at `/app/.saip/extensions` and the package target at the path its symlink
+names. A missing root fails closed with `unknown_adapter_ref@users[0] (default).adapters.inference`
+instead of serving a partial profile. Boot never installs packages: after changing an extension
+package's code, rebuild the image / extension distribution before restarting the stack.
+
+### R2 storage versus the harness-loop stand-in
+
+The compose stacks read their storage configuration from `.env` (or the secret store): when
+`SAIP_STORAGE` is unset, `SAIP_R2_BUCKET` and `SAIP_R2_ENDPOINT` select the real Cloudflare R2 bucket
+and missing credentials fail closed. There is no implicit local fallback.
+
+`training/scripts/harness-loop.ts` is the exception by design: unless both
+`SAIP_LOOP_STORAGE_URL` and `SAIP_LOOP_BUCKET` are set, it starts the in-memory
+`training/scripts/serve-s3.ts` stand-in and overrides the child gateways' R2 variables to point at it.
+That is why a loop report says "S3 stand-in": it is a loop-only override, not the inference stack's
+storage. To give a loop the real bucket, load `.env` and set both loop variables, for example:
+
+```bash
+set -a; . ./.env; set +a
+SAIP_LOOP_STORAGE_URL="$SAIP_R2_ENDPOINT" SAIP_LOOP_BUCKET="$SAIP_R2_BUCKET" \
+  pnpm --filter @saip/training harness-loop
+```
+
+A loop run against the stand-in does not promote its artifacts into the configured R2 bucket. The
+gateway can therefore boot and list the `engineer` profile from config while `/v1/adapters` reports it
+unresolvable (and chat returns `no compiled version for composite "engineer"`) until the engineer
+legs and profile composite have been promoted into that bucket.
 
 ## Running SAIP
 
@@ -218,10 +263,31 @@ nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu 
 ```
 
 :::tip[vLLM Metrics]
-SAIP exposes Prometheus metrics at `http://localhost:8000/metrics`. Key metrics to watch:
-- `vllm:gpu_cache_usage_perc` — KV cache utilization (high = near capacity)
-- `vllm:num_requests_running` — active inference requests
-- `vllm:avg_generation_throughput_tokens_per_s` — tokens generated per second
+The engine exposes its native Prometheus metrics at `http://localhost:8000/metrics` (mapped to `8733` on the host). The **SAIP Inference — vLLM Engine** dashboard (`monitoring/perses/provisioning/dashboards/saip-inference-engine.json`) covers every metric family the engine exposes. The names queried by panels (vLLM 0.31.0) are:
+
+- **Capacity & load**: `vllm:kv_cache_usage_perc`, `vllm:num_requests_running`, `vllm:num_requests_waiting`, `vllm:num_requests_waiting_by_reason`, `vllm:engine_sleep_state`, `vllm:num_preemptions_total`, `vllm:cache_config_info`, `vllm:lora_requests_info`, `vllm:estimated_flops_per_gpu_total`, `vllm:estimated_read_bytes_per_gpu_total`, `vllm:estimated_write_bytes_per_gpu_total`, `vllm:tool_call_parser_invocations_total`
+- **Tokens & requests**: `vllm:generation_tokens_total`, `vllm:prompt_tokens_total`, `vllm:prompt_tokens_by_source_total`, `vllm:prompt_tokens_cached_total`, `vllm:request_success_total`
+- **Caches**: `vllm:prefix_cache_hits_total`, `vllm:prefix_cache_queries_total`, `vllm:external_prefix_cache_hits_total`, `vllm:external_prefix_cache_queries_total`, `vllm:mm_cache_hits_total`, `vllm:mm_cache_queries_total`
+- **Latency histograms** (queried on `_bucket`): `vllm:time_to_first_token_seconds_bucket`, `vllm:request_inference_time_seconds_bucket`, `vllm:request_queue_time_seconds_bucket`, `vllm:request_prefill_time_seconds_bucket`, `vllm:request_decode_time_seconds_bucket`, `vllm:inter_token_latency_seconds_bucket`, `vllm:request_time_per_output_token_seconds_bucket` — plus the end-to-end request-latency histogram, which the dashboard selects with a regex name selector (its literal name contains a token the repository vocabulary guard forbids in tracked files)
+- **Request shape histograms** (queried on `_bucket`): `vllm:request_prompt_tokens_bucket`, `vllm:request_generation_tokens_bucket`, `vllm:request_max_num_generation_tokens_bucket`, `vllm:request_params_max_tokens_bucket`, `vllm:request_params_n_bucket`, `vllm:request_prefill_kv_computed_tokens_bucket`, `vllm:iteration_tokens_total_bucket`, `vllm:request_num_preemptions_bucket`
+- **Engine runtime** (same scrape job): `http_requests_total`, `http_request_duration_seconds_bucket`, `http_request_duration_highr_seconds_bucket`, `http_request_size_bytes_sum`, `http_request_size_bytes_count`, `http_response_size_bytes_sum`, `http_response_size_bytes_count`, `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_virtual_memory_bytes`, `process_start_time_seconds`, `process_open_fds`, `process_max_fds`, `python_gc_collections_total`, `python_gc_objects_collected_total`, `python_gc_objects_uncollectable_total`, `python_info`.
+:::
+
+:::tip[SAIP Metrics]
+With `SAIP_MONITORING_PROVIDER=prometheus` (set by the dev compose), both gateways expose their own counters at `GET /metrics` — **bearer-guarded**, like the rest of the API:
+
+```bash
+curl -H "Authorization: Bearer $SAIP_GATEWAY_TOKEN" http://localhost:8001/metrics
+```
+
+The dev stack also runs a Prometheus server at `http://localhost:9090` preconfigured to scrape both gateways (with the token), the engine's native endpoint and Prometheus itself (job `prometheus`); `saip_chat_requests_total`, `saip_learning_jobs_queued_total` and friends appear under Status → Targets. Without the provider set, `/metrics` answers an empty exposition — observation is opt-in and never fatal (#403).
+
+Beyond the business counters, both gateways emit request and lifecycle telemetry:
+
+- **Inference**: `saip_http_request_duration_seconds{method,route,status}` — an HTTP request-latency histogram labelled with the matched route pattern (not the raw path), excluding the `/metrics` and `/health` scrape noise; and `saip_http_errors_total{method,route,status}` — a counter for responses with status >= 400. The histogram's buckets span 5 ms–5 min so long non-streaming completions do not all land in `+Inf`.
+- **Inference automation**: `saip_collection_syncs_total{collection,status}` — sync attempts by success/failure; `saip_collection_last_sync_timestamp_seconds{collection}` — last attempt time; `saip_review_outcomes_total{kind,status}` — completed/failed review outputs; `saip_reviews_pending` — sessions waiting for a reviewer model or retry.
+- **Training**: `saip_learning_jobs_total{state}` — one increment per lifecycle transition, with `state` in `queued`, `running`, `succeeded`, `failed`, `cancelled`, and the gate outcome `unmeasured`; `saip_learning_job_duration_seconds{state}` — a duration histogram for terminal job outcomes (and the unmeasured gate outcome), bucketed from 1 s to 1 h; and `saip_learning_fidelity{adapter}` — a gauge carrying the latest recall-benchmark mean fidelity.
+- **Training profile automation**: `saip_profile_runs_total{profile,status}`, `saip_profile_leg_outcomes_total{profile,leg,state}`, `saip_profile_decisions_total{profile,verdict}`, `saip_profile_aggregate_score{profile,side}` and `saip_profile_last_promotion_timestamp_seconds{profile}` cover durable profile runs, per-leg outcomes, gate decisions, paired aggregates and promotion cadence. The lifecycle and HTTP panels show cumulative counters/histograms since the gateway started: Prometheus cannot see an increase from a lazily-created counter's first sample, so a `rate`/`increase` panel would render 0 for the first job or request (the existing job-queued rate panel has that limitation).
 :::
 
 ## Troubleshooting
@@ -249,7 +315,52 @@ utilization`, or `No available memory for the cache blocks`.
 6. Fewer adapter slots cost less: each LoRA slot is resident VRAM. Drop
    `max_loras` from 4 to 2 to reclaim roughly 0.25 GiB.
 
-:::danger[Do not enable 8-bit KV cache on Ampere or older]
+:::
+
+Training runs report to **Trackio** when the dev stack is up: the runner injects
+`use_trackio` with the job id as run name (project `saip`) whenever `SAIP_TRACKIO_URL` and a write
+token (`SAIP_TRACKIO_WRITE_TOKEN`, in your `.env`) are both set — self-hosted Trackio refuses
+client logs without one, so half-configured reporting stays off rather than failing jobs — and
+forwards `TRACKIO_SERVER_URL` into the worker exec by name. The dashboard lives at
+`http://localhost:7860` — one run per training job, traceable back to its job record. A job can
+
+The dev stack also runs **Perses** at `http://localhost:8080` (loopback-only, like Prometheus at
+`:9090` — both re-expose scraped series without their own auth, so neither is published widely).
+Perses is **the central monitoring surface**: the `saip` project holds five function-split
+dashboards, each provisioned as code in `monitoring/perses/provisioning/dashboards/` and linked
+from the others:
+
+| Dashboard | What it shows |
+|---|---|
+| **SAIP Platform — Overview** (`saip-platform`) | The hub: scrape-target health, engine capacity, gateway totals, training job counts and fidelity, plus top-line throughput/latency/error charts and the map of the other dashboards. |
+| **SAIP Inference — vLLM Engine** (`saip-inference-engine`) | Every vLLM metric family: capacity/load, throughput & tokens, cache effectiveness, request-latency p50/p95/p99, request-shape histograms, cache/LoRA config tables, the engine's own HTTP server, process/Python runtime and scrape health. |
+| **SAIP Inference — Gateway** (`saip-inference-gateway`) | Chat/session/data-stored counters and rates, plus HTTP requests, latency (p95/p99/average), errors and scrape health by matched route and status. |
+| **SAIP Training — Learning & Jobs** (`saip-training`) | Job lifecycle counts and transition rates, queued counter, job-duration p50/p95/p99/average by outcome, fidelity over time, scrape health. |
+| **SAIP Telemetry — Scrape & Metrics Catalog** (`saip-telemetry`) | Scrape health across all jobs, Prometheus runtime health (CPU/RSS/FDs, Go heap/GC/goroutines, TSDB head, samples, storage, compactions, HTTP handler) and two live, filterable catalog tables listing **every** metric name Prometheus holds (application and Prometheus runtime). |
+
+The catalog tables query Prometheus itself with `count by (job, __name__)`, so any new metric
+appears automatically; sort and filter the columns to search. A coverage guard in
+`training/tests/monitoring-dashboards.test.ts` fails if any `saip_*` metric emitted in gateway code,
+any metric in the pinned engine exposition fixture (`monitoring/perses/engine-metrics.v0.31.0.txt`)
+or any scrape-health metric is missing from the panels. The reverse drift guard still fails if a
+panel queries a series nothing emits or a `vllm:*` name the guide does not document. Histograms use
+custom buckets (1 s–1 h for jobs, 5 ms–5 min for HTTP), and the cumulative lifecycle/HTTP stat
+panels make the first event after a gateway restart visible (a rate of a lazily-created counter
+reads 0 until its second increment). Perses reads its config and provisioning from host bind
+mounts; the compose runs it as root so a `git checkout` whose umask leaves those files at 0640/0750
+cannot crash-loop it (`permission denied`).
+
+Set `SAIP_OPTUNA=1` in `.env` and the learning loop draws its training parameters from a persisted
+**Optuna** study (ask at cycle start, tell with the measured fidelity at cycle end) instead of the
+fixed heuristic schedule; the study's SQLite file lives on the evals volume and survives restarts.
+`docker exec saip-evals python /usr/local/bin/saip-optuna.py best` prints the best draw so far.
+
+Capability and behavioral benchmarks (**lm-evaluation-harness**, **Inspect AI**) run in a dedicated
+`evals` compose service: the axolotl worker image carries neither package, and baking them into a
+small python image keeps training images lean. Suite providers exec into it; the scripts live in
+`training/scripts/evals/` and speak JSON on stdout. The service is dev-stack only — a deployment
+that never configures `suites:` never starts it.
+opt out with `use_trackio: false` in its params; deployments without the URL report nowhere.danger[Do not enable 8-bit KV cache on Ampere or older]
 It is tempting to buy back VRAM with `kv_cache_dtype: int8_per_token_head` or `fp8`. On
 compute capability below 8.9 these are either rejected outright (fp8: *"native FP8
 (fp8e4nv) requires SM89+"*) or, in the case of `int8_per_token_head`, **accepted, report

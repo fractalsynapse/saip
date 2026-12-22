@@ -1,0 +1,128 @@
+---
+title: Engineer Profile Package
+description: First-party @saip/profile-engineer extension defining the engineer model profile
+---
+
+`@saip/profile-engineer` is the first-party SAIP extension package that declares the `engineer`
+model profile. It is loaded through the same configured extension path as a third-party profile:
+the package must be present under the controlled extension root and named under `extensions:` in
+`saip.yaml`.
+
+## Required collections
+
+Repository URLs, arxiv saved searches and upload settings remain deployment data in `saip.yaml`.
+The package's strategies and review tasks reference these collection names, which the config
+supplies with the matching kinds:
+
+| Collection | Kind | Consumed by |
+|------------|------|-------------|
+| `engineer-knowledge` | `knowledge` | `engineer-knowledge` strategy |
+| `engineer-sessions` | `sessions` | `engineer-behavior` and `engineer-preference` strategies |
+| `engineer-feedback` | `feedback` | both behavior/preference strategies and both review tasks |
+| `engineer-knowledge-eval` | `knowledge` (`evaluation: true`) | `engineer-knowledge-suite` (`knowledge-eval` provider) |
+| `engineer-sessions-eval` | `sessions` (`evaluation: true`) | `engineer-behavior-suite` and `engineer-preference-suite` |
+| `engineer-feedback-eval` | `feedback` (`evaluation: true`) | `engineer-behavior-suite` and `engineer-preference-suite` |
+
+A config that loads this package without these collections fails composition validation at boot
+rather than silently dropping a leg or review target.
+
+## Declared contributions
+
+- **Three strategy legs**:
+  - `engineer-knowledge` (`knowledge_embedding`) over `engineer-knowledge`;
+  - `engineer-behavior` (`corrective_sft`) over `engineer-sessions` and `engineer-feedback`;
+  - `engineer-preference` (`weighted_kto`) over the same session/feedback collections; its params
+    set `include_improved_response: true`, so reaction reviews carrying an improved response yield a
+    desirable example alongside the rated original.
+- **One profile**: `engineer`, a `weighted_linear` composite with merge weights 0.5 / 0.3 / 0.2,
+  benchmark weights 0.4 / 0.35 / 0.25, and a `profile-benchmark` promotion gate with margin `0.02`.
+  The three rank-32 legs merge to rank 96, so both shipped serving profiles declare
+  `max_lora_rank: 128`; composite compilation fails closed when the merged rank would exceed the
+  serving ceiling.
+- **Three held-out benchmark suites** attached to the legs: `engineer-knowledge-suite`
+  (`knowledge-eval` over `engineer-knowledge-eval`), `engineer-behavior-suite` (`behavior-eval`
+  over the held-out session/feedback collections) and `engineer-preference-suite`
+  (`preference-eval` over the same held-out pair collections).
+- **Two review tasks**: `engineer-success` (success review by the producing model) and
+  `engineer-reaction` (decision-model reaction rating), both using prompt/schema v2 and writing to
+  `engineer-feedback`.
+
+The package ships `saip.apiVersion: 1`, declares `@saip/extensions` as a peer dependency, and has
+no runtime target implementations or extra processor dependencies.
+
+## Installing
+
+Add the package to the extension root explicitly — boot never installs packages:
+
+```bash
+saip extensions add @saip/profile-engineer
+```
+
+Then list it in `saip.yaml`:
+
+```yaml
+extensions:
+  - "@saip/profile-engineer"
+```
+
+The profile is served only after its leg adapters and composite profile pass their gates.
+
+## Shipped default
+
+The repository's `saip.yaml` is the engineer deployment: it loads this package, declares the three
+required collections and points the default user at `engineer@latest`.
+
+```yaml
+extensions:
+  - "@saip/profile-engineer"
+
+collections:
+  - name: engineer-knowledge
+    kind: knowledge
+    sources:
+      - type: git
+        url: https://github.com/fractalsynapse/saip.git
+      - type: arxiv
+        searches:
+          - query: "large language model continual learning"
+            categories: [cs.CL, cs.LG]
+            max_results: 20
+            full_text: true
+      - type: uploads
+  - name: engineer-sessions
+    kind: sessions
+  - name: engineer-knowledge-eval
+    kind: knowledge
+    evaluation: true
+    sources:
+      - type: uploads
+  - name: engineer-feedback
+    kind: feedback
+  - name: engineer-sessions-eval
+    kind: sessions
+    evaluation: true
+    selector: { session_ids: [] }
+  - name: engineer-feedback-eval
+    kind: feedback
+    evaluation: true
+    selector: { session_ids: [] }
+
+users:
+  - id: "default"
+    adapters:
+      inference: "engineer@latest"
+```
+
+There is no `adapters:`, `strategies:`, `profiles:`, `suites:` or `reviews:` block in the shipped
+file: the package contributes the model profile and its review tasks. Repository URLs, arxiv saved
+searches and upload formats remain deployment data in the `engineer-knowledge` collection.
+
+## Retired model aliases
+
+The previous shipped adapters (`general`, `coding`, `preference`, `ml-engineer`,
+`ml-engineer-hybrid` and `default-agent`) are no longer declared by the default config. A legacy config can run `saip config migrate` for the safe hardware-profile renames, or keep
+the legacy sections readable during the compatibility window. Requests
+naming retired adapters fail model resolution with a 404 rather than loading an old lineage; `GET /v1/models`
+lists only the `engineer` profile. Existing adapter artifacts, versions, jobs and feedback remain in
+storage untouched — they are simply not served by default. The benchmark and profile gates may
+still resolve a pinned profile or leg internally when evaluating a candidate.

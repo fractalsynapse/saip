@@ -1,7 +1,8 @@
 /**
  * data-documents — Data API document ingestion. Validates, dedups by sha256,
  * routes to the matching processor plugin, stores content + manifest under
- * knowledge/<id>/ in storage, and maintains knowledge/_index.json. Emits
+ * knowledge/<id>/ in storage, maintains knowledge/_index.json and the
+ * collections/<name>/manifest.json views for declared knowledge collections. Emits
  * document/uploaded, document/processed, data/stored for other plugins.
  */
 
@@ -10,8 +11,32 @@ import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
 import { createHash } from 'node:crypto'
 import type { StorageProvider } from '../lib/backends.js'
-import { selectKnowledgeObject, type LibraryDefinition, type LibraryIndex, type LibraryManifest } from '@saip/shared'
-import { processorFor, type ProcessMeta } from '../lib/doc-processors.js'
+import {
+  arxivSource,
+  githubCloneSource,
+  type ArxivConfig,
+  type DocumentBatch,
+  type IngestionSourceConfig,
+} from '../lib/ingestion-sources.js'
+import {
+  markCollectionDirty,
+  selectKnowledgeObject,
+  type ArxivCollectionSource,
+  type CollectionDefinition,
+  type CollectionManifest,
+  type GitCollectionSource,
+  type UploadsCollectionSource,
+  type LibraryDefinition,
+  type LibraryIndex,
+  type LibraryManifest,
+} from '@saip/shared'
+import type {
+  ChunkerContribution,
+  DocumentProcessorContribution,
+  KnowledgeSourceContribution,
+  KnowledgeSourceSyncResult,
+} from '@saip/extensions'
+import { BUILTIN_PROCESSORS, processorFor, type DocProcessor, type ProcessMeta } from '../lib/doc-processors.js'
 import { extractStructure } from '../lib/structure-extractor.js'
 
 /** Filters a document's index entry against a library's selector clause. */
@@ -36,6 +61,19 @@ export interface DataDocumentsConfig {
    * `knowledge/` — the single-writer rule for the prefix extends to the views over it.
    */
   libraries?: LibraryDefinition[]
+  /** Declared knowledge collections; the Data Documents plugin materializes their membership (#422). */
+  collections?: CollectionDefinition[]
+  /** Extension document processors appended to the built-ins (first accepts() wins). */
+  processors?: DocumentProcessorContribution[]
+  /** Extension knowledge sources keyed by their collection source `type`. */
+  knowledgeSources?: Record<string, KnowledgeSourceContribution>
+  /** Extension chunkers registered by loaded packages (observable via `listChunkers`). */
+  chunkers?: ChunkerContribution[]
+  /** Observe-only metrics sink for sync attempts/freshness. */
+  metrics?: {
+    counter(name: string, tags?: Record<string, string>, value?: number): void
+    gauge(name: string, tags?: Record<string, string>, value?: number): void
+  }
 }
 
 /**
@@ -57,14 +95,117 @@ interface DocIndexEntry {
   created_at: string
   source_key?: string
   processed_key?: string
+  /** Knowledge collections this document belongs to (#422). */
+  collections?: string[]
   /** Parsed frontmatter metadata from the source document. (#376 Phase 1c) */
   frontmatter?: Record<string, unknown>
   /** Dotted extension from the source path ('.ts'). #376: strategies derive sampling weights
    * from it; unrecorded here it could only be guessed from source, so new manifests name it. */
   ext?: string
+  /** Licence identifier supplied with the upload; preserved instead of dropped (#422). */
+  license?: string
+  /** How the bytes arrived (#422). */
+  origin?: 'upload' | 'source'
+  /** Source revision for provenance: Git commit or versioned arxiv id (#422). */
+  source_revision?: string
+}
+
+interface IngestInput {
+  source: string
+  source_type: string
+  content: Uint8Array
+  tags?: string[]
+  collection?: string
+  origin: 'upload' | 'source'
+  license?: string
+  revision?: string
+}
+
+interface IngestRejectionRef {
+  manifest_key: string
+  source_key?: string
+}
+
+type IngestResult =
+  | { ok: true; entry: DocIndexEntry; duplicate: boolean }
+  | { ok: false; error: { code: string; message: string; rejection?: IngestRejectionRef }; status: number }
+
+interface ParsedUpload {
+  source: string
+  source_type: string
+  content: Uint8Array
+  license?: string
+  tags?: string[]
+  collection?: string
+}
+
+interface ParsedMultipart {
+  fields: Record<string, string>
+  file?: { name?: string; content: Uint8Array }
+}
+
+/** Audit record under knowledge/_rejected/<hash>/ for an upload that could not be processed (#422). */
+interface RejectedDocumentRecord {
+  hash: string
+  source: string
+  source_type: string
+  ext?: string
+  size_bytes: number
+  tags?: string[]
+  collection?: string
+  license?: string
+  origin: 'upload' | 'source'
+  source_revision?: string
+  processor?: string
+  error: { code: string; message: string }
+  bytes_retained: boolean
+  source_key?: string
+  rejected_at: string
+}
+
+interface CollectionSourceSyncResult {
+  index: number
+  type: string
+  url?: string
+  ref?: string
+  commit_sha?: string
+  fetched: number
+  ingested: number
+  duplicates: number
+  failed?: number
+  skipped: Array<{ path: string; reason: string }>
+  errors: Array<{ source?: string; code: string; message: string; rejection_key?: string }>
+  last_synced_at: string
+  searches?: ArxivSearchSyncResult[]
+  state?: unknown
+}
+
+interface ArxivSearchSyncResult {
+  query: string
+  categories?: string[]
+  max_results: number
+  full_text?: boolean
+  from_date?: string
+  to_date?: string
+  fetched: number
+  ingested: number
+  duplicates: number
+  errors: Array<{ source?: string; code: string; message: string; rejection_key?: string }>
+  cursor?: { last_published?: string }
+  last_synced_at: string
+}
+
+interface CollectionSyncReport {
+  collection: string
+  sources: CollectionSourceSyncResult[]
+  ingested: number
+  duplicates: number
+  failed: number
 }
 
 const MAX_BYTES = 10 * 1024 * 1024 // 10 MB text guard (MVP)
+/** arxiv asks clients to space API requests; searches in one sync run sequentially. */
+const ARXIV_SEARCH_DELAY_MS = 3000
 
 declare module 'cordis' {
   interface Context {
@@ -81,25 +222,51 @@ export class DataDocumentsService extends Service {
   static readonly provide = 'dataDocuments'
   readonly app = new Hono()
   private counter = 0
+  private readonly syncing = new Set<string>()
   private readonly libraries: LibraryDefinition[]
+  private readonly knowledgeCollections: Map<string, CollectionDefinition>
+  private readonly processors: DocProcessor[]
+  private readonly knowledgeSources: Record<string, KnowledgeSourceContribution>
+  private readonly chunkers: ChunkerContribution[]
   /** Resolves after the first materialization; the composition root awaits it before serving. */
   readonly ready: Promise<void>
 
   constructor(ctx: any, private cfg: DataDocumentsConfig) {
     super(ctx, 'dataDocuments')
     this.libraries = cfg.libraries ?? []
+    this.processors = [...BUILTIN_PROCESSORS, ...(cfg.processors ?? [])] as DocProcessor[]
+    this.knowledgeSources = cfg.knowledgeSources ?? {}
+    this.chunkers = cfg.chunkers ?? []
+    this.knowledgeCollections = new Map(
+      (cfg.collections ?? [])
+        .filter((c) => c.kind === 'knowledge' && typeof c.name === 'string')
+        .map((c) => [c.name, c]),
+    )
     // A failed refresh is logged and retried on the next write, never a rejected promise: the
     // inference gateway serves chats, and a stale library view is not a reason to be down. The hard
     // failure belongs at job acceptance (#196), where training can say which scope was empty.
-    this.ready = this.materializeLibraries().catch((e: Error) => {
-      process.stderr.write(`[saip-inference] WARNING: libraries not materialized: ${e.message}\n`)
+    this.ready = (async () => {
+      await this.materializeLibraries()
+      await this.materializeCollections()
+    })().catch((e: Error) => {
+      process.stderr.write(`[saip-inference] WARNING: knowledge views not materialized: ${e.message}\n`)
     })
     // Guard the subtree, not the exact path (same lesson as #197a: Hono's exact-path `use()`
     // leaves deeper routes open). These records are what a training job reads.
     if (this.cfg.authMiddleware) (this.app as any).use('/v1/data/documents/*', this.cfg.authMiddleware)
+    if (this.cfg.authMiddleware) (this.app as any).use('/v1/data/collections/*', this.cfg.authMiddleware)
     this.app.post('/v1/data/documents', (c) => this.create(c))
     this.app.get('/v1/data/documents', (c) => this.list(c))
     this.app.delete('/v1/data/documents/:id', (c) => this.remove(c))
+    this.app.get('/v1/data/collections', (c) => this.listCollections(c))
+    this.app.get('/v1/data/collections/:name', (c) => this.getCollection(c))
+    this.app.get('/v1/data/collections/:name/status', (c) => this.collectionStatus(c))
+    this.app.post('/v1/data/collections/:name/sync', (c) => this.syncCollection(c))
+  }
+
+  /** Names of the chunkers available in this gateway (built-in training chunkers are separate). */
+  listChunkers(): string[] {
+    return this.chunkers.map((chunker) => chunker.name)
   }
 
   /**
@@ -107,27 +274,50 @@ export class DataDocumentsService extends Service {
    * Parses text fields from a raw multipart body when Hono's parseBody cannot be used
    * (e.g., body stream already consumed, or content-type header not preserved by test runner).
    */
-  private parseMultipartFields(body: string, boundary: string): Record<string, string> | null {
-    const parts = body.split(`--${boundary}`)
-    const result: Record<string, string> = {}
-    for (const part of parts) {
-      if (part.trim() === '--' || part.trim() === '') continue
-      const headerEnd = part.indexOf('\r\n\r\n')
-      if (headerEnd === -1) continue
-      const headers = part.slice(0, headerEnd)
-      const content = part.slice(headerEnd + 4).replace(/\r\n$/, '')
-      const nameMatch = headers.match(/name="([^"]+)"/)
-      if (!nameMatch) continue
-      const name = nameMatch[1]
-      const filenameMatch = headers.match(/filename="([^"]+)"/)
-      if (filenameMatch) {
-        result._fileContent = content
-        result._fileName = filenameMatch[1]
-      } else {
-        result[name] = content
+  /**
+   * Binary-safe multipart parsing for the explicit `?multipart=1` path. `c.req.text()` would
+   * decode a PDF/DOCX as UTF-8 and corrupt it before the processor sees it, so boundaries are
+   * located in the byte array and only header fields are decoded as text.
+   */
+  private parseMultipartBody(body: Uint8Array, boundary: string): ParsedMultipart | null {
+    const buf = Buffer.from(body)
+    const delimiter = Buffer.from(`--${boundary}`)
+    const nextDelimiter = Buffer.from(`\r\n--${boundary}`)
+    const headerSeparator = Buffer.from('\r\n\r\n')
+    const fields: Record<string, string> = {}
+    let file: { name?: string; content: Uint8Array } | undefined
+    let pos = 0
+
+    while (pos < buf.length) {
+      const start = buf.indexOf(delimiter, pos)
+      if (start === -1) break
+      const after = start + delimiter.length
+      if (buf.subarray(after, after + 2).toString('latin1') === '--') break
+      if (buf.subarray(after, after + 2).toString('latin1') !== '\r\n') {
+        pos = after
+        continue
       }
+      const headerStart = after + 2
+      const headerEnd = buf.indexOf(headerSeparator, headerStart)
+      if (headerEnd === -1) break
+      const headers = buf.subarray(headerStart, headerEnd).toString('utf8')
+      const contentStart = headerEnd + headerSeparator.length
+      const next = buf.indexOf(nextDelimiter, contentStart)
+      const contentEnd = next === -1 ? buf.length : next
+      const content = buf.subarray(contentStart, contentEnd)
+      const nameMatch = headers.match(/name="([^"]+)"/)
+      if (nameMatch) {
+        const filenameMatch = headers.match(/filename="([^"]+)"/)
+        if (filenameMatch) {
+          file = { name: filenameMatch[1], content: new Uint8Array(content) }
+        } else {
+          fields[nameMatch[1]] = content.toString('utf8')
+        }
+      }
+      if (next === -1) break
+      pos = next + 2
     }
-    return Object.keys(result).length > 0 ? result : null
+    return Object.keys(fields).length > 0 || file ? { fields, ...(file ? { file } : {}) } : null
   }
 
   private extOf(source: string): string | undefined {
@@ -256,6 +446,85 @@ export class DataDocumentsService extends Service {
     await this.cfg.storage.delete('libraries/_index.json')
   }
 
+  /** Build one collection's manifest from the current index. */
+  private collectionManifest(
+    name: string,
+    index: { documents: Record<string, DocIndexEntry> },
+    at: string,
+  ): CollectionManifest | undefined {
+    const definition = this.knowledgeCollections.get(name)
+    if (!definition) return undefined
+    const members = Object.values(index.documents)
+      .filter((entry) => entry.collections?.includes(name))
+      .map((entry) => entry.id)
+      .sort()
+    return {
+      name,
+      kind: 'knowledge',
+      evaluation: definition.evaluation === true,
+      members,
+      count: members.length,
+      updated_at: at,
+    }
+  }
+
+  /**
+   * Write `collections/<name>/manifest.json` for a declared collection. Callers pass the index
+   * they already read or updated, so the manifest and the document index describe the same
+   * membership; the manifest is the view training will read.
+   */
+  private async writeCollectionManifest(
+    name: string,
+    index?: { documents: Record<string, DocIndexEntry> },
+    at = new Date().toISOString(),
+  ): Promise<CollectionManifest | undefined> {
+    const current = index ?? await this.readIndex()
+    const manifest = this.collectionManifest(name, current, at)
+    if (!manifest) return undefined
+    await this.cfg.storage.put(`collections/${name}/manifest.json`, JSON.stringify(manifest, null, 2))
+    return manifest
+  }
+
+  private async readCollectionManifest(name: string): Promise<CollectionManifest | undefined> {
+    const raw = await this.cfg.storage.get(`collections/${name}/manifest.json`)
+    if (!raw) return undefined
+    try {
+      const parsed = JSON.parse(raw)
+      return parsed && typeof parsed === 'object' ? parsed as CollectionManifest : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Materialize every declared knowledge collection from the knowledge index and prune manifests
+   * for collections no longer declared. Membership lives on the document index; this is the
+   * inference gateway's view for training readers and the Data API.
+   */
+  private async materializeCollections(): Promise<void> {
+    if (!this.knowledgeCollections.size) {
+      await this.pruneAllCollectionManifestsIfAny()
+      return
+    }
+    const index = await this.readIndex()
+    const at = new Date().toISOString()
+    for (const name of this.knowledgeCollections.keys()) {
+      await this.writeCollectionManifest(name, index, at)
+    }
+    const known = new Set(this.knowledgeCollections.keys())
+    const manifests = (await this.cfg.storage.list('collections/')).filter((k) => k.endsWith('/manifest.json'))
+    for (const key of manifests) {
+      const name = key.split('/')[1]
+      if (name && !known.has(name)) await this.cfg.storage.delete(key)
+    }
+  }
+
+  /** With no collections declared, any manifests left from an earlier config are orphans. */
+  private async pruneAllCollectionManifestsIfAny(): Promise<void> {
+    const manifests = (await this.cfg.storage.list('collections/')).filter((k) => k.endsWith('/manifest.json'))
+    for (const key of manifests) await this.cfg.storage.delete(key)
+  }
+
   private async writeIndex(idx: { documents: Record<string, DocIndexEntry> }) {
     await this.cfg.storage.put('knowledge/_index.json', JSON.stringify(idx, null, 2))
   }
@@ -267,56 +536,70 @@ export class DataDocumentsService extends Service {
    * reads the raw body and parses multipart boundaries directly since Hono's parseBody
    * requires a matching content-type header.
    */
-  private async parseUploadBody(c: any): Promise<{ source: string; source_type: string; content: string; license?: string; tags?: string[] } | { error: { message: string; code: string }; status: number }> {
-    const ct = (c.req.header('content-type') ?? '').toLowerCase()
+  private async parseUploadBody(c: any): Promise<ParsedUpload | { error: { message: string; code: string }; status: number }> {
+    const rawCt = c.req.header('content-type') ?? ''
+    const ct = rawCt.toLowerCase()
     const explicitMultipart = c.req.query('multipart') === '1'
     const isFormByHeader = ct.includes('multipart') || ct.includes('form-data') || ct.includes('urlencoded')
 
     if (explicitMultipart) {
-      // Content-type header may be wrong (e.g., test runner override). Read raw body and
-      // extract the boundary from the body itself, then parse fields manually.
-      const rawBody = await c.req.text()
-      const boundaryMatch = rawBody.match(/^--([^\r\n]+)/m)
-      if (!boundaryMatch) {
+      // Content-type header may be wrong (e.g., test runner override). Read raw bytes and find
+      // the boundary in the header when present, otherwise at the start of the body.
+      const rawBody = new Uint8Array(await c.req.arrayBuffer())
+      // Keep the original header for the boundary: boundary values are case-sensitive even though
+      // the media type itself is not.
+      const headerBoundary = rawCt.match(/boundary=(?:"([^"]+)"|([^;]+))/)
+      const head = new TextDecoder('latin1').decode(rawBody.subarray(0, Math.min(rawBody.length, 256)))
+      const boundary = headerBoundary?.[1] ?? headerBoundary?.[2]?.trim() ?? head.match(/^--([^\r\n]+)/)?.[1]
+      if (!boundary) {
         return { error: { message: 'multipart body missing boundary', code: 'invalid_request' }, status: 400 }
       }
-      const fields = this.parseMultipartFields(rawBody, boundaryMatch[1])
-      if (!fields) {
+      const parsed = this.parseMultipartBody(rawBody, boundary)
+      if (!parsed) {
         return { error: { message: 'failed to parse multipart fields', code: 'invalid_request' }, status: 400 }
       }
+      const { fields } = parsed
       const source = fields.source
       const source_type = fields.source_type
-      let content = fields.content
-      if (!content && fields._fileContent) content = fields._fileContent
-      if (!source || !source_type || typeof content !== 'string') {
+      const content = fields.content ? new TextEncoder().encode(fields.content) : parsed.file?.content
+      if (!source || !source_type || !content) {
         return { error: { message: 'source, source_type, and content (or file) required', code: 'invalid_request' }, status: 400 }
       }
       const tags = fields.tags ? fields.tags.split(',').map((t) => t.trim()).filter(Boolean) : undefined
-      return { source, source_type, content, license: fields.license, tags }
+      const collection = fields.collection?.trim() || undefined
+      return { source, source_type, content, license: fields.license, tags, ...(collection ? { collection } : {}) }
     }
 
     if (isFormByHeader) {
       const formBody = await c.req.parseBody({ all: true }) as Record<string, any>
       const source = formBody.source as string | undefined
       const source_type = formBody.source_type as string | undefined
-      let content = formBody.content as string | undefined
+      const contentText = typeof formBody.content === 'string' ? formBody.content : undefined
       const license = formBody.license as string | undefined
       const tagsRaw = formBody.tags as string | string[] | undefined
+      const collectionRaw = formBody.collection
+      if (collectionRaw !== undefined && typeof collectionRaw !== 'string') {
+        return { error: { message: 'collection must be a string', code: 'invalid_request' }, status: 400 }
+      }
+      const collection = typeof collectionRaw === 'string' && collectionRaw.trim() ? collectionRaw.trim() : undefined
 
-      if (!content && formBody.file) {
-        const file = formBody.file as { text?: () => Promise<string> }
-        if (file && typeof file.text === 'function') {
-          try { content = await file.text() } catch {
-            return { error: { message: 'failed to read uploaded file', code: 'processing_failed' }, status: 422 }
-          }
+      let content: Uint8Array | undefined = contentText ? new TextEncoder().encode(contentText) : undefined
+      const fileRaw = Array.isArray(formBody.file) ? formBody.file[0] : formBody.file
+      if (!content && fileRaw) {
+        const file = fileRaw as { arrayBuffer?: () => Promise<ArrayBuffer>; text?: () => Promise<string> }
+        try {
+          if (typeof file.arrayBuffer === 'function') content = new Uint8Array(await file.arrayBuffer())
+          else if (typeof file.text === 'function') content = new TextEncoder().encode(await file.text())
+        } catch {
+          return { error: { message: 'failed to read uploaded file', code: 'processing_failed' }, status: 422 }
         }
       }
 
-      if (!source || !source_type || typeof content !== 'string') {
+      if (!source || !source_type || !content) {
         return { error: { message: 'source, source_type, and content (or file) required', code: 'invalid_request' }, status: 400 }
       }
       const tags = tagsRaw ? (Array.isArray(tagsRaw) ? tagsRaw : [tagsRaw]).map((t: string) => String(t).trim()).filter(Boolean) : undefined
-      return { source, source_type, content, license, tags }
+      return { source, source_type, content, license, tags, ...(collection ? { collection } : {}) }
     }
 
     // JSON body path (existing behavior)
@@ -324,11 +607,15 @@ export class DataDocumentsService extends Service {
     try { jsonBody = await c.req.json() } catch {
       return { error: { message: 'invalid JSON', code: 'invalid_request' }, status: 400 }
     }
-    const { source, source_type, content, license, tags } = jsonBody ?? {}
+    const { source, source_type, content, license, tags, collection: collectionRaw } = jsonBody ?? {}
+    if (collectionRaw !== undefined && typeof collectionRaw !== 'string') {
+      return { error: { message: 'collection must be a string', code: 'invalid_request' }, status: 400 }
+    }
     if (!source || !source_type || typeof content !== 'string') {
       return { error: { message: 'source, source_type, content required', code: 'invalid_request' }, status: 400 }
     }
-    return { source, source_type, content, license, tags }
+    const collection = typeof collectionRaw === 'string' && collectionRaw.trim() ? collectionRaw.trim() : undefined
+    return { source, source_type, content: new TextEncoder().encode(content), license, tags, ...(collection ? { collection } : {}) }
   }
 
   private async create(c: any) {
@@ -336,43 +623,155 @@ export class DataDocumentsService extends Service {
     if ('error' in parsed) {
       return c.json({ error: parsed.error }, parsed.status)
     }
-    const { source, source_type, content, tags } = parsed
-    if (Buffer.byteLength(content, 'utf8') > MAX_BYTES) {
-      return c.json({ error: { message: 'document exceeds size limit', code: 'too_large' } }, 413)
+    const { source, source_type, content, tags, collection, license } = parsed
+    const result = await this.ingestDocument({
+      source,
+      source_type,
+      content,
+      tags,
+      collection,
+      origin: 'upload',
+      ...(license ? { license } : {}),
+    })
+    if (!result.ok) return c.json({ error: result.error }, result.status)
+    return c.json(result.duplicate ? { ...result.entry, duplicate: true } : result.entry, result.duplicate ? 200 : 201)
+  }
+
+  private uploadFormats(definition: CollectionDefinition): { restricted: boolean; allowed: Set<string> } {
+    const uploads = (definition.sources ?? []).filter((s): s is UploadsCollectionSource => s.type === 'uploads')
+    return {
+      restricted: uploads.some((s) => s.formats !== undefined),
+      allowed: new Set(uploads.flatMap((s) => s.formats ?? []).map((f) => f.trim().toLowerCase())),
     }
-    if (!/^[\x09\x0A\x0D\x20-\x7E\x85\xA0-\uD7FF\uE000-\uFFFD]|[\s\S]/.test(content) && content.includes('\uFFFD')) {
-      return c.json({ error: { message: 'content must be UTF-8 text', code: 'encoding' } }, 415)
+  }
+
+  /**
+   * Shared ingestion path for uploads and pulled collection sources. Input is raw bytes so a
+   * binary-capable processor receives exactly what was read; a source document and an upload with
+   * the same hash converge on one stored document and add membership additively.
+   */
+  private async recordRejection(
+    input: IngestInput,
+    meta: ProcessMeta,
+    hash: string,
+    error: { code: string; message: string },
+    processor: string | undefined,
+    retainBytes: boolean,
+  ): Promise<IngestRejectionRef> {
+    const id = hash.replace(/^sha256:/, '')
+    const dir = `knowledge/_rejected/${id}`
+    const sourceKey = retainBytes ? `${dir}/source${meta.ext ?? '.bin'}` : undefined
+    if (sourceKey) await this.cfg.storage.put(sourceKey, input.content)
+    const manifestKey = `${dir}/manifest.json`
+    const record: RejectedDocumentRecord = {
+      hash,
+      source: input.source,
+      source_type: input.source_type,
+      ...(meta.ext ? { ext: meta.ext } : {}),
+      size_bytes: input.content.byteLength,
+      ...(input.tags?.length ? { tags: input.tags } : {}),
+      ...(input.collection ? { collection: input.collection } : {}),
+      ...(input.license ? { license: input.license } : {}),
+      origin: input.origin,
+      ...(input.revision ? { source_revision: input.revision } : {}),
+      ...(processor ? { processor } : {}),
+      error,
+      bytes_retained: Boolean(sourceKey),
+      ...(sourceKey ? { source_key: sourceKey } : {}),
+      rejected_at: new Date().toISOString(),
+    }
+    await this.cfg.storage.put(manifestKey, JSON.stringify(record, null, 2))
+    return { manifest_key: manifestKey, ...(sourceKey ? { source_key: sourceKey } : {}) }
+  }
+
+  private async ingestDocument(input: IngestInput): Promise<IngestResult> {
+    const collection = input.collection
+    const collectionDefinition = collection ? this.knowledgeCollections.get(collection) : undefined
+    if (collection && !collectionDefinition) {
+      return { ok: false, error: { code: 'unknown_collection', message: `unknown knowledge collection: ${collection}` }, status: 400 }
+    }
+    if (input.origin === 'upload' && !collection && this.knowledgeCollections.size > 0) {
+      return {
+        ok: false,
+        error: {
+          code: 'collection_required',
+          message: 'uploads must name a knowledge collection when collections are configured',
+        },
+        status: 400,
+      }
     }
 
-    const meta: ProcessMeta = { sourceType: source_type as ProcessMeta['sourceType'], ext: this.extOf(source) }
-    const processor = processorFor(meta)
-    if (!processor) return c.json({ error: { message: `unsupported document type: ${meta.ext ?? source_type}`, code: 'unsupported_type' } }, 422)
+    const meta: ProcessMeta = { sourceType: input.source_type as ProcessMeta['sourceType'], ext: this.extOf(input.source) }
+    const hash = 'sha256:' + createHash('sha256').update(input.content).digest('hex')
+    if (input.content.byteLength > MAX_BYTES) {
+      const message = 'document exceeds size limit'
+      const rejection = await this.recordRejection(input, meta, hash, { code: 'too_large', message }, undefined, false)
+      return { ok: false, error: { code: 'too_large', message, rejection }, status: 413 }
+    }
+    if (input.origin === 'upload' && collectionDefinition) {
+      const { restricted, allowed } = this.uploadFormats(collectionDefinition)
+      if (restricted && (!meta.ext || !allowed.has(meta.ext))) {
+        return {
+          ok: false,
+          error: {
+            code: 'unsupported_type',
+            message: `collection "${collection}" does not accept document type ${meta.ext ?? input.source_type}`,
+          },
+          status: 422,
+        }
+      }
+    }
+    const processor = processorFor(meta, this.processors)
+    if (!processor) {
+      return {
+        ok: false,
+        error: { code: 'unsupported_type', message: `unsupported document type: ${meta.ext ?? input.source_type}` },
+        status: 422,
+      }
+    }
 
-    const hash = 'sha256:' + createHash('sha256').update(content).digest('hex')
     const index = await this.readIndex()
     const existing = Object.values(index.documents).find((d) => d.hash === hash)
     if (existing) {
-      return c.json({ ...existing, duplicate: true }, 200)
+      if (collection && !existing.collections?.includes(collection)) {
+        // Identical bytes are stored once; membership is additive so the same document can
+        // participate in a training collection and a held-out evaluation collection.
+        existing.collections = [...(existing.collections ?? []), collection]
+        index.documents[existing.id] = existing
+        await this.writeIndex(index)
+        await this.cfg.storage.put(`knowledge/${existing.id}/manifest.json`, JSON.stringify(existing, null, 2))
+        await this.writeCollectionManifest(collection, index)
+      }
+      return { ok: true, entry: existing, duplicate: true }
     }
 
-    this.ctx.emit('document/uploaded', { source, source_type })
-    // #376 Phase 1d: processors are now async and accept Uint8Array. Encode content to bytes
-    // so binary-capable processors (future PDF/OCR) receive raw data without lossy string round-trip.
-    const contentBytes = new TextEncoder().encode(content)
+    this.ctx.emit('document/uploaded', { source: input.source, source_type: input.source_type })
     let processed: { intermediate: string; processedBy: string; frontmatter?: Record<string, unknown> }
-    try { processed = await processor.process(contentBytes, meta) } catch (e: any) {
-      return c.json({ error: { message: e.message, code: 'processing_failed' } }, 422)
+    try {
+      // A processor must never be able to alter the bytes we store: PDF.js takes ownership of its
+      // input and can detach the buffer, which would otherwise leave source_key empty/corrupt.
+      processed = await processor.process(input.content.slice(), meta)
+    } catch (e: any) {
+      const message = e?.message ?? String(e)
+      const rejection = await this.recordRejection(
+        input, meta, hash, { code: 'processing_failed', message }, processor.name, true,
+      )
+      return { ok: false, error: { code: 'processing_failed', message, rejection }, status: 422 }
     }
-    this.ctx.emit('document/processed', { source, processed_by: processed.processedBy })
+    this.ctx.emit('document/processed', { source: input.source, processed_by: processed.processedBy })
 
     const id = `doc-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(++this.counter).padStart(3, '0')}`
     const contentExt = meta.ext ?? '.txt'
     // #376 Phase 1c: preserve parsed frontmatter in the manifest for library filtering and provenance.
     const entry: DocIndexEntry = {
-      id, source, source_type, hash, size_bytes: Buffer.byteLength(content, 'utf8'),
-      processed_by: processed.processedBy, tags, created_at: new Date().toISOString(),
+      id, source: input.source, source_type: input.source_type, hash, size_bytes: input.content.byteLength,
+      processed_by: processed.processedBy, tags: input.tags, created_at: new Date().toISOString(),
+      ...(input.license ? { license: input.license } : {}),
+      origin: input.origin,
+      ...(input.revision ? { source_revision: input.revision } : {}),
       ...(processed.frontmatter ? { frontmatter: processed.frontmatter } : {}),
       ...(meta.ext ? { ext: meta.ext } : {}),
+      ...(collection ? { collections: [collection] } : {}),
     }
 
     // `content<ext>` held the *processed* text and the upload itself was discarded, which made the
@@ -384,7 +783,7 @@ export class DataDocumentsService extends Service {
     entry.processed_key = processedKey
     // Bytes → manifest → index (§1.4). A crash between these leaves an orphan object, never an
     // index entry pointing at bytes that were never written.
-    await this.cfg.storage.put(sourceKey, content)
+    await this.cfg.storage.put(sourceKey, input.content)
     await this.cfg.storage.put(processedKey, processed.intermediate)
     // #376 Phase 1a: emit structure sidecar alongside processed.md. Derived from processed text,
     // never authoritative — recomputable from source bytes. Written before manifest so the
@@ -397,9 +796,10 @@ export class DataDocumentsService extends Service {
     // The library views follow the index in the same request: a manifest that lags an upload by a
     // boot cycle would make a queueing decision on stale membership.
     await this.materializeLibraries()
+    if (collection) await this.writeCollectionManifest(collection, index)
     this.ctx.emit('data/stored', { kind: 'document', id })
 
-    return c.json(entry, 201)
+    return { ok: true, entry, duplicate: false }
   }
 
   private async list(c: any) {
@@ -417,11 +817,429 @@ export class DataDocumentsService extends Service {
     const id = c.req.param('id')
     const index = await this.readIndex()
     if (!index.documents[id]) return c.json({ error: { message: 'not found', code: 'not_found' } }, 404)
+    const memberships = index.documents[id].collections ?? []
     const extKeys = await this.cfg.storage.list(`knowledge/${id}/`)
     for (const k of extKeys) await this.cfg.storage.delete(k)
     delete index.documents[id]
     await this.writeIndex(index)
     await this.materializeLibraries()
+    for (const name of memberships) {
+      if (this.knowledgeCollections.has(name)) await this.writeCollectionManifest(name, index)
+    }
     return c.body(null, 204)
+  }
+
+  private async listCollections(c: any) {
+    const entries: CollectionManifest[] = []
+    for (const name of this.knowledgeCollections.keys()) {
+      const manifest = await this.readCollectionManifest(name)
+      if (manifest) entries.push(manifest)
+    }
+    return c.json({ entries, total: entries.length })
+  }
+
+  private async getCollection(c: any) {
+    const name = c.req.param('name')
+    if (!this.knowledgeCollections.has(name)) {
+      return c.json({ error: { message: `unknown collection: ${name}`, code: 'not_found' } }, 404)
+    }
+    const manifest = await this.readCollectionManifest(name)
+    if (!manifest) {
+      return c.json({ error: { message: `collection manifest not found: ${name}`, code: 'not_found' } }, 404)
+    }
+    return c.json(manifest)
+  }
+
+  private async collectionStatus(c: any) {
+    const name = c.req.param('name')
+    const collection = this.knowledgeCollections.get(name)
+    if (!collection) {
+      return c.json({ error: { message: `unknown collection: ${name}`, code: 'not_found' } }, 404)
+    }
+    const manifest = await this.readCollectionManifest(name)
+    const sources: Array<Record<string, unknown>> = []
+    let lastSyncAt: string | undefined
+    let totalErrors = 0
+    for (let index = 0; index < (collection.sources ?? []).length; index++) {
+      const source = collection.sources![index]
+      if (source.type === 'uploads') {
+        sources.push({ index, type: 'uploads', push_source: true, errors: 0 })
+        continue
+      }
+      const stateKey = `collections/${name}/sources/${index}-${String(source.type)}.json`
+      const raw = await this.cfg.storage.get(stateKey)
+      let state: any
+      try { state = raw ? JSON.parse(raw) : undefined } catch { state = undefined }
+      const errors = Array.isArray(state?.errors) ? state.errors : []
+      const searches = Array.isArray(state?.searches) ? state.searches : []
+      const searchErrors = searches.reduce((sum: number, search: any) => sum + (Array.isArray(search?.errors) ? search.errors.length : 0), 0)
+      totalErrors += errors.length + searchErrors + (typeof state?.failed === 'number' ? state.failed : 0)
+      const syncedAt = typeof state?.last_synced_at === 'string' ? state.last_synced_at : undefined
+      if (syncedAt && (!lastSyncAt || syncedAt > lastSyncAt)) lastSyncAt = syncedAt
+      sources.push({
+        index,
+        type: String(source.type),
+        last_synced_at: syncedAt ?? null,
+        fetched: state?.fetched ?? 0,
+        ingested: state?.ingested ?? 0,
+        duplicates: state?.duplicates ?? 0,
+        failed: state?.failed ?? 0,
+        errors: errors.length + searchErrors,
+      })
+    }
+    return c.json({
+      collection: name,
+      kind: collection.kind,
+      count: manifest?.count ?? 0,
+      updated_at: manifest?.updated_at ?? null,
+      last_sync_at: lastSyncAt ?? null,
+      errors: totalErrors,
+      sources,
+    }, 200)
+  }
+
+  private async syncCollection(c: any) {
+    const name = c.req.param('name')
+    const collection = this.knowledgeCollections.get(name)
+    if (!collection) {
+      return c.json({ error: { message: `unknown collection: ${name}`, code: 'not_found' } }, 404)
+    }
+    if (this.syncing.has(name)) {
+      return c.json({ error: { message: `sync already running for collection: ${name}`, code: 'sync_in_progress' } }, 409)
+    }
+    this.syncing.add(name)
+    try {
+      const report = await this.runCollectionSync(collection)
+      this.cfg.metrics?.counter('saip_collection_syncs_total', { collection: name, status: report.failed > 0 ? 'failed' : 'success' })
+      this.cfg.metrics?.gauge('saip_collection_last_sync_timestamp_seconds', { collection: name }, Date.now() / 1000)
+      try {
+        await markCollectionDirty(this.cfg.storage, { collection: name, kind: collection.kind, reason: 'collection_sync' })
+      } catch (error) {
+        process.stderr.write(`[saip-inference] WARNING: could not mark collection ${name} dirty: ${(error as Error).message}\n`)
+      }
+      return c.json(report)
+    } catch (error) {
+      this.cfg.metrics?.counter('saip_collection_syncs_total', { collection: name, status: 'failed' })
+      throw error
+    } finally {
+      this.syncing.delete(name)
+    }
+  }
+
+  private async runCollectionSync(collection: CollectionDefinition): Promise<CollectionSyncReport> {
+    const report: CollectionSyncReport = {
+      collection: collection.name,
+      sources: [],
+      ingested: 0,
+      duplicates: 0,
+      failed: 0,
+    }
+    const sources = collection.sources ?? []
+    for (let index = 0; index < sources.length; index++) {
+      const source = sources[index]
+      if (source.type === 'uploads') continue
+      if (source.type === 'git') {
+        const result = await this.syncGitSource(collection, source as GitCollectionSource, index)
+        report.sources.push(result)
+        report.ingested += result.ingested
+        report.duplicates += result.duplicates
+        report.failed += this.sourceErrorCount(result)
+        await this.cfg.storage.put(
+          `collections/${collection.name}/sources/${index}-git.json`,
+          JSON.stringify(result, null, 2),
+        )
+        continue
+      }
+      if (source.type === 'arxiv') {
+        const result = await this.syncArxivSource(collection, source as ArxivCollectionSource, index)
+        report.sources.push(result)
+        report.ingested += result.ingested
+        report.duplicates += result.duplicates
+        report.failed += this.sourceErrorCount(result)
+        await this.cfg.storage.put(
+          `collections/${collection.name}/sources/${index}-arxiv.json`,
+          JSON.stringify(result, null, 2),
+        )
+        continue
+      }
+      {
+        const type = String(source.type)
+        const handler = this.knowledgeSources[type]
+        if (!handler) {
+          report.sources.push({
+            index, type, fetched: 0, ingested: 0, duplicates: 0, skipped: [],
+            errors: [{ code: 'unknown_source_type', message: `collection source type "${type}" is not registered by this gateway` }],
+            last_synced_at: new Date().toISOString(),
+          })
+          report.failed += 1
+          continue
+        }
+        const result = await this.syncContributedSource(collection, source as unknown as Record<string, unknown>, index, handler)
+        report.sources.push(result)
+        report.ingested += result.ingested
+        report.duplicates += result.duplicates
+        report.failed += result.failed ?? this.sourceErrorCount(result)
+      }
+    }
+    return report
+  }
+
+  private sourceErrorCount(result: CollectionSourceSyncResult): number {
+    return result.errors.length + (result.searches ?? []).reduce((sum, search) => sum + search.errors.length, 0)
+  }
+
+  private async syncContributedSource(
+    collection: CollectionDefinition,
+    source: Record<string, unknown>,
+    index: number,
+    handler: KnowledgeSourceContribution,
+  ): Promise<CollectionSourceSyncResult> {
+    const type = String(source.type)
+    const stateKey = `collections/${collection.name}/sources/${index}-${type}.json`
+    let previousState: unknown
+    const stateRaw = await this.cfg.storage.get(stateKey)
+    if (stateRaw) {
+      try {
+        const parsed = JSON.parse(stateRaw) as { state?: unknown }
+        previousState = parsed?.state
+      } catch { /* corrupt state is treated as absent; the source can rebuild it */ }
+    }
+    const at = new Date().toISOString()
+    let result: KnowledgeSourceSyncResult
+    try {
+      result = await handler.sync({
+        collection: collection.name,
+        sourceIndex: index,
+        config: source,
+        ...(previousState !== undefined ? { state: previousState } : {}),
+        storage: {
+          get: (key) => this.cfg.storage.get(key),
+          put: (key, value) => this.cfg.storage.put(key, value),
+          list: (prefix) => this.cfg.storage.list(prefix),
+        },
+        ingest: async (input) => {
+          const ing = await this.ingestDocument({
+            source: input.source,
+            source_type: input.source_type ?? 'document',
+            content: input.content,
+            collection: collection.name,
+            tags: input.tags,
+            origin: 'source',
+            license: input.license,
+            revision: input.revision,
+          })
+          if (ing.ok) return { status: ing.duplicate ? 'duplicate' : 'ingested', id: ing.entry.id }
+          return { status: 'failed', error: { code: ing.error.code, message: ing.error.message } }
+        },
+      })
+    } catch (error) {
+      result = {
+        fetched: 0, ingested: 0, duplicates: 0, failed: 1,
+        errors: [{ code: 'source_failed', message: (error as Error).message }],
+      }
+    }
+    const errors = result.errors ?? []
+    const state = result.state !== undefined ? result.state : previousState
+    const normalized: CollectionSourceSyncResult = {
+      index,
+      type,
+      fetched: result.fetched ?? 0,
+      ingested: result.ingested,
+      duplicates: result.duplicates,
+      failed: result.failed,
+      skipped: result.skipped ?? [],
+      errors,
+      last_synced_at: at,
+      ...(state !== undefined ? { state } : {}),
+    }
+    await this.cfg.storage.put(stateKey, JSON.stringify(normalized, null, 2))
+    return normalized
+  }
+
+  private async syncGitSource(
+    collection: CollectionDefinition,
+    source: GitCollectionSource,
+    index: number,
+  ): Promise<CollectionSourceSyncResult> {
+    const config: IngestionSourceConfig = {
+      url: source.url,
+      name: `${collection.name}-${index}`,
+      ...(source.ref ? { ref: source.ref } : {}),
+      ...(source.max_files !== undefined ? { maxFiles: source.max_files } : {}),
+      ...(source.max_file_bytes !== undefined ? { maxFileSize: source.max_file_bytes } : {}),
+    }
+    const result: CollectionSourceSyncResult = {
+      index,
+      type: 'git',
+      url: source.url,
+      ...(source.ref ? { ref: source.ref } : {}),
+      fetched: 0,
+      ingested: 0,
+      duplicates: 0,
+      skipped: [],
+      errors: [],
+      last_synced_at: new Date().toISOString(),
+    }
+    try {
+      const poll = githubCloneSource.poll
+      if (!poll) throw new Error('github source has no poll implementation')
+      const batch = await poll.call(githubCloneSource, config)
+      result.fetched = batch.documents.length
+      if (batch.commitSha) result.commit_sha = batch.commitSha
+      if (batch.skipped) result.skipped = batch.skipped
+      for (const doc of batch.documents) {
+        try {
+          const ingested = await this.ingestDocument({
+            source: doc.source,
+            source_type: doc.source_type,
+            content: doc.content,
+            tags: doc.tags,
+            ...(doc.revision ? { revision: doc.revision } : {}),
+            collection: collection.name,
+            origin: 'source',
+          })
+          if (!ingested.ok) {
+            result.errors.push({
+              source: doc.source,
+              code: ingested.error.code,
+              message: ingested.error.message,
+              ...(ingested.error.rejection?.manifest_key ? { rejection_key: ingested.error.rejection.manifest_key } : {}),
+            })
+          } else if (ingested.duplicate) {
+            result.duplicates += 1
+          } else {
+            result.ingested += 1
+          }
+        } catch (error) {
+          result.errors.push({ source: doc.source, code: 'ingest_failed', message: (error as Error).message })
+        }
+      }
+    } catch (error) {
+      result.errors.push({ code: 'source_failed', message: (error as Error).message })
+    }
+    result.last_synced_at = new Date().toISOString()
+    return result
+  }
+
+  private async syncArxivSource(
+    collection: CollectionDefinition,
+    source: ArxivCollectionSource,
+    index: number,
+  ): Promise<CollectionSourceSyncResult> {
+    const stateKey = `collections/${collection.name}/sources/${index}-arxiv.json`
+    const result: CollectionSourceSyncResult = {
+      index,
+      type: 'arxiv',
+      fetched: 0,
+      ingested: 0,
+      duplicates: 0,
+      skipped: [],
+      errors: [],
+      searches: [],
+      last_synced_at: new Date().toISOString(),
+    }
+
+    let previous: CollectionSourceSyncResult | undefined
+    try {
+      const raw = await this.cfg.storage.get(stateKey)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed && typeof parsed === 'object') previous = parsed as CollectionSourceSyncResult
+      }
+    } catch (error) {
+      result.errors.push({ code: 'state_read_failed', message: (error as Error).message })
+    }
+
+    const searches = source.searches ?? []
+    for (let searchIndex = 0; searchIndex < searches.length; searchIndex++) {
+      const search = searches[searchIndex]
+      const previousSearch = previous?.searches?.[searchIndex]
+      const sameCategories = JSON.stringify(previousSearch?.categories ?? []) === JSON.stringify(search.categories ?? [])
+      const fullText = (search.full_text ?? source.full_text) === true
+      const sameFullText = (previousSearch?.full_text ?? false) === fullText
+      const fromDate = previousSearch && previousSearch.query === search.query && sameCategories && sameFullText
+        ? previousSearch.cursor?.last_published
+        : undefined
+      const toDate = new Date().toISOString()
+      const config: ArxivConfig = {
+        name: `${collection.name}-${index}`,
+        query: search.query,
+        ...(search.categories?.length ? { categories: search.categories } : {}),
+        ...(search.max_results !== undefined ? { maxResults: search.max_results } : {}),
+        ...(fromDate ? { fromDate, toDate, sortOrder: 'ascending' as const } : {}),
+        fullText,
+        pdfRequestDelayMs: ARXIV_SEARCH_DELAY_MS,
+      }
+      const searchResult: ArxivSearchSyncResult = {
+        query: search.query,
+        ...(search.categories?.length ? { categories: search.categories } : {}),
+        max_results: search.max_results ?? 10,
+        full_text: fullText,
+        ...(fromDate ? { from_date: fromDate, to_date: toDate } : {}),
+        fetched: 0,
+        ingested: 0,
+        duplicates: 0,
+        errors: [],
+        last_synced_at: new Date().toISOString(),
+      }
+      try {
+        const poll = arxivSource.poll as ((config: ArxivConfig) => Promise<DocumentBatch>) | undefined
+        if (!poll) throw new Error('arxiv source has no poll implementation')
+        const batch = await poll.call(arxivSource, config)
+        searchResult.fetched = batch.documents.length
+        for (const error of batch.errors ?? []) {
+          searchResult.errors.push({
+            ...(error.source ? { source: error.source } : {}),
+            code: error.code,
+            message: error.message,
+          })
+        }
+        const cursor = [fromDate, batch.latestPublished]
+          .filter((value): value is string => typeof value === 'string' && value.length > 0)
+          .sort()
+          .at(-1)
+        if (cursor) searchResult.cursor = { last_published: cursor }
+        for (const doc of batch.documents) {
+          try {
+            const ingested = await this.ingestDocument({
+              source: doc.source,
+              source_type: doc.source_type,
+              content: doc.content,
+              tags: doc.tags,
+              ...(doc.revision ? { revision: doc.revision } : {}),
+              collection: collection.name,
+              origin: 'source',
+            })
+            if (!ingested.ok) {
+              searchResult.errors.push({
+                source: doc.source,
+                code: ingested.error.code,
+                message: ingested.error.message,
+                ...(ingested.error.rejection?.manifest_key ? { rejection_key: ingested.error.rejection.manifest_key } : {}),
+              })
+            } else if (ingested.duplicate) {
+              searchResult.duplicates += 1
+            } else {
+              searchResult.ingested += 1
+            }
+          } catch (error) {
+            searchResult.errors.push({ source: doc.source, code: 'ingest_failed', message: (error as Error).message })
+          }
+        }
+      } catch (error) {
+        searchResult.errors.push({ code: 'source_failed', message: (error as Error).message })
+        if (fromDate) searchResult.cursor = { last_published: fromDate }
+      }
+      searchResult.last_synced_at = new Date().toISOString()
+      result.searches!.push(searchResult)
+      result.fetched += searchResult.fetched
+      result.ingested += searchResult.ingested
+      result.duplicates += searchResult.duplicates
+      if (searchIndex < searches.length - 1) {
+        await new Promise((resolve) => setTimeout(resolve, ARXIV_SEARCH_DELAY_MS))
+      }
+    }
+    result.last_synced_at = new Date().toISOString()
+    return result
   }
 }

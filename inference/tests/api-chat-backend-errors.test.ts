@@ -22,9 +22,9 @@ class ErrBackend implements VllmBackend {
 async function boot(vllm: VllmBackend) {
   const ctx = (await createApp({
     storage: new MemoryStorage(),
-    config: { ...base, security: { dev_mode: true, api_tokens: [] } },
+    config: { ...base, security: { dev_mode: true, api_tokens: [] } }, configPath: repoConfig,
     vllm,
-    latestVersion: (n) => ({ general: 42, coding: 18, 'default-agent': 3 }[n]),
+    latestVersion: (n) => ({ engineer: 3, 'engineer-knowledge': 42, 'engineer-behavior': 18 }[n]),
   })) as any
   return ctx.apiChat.app
 }
@@ -32,7 +32,7 @@ async function boot(vllm: VllmBackend) {
 const post = (app: any) => app.request('/v1/chat/completions', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ model: 'general', messages: [{ role: 'user', content: 'hi' }] }),
+  body: JSON.stringify({ model: 'engineer-knowledge', messages: [{ role: 'user', content: 'hi' }] }),
 })
 
 describe('engine failure surfaces as a typed HTTP error', () => {
@@ -71,7 +71,7 @@ describe('engine failure surfaces as a typed HTTP error', () => {
     const res = await app.request('/v1/chat/completions', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ stream: true, model: 'general', messages: [{ role: 'user', content: 'hi' }] }),
+      body: JSON.stringify({ stream: true, model: 'engineer-knowledge', messages: [{ role: 'user', content: 'hi' }] }),
     })
     expect(res.status).toBe(502)
   })
@@ -81,8 +81,8 @@ describe('gateway with no engine attached', () => {
   it('boots and answers 503 rather than guessing an endpoint', async () => {
     const ctx = (await createApp({
     storage: new MemoryStorage(),
-      config: { ...base, security: { dev_mode: true, api_tokens: [] } },
-      latestVersion: (n) => ({ general: 42, coding: 18, 'default-agent': 3 }[n]),
+      config: { ...base, security: { dev_mode: true, api_tokens: [] } }, configPath: repoConfig,
+      latestVersion: (n) => ({ engineer: 3, 'engineer-knowledge': 42, 'engineer-behavior': 18 }[n]),
     })) as any
     const res = await ctx.apiChat.app.request('/v1/chat/completions', {
       method: 'POST',

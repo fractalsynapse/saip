@@ -34,10 +34,10 @@ different vLLM version — see [Version drift](#version-drift).
 | **`kv_cache_dtype`** | `auto` (16-bit) | `auto` (16-bit) |
 | **`language_model_only`** | `true` | `true` |
 | **`enforce_eager`** | `true` | `false` |
-| **`max_num_seqs`** | unset (engine default) | **128** — see [Mamba cache blocks](#mamba-cache-blocks-the-concurrency-ceiling) |
-| **`enable_lora` / `max_loras` / `max_lora_rank`** | `true` / 4 / 16 | `true` / 4 / 16 |
-| **Measured peak** | 6,988 MiB (6.82 GiB) | 10,150 MiB (9.91 GiB) |
-| **Measured KV capacity** | 25,967 tokens | 104,057 tokens |
+| **`max_num_seqs`** | **4** — see [Mamba cache blocks](#mamba-cache-blocks-the-concurrency-ceiling) | **64** — see [Mamba cache blocks](#mamba-cache-blocks-the-concurrency-ceiling) |
+| **`enable_lora` / `max_loras` / `max_lora_rank`** | `true` / 1 / 128 | `true` / 2 / 128 |
+| **Measured peak** | 7,024 MiB (6.86 GiB) | 10,014 MiB (9.78 GiB) |
+| **Measured KV capacity** | 25,039 tokens | 81,044 tokens |
 | **Verified on** | RTX 3080 Laptop, vLLM 0.31.0 | RTX 3080 Laptop, vLLM 0.31.0 |
 | **Training** | not supported | bf16 LoRA, `sequence_len` 2048 |
 
@@ -88,10 +88,10 @@ A profile is resolved automatically from a GPU probe, or pinned by name:
 ```yaml
 # saip.yaml — intentionally NOT pinned, so a 16 GB dev machine is not capped at the 8 GB
 # tier. Pin only to hold a machine down on purpose (CI, a shared GPU, reproducing a report).
-# profile: inference-8gb
+# serviceProfile: inference-8gb
 ```
 
-With `profile` omitted, SAIP picks the highest tier the detected card satisfies and
+With `serviceProfile` omitted, SAIP picks the highest tier the detected card satisfies and
 **fails closed** if none fits, naming the measured deficit instead of letting the engine
 OOM minutes later. `saip awake --profile <name>` pins a single run; `saip profiles` prints
 what resolved, what it would run, and why anything was ruled out.
@@ -202,7 +202,7 @@ vllm serve QuantTrio/Qwen3.5-4B-AWQ \
 ```
 
 **None of the tool flags above are hand-passed.** `enable_auto_tool_choice` and `tool_call_parser` are
-profile keys (`profiles.<tier>.engine`), and `renderVllmArgs()` emits both — or refuses to render, because
+profile keys (`serviceProfiles.<tier>.engine`), and `renderVllmArgs()` emits both — or refuses to render, because
 half-configuring them produces an engine that answers every `tool_choice: "auto"` request with a 502 and
 looks, from outside, like a model that cannot use tools (#288). Verified live on this card with
 `vllm/vllm-openai:v0.31.0`: a request with one `calculator` tool returned
@@ -267,8 +267,14 @@ via `linear_attn.in_proj_qkv` / `in_proj_z` / `out_proj`.
 
 Constraints that fail at load time rather than degrading quietly:
 
-- **`max_lora_rank` must equal the highest rank among your adapters.** Setting it far
-  above what you use wastes VRAM; rank 16 matches `adapter.default_rank`.
+- **`max_lora_rank` must cover the highest rank the engine will load.** A `weighted_linear`
+  composite's rank is the sum of its component ranks: three rank-32 engineer legs merge to rank 96,
+  so both shipped profiles declare 128 (the lowest vLLM-supported ceiling above 64). Composite
+  compilation fails closed when the implied or actual merged rank exceeds the smallest declared
+  LoRA-enabled serving profile ceiling. The 8 GB tier keeps one rank-128 slot (with `max_num_seqs: 4`
+  so the Mamba blocks fit); the 12 GB tier uses two slots so a paired gate can hold candidate and
+  incumbent, with four rank-128 slots exceeding the KV-cache budget on the 16 GB card. Setting the
+  rank far above what you use wastes VRAM.
 - **DoRA adapters are rejected** (`lora_magnitude_vector is unsupported LoRA weight`).
 - **`embed_tokens` / `lm_head` modules in an adapter are rejected** (`unsupported LoRA
   weight`). The compiler must not emit them.
@@ -283,11 +289,12 @@ never concurrently.
 
 The tier's `training:` block (`sequence_len: 2048`, `gradient_checkpointing: true`,
 `optimizer: adamw_bnb_8bit`) is applied since #297 **when the tier is selected** — via the top-level
-`profile:` key or `SAIP_PROFILE` — as the lowest layer of the precedence chain: tier defaults lose to
+`serviceProfile:` key or `SAIP_SERVICE_PROFILE` (the legacy `profile:`/`SAIP_PROFILE` spellings
+remain aliases) — as the lowest layer of the precedence chain: tier defaults lose to
 the top-level `training:` block, to `training.methods.<strategy>`, to adapter `training.params`, and to
 per-job params. The tier deliberately declares no `precision`: 4-bit QLoRA is this deployment's host
 choice (top-level `precision: 4bit`), not a property of every 12 GB card. Full semantics:
-[configuration reference](/saip/reference/configuration/#profilesnametraining).
+[configuration reference](/saip/reference/configuration/#serviceprofilesnametraining).
 
 Because it is never concurrent, contention is the **expected** outcome of training while the engine serves,
 and the training gateway says so: a job whose worker output reports CUDA out of memory fails as

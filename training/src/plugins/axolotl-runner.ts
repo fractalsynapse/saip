@@ -21,9 +21,11 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
 import { JobStore } from '../lib/job-store.js'
+import { jobTransitionHook, type MetricsLike } from '../lib/lifecycle-metrics.js'
 import { materializeConfig, resolveSequenceLen } from '../lib/axolotl-config.js'
 import { redactSecrets } from '../lib/secret-scan.js'
 import { containerOutputPath, containerPath } from '../lib/workspace.js'
+import { runRetention } from '../lib/artifact-retention.js'
 import { exportDataset } from '../lib/dataset-export.js'
 import type { TrainingStrategyPlugin } from '../lib/strategy.js'
 import { CorrectiveSftService, asPlugin } from './strategy-corrective-sft.js'
@@ -80,10 +82,25 @@ export interface AxolotlRunnerConfig {
    * images that do not put their training interpreter on the default `PATH`.
    */
   workerPath?: string
+  /** The metrics sink, so its JobStore's transitions are counted (#417). */
+  metrics?: MetricsLike
   /** Injectable execution; defaults to spawning `docker`. */
   run?: RunCommand
   /** Injectable strategy plugins; defaults to what this build ships. */
   strategies?: TrainingStrategyPlugin[]
+  /**
+   * Artifact retention (#409): after every successful job, prune the derivable bulk (optimizer
+   * checkpoints, merged full-model weights) of older PROMOTED job outputs. Optional in the type so
+   * unit callers without a retention opinion keep the previous behaviour; the composition root
+   * always supplies it. `isPromoted` is injectable for tests; production reads the registry.
+   */
+  retention?: {
+    keepLastN?: number
+    dryRun?: boolean
+    enabled?: boolean
+    extraRoots?: string[]
+    isPromoted?: (jobId: string) => Promise<boolean>
+  }
 }
 
 /**
@@ -134,7 +151,30 @@ export function workerEnvFlags(workerPath?: string): string[] {
   const flags = ['-e', 'HF_HOME=/root/.cache/huggingface']
   if (workerPath) flags.unshift('-e', `PATH=${workerPath}`)
   if (process.env.SAIP_HF_TOKEN) flags.push('-e', 'HF_TOKEN')
+  // #403 phase 2: the trackio client inside the worker reads TRACKIO_SERVER_URL; forwarded BY NAME
+  // exactly like HF_TOKEN so the URL never enters argv or the recorded command.
+  if (process.env.SAIP_TRACKIO_URL) flags.push('-e', 'TRACKIO_SERVER_URL')
+  if (process.env.SAIP_TRACKIO_WRITE_TOKEN) flags.push('-e', 'TRACKIO_WRITE_TOKEN')
   return flags
+}
+
+/**
+ * Trackio run reporting (#403 phase 2): when a Trackio server is configured, every training run
+ * reports to it under a fixed project with the JOB ID as run name, so a run traces back to its
+ * record without a lookup table. Job-supplied values win — including an explicit `use_trackio:
+ * false`, which is how an experiment opts out of a deployment default.
+ */
+export function trackioParamsFor(
+  env: NodeJS.ProcessEnv,
+  jobId: string,
+  params: Record<string, unknown> = {},
+): Record<string, unknown> {
+  // BOTH the server URL and a write token: self-hosted trackio REFUSES client logs without one
+  // (ValueError at init), so injecting use_trackio with only a URL would turn "reporting is off"
+  // into "training fails at step 0". Absent either, runs report nowhere and nothing changes.
+  if (!env.SAIP_TRACKIO_URL || !env.SAIP_TRACKIO_WRITE_TOKEN) return params
+  if (params.use_trackio !== undefined) return params
+  return { ...params, use_trackio: true, trackio_project_name: 'saip', trackio_run_name: jobId }
 }
 
 /**
@@ -169,10 +209,56 @@ export class AxolotlRunnerService extends Service {
 
   constructor(ctx: any, private readonly cfg: AxolotlRunnerConfig) {
     super(ctx, 'axolotlRunner')
-    this.store = new JobStore(cfg.storage)
+    this.store = new JobStore(cfg.storage, { onTransition: jobTransitionHook(cfg.metrics) })
     this.adapters = cfg.adapters ?? []
     this.strategies = cfg.strategies ?? [asPlugin(new CorrectiveSftService(new Context()))]
     this.run = cfg.run ?? defaultRun
+  }
+
+  /**
+   * Promotion evidence for retention: a job is prunable only when a PUBLISHED version's manifest
+   * names it as `training_run`. The index decides published; the manifest decides provenance.
+   * A staged-but-deferred version does not count — its raw output may still be the only copy the
+   * operator can re-promote from.
+   */
+  private async isJobPromoted(jobId: string): Promise<boolean> {
+    const rec = await this.store.get(jobId)
+    if (!rec) return false
+    const idxRaw = await this.cfg.storage.get('adapters/_index.json')
+    if (!idxRaw) return false
+    let idx: { adapters?: Record<string, { versions?: Record<string, unknown> }> }
+    try { idx = JSON.parse(idxRaw) } catch { return false }
+    const versions = Object.keys(idx.adapters?.[rec.adapter]?.versions ?? {})
+    for (const v of versions) {
+      const raw = await this.cfg.storage.get(`adapters/${rec.adapter}/v${String(v).padStart(6, '0')}/manifest.json`)
+      if (!raw) continue
+      try {
+        if ((JSON.parse(raw) as { training_run?: string }).training_run === jobId) return true
+      } catch { /* corrupt manifest is not evidence */ }
+    }
+    return false
+  }
+
+  /** Best-effort retention sweep; every failure is logged, none propagates. */
+  private async sweepArtifacts(): Promise<void> {
+    const r = this.cfg.retention
+    if (r?.enabled === false) return
+    try {
+      const root = this.cfg.outputDir ?? '/var/lib/saip/adapter-output'
+      const report = await runRetention([root, ...(r?.extraRoots ?? [])], {
+        keepLastN: r?.keepLastN ?? 3,
+        dryRun: r?.dryRun ?? false,
+        isPromoted: r?.isPromoted ?? ((id) => this.isJobPromoted(id)),
+      })
+      if (report.pruned.length || report.dryRun) {
+        process.stderr.write(
+          `[saip-training] retention${report.dryRun ? ' (dry-run)' : ''}: ${report.pruned.length} job output(s),`
+          + ` ${(report.totalBytes / 1024 ** 3).toFixed(2)} GiB ${report.dryRun ? 'would be reclaimed' : 'reclaimed'}`
+          + ` [${report.pruned.map((p) => p.jobId).join(', ')}]\n`)
+      }
+    } catch (e) {
+      process.stderr.write(`[saip-training] retention sweep failed (ignored): ${(e as Error).message}\n`)
+    }
   }
 
   /** The job's artifact directory on the host side of the volume. */
@@ -288,7 +374,8 @@ export class AxolotlRunnerService extends Service {
     try {
       dataset = await exportDataset({
         job: running, storage: this.cfg.storage, strategies: this.strategies, mirrorDir: dataDir,
-        // The profile's declared magnitude weights, when present — see lib/dataset-export.ts.
+        // SFT magnitude-bucket sampling fractions, when present — see lib/dataset-export.ts. KTO uses
+        // per-example row weights and ignores these dataset weights.
         magnitudeWeights: magnitudeWeightsFrom(this.cfg.config),
         // The same `sequence_len` the config generator writes below, resolved through the same helper:
         // filtering rows against a different limit than the trainer uses would recreate #230's drift
@@ -305,7 +392,10 @@ export class AxolotlRunnerService extends Service {
     let config
     try {
       config = await materializeConfig({
-        job: running, adapter, config: this.cfg.config ?? {}, dataDir, storage: this.cfg.storage, mirrorDir: dataDir,
+        // Trackio defaults are merged for the CONFIG only; the stored record keeps the params the
+        // caller submitted, and the generated yaml on disk is the provenance for what trained.
+        job: { ...running, params: trackioParamsFor(process.env, running.id, running.params) },
+        adapter, config: this.cfg.config ?? {}, dataDir, storage: this.cfg.storage, mirrorDir: dataDir,
         // Only the trained buckets. The rejected sidecar exists in the export but must never appear
         // here: listing it would feed the model its own mistakes as the answer to imitate.
         datasets: dataset.files.filter((f) => f.role === 'target'),
@@ -360,6 +450,8 @@ export class AxolotlRunnerService extends Service {
     // the pair above is sufficient; setting it here keeps the injection seam honest for tests that
     // replace `run` and assert on env instead of argv.
     if (process.env.SAIP_HF_TOKEN) env.HF_TOKEN = process.env.SAIP_HF_TOKEN
+    if (process.env.SAIP_TRACKIO_URL) env.TRACKIO_SERVER_URL = process.env.SAIP_TRACKIO_URL
+    if (process.env.SAIP_TRACKIO_WRITE_TOKEN) env.TRACKIO_WRITE_TOKEN = process.env.SAIP_TRACKIO_WRITE_TOKEN
 
     let result: RunResult
     try {
@@ -421,6 +513,11 @@ export class AxolotlRunnerService extends Service {
     const artifact = { prefix: outDir, base_model: adapter.base ?? '' }
     await this.store.transition(job.id, 'succeeded', { artifact }, `exit 0; artifact at ${outDir}`)
     this.ctx.emit('learning/adapter-trained', { adapter: job.adapter, job_id: job.id, path: outDir })
+    // Retention (#409) runs on completion, automatically — the disk-full incident's manual cleanup
+    // is now a sweep. Best-effort by construction: maintenance is not a verdict, and a failure here
+    // must never turn a succeeded job into a failed one. THIS job is inside the keep window; the
+    // sweep prunes older promoted outputs whose adapters the registry already holds.
+    await this.sweepArtifacts()
     return { jobId: job.id, status: 'succeeded' }
   }
 

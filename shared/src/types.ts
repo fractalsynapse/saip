@@ -11,6 +11,12 @@ export interface TrainingLinkage {
   strategy: string
   /** Data types from the Data API registry that feed this adapter's training */
   data_scopes: string[]
+  /**
+   * Named collections this strategy consumes (#422). The collection kinds resolve to the
+   * strategy's data scopes; the names let the dataset builder read only those collections
+   * rather than the whole scope. Absent on legacy adapters.
+   */
+  collections?: string[]
   /** Strategy-specific defaults for jobs targeting this adapter */
   params?: Record<string, unknown>
 }
@@ -34,6 +40,18 @@ export interface CompositeSpec {
   components: CompositeComponent[]
 }
 
+/**
+ * Profile-level composition data carried by the composite adapter (#422). The strategy legs
+ * are the composite components; these maps say which benchmark suite measures each leg and how
+ * the leg scores fold into the one aggregate gate score.
+ */
+export interface ProfileAdapterSpec {
+  /** Weight per strategy name in the profile's aggregate benchmark score. */
+  benchmarkWeights: Record<string, number>
+  /** Suite id measuring each strategy leg; the candidate and incumbent run the same suites. */
+  benchmarkSuites: Record<string, string>
+}
+
 /** Adapter definition entry in the saip.yaml registry */
 export interface AdapterDefinition {
   name: string
@@ -55,17 +73,25 @@ export interface AdapterDefinition {
   promotion?: PromotionGate
   /** Present on composite adapters: what it is built from */
   composite?: CompositeSpec
+  /** Present on profile composites: how the legs' benchmark scores are aggregated. */
+  profile?: ProfileAdapterSpec
 }
 
 /** Promotion gate configuration (adapters[].promotion). */
 export interface PromotionGate {
   /** Which evaluation must a candidate clear before it can serve. */
-  gate: 'recall-benchmark'
+  gate: 'recall-benchmark' | 'profile-benchmark'
   /**
-   * Improvement required over the incumbent, absolute on benchmark fidelity (default 0.01).
-   * Kept above the loop's measured ±0.005 run-to-run noise so a commit is never a coin flip.
+   * Improvement required over the incumbent, absolute on the gate scalar (default 0.01).
+   * Kept above the loop's measured ±0.005 run-to-run noise so a commit is never a coin flip;
+   * with a suite, repeats fold the ±1.5pt single-run spread before the margin applies (#406).
    */
   margin?: number
+  /**
+   * Id of a declared `suites:` entry (#406). When present, the gate's single scalar is the
+   * suite's weighted, repeat-folded score instead of raw recall fidelity. Absent = recall-only.
+   */
+  suite?: string
 }
 
 /** Composition provenance recorded in a compiled adapter's manifest */
@@ -152,9 +178,19 @@ export interface LearningJobRecord {
   adapter: string
   strategy: string
   data_scopes: string[]
+  /** Named collections selected for this job, when the adapter declares training.collections. */
+  collections?: string[]
+  /** Profile that requested this job, when created by profile orchestration (#422). */
+  profile?: string
+  /** Durable profile run that created or reused this job (#422). */
+  profile_run_id?: string
+  /** Digest of the strategy definition and resolved collection inputs used by profile orchestration (#422). */
+  input_fingerprint?: string
+  /** Member keys resolved for each selected collection at queue time. */
+  resolved_collections?: ResolvedCollection[]
   data_ids?: string[]
   params: Record<string, unknown>
-  inherited: { strategy: boolean; data_scopes: boolean }
+  inherited: { strategy: boolean; data_scopes: boolean; collections?: boolean }
   status: LearningJobStatus
   error?: { code: string; message: string }
   /**
@@ -169,6 +205,16 @@ export interface LearningJobRecord {
     records: number
     format: string
     files?: Array<{ key: string; sha256: string; records: number; weight?: number; role: 'target' | 'rejected' }>
+    guidance_records?: number
+    improved_response_records?: number
+    review_metadata?: { key: string; sha256: string; records: number }
+    kto_weights?: { desirable: number; undesirable: number }
+    kto_weight_semantics?: {
+      field: 'weight'
+      applied: string
+      global_factors: string[]
+      sampling_fractions_used: false
+    }
   }
   config?: { key: string; sha256: string }
   artifact?: { prefix: string; base_model: string }
@@ -244,6 +290,10 @@ export interface KnowledgeManifest {
   created_at: string
   updated_at: string
   tags?: string[]
+  /** How the bytes arrived: Data API upload or a collection source. */
+  origin?: 'upload' | 'source'
+  /** Source revision for provenance: Git commit or versioned arxiv id. */
+  source_revision?: string
 }
 
 /** Session manifest stored in R2 at sessions/<id>/manifest.json */
@@ -257,29 +307,86 @@ export interface SessionManifest {
   artifact_count: number
 }
 
+/** Review task kind (#422). Success reviews judge whether a turn achieved its objective; reactions
+ * rate a turn using the human's next message as evidence. */
+export type ReviewKind = 'success' | 'reaction'
+
+/** Collection kind (#422). Knowledge collections own documents; session and feedback collections
+ * are saved selectors resolved by the training gateway. */
+export type CollectionKind = 'knowledge' | 'sessions' | 'feedback'
+
+/** Resolved membership snapshot for one named collection, recorded on a learning job (#422). */
+export interface ResolvedCollection {
+  name: string
+  kind: CollectionKind
+  keys: string[]
+}
+
+/** Provenance for a feedback record produced by a model review rather than a human click. */
+export interface ReviewerProvenance {
+  /** Requested reference: `producer` for the session's producing model, or an adapter reference. */
+  model: string
+  /** Concrete served model used for the call (e.g. `general@000004`). */
+  resolved_model?: string
+  /** Review task name from configuration. */
+  task: string
+  prompt_version?: string
+  schema_version?: string
+  /** ISO 8601 time the reviewer produced the verdict; defaults to `created_at` when omitted. */
+  reviewed_at?: string
+}
+
+/** Who produced a feedback record. `model-review` is structured success/reaction review output;
+ * `systemone` is the legacy self-rating and must not be conflated with either `human` or a review. */
+export type FeedbackSource = 'human' | 'systemone' | 'model-review'
+
 /** Feedback record stored in R2 at feedback/<id>.json */
 export interface FeedbackRecord {
   id: string
   session_id: string
   message_id?: string
-  reward: number
+  /** Zero-based position of the target message in the stored conversation, when known. */
+  message_index?: number
+  /**
+   * Scalar reward for a human arrow or legacy self-rating. Required for those sources; absent on
+   * `model-review` records, whose outcomes are `success`/`rating`. Keeping it absent means old
+   * reward-based consumers ignore reviews until they explicitly handle the review fields.
+   */
+  reward?: number
   confidence?: number
   dimensions?: Record<string, number>
   feedback_text?: string
   /**
    * Who produced the verdict (#299). `human` is an ↑/↓ the operator clicked in the harness; `systemone`
-   * is the model scoring its own turn through `/v1/systemone/completions`. The distinction is load-bearing:
-   * `weighted_kto` must not weight a self-rating as a user approval, and treating a missing value as
-   * unknown rather than as `human` would invalidate every record written before this field existed.
-   * Absent therefore means `human`, and the API echoes the resolved value so the inference is visible.
+   * is the legacy model scoring its own turn; `model-review` is a structured success review or reaction
+   * rating. The distinction is load-bearing: `weighted_kto` must not weight a self-rating as a user
+   * approval, and treating a missing value as unknown rather than as `human` would invalidate every
+   * record written before this field existed. Absent therefore means `human`, and the API echoes the
+   * resolved value so the inference is visible.
    */
-  source?: 'human' | 'systemone'
+  source?: FeedbackSource
   /**
    * Model self-rating on the operator's −5..+5 scale, distinct from `reward` (the corrective_sft
    * keep/reinforce scalar, validated against `feedback.rewardRange`). Only meaningful with
    * `source: 'systemone'`; rejected outside the range so a malformed self-rating cannot pass as a score.
    */
   approval?: number
+  /** Kind of structured model review. Required when `source` is `model-review`. */
+  review_kind?: ReviewKind
+  /** Decision-model reaction rating on the −5..+5 scale; present for reaction reviews only. */
+  rating?: number
+  /** Success verdict; present for success reviews only. */
+  success?: boolean
+  /** What a reviewed turn did well (success reviews). */
+  strengths?: string
+  /** What a reviewed turn could improve; the guidance SFT consumes. */
+  guidance?: string
+  /** Reviewer-supplied improved completion, when present. */
+  improved_response?: string
+  /** Message ids the review used as evidence; for reactions this includes the following human message. */
+  evidence_message_ids?: string[]
+  /** Reviewer identity and version fields. */
+  reviewer?: ReviewerProvenance
   /**
    * The human message that made this turn consequential (#299). The KTO design runs its two invocations
    * *at a turn boundary ending in a human consequence* and conditions the guidance call on that next

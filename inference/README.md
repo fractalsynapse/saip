@@ -23,7 +23,7 @@ The inference gateway is a Cordis application composed of focused plugins. Statu
 | `data-documents` | ✅ | Data API `/v1/data/documents` — validate, dedup by hash, process, store |
 | `data-sessions` | ✅ | Data API `/v1/data/sessions` — uploaded conversation history |
 | `data-feedback` | ✅ | Data API `/v1/data/feedback` — reward validation within configured range |
-| doc processors | ✅ | `markdown`/`code`/`jsonl` transform format; `pdf` requires a Marker OCR backend (typed stub until then) |
+| doc processors | ✅ | `markdown`/`code`/`jsonl`/`pdf`/`docx`; PDF text via PDF.js, Word via Mammoth, optional OCR seam for scanned PDFs |
 | `server` | ✅ | Composes all sub-apps into one Hono app; `startServer(port)` on direct run |
 
 Plugins communicate through Cordis events:
@@ -41,8 +41,8 @@ data/stored         — processed data written to R2
 ### Data Processing and R2 Storage
 
 During awake mode, the inference gateway processes uploaded documents, session histories, and
-feedback through its Data API (`/v1/data/*`). Document processor plugins (markdown, code, PDF/Marker
-OCR, JSONL) run within the inference gateway because they may require model inference. All processed
+feedback through its Data API (`/v1/data/*`). Document processors (markdown, code, PDF, DOCX, JSONL)
+run within the inference gateway because parsing and optional OCR belong at the storage boundary. All processed
 data is written to R2 object storage, where the training gateway reads it as input for Axolotl
 fine-tuning jobs. R2 serves as the handoff boundary between the two services.
 
@@ -134,8 +134,9 @@ without a GPU or network:
   serializes to SSE frames. The interface previously declared `AsyncIterable<string>` while
   the consumer stringified each value — a contract no implementation could satisfy without
   double-encoding; it is now typed as `AsyncIterable<VllmStreamChunk>`.
-- **Marker OCR** — the `pdf-processor` returns a typed "backend required" error until a Marker
-  service is wired; other processors are functional now.
+- **Scanned-PDF OCR** — the built-in `pdf-processor` extracts text with PDF.js and rejects a
+  text-less PDF unless an OCR backend is passed to `createPdfProcessor`; the gateway does not
+  configure one yet.
 
 ## Configuration
 

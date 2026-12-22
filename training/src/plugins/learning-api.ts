@@ -8,13 +8,22 @@
  */
 
 import { Service } from 'cordis'
+import { checkCapacity } from '../lib/capacity-preflight.js'
 import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
-import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
+import type { AdapterDefinition, CollectionDefinition, CollectionKind, LearningJobRecord, StorageProvider } from '@saip/shared'
 import { resolveJobLinkage, type JobRequest } from '../lib/job-linkage.js'
 import { JobStore, findSecretParam, newJobId } from '../lib/job-store.js'
-import { resolveScopes } from '@saip/shared'
+import { jobTransitionHook, type MetricsLike } from '../lib/lifecycle-metrics.js'
+import { clearDirtyCollection, listDirtyCollections, resolveScopes } from '@saip/shared'
 import type { TrainingStrategyPlugin } from '../lib/strategy.js'
+import {
+  strategyInputFingerprint,
+  newProfileRunId,
+  profileRunStatus,
+  type ProfileRunLeg,
+  type ProfileRunRecord,
+} from '../lib/profile-orchestration.js'
 
 export interface LearningApiConfig {
   /**
@@ -42,6 +51,8 @@ export interface LearningApiConfig {
   trainingConfig?: Record<string, unknown>
   /** Installed strategy plugins, used by the export path and by the default name list. */
   strategies?: TrainingStrategyPlugin[]
+  /** Declared collections from the deployment config, used to resolve job collection selectors. */
+  collections?: CollectionDefinition[]
   /** Resolve a caller id to their default training adapter (users[].adapters.training). */
   defaultAdapterFor?: (callerId?: string) => string | undefined
   /** Optional auth middleware applied to the whole jobs subtree (fail-closed enforcement). */
@@ -51,6 +62,24 @@ export interface LearningApiConfig {
    * name — the compositeMerge/benchmark precedent: a route without a backend never fakes success.
    */
   r2Sync?: { rollback(adapter: string, version: number): Promise<unknown> }
+  /** Suite runner + declared suites for POST /v1/benchmark/suite (#406). Absent = 503 by name. */
+  suiteRunner?: { run(spec: import('../lib/benchmark-suite.js').SuiteSpec, target: { adapter: string; version: number }): Promise<import('../lib/benchmark-suite.js').SuiteResult> }
+  suites?: import('../lib/benchmark-suite.js').SuiteSpec[]
+  /**
+   * Capacity preflight (#409): refuse to queue into a filesystem that cannot hold the run.
+   * Optional for direct-instantiation tests; the composition root always supplies it, because a
+   * guard that reads as enforced while absent is the #225 shape. The probe is injectable so tests
+   * never depend on the developer's actual disk.
+   */
+  capacity?: import('../lib/capacity-preflight.js').CapacityOptions
+  /**
+   * The metrics sink for GET /metrics (#403), injected like every other collaborator rather than
+   * reached through the context: Cordis refuses undeclared reads AND declared reads strand any
+   * composition that lacks the provider (the api-core/adapterLoader lesson, relearned the expensive
+   * way when an inject declaration red'd six test files). Absent = empty exposition, never an error.
+   */
+  /** The metrics sink for GET /metrics (#403) and lifecycle emissions (#417). */
+  metrics?: { exposition(): string } & MetricsLike
   /**
    * Composite merge executor, injected rather than reached through the context so the dependency is
    * declared — Cordis throws on an undeclared property read, which is what caught the same mistake in
@@ -74,6 +103,33 @@ export interface LearningApiConfig {
   indexStorage?: import('@saip/shared').StorageProvider
 }
 
+export interface EnqueueJobOptions {
+  caller?: string
+  profile?: string
+  profile_run_id?: string
+  input_fingerprint?: string
+}
+
+export interface EnqueueJobResult {
+  status: number
+  body: any
+}
+
+export interface DirtyProfilesReport {
+  dirty_collections: string[]
+  profiles: string[]
+  runs: ProfileRunRecord[]
+  errors: Array<{ profile: string; message: string }>
+  cleared: boolean
+}
+
+export class ProfileRunError extends Error {
+  constructor(message: string, readonly code: string) {
+    super(message)
+    this.name = 'ProfileRunError'
+  }
+}
+
 declare module 'cordis' {
   interface Context {
     learningApi?: LearningApiService
@@ -85,6 +141,7 @@ declare module 'cordis' {
 
 export class LearningApiService extends Service {
   static readonly provide = 'learningApi'
+
   readonly app = new Hono()
 
   private adapters: AdapterDefinition[]
@@ -95,11 +152,18 @@ export class LearningApiService extends Service {
   private defaultAdapterFor: (callerId?: string) => string | undefined
   private authMiddleware?: MiddlewareHandler<any>
   private r2Sync?: LearningApiConfig['r2Sync']
+  private metricsSink?: LearningApiConfig['metrics']
   private mergeSvc?: { merge(plan: unknown): Promise<unknown>; available: boolean }
   private benchmark?: LearningApiConfig['benchmark']
+  private suiteRunner?: LearningApiConfig['suiteRunner']
+  private suites?: LearningApiConfig['suites']
+  private capacity?: LearningApiConfig['capacity']
+  private collections: CollectionDefinition[]
   private registryAdapters?: import('@saip/shared').AdapterDefinition[]
   private indexStorage?: import('@saip/shared').StorageProvider
   private plugins: TrainingStrategyPlugin[]
+  private profileRunQueues = new Map<string, Promise<unknown>>()
+  private dirtyRun?: Promise<DirtyProfilesReport>
   readonly store: JobStore
   /**
    * Resolves when the boot-time interruption sweep finishes. Every route awaits it, so a request
@@ -112,18 +176,23 @@ export class LearningApiService extends Service {
     super(ctx, 'learningApi')
     this.adapters = config.adapters ?? []
     this.plugins = config.strategies ?? []
+    this.collections = config.collections ?? []
     this.strategies = config.registeredStrategies ?? this.plugins.map((p) => p.name)
     this.methods = config.methods
     this.trainingConfig = config.trainingConfig
     this.defaultAdapterFor = config.defaultAdapterFor ?? (() => undefined)
     this.authMiddleware = config.authMiddleware
     this.r2Sync = config.r2Sync
+    this.suiteRunner = config.suiteRunner
+    this.suites = config.suites
+    this.capacity = config.capacity
+    this.metricsSink = config.metrics
     this.mergeSvc = config.compositeMerge
     this.benchmark = config.benchmark
     this.registryAdapters = config.registryAdapters
     this.indexStorage = config.indexStorage
     this.storageRef = config.storage
-    this.store = new JobStore(config.storage)
+    this.store = new JobStore(config.storage, { onTransition: jobTransitionHook(config.metrics) })
     this.ready = this.store.sweepInterrupted().then(() => undefined)
     this.routes()
   }
@@ -153,8 +222,19 @@ export class LearningApiService extends Service {
     // the guard on the prefix rather than the exact path is the lesson #197a already paid for; any
     // route added under /v1/learning/compiles later is covered without anyone remembering.
     if (this.authMiddleware) (app as any).use('/v1/learning/compiles*', this.authMiddleware)
+    // Profile orchestration mutates job state by queueing work, so it carries the same guard.
+    if (this.authMiddleware) (app as any).use('/v1/learning/profiles/*', this.authMiddleware)
+    if (this.authMiddleware) (app as any).use('/v1/learning/profile-runs/*', this.authMiddleware)
     // #385: rollback is mutating and index-moving — same fail-closed treatment as cancel.
     if (this.authMiddleware) (app as any).use('/v1/learning/adapters/*', this.authMiddleware)
+    // #403: the metrics surface is bearer-guarded like every other protected route. Prometheus
+    // scrapes unauthenticated by default; SAIP does not — an anonymous /metrics is an anonymous
+    // census of request rates, job counts and adapter names. The scrape job carries the token.
+    if (this.authMiddleware) (app as any).use('/metrics', this.authMiddleware)
+    app.get('/metrics', (c) => {
+      const body = this.metricsSink?.exposition() ?? ''
+      return c.body(body ? `${body}\n` : '', 200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' })
+    })
 
     // Compile on demand (#245): a composite whose components moved while the gateway was down, or an
     // operator retuning merge weights without retraining anything.
@@ -197,7 +277,11 @@ export class LearningApiService extends Service {
       } catch (e) {
         const err = e as { code?: string; message: string }
         const code = err.code ?? 'merge_failed'
-        const status = code === 'merge_worker_unavailable' ? 503 : code === 'merge_unsupported' || code === 'merge_component_missing' ? 422 : 502
+        const status = code === 'merge_worker_unavailable'
+          ? 503
+          : ['merge_unsupported', 'merge_component_missing', 'merge_component_invalid', 'merge_rank_exceeds_serving'].includes(code)
+            ? 422
+            : 502
         return c.json({ error: { code, message: err.message } }, status as 422 | 502 | 503)
       }
     })
@@ -209,81 +293,10 @@ export class LearningApiService extends Service {
     app.post('/v1/learning/jobs', async (c) => {
       await this.ready
       const body = (await c.req.json().catch(() => ({}))) as JobRequest
-      // Refused at the API rather than sanitized on the way out: the record is stored in object
-      // storage beside the dataset it produces, so a credential arriving as a "training parameter"
-      // would be published with it. Same stance `saip deploy` takes.
-      const offending = findSecretParam(body.params)
-      if (offending) {
-        return c.json({
-          error: {
-            code: 'forbidden_param',
-            message: `params."${offending}" looks like a credential. Job records are written to object storage; pass only training parameters.`,
-          },
-        }, 422)
-      }
-      // Caller identity comes from the authenticated principal when present.
       const principal = (c as any).get?.('principal') as { callerId?: string } | undefined
       const caller = principal?.callerId ?? c.req.header('x-saip-caller') ?? undefined
-      const result = resolveJobLinkage(body, {
-        adapters: this.adapters,
-        defaultAdapter: this.defaultAdapterFor(caller),
-        registeredStrategies: this.strategies,
-        // #322: derived from the installed plugins rather than declared in configuration, so the accepted
-        // scope rule and the accepted strategy list come from the same source of truth (#196b). An empty
-        // map simply disables the check, which is why composition-root tests cover it end to end.
-        strategyConsumes: Object.fromEntries(this.plugins.map((pl) => [pl.name, pl.consumes ?? []])),
-        // #376 Phase 0d: chunk_chars ↔ sequence_len guard needs the training config to resolve the
-        // effective sequence_len. Absent means the guard is skipped (backward compat).
-        ...(this.trainingConfig ? { trainingConfig: this.trainingConfig } : {}),
-      })
-      if (!result.ok) {
-        return c.json({ error: { code: result.error.code, message: result.error.message } }, result.error.status as 404 | 422)
-      }
-      const job = result.job
-      // `training.methods.<strategy>.enabled` is enforced here, not merely recorded (#230). Before this,
-      // an operator could set `corrective_sft: { enabled: false }` in saip.yaml and the gateway would
-      // queue jobs for it regardless — a control that reads as enforced while doing nothing, which is
-      // the #225 shape (a documented guarantee with no gate behind it) arriving in configuration.
-      // Checked after linkage resolution so the strategy is the final one, inherited or explicit.
-      const method = this.methods?.[job.strategy]
-      if (method && method.enabled === false) {
-        return c.json(
-          { error: { code: 'method_disabled', message: `training method "${job.strategy}" is disabled in this deployment's configuration (training.methods.${job.strategy}.enabled: false)` } },
-          422,
-        )
-      }
-      const at = new Date().toISOString()
-      const record: LearningJobRecord = {
-        id: newJobId(),
-        ...(caller ? { caller } : {}),
-        adapter: job.adapter,
-        strategy: job.strategy,
-        data_scopes: job.data_scopes,
-        ...(job.data_ids ? { data_ids: job.data_ids } : {}),
-        params: job.params ?? {},
-        inherited: job.inherited,
-        status: 'queued',
-        history: [{ at, status: 'queued' }],
-        created_at: at,
-        updated_at: at,
-      }
-      // Write-ahead, in this order: the object, then the index, then the event. A consumer of the
-      // event can always read the record it describes.
-      await this.store.create(record)
-
-      // P1 scope resolution, at the boundary rather than in a later worker (#196, Review Focus #5).
-      // The gateway has the storage seam, so it can answer "is there anything to train on?" now
-      // instead of after a runner exists. A refusal is still a job: the record is transitioned to
-      // failed with the structured code, because an untraceable 422 leaves the operator asking why
-      // nothing happened, and "nothing happened" is exactly the silence this whole slice is against.
-      const resolution = await resolveScopes(record, this.storeStorage())
-      if (!resolution.ok) {
-        const failed = await this.store.transition(record.id, 'failed', { error: resolution.error })
-        return c.json({ error: resolution.error, job: failed ?? { ...record, status: 'failed', error: resolution.error } }, 422)
-      }
-
-      this.ctx.emit('learning/job-queued', { jobId: record.id, adapter: record.adapter, strategy: record.strategy })
-      return c.json(record, 202)
+      const result = await this.enqueueJob(body, { caller })
+      return c.json(result.body, result.status as any)
     })
 
     app.get('/v1/learning/jobs/:id', async (c) => {
@@ -385,12 +398,43 @@ export class LearningApiService extends Service {
       }
     })
 
+    // Run a declared suite against one pinned artifact (#406): the folded scalar the gates use,
+    // plus the per-benchmark repeat breakdown. A provider that cannot run fails the WHOLE suite —
+    // a partially scored suite is not evidence, same rule as the gates it feeds.
+    app.post('/v1/benchmark/suite', async (c) => {
+      if (!this.suiteRunner || !this.suites) {
+        return c.json({ error: { code: 'suite_unavailable', message: 'no suites configured in this gateway' } }, 503)
+      }
+      const body = await c.req.json().catch(() => null) as { adapterId?: string; version?: number; suite?: string } | null
+      const spec = this.suites.find((s) => s.id === body?.suite)
+      if (!spec) {
+        return c.json({ error: { code: 'suite_unknown', message: `no suite "${String(body?.suite)}"; declared: ${this.suites.map((s) => s.id).join(', ') || 'none'}` } }, 404)
+      }
+      const version = Number(body?.version)
+      if (!Number.isInteger(version) || version < 1) {
+        return c.json({ error: { code: 'bad_request', message: 'version must be a positive integer' } }, 400)
+      }
+      const adapterId = body?.adapterId ?? 'engineer'
+      try {
+        const result = await this.suiteRunner.run(spec, { adapter: adapterId, version })
+        try {
+          await this.storageRef?.put(
+            `benchmarks/${adapterId}/suites/${spec.id}-${Date.now().toString(36)}.json`,
+            JSON.stringify(result, null, 2),
+          )
+        } catch { /* a persisted copy is convenience; the response is the record */ }
+        return c.json(result, 200)
+      } catch (e: any) {
+        return c.json({ error: { code: 'suite_failed', message: e.message } }, 500)
+      }
+    })
+
     app.post('/v1/benchmark/run', async (c) => {
       const svc = this.benchmark
       if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
       let body: any
       try { body = await c.req.json() } catch { body = {} }
-      const adapterId = body.adapterId ?? 'general'
+      const adapterId = body.adapterId ?? 'engineer'
       const sampleSize = body.sampleSize ?? 30
       try {
         const result = await svc.runRecallBenchmark(adapterId, { sampleSize, version: body.version })
@@ -404,7 +448,7 @@ export class LearningApiService extends Service {
     app.get('/v1/benchmark/latest', async (c) => {
       const svc = this.benchmark
       if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
-      const adapterId = c.req.query('adapter') ?? 'general'
+      const adapterId = c.req.query('adapter') ?? 'engineer'
       const result = await svc.getLatestResult(adapterId)
       if (!result) return c.json({ error: { code: 'not_found', message: `no benchmark results for ${adapterId}` } }, 404)
       return c.json({ result }, 200)
@@ -414,7 +458,7 @@ export class LearningApiService extends Service {
     app.get('/v1/benchmark/history', async (c) => {
       const svc = this.benchmark
       if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
-      const adapterId = c.req.query('adapter') ?? 'general'
+      const adapterId = c.req.query('adapter') ?? 'engineer'
       const runs = await svc.getHistory(adapterId)
       return c.json({ runs }, 200)
     })
@@ -425,7 +469,7 @@ export class LearningApiService extends Service {
       if (!svc) return c.json({ error: { code: 'benchmark_unavailable', message: 'BenchmarkService not installed' } }, 503)
       let body: any
       try { body = await c.req.json() } catch { body = {} }
-      const adapterId = body.adapterId ?? 'general'
+      const adapterId = body.adapterId ?? 'engineer'
       try {
         const pairs = await svc.generateReinforcementData(adapterId)
         return c.json({ pairs, count: pairs.length }, 200)
@@ -433,5 +477,408 @@ export class LearningApiService extends Service {
         return c.json({ error: { code: 'reinforce_failed', message: e.message } }, 500)
       }
     })
+
+    /** Run every profile whose declared collections have a durable dirty marker (#422). */
+    app.post('/v1/learning/profiles/run-dirty', async (c) => {
+      await this.ready
+      const report = await this.runDirtyProfiles()
+      return c.json(report, 200)
+    })
+
+    /** Automation status: dirty markers, latest run and latest gate decision per profile (#422). */
+    app.get('/v1/learning/profiles/status', async (c) => {
+      await this.ready
+      const storage = this.storeStorage()
+      const markers = await listDirtyCollections(storage)
+      const entries = []
+      for (const profile of this.adapters.filter((adapter) => adapter.profile && adapter.composite)) {
+        const used = new Set(this.profileCollectionNames(profile))
+        const runs = await this.listProfileRuns(profile.name)
+        const decisionKeys = (await storage.list(`adapters/${profile.name}/decisions/`)).filter((key) => key.endsWith('.json')).sort()
+        let latestDecision: unknown
+        if (decisionKeys.length > 0) {
+          try {
+            const raw = await storage.get(decisionKeys[decisionKeys.length - 1])
+            if (raw) latestDecision = JSON.parse(raw)
+          } catch { /* an unreadable decision is reported as absent, never fabricated */ }
+        }
+        entries.push({
+          profile: profile.name,
+          dirty_collections: markers.filter((marker) => used.has(marker.collection)).map((marker) => marker.collection),
+          latest_run: runs[0] ?? null,
+          latest_decision: latestDecision ?? null,
+        })
+      }
+      return c.json({ entries, dirty_collections: markers }, 200)
+    })
+
+    /** Queue only the changed strategy legs of a declared profile (#422). */
+    app.post('/v1/learning/profiles/:name/run', async (c) => {
+      await this.ready
+      let body: any = {}
+      try { body = await c.req.json() } catch { body = {} }
+      try {
+        const record = await this.runProfile(c.req.param('name'), { force: body?.force === true })
+        return c.json(record, 202)
+      } catch (e) {
+        const err = e as { code?: string; message: string }
+        const status = err.code === 'profile_unknown' ? 404 : err.code === 'profile_run_in_progress' ? 409 : 500
+        return c.json({ error: { code: err.code ?? 'profile_run_failed', message: err.message } }, status as any)
+      }
+    })
+
+    /** Live status of one durable profile run (leg job states joined on read). */
+    app.get('/v1/learning/profile-runs/:id', async (c) => {
+      await this.ready
+      const record = await this.getProfileRun(c.req.param('id'))
+      if (!record) return c.json({ error: { code: 'profile_run_not_found', message: 'profile run not found' } }, 404)
+      return c.json(record, 200)
+    })
+
+    /** Recent durable runs for one profile. */
+    app.get('/v1/learning/profiles/:name/runs', async (c) => {
+      await this.ready
+      const entries = await this.listProfileRuns(c.req.param('name'))
+      return c.json({ entries, total: entries.length }, 200)
+    })
+  }
+
+  /**
+   * Shared job-enqueue path for POST /v1/learning/jobs and profile orchestration. Keeping one
+   * implementation means linkage, method gates, capacity, scope resolution and job metadata cannot
+   * drift between the route and an orchestrated leg.
+   */
+  async enqueueJob(body: JobRequest, options: EnqueueJobOptions = {}): Promise<EnqueueJobResult> {
+    await this.ready
+    // Refused at the API rather than sanitized on the way out: the record is stored in object
+    // storage beside the dataset it produces, so a credential arriving as a "training parameter"
+    // would be published with it. Same stance `saip deploy` takes.
+    const offending = findSecretParam(body.params)
+    if (offending) {
+      return {
+        status: 422,
+        body: {
+          error: {
+            code: 'forbidden_param',
+            message: `params."${offending}" looks like a credential. Job records are written to object storage; pass only training parameters.`,
+          },
+        },
+      }
+    }
+    const caller = options.caller
+    const result = resolveJobLinkage(body, {
+      adapters: this.adapters,
+      defaultAdapter: this.defaultAdapterFor(caller),
+      registeredStrategies: this.strategies,
+      // #322: derived from the installed plugins rather than declared in configuration, so the accepted
+      // scope rule and the accepted strategy list come from the same source of truth (#196b). An empty
+      // map simply disables the check, which is why composition-root tests cover it end to end.
+      strategyConsumes: Object.fromEntries(this.plugins.map((pl) => [pl.name, pl.consumes ?? []])),
+      // #376 Phase 0d: chunk_chars ↔ sequence_len guard needs the training config to resolve the
+      // effective sequence_len. Absent means the guard is skipped (backward compat).
+      ...(this.trainingConfig ? { trainingConfig: this.trainingConfig } : {}),
+    })
+    if (!result.ok) {
+      return { status: result.error.status, body: { error: { code: result.error.code, message: result.error.message } } }
+    }
+    const job = result.job
+    // `training.methods.<strategy>.enabled` is enforced here, not merely recorded (#230). Before this,
+    // an operator could set `corrective_sft: { enabled: false }` in saip.yaml and the gateway would
+    // queue jobs for it regardless — a control that reads as enforced while doing nothing, which is
+    // the #225 shape (a documented guarantee with no gate behind it) arriving in configuration.
+    // Checked after linkage resolution so the strategy is the final one, inherited or explicit.
+    const method = this.methods?.[job.strategy]
+    if (method && method.enabled === false) {
+      return {
+        status: 422,
+        body: {
+          error: { code: 'method_disabled', message: `training method "${job.strategy}" is disabled in this deployment's configuration (training.methods.${job.strategy}.enabled: false)` },
+        },
+      }
+    }
+    // Capacity preflight (#409): refuse BEFORE the record exists. The disk-full incident let a
+    // write die mid-flight and corrupted daemon state; a job queued into a full filesystem is
+    // that outage with a training job attached. 503 (not 422): nothing is wrong with the request,
+    // the deployment cannot hold it right now, and the message says what to free.
+    if (this.capacity) {
+      const verdict = checkCapacity(this.capacity)
+      if (!verdict.ok) {
+        return { status: 503, body: { error: { code: verdict.code, message: verdict.message } } }
+      }
+    }
+    const at = new Date().toISOString()
+    const record: LearningJobRecord = {
+      id: newJobId(),
+      ...(caller ? { caller } : {}),
+      adapter: job.adapter,
+      strategy: job.strategy,
+      data_scopes: job.data_scopes,
+      ...(job.collections ? { collections: job.collections } : {}),
+      ...(options.profile ? { profile: options.profile } : {}),
+      ...(options.profile_run_id ? { profile_run_id: options.profile_run_id } : {}),
+      ...(options.input_fingerprint ? { input_fingerprint: options.input_fingerprint } : {}),
+      ...(job.data_ids ? { data_ids: job.data_ids } : {}),
+      params: job.params ?? {},
+      inherited: job.inherited,
+      status: 'queued',
+      history: [{ at, status: 'queued' }],
+      created_at: at,
+      updated_at: at,
+    }
+    // Write-ahead, in this order: the object, then the index, then the event. A consumer of the
+    // event can always read the record it describes.
+    await this.store.create(record)
+
+    // P1 scope resolution, at the boundary rather than in a later worker (#196, Review Focus #5).
+    // The gateway has the storage seam, so it can answer "is there anything to train on?" now
+    // instead of after a runner exists. A refusal is still a job: the record is transitioned to
+    // failed with the structured code, because an untraceable 422 leaves the operator asking why
+    // nothing happened, and "nothing happened" is exactly the silence this whole slice is against.
+    const resolution = await resolveScopes(record, this.storeStorage(), this.collections)
+    if (!resolution.ok) {
+      const failed = await this.store.transition(record.id, 'failed', { error: resolution.error })
+      return { status: 422, body: { error: resolution.error, job: failed ?? { ...record, status: 'failed', error: resolution.error } } }
+    }
+
+    const resolvedCollections = resolution.scopes
+      .filter((scope) => scope.collection)
+      .map((scope) => ({
+        name: scope.collection!,
+        kind: (scope.kind === 'documents' ? 'knowledge' : scope.kind) as CollectionKind,
+        keys: scope.keys,
+      }))
+    let accepted = record
+    if (resolvedCollections.length > 0) {
+      const annotated = await this.store.annotate(record.id, { resolved_collections: resolvedCollections })
+      if (!annotated) {
+        return { status: 500, body: { error: { code: 'job_record_lost', message: 'the job record disappeared before its collection snapshot could be recorded' } } }
+      }
+      accepted = annotated
+    }
+
+    this.ctx.emit('learning/job-queued', { jobId: record.id, adapter: record.adapter, strategy: record.strategy })
+    return { status: 202, body: accepted }
+  }
+
+  private serializeProfileRun<T>(profile: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.profileRunQueues.get(profile) ?? Promise.resolve()
+    const next = previous.then(task, task)
+    this.profileRunQueues.set(profile, next.then(() => undefined, () => undefined))
+    return next
+  }
+
+  /** Collection names consumed by a profile's strategy legs (used to map dirty markers). */
+  private profileCollectionNames(profile: AdapterDefinition): string[] {
+    const names = new Set<string>()
+    for (const component of profile.composite?.components ?? []) {
+      const leg = this.adapters.find((candidate) => candidate.name === component.adapter)
+      for (const name of leg?.training?.collections ?? []) names.add(name)
+    }
+    return [...names]
+  }
+
+  /**
+   * Consume durable collection dirty markers (#422). Only profiles whose leg collections are
+   * among the marked names run; fingerprints still decide which legs change. Markers stay in
+   * place when a profile run errors, so the next tick retries instead of silently dropping work.
+   */
+  runDirtyProfiles(): Promise<DirtyProfilesReport> {
+    if (this.dirtyRun) return this.dirtyRun
+    const run = this.doRunDirtyProfiles().finally(() => { this.dirtyRun = undefined })
+    this.dirtyRun = run
+    return run
+  }
+
+  private async doRunDirtyProfiles(): Promise<DirtyProfilesReport> {
+    await this.ready
+    const storage = this.storeStorage()
+    const markers = await listDirtyCollections(storage)
+    if (markers.length === 0) return { dirty_collections: [], profiles: [], runs: [], errors: [], cleared: true }
+    const dirtyNames = new Set(markers.map((marker) => marker.collection))
+    const affected = this.adapters.filter((adapter) =>
+      adapter.profile && adapter.composite && this.profileCollectionNames(adapter).some((name) => dirtyNames.has(name)))
+    const runs: ProfileRunRecord[] = []
+    const errors: Array<{ profile: string; message: string }> = []
+    for (const profile of affected) {
+      try {
+        runs.push(await this.runProfile(profile.name))
+      } catch (error) {
+        errors.push({ profile: profile.name, message: (error as Error).message })
+      }
+    }
+    let cleared = false
+    if (errors.length === 0) {
+      for (const marker of markers) await clearDirtyCollection(storage, marker.collection)
+      cleared = true
+    }
+    return {
+      dirty_collections: markers.map((marker) => marker.collection),
+      profiles: affected.map((profile) => profile.name),
+      runs,
+      errors,
+      cleared,
+    }
+  }
+
+  private async hydrateProfileRun(record: ProfileRunRecord): Promise<ProfileRunRecord> {
+    const legs = await Promise.all(record.legs.map(async (leg) => {
+      if (!leg.job_id) return leg
+      const job = await this.store.get(leg.job_id)
+      return job ? { ...leg, job_status: job.status } : leg
+    }))
+    return { ...record, legs, status: profileRunStatus(legs) }
+  }
+
+  /**
+   * Queue only the profile legs whose strategy definition or input collections changed. A queued or
+   * running job with the identical fingerprint is reused; a latest succeeded job with the same
+   * fingerprint is skipped; failures stay per-leg so one bad leg does not block other legs or the
+   * profile already serving.
+   */
+  async runProfile(profileName: string, options: { force?: boolean } = {}): Promise<ProfileRunRecord> {
+    await this.ready
+    return this.serializeProfileRun(profileName, async () => {
+      const profile = this.adapters.find((adapter) => adapter.name === profileName && adapter.profile && adapter.composite)
+      if (!profile) throw new ProfileRunError(`profile "${profileName}" is not declared`, 'profile_unknown')
+      const storage = this.storeStorage()
+      const lockKey = `profile-runs/locks/${profileName}.json`
+      const existingRaw = await storage.get(lockKey)
+      try {
+        const existing = existingRaw ? JSON.parse(existingRaw) as { expires_at?: number; run_id?: string } : undefined
+        if (existing?.expires_at && existing.expires_at > Date.now()) {
+          throw new ProfileRunError(`profile "${profileName}" already has a run in progress (${existing.run_id ?? 'unknown'})`, 'profile_run_in_progress')
+        }
+      } catch (e) {
+        if (e instanceof ProfileRunError) throw e
+        // A corrupt stale lease must not wedge orchestration forever.
+      }
+
+      const runId = newProfileRunId()
+      const requestedAt = new Date().toISOString()
+      const lease = { run_id: runId, profile: profileName, acquired_at: requestedAt, expires_at: Date.now() + 5 * 60_000 }
+      await storage.put(lockKey, JSON.stringify(lease))
+      const verifiedRaw = await storage.get(lockKey)
+      let verified: { run_id?: string } | undefined
+      try { verified = verifiedRaw ? JSON.parse(verifiedRaw) : undefined } catch { verified = undefined }
+      if (verified?.run_id !== runId) {
+        throw new ProfileRunError(`profile "${profileName}" already has a run in progress`, 'profile_run_in_progress')
+      }
+
+      const legs: ProfileRunLeg[] = []
+      try {
+        for (const component of profile.composite?.components ?? []) {
+          const legName = component.adapter
+          const adapter = this.adapters.find((candidate) => candidate.name === legName)
+          if (!adapter?.training) {
+            legs.push({
+              adapter: legName, strategy: '', action: 'failed',
+              error: { code: 'strategy_missing', message: `strategy leg "${legName}" is not a trainable adapter in the registry` },
+            })
+            continue
+          }
+          const plugin = adapter.training.strategy
+          const fingerprint = await strategyInputFingerprint({
+            adapter,
+            storage,
+            collections: this.collections,
+          })
+          if (fingerprint.errors.length > 0) {
+            legs.push({
+              adapter: legName, strategy: plugin, action: 'failed',
+              input_fingerprint: fingerprint.fingerprint,
+              error: { code: fingerprint.errors[0].code, message: fingerprint.errors[0].message },
+            })
+            continue
+          }
+          const existing = (await this.store.list({ adapter: legName, order: 'desc', limit: 0 })).entries
+          const active = existing.find((job) =>
+            (job.status === 'queued' || job.status === 'running') && job.input_fingerprint === fingerprint.fingerprint)
+          if (active) {
+            legs.push({
+              adapter: legName, strategy: plugin, action: 'reused', job_id: active.id,
+              input_fingerprint: fingerprint.fingerprint, job_status: active.status,
+              reason: active.status === 'running' ? 'already_running' : 'already_queued',
+            })
+            continue
+          }
+          const latest = existing[0]
+          if (!options.force && latest?.status === 'succeeded' && latest.input_fingerprint === fingerprint.fingerprint) {
+            legs.push({
+              adapter: legName, strategy: plugin, action: 'skipped', job_id: latest.id,
+              input_fingerprint: fingerprint.fingerprint, job_status: latest.status, reason: 'unchanged',
+            })
+            continue
+          }
+          const enqueued = await this.enqueueJob({ adapter: legName } as JobRequest, {
+            caller: 'profile-orchestrator',
+            profile: profileName,
+            profile_run_id: runId,
+            input_fingerprint: fingerprint.fingerprint,
+          })
+          if (enqueued.status === 202) {
+            legs.push({
+              adapter: legName, strategy: plugin, action: 'queued',
+              job_id: enqueued.body?.id, input_fingerprint: fingerprint.fingerprint,
+              job_status: enqueued.body?.status ?? 'queued',
+            })
+          } else {
+            const error = enqueued.body?.error ?? { code: 'enqueue_failed', message: `status ${enqueued.status}` }
+            const jobId = enqueued.body?.job?.id
+            legs.push({
+              adapter: legName, strategy: plugin, action: 'failed',
+              ...(jobId ? { job_id: jobId } : {}),
+              input_fingerprint: fingerprint.fingerprint,
+              error: { code: String(error.code ?? 'enqueue_failed'), message: String(error.message ?? 'enqueue failed') },
+            })
+          }
+        }
+      } finally {
+        try {
+          const currentRaw = await storage.get(lockKey)
+          const current = currentRaw ? JSON.parse(currentRaw) as { run_id?: string } : undefined
+          if (current?.run_id === runId) await storage.delete(lockKey)
+        } catch { /* releasing a best-effort lease must not hide the orchestration result */ }
+      }
+
+      const record: ProfileRunRecord = {
+        id: runId,
+        profile: profileName,
+        status: profileRunStatus(legs),
+        requested_at: requestedAt,
+        updated_at: new Date().toISOString(),
+        ...(options.force ? { force: true } : {}),
+        legs,
+      }
+      await storage.put(`profile-runs/${runId}.json`, JSON.stringify(record, null, 2))
+      const hydrated = await this.hydrateProfileRun(record)
+      this.metricsSink?.counter('saip_profile_runs_total', { profile: profileName, status: hydrated.status })
+      return hydrated
+    })
+  }
+
+  async getProfileRun(id: string): Promise<ProfileRunRecord | undefined> {
+    await this.ready
+    const raw = await this.storeStorage().get(`profile-runs/${id}.json`)
+    if (!raw) return undefined
+    let record: ProfileRunRecord
+    try { record = JSON.parse(raw) as ProfileRunRecord } catch { return undefined }
+    return this.hydrateProfileRun(record)
+  }
+
+  async listProfileRuns(profileName: string): Promise<ProfileRunRecord[]> {
+    await this.ready
+    const keys = await this.storeStorage().list('profile-runs/')
+    const records: ProfileRunRecord[] = []
+    for (const key of keys) {
+      if (key.includes('/locks/') || !key.endsWith('.json')) continue
+      const raw = await this.storeStorage().get(key)
+      if (!raw) continue
+      try {
+        const record = JSON.parse(raw) as ProfileRunRecord
+        if (record.profile === profileName) records.push(record)
+      } catch { /* skip unreadable run records */ }
+    }
+    records.sort((a, b) => String(b.requested_at).localeCompare(String(a.requested_at)))
+    return Promise.all(records.map((record) => this.hydrateProfileRun(record)))
   }
 }

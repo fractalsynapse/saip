@@ -167,21 +167,48 @@ The harness reaches SAIP through a provider route in its profile
 (`harness/profile/cordis.patch.yml`), and two separate things must line up for a chat turn to be answered by
 a **trained** adapter rather than the base checkpoint:
 
-1. **The model must exist as an alias.** The `saip` provider declares one entry per adapter
-   (`coding`, `general`, `default-agent`), each repeating the engine's window and output limits, because an
-   omitted limit makes the harness send its own default and vLLM rejects the request.
+1. **The model must exist as an alias.** The `saip` provider declares the single public `engineer`
+   model, repeating the engine's window and output limits, because an omitted limit makes the harness
+   send its own default and vLLM rejects the request. The profile's leg adapters remain internal.
 2. **A session must be started with one selected.** `dsh headless` has **no `--model` flag** (its options
    are `--json`, `--session-id`, `--permission-mode`, `--approval-policy`, `--add-dir`), so a headless
    session inherits the profile's `agent-default-model` entry. The interactive UI offers the declared ids in
    its model picker. `training/scripts/harness-loop.ts` therefore generates a patched copy of the profile
-   whose default model is the adapter under test and bind-mounts it over the image's source, which is the
-   supported override because `saip-dsh-boot.sh` copies that directory over the volume at every start.
+   whose default model and declared model id are the engineer leg under test, and bind-mounts it over the
+   image's source, which is the supported override because `saip-dsh-boot.sh` copies that directory over
+   the volume at every start. Its default adapter follows the strategy: `engineer-knowledge`,
+   `engineer-behavior` or `engineer-preference`; gateways boot with the configured extension root and the
+   hardware tier is read from `serviceProfiles:` (legacy `profiles:` still accepted with a warning).
 
 Evidence that the selection actually took effect is **not** the log line — it is the exported session record.
 `POST /v1/data/sessions` stores the `adapter_id` the gateway resolved for the caller, so a session recorded
-against `general` (rather than the default `coding`) shows dsh talked to the trained adapter. Reading
+against `engineer-behavior` (rather than the default `engineer` profile) shows dsh talked to the trained leg. Reading
 `adapters/_index.json` for the promoted version and `Loaded new LoRA adapter: name 'general@000002'` in the
 engine log closes the chain: **trained → promoted → loaded → selected by the harness → answered**.
+
+## The Benchmark Suite: one number an artifact can be judged by
+
+Every gate in this loop — leaf promotion, composite publication — reduces to comparing artifacts on a single scalar. For the first live cycles that scalar was recall fidelity alone, and the bring-up showed the ceiling of that choice: the knowledge leaf is the recall champion, so a hybrid merge that adds behavior or preference deltas can rarely score ≥ every component *on recall*, and a gate meant to protect the deliverable would block exactly the artifact it exists for. A single metric that judges a specialist must therefore be a **combination** of metrics — the operator's spec from the start.
+
+A **suite** is that combination, declared as config:
+
+```
+suite = Σᵦ wᵦ · mean(repeats of benchmark ᵦ on the artifact) / Σᵦ wᵦ
+```
+
+- **Benchmarks are providers** behind one contract (`run(artifact, params) → score + components`). Recall over the knowledge corpus is provider #1; **lm-evaluation-harness** (capability regression) and **Inspect AI** (agent behavioral evals) are the providers the design chats chose, executed in a dedicated evals container against the pinned artifact through the serving gateway.
+- **Repeats are the noise answer.** Same-artifact spread measured ±1.5 fidelity points across runs; a margin compared against a single sample is a coin flip. The suite folds repeats per benchmark before weighting, so `margin` regains meaning.
+- **Failures are verdicts, not numbers.** A provider that cannot run (engine down past retries, missing package, malformed output) propagates as a named error; the gate records `unmeasured` and the incumbent keeps serving. A suite that partially ran is not evidence.
+
+Gates consume the suite scalar when an adapter declares `promotion.suite`; without one they fall back to the recall-only comparison, so existing deployments change nothing. The composite gate compares suite-vs-suite per component — a merge now has to beat its parts on the *folded* measure, not on whichever single benchmark flatters them.
+
+## Parameter Selection: from schedule to study
+
+The loop's `tuneFor()` encodes round-1's experimental conclusions as *fixed* parameters: exposure falsified (1 epoch ≈ 2 epochs), capacity confirmed (lora_r 32 > 16), 1.6e-5 established as the learning-rate floor. That was the right response to five measured cycles — but a fixed schedule cannot keep learning as evidence accumulates.
+
+With `SAIP_OPTUNA=1`, the loop switches to **Optuna ask-and-tell**: at cycle start it asks a persisted study for the next draw, and at cycle end it tells the study what the gate measured. The round-1 conclusions become the search-space *bounds* rather than the values — lr loguniform(1.3e-5, 2.5e-5), epochs 1–3, lora_r {32, 48}, code_weight 1–3 — with `lora_alpha` coupled at 2×r and `chunk_chars` deliberately out of scope (chunking strategy is decoupled by architecture decision, not tuned per cycle). The study lives in SQLite inside the evals container's data volume, so crashes, restarts and rounds accumulate into one search history; a cycle the gate could not measure is told as a FAILED trial, never as a fabricated zero.
+
+The advisor is ignorable by construction: an ask that fails keeps the heuristic params, a tell that fails is logged and dropped. Observation never blocks training — the same invariant the whole monitoring component is built on. The weak-document `boost_docs` escalation also survives every draw: Optuna tunes hyperparameters, not data weights.
 
 ## The Promotion Gate
 

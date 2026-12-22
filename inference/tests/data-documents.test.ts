@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
 import { MemoryStorage } from '../src/lib/backends.js'
 import { bootAuthed } from './helpers/authed.js'
 
@@ -16,7 +17,7 @@ describe('Data API documents', () => {
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'wiki/arch.md', source_type: 'document', content: '# Arch\nbody', tags: ['arch'] }),
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'wiki/arch.md', source_type: 'document', content: '# Arch\nbody', tags: ['arch'] }),
     })
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -34,7 +35,7 @@ describe('Data API documents', () => {
 
   it('dedups identical content by hash — flagged, no duplicate stored', async () => {
     const { app, storage } = await boot()
-    const payload = { source: 'a.md', source_type: 'document', content: '# Same\ncontent' }
+    const payload = { collection: 'engineer-knowledge', source: 'a.md', source_type: 'document', content: '# Same\ncontent' }
     const r1 = await (await app.request('/v1/data/documents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })).json()
     const r2res = await app.request('/v1/data/documents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
     const r2 = await r2res.json()
@@ -49,7 +50,7 @@ describe('Data API documents', () => {
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'x.zip', source_type: 'document', content: 'binary-ish' }),
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'x.zip', source_type: 'document', content: 'binary-ish' }),
     })
     expect(res.status).toBe(422)
     expect(await storage.list('knowledge/')).toHaveLength(0)
@@ -59,7 +60,7 @@ describe('Data API documents', () => {
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'lib/widget.ts', source_type: 'repository', content: 'export const w = 1\n' }),
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'lib/widget.ts', source_type: 'repository', content: 'export const w = 1\n' }),
     })
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -69,7 +70,7 @@ describe('Data API documents', () => {
 
   it('GET lists documents; DELETE removes content + index entry', async () => {
     const { app, storage } = await boot()
-    const created = await (await app.request('/v1/data/documents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: 'd.md', source_type: 'document', content: '# D\ntext' }) })).json()
+    const created = await (await app.request('/v1/data/documents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collection: 'engineer-knowledge', source: 'd.md', source_type: 'document', content: '# D\ntext' }) })).json()
     const list = await (await app.request('/v1/data/documents')).json()
     expect(list.entries.map((e: any) => e.id)).toContain(created.id)
     const del = await app.request(`/v1/data/documents/${created.id}`, { method: 'DELETE' })
@@ -84,6 +85,7 @@ describe('Data API documents — multipart/form-data (#376 Phase 0b)', () => {
     const form = new FormData()
     form.append('source', 'wiki/multipart.md')
     form.append('source_type', 'document')
+    form.append('collection', 'engineer-knowledge')
     form.append('content', '# Multipart\n\nUploaded via form data.')
     form.append('tags', 'test')
     // ?multipart=1 signals the handler to use parseBody regardless of content-type header
@@ -106,6 +108,7 @@ describe('Data API documents — multipart/form-data (#376 Phase 0b)', () => {
     const form = new FormData()
     form.append('source', 'upload/test.md')
     form.append('source_type', 'document')
+    form.append('collection', 'engineer-knowledge')
     const fileContent = '# File Upload\n\nThis came from a file field.'
     form.append('file', new Blob([fileContent], { type: 'text/markdown' }), 'test.md')
     const res = await app.request('/v1/data/documents?multipart=1', {
@@ -137,17 +140,133 @@ describe('Data API documents — multipart/form-data (#376 Phase 0b)', () => {
     const form1 = new FormData()
     form1.append('source', 'dedup.md')
     form1.append('source_type', 'document')
+    form1.append('collection', 'engineer-knowledge')
     form1.append('content', '# Dedup Test\nSame content.')
     const r1 = await (await app.request('/v1/data/documents?multipart=1', { method: 'POST', body: form1 })).json()
 
     const form2 = new FormData()
     form2.append('source', 'dedup.md')
     form2.append('source_type', 'document')
+    form2.append('collection', 'engineer-knowledge')
     form2.append('content', '# Dedup Test\nSame content.')
     const r2res = await app.request('/v1/data/documents?multipart=1', { method: 'POST', body: form2 })
     const r2 = await r2res.json()
     expect(r2.duplicate).toBe(true)
     expect(r2.id).toBe(r1.id)
+  })
+})
+
+describe('Data API documents — binary uploads and rejections (#422)', () => {
+  const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url))
+  /** The authed helper defaults to JSON; give multipart requests the header a real client sends. */
+  const multipart = async (form: FormData): Promise<RequestInit> => {
+    // Serialize once: undici generates a fresh boundary when FormData is serialized again.
+    const request = new Request('http://localhost', { method: 'POST', body: form })
+    return {
+      method: 'POST',
+      headers: { 'content-type': request.headers.get('content-type') ?? 'multipart/form-data' },
+      body: await request.arrayBuffer(),
+    }
+  }
+
+  it('preserves multipart file bytes and processes PDF', async () => {
+    const { app, storage } = await boot()
+    const bytes = fixture('sample.pdf')
+    const form = new FormData()
+    form.append('source', 'papers/sample.pdf')
+    form.append('source_type', 'document')
+    form.append('collection', 'engineer-knowledge')
+    form.append('file', new Blob([bytes], { type: 'application/pdf' }), 'sample.pdf')
+
+    const res = await app.request('/v1/data/documents', await multipart(form))
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    expect(body.processed_by).toBe('pdf-processor')
+    const stored = await storage.getBytes(`knowledge/${body.id}/source.pdf`)
+    expect(stored && Buffer.from(stored).equals(bytes)).toBe(true)
+    expect(await storage.get(`knowledge/${body.id}/processed.md`)).toContain('Hello SAIP PDF')
+  })
+
+  it('preserves binary bytes through the explicit multipart path and processes DOCX', async () => {
+    const { app, storage } = await boot()
+    const bytes = fixture('sample.docx')
+    const form = new FormData()
+    form.append('source', 'manuals/sample.docx')
+    form.append('source_type', 'document')
+    form.append('collection', 'engineer-knowledge')
+    form.append('file', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), 'sample.docx')
+
+    const res = await app.request('/v1/data/documents?multipart=1', { method: 'POST', body: form })
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    expect(body.processed_by).toBe('docx-processor')
+    const stored = await storage.getBytes(`knowledge/${body.id}/source.docx`)
+    expect(stored && Buffer.from(stored).equals(bytes)).toBe(true)
+    expect(await storage.get(`knowledge/${body.id}/processed.md`)).toContain('Heading One')
+  })
+
+  it('retains processor-failure bytes under knowledge/_rejected and leaves the index untouched', async () => {
+    const { app, storage } = await boot()
+    const bad = new TextEncoder().encode('%PDF-1.4 this is not a valid PDF document')
+    const form = new FormData()
+    form.append('source', 'docs/broken.pdf')
+    form.append('source_type', 'document')
+    form.append('collection', 'engineer-knowledge')
+    form.append('file', new Blob([bad], { type: 'application/pdf' }), 'broken.pdf')
+
+    const res = await app.request('/v1/data/documents', await multipart(form))
+    expect(res.status).toBe(422)
+    const body = await res.json()
+    expect(body.error.code).toBe('processing_failed')
+    expect(body.error.rejection).toMatchObject({
+      manifest_key: expect.stringContaining('knowledge/_rejected/'),
+      source_key: expect.stringContaining('/source.pdf'),
+    })
+    const manifest = JSON.parse((await storage.get(body.error.rejection.manifest_key))!)
+    expect(manifest).toMatchObject({
+      source: 'docs/broken.pdf',
+      bytes_retained: true,
+      error: { code: 'processing_failed' },
+      source_key: body.error.rejection.source_key,
+    })
+    const retained = await storage.getBytes(body.error.rejection.source_key)
+    expect(retained && Buffer.from(retained).equals(Buffer.from(bad))).toBe(true)
+    const index = await storage.get('knowledge/_index.json')
+    expect(index === undefined || Object.keys(JSON.parse(index).documents).length === 0).toBe(true)
+  })
+
+  it('records an oversized upload as a metadata-only rejection', async () => {
+    const { app, storage } = await boot()
+    const huge = new Uint8Array(10 * 1024 * 1024 + 1)
+    const form = new FormData()
+    form.append('source', 'docs/huge.pdf')
+    form.append('source_type', 'document')
+    form.append('collection', 'engineer-knowledge')
+    form.append('file', new Blob([huge], { type: 'application/pdf' }), 'huge.pdf')
+
+    const res = await app.request('/v1/data/documents', await multipart(form))
+    expect(res.status).toBe(413)
+    const body = await res.json()
+    expect(body.error.code).toBe('too_large')
+    expect(body.error.rejection).toMatchObject({
+      manifest_key: expect.stringContaining('knowledge/_rejected/'),
+    })
+    const manifest = JSON.parse((await storage.get(body.error.rejection.manifest_key))!)
+    expect(manifest).toMatchObject({ bytes_retained: false, error: { code: 'too_large' } })
+    expect(manifest.source_key).toBeUndefined()
+    expect(body.error.rejection.source_key).toBeUndefined()
+  })
+
+  it('preserves license and upload origin on the knowledge manifest', async () => {
+    const { app, storage } = await boot()
+    const res = await app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'licenses/mit.md', source_type: 'document', content: '# MIT', license: 'MIT' }),
+    })
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    const manifest = JSON.parse((await storage.get(`knowledge/${body.id}/manifest.json`))!)
+    expect(manifest).toMatchObject({ license: 'MIT', origin: 'upload' })
   })
 })
 
@@ -157,7 +276,7 @@ describe('Data API documents — structure sidecar (#376 Phase 1a)', () => {
     const md = '# Introduction\n\nSome intro text.\n\n## Methods\n\nMethod details.\n\n### Subsection\n\nSubsection content.\n\n## Results\n\nResults here.\n'
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'paper.md', source_type: 'document', content: md }),
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'paper.md', source_type: 'document', content: md }),
     })
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -199,7 +318,7 @@ describe('Data API documents — structure sidecar (#376 Phase 1a)', () => {
     const md = '# Top\n\nText.\n\n## Child A\n\nA content.\n\n## Child B\n\nB content.\n'
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'hierarchy.md', source_type: 'document', content: md }),
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'hierarchy.md', source_type: 'document', content: md }),
     })
     const body = await res.json()
     const structure = JSON.parse(await storage.get(`knowledge/${body.id}/structure.json`)!)
@@ -218,7 +337,7 @@ describe('Data API documents — structure sidecar (#376 Phase 1a)', () => {
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'code.py', source_type: 'document', content: 'def hello():\n    print("hi")\n' }),
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'code.py', source_type: 'document', content: 'def hello():\n    print("hi")\n' }),
     })
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -234,7 +353,7 @@ describe('Data API documents — structure sidecar (#376 Phase 1a)', () => {
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'order.md', source_type: 'document', content: '# Test\n\nContent.\n' }),
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'order.md', source_type: 'document', content: '# Test\n\nContent.\n' }),
     })
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -252,7 +371,7 @@ describe('Data API documents — frontmatter preservation (#376 Phase 1c)', () =
     const md = '---\ntitle: Test Document\nauthor: Bob\ntags:\n  - testing\n  - phase1c\nlicense: MIT\n---\n# Content\n\nBody text.\n'
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'fm-test.md', source_type: 'document', content: md }),
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'fm-test.md', source_type: 'document', content: md }),
     })
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -272,7 +391,7 @@ describe('Data API documents — frontmatter preservation (#376 Phase 1c)', () =
     const md = '---\ntags:\n  - from-frontmatter\n---\n# Content\n'
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'fm-tags.md', source_type: 'document', content: md, tags: ['from-upload'] }),
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'fm-tags.md', source_type: 'document', content: md, tags: ['from-upload'] }),
     })
     const body = await res.json()
     const manifest = JSON.parse(await storage.get(`knowledge/${body.id}/manifest.json`)!)
@@ -286,7 +405,7 @@ describe('Data API documents — frontmatter preservation (#376 Phase 1c)', () =
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'no-fm.md', source_type: 'document', content: '# No Frontmatter\n\nJust content.\n' }),
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'no-fm.md', source_type: 'document', content: '# No Frontmatter\n\nJust content.\n' }),
     })
     const body = await res.json()
     const manifest = JSON.parse(await storage.get(`knowledge/${body.id}/manifest.json`)!)

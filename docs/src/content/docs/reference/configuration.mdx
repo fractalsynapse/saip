@@ -46,21 +46,27 @@ model:
   kv_cache_dtype: "auto"
 ```
 
-## profile / profiles
+## serviceProfile / serviceProfiles
 
-`profile` names the active service profile; `profiles` declares them. Profiles are the
+`serviceProfile` names the active service profile; `serviceProfiles` declares them. Profiles are the
 hardware contract — see [Hardware Profiles](/saip/reference/hardware-profiles/) for the measured
 ceilings and the capability matrix.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `profile` | `string` | auto-resolved | Which entry in `profiles` to run. Omit to probe the GPU and select the highest tier it satisfies. Since #297 it also selects the tier whose `training:` block feeds the training defaults. |
-| `profiles.<name>` | `object` | — | A named profile. Requires `min_vram_gib` and `min_capability`; carries `vram_ceiling_gib` and the engine arguments for that tier. |
+| `serviceProfile` | `string` | auto-resolved | Which entry in `serviceProfiles` to run. Omit to probe the GPU and select the highest tier it satisfies. Since #297 it also selects the tier whose `training:` block feeds the training defaults. |
+| `serviceProfiles.<name>` | `object` | — | A named service profile. Requires `min_vram_gib` and `min_capability`; carries `vram_ceiling_gib` and the engine arguments for that tier. |
+
+`profiles:` is reserved for the model-profile composition (for example the engineer profile).
+Files written with the pre-#422 hardware `profiles:`/`profile:` keys still load, and the gateway
+reports the migration in its deprecation warnings; move those keys to `serviceProfiles:` and
+`serviceProfile:`. The `SAIP_PROFILE` environment variable remains a legacy alias for
+`SAIP_SERVICE_PROFILE`.
 
 ```yaml
-# profile: inference-8gb        # unset = resolve from the probed GPU; set = pin a tier
+# serviceProfile: inference-8gb   # unset = resolve from the probed GPU; set = pin a tier
 
-profiles:
+serviceProfiles:
   inference-8gb:
     description: Serve only; 8 GB consumer card
     min_vram_gib: 8
@@ -71,8 +77,9 @@ profiles:
       kv_cache_dtype: auto
       enforce_eager: true
       enable_lora: true
-      max_loras: 4
-      max_lora_rank: 16
+      max_num_seqs: 4
+      max_loras: 1
+      max_lora_rank: 128
   full-loop-12gb:
     description: Serve and fine-tune, time-shared via awake/sleep
     min_vram_gib: 12
@@ -83,8 +90,9 @@ profiles:
       kv_cache_dtype: auto
       enforce_eager: false
       enable_lora: true
-      max_loras: 4
-      max_lora_rank: 16
+      max_num_seqs: 64
+      max_loras: 2
+      max_lora_rank: 128
     training:
       precision: bf16
       sequence_len: 2048
@@ -92,14 +100,23 @@ profiles:
       optimizer: adamw_bnb_8bit
 ```
 
-### `profiles.<name>.training`
+`max_lora_rank` is the engine's loading ceiling, not the training rank. A `weighted_linear`
+composite's rank is the sum of its component ranks (three rank-32 engineer legs merge to rank 96),
+so both shipped profiles declare 128. Composite compilation checks the implied and actual merged
+rank against the smallest declared LoRA-enabled serving profile ceiling and fails closed rather
+than uploading an adapter the engine cannot load. The 8 GB tier uses one LoRA slot and
+`max_num_seqs: 4` to fit the Mamba blocks; the 12 GB tier uses two slots at `max_num_seqs: 64` so
+a paired profile gate can hold candidate and incumbent without losing the KV-cache budget.
+
+### `serviceProfiles.<name>.training`
 
 Since #297 the tier block is **applied**, not decorative — when a profile is selected (top-level
-`profile:` key, or `SAIP_PROFILE` which wins over it), the training composition root merges the tier's
+`serviceProfile:` key, or `SAIP_SERVICE_PROFILE` which wins over it; the legacy `profile:` and
+`SAIP_PROFILE` spellings remain aliases), the training composition root merges the tier's
 `training:` keys as the **lowest layer** of one precedence chain:
 
 ```
-profiles.<tier>.training  <  top-level training:  <  training.methods.<strategy>  <  adapters[].training.params  <  job params
+serviceProfiles.<tier>.training  <  top-level training:  <  training.methods.<strategy>  <  adapters[].training.params  <  job params
 ```
 
 So a tier declares what its *hardware class* needs as defaults (`sequence_len: 2048`, an 8-bit
@@ -235,6 +252,139 @@ order, so a crash leaves an orphan object rather than a dangling index entry.
     token_env: "SAIP_HF_TOKEN"
 ```
 
+## strategies
+
+Declarative training legs. Each entry compiles into a trainable leaf adapter named after the
+strategy, combining the strategy's plugin, base checkpoint, declared collections, parameters and
+benchmark suite. Declarations are validated at boot; an invalid composition refuses startup. The
+low-level [`adapters`](#adapters) section remains readable for compatibility.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name` | `string` | Unique strategy name; must not collide with another strategy, model profile or legacy adapter. |
+| `plugin` | `string` | Training strategy plugin (for example `knowledge_embedding`, `corrective_sft`, `weighted_kto`). Unknown plugins are refused. |
+| `base` | `string` | Training checkpoint; model-profile legs must share one base. |
+| `collections` | `string[]` | Named collections consumed by this strategy. Their kinds must cover the plugin's data scopes. |
+| `benchmark` | `string` | Suite id declared under [`suites`](/saip/reference/adapter-definitions/#suites-suites) that measures this leg. |
+| `scope` | enum | `global` (default), `domain`, `project` or `user`. |
+| `project` / `user` | `string` | Owner annotation; `project` is required when scope is `project`. |
+| `description` | `string` | Human-readable purpose. |
+| `params` | `object` | Strategy-specific job defaults. |
+| `promotion` | `object` | Optional promotion gate declaration (`gate` is `recall-benchmark` or `profile-benchmark`, optional `margin`/`suite`); recorded on the compiled adapter. |
+
+```yaml
+strategies:
+  - name: engineer-knowledge
+    plugin: knowledge_embedding
+    base: Qwen/Qwen3.5-4B
+    collections: [engineer-knowledge]
+    benchmark: engineer-knowledge-suite
+  - name: engineer-behavior
+    plugin: corrective_sft
+    base: Qwen/Qwen3.5-4B
+    collections: [engineer-sessions, engineer-feedback]
+    benchmark: engineer-behavior-suite
+```
+
+## profiles
+
+Model profiles compose strategy legs into one non-trainable composite adapter. A profile requires
+at least two legs; all legs must share one base checkpoint and each leg must name a known strategy.
+`profiles` here is distinct from the hardware [`serviceProfiles`](#serviceprofile--serviceprofiles)
+section and from legacy hardware tier files written under the old `profiles:` alias.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name` | `string` | Unique profile name; compiled composite adapter name. |
+| `strategies` | `array` | Minimum two `{ strategy, weight, version? }` legs. Weights must sum above zero; a strategy may appear once. |
+| `base` | `string` | Optional profile base; must agree with every leg. |
+| `merge` | `object` | Composite merge settings: `gain` (default `1`) and `merge` (`weighted_linear`, `ties` or `dare`). |
+| `benchmarkWeights` | `object` | Weight per strategy name for the profile's aggregate score; omitted means equal weights among the legs. |
+| `promotion` | `object` | Optional profile gate declaration: `gate` must be `profile-benchmark`; `margin` is a finite non-negative number (default `0.01`). |
+| `scope` | enum | `global` (default), `domain`, `project` or `user`. |
+| `project` / `user` | `string` | Owner annotation. |
+| `description` | `string` | Human-readable purpose. |
+
+```yaml
+profiles:
+  - name: engineer
+    base: Qwen/Qwen3.5-4B
+    strategies:
+      - { strategy: engineer-knowledge, weight: 0.5 }
+      - { strategy: engineer-behavior, weight: 0.5 }
+    merge: { gain: 1, merge: weighted_linear }
+    benchmarkWeights:
+      engineer-knowledge: 0.4
+      engineer-behavior: 0.6
+    promotion: { gate: profile-benchmark, margin: 0.02 }
+```
+
+A profile publish is decided by the aggregate gate. When a leg publishes, the profile candidate is
+staged and every strategy leg's benchmark suite is evaluated against the candidate and the
+incumbent profile with the same suites, test sets and provider identities. The weighted mean using
+`benchmarkWeights` must exceed the incumbent aggregate by `margin`; otherwise the candidate stays
+staged and the incumbent keeps serving. A missing suite, provider failure or partial measurement
+records `unmeasured` and publishes nothing. Decisions under
+`adapters/<profile>/decisions/<version>.json` record the weighted aggregate, every leg's suite and
+per-benchmark scores, provider identity/test-set digests and the reason for a non-commit; the
+committed version's index entry records its aggregate `score`. The first profile version commits
+with whatever baseline measurement was possible.
+
+## extensions
+
+NPM package names to load as extensions. Extensions contribute shared definitions
+(`collections`, `strategies`, `profiles`, `reviews`, `suites`) and target-specific implementation
+entries; the loader runs in both gateways and merges package definitions with the config before
+composition. Missing, incompatible or conflicting packages refuse startup instead of serving a
+partial extension graph.
+
+Packages must already be installed under the controlled extension root:
+1. `SAIP_EXTENSIONS_DIR`, when set, is the root directory;
+2. otherwise `<directory containing the active saip.yaml>/.saip/extensions`;
+3. otherwise `<cwd>/.saip/extensions`.
+
+Boot never installs packages and performs no network access. Only packages named under `extensions`
+are imported. Installing an extension package is an operator trust decision.
+
+The operator CLI manages this root and list with
+[`saip extensions add`, `list`, `remove` and `doctor`](/saip/guides/cli-reference/#saip-extensions);
+`add` and `remove` are the only actions that use the package manager or the network.
+
+An extension package declares a peer dependency on `@saip/extensions`, a
+`saip.apiVersion: 1` block in `package.json`, and optional module entries `saip.definitions`,
+`saip.inference` and `saip.training`. The inference gateway loads `inference` entries; the training
+gateway loads `training` entries; definitions are always merged. Definitions must not collide with
+config definitions or with another package's definitions.
+
+Shared definitions may include `strategyPlugins: { <plugin>: [<scope>...] }` to declare the data
+scopes of extension-contributed strategy plugins, so both gateways can compile strategy legs that
+name them. The training gateway consumes `training` contributions of kind `strategy` (the public
+`TrainingStrategyPlugin` contract) and `benchmark-provider` (the public `BenchmarkProvider`
+contract) and registers them alongside the built-in strategies/providers; reusing a built-in name
+or supplying an invalid contribution refuses startup.
+
+The inference gateway consumes `inference` contributions of kind:
+
+| Kind | Public contract | Runtime effect |
+|---|---|---|
+| `knowledge-source` | `KnowledgeSourceContribution` (`type`, `sync(context)`) | Registered by source `type`; a collection source with that type runs `sync` with a context carrying persisted state, storage, and an `ingest` callback through the processor/index pipeline. The inference gateway refuses startup with `unknown_source_type` if a configured custom type is not registered. |
+| `document-processor` | `DocumentProcessorContribution` (`name`, `accepts(meta)`, `process(bytes, meta)`) | Appended after the built-in processors; first `accepts` wins. Built-in processor names cannot be reused. |
+| `chunker` | `ChunkerContribution` (`name`, `accepts(meta)`, `chunk(text, options, meta)`) | Registered with the gateway's chunker list (observable through `listChunkers()`); built-in `paragraph` and `structure-aware` names cannot be reused. Training-side chunking remains separate. |
+| `review-task` | `ReviewTaskContribution` (`name`, `kind`, optional `version`, `prompt(input)`, `responseSchema`, `parse(raw)`) | Matched to a `reviews` entry by name and kind; replaces that task's built-in prompt/schema/parser and records `version` in reviewer provenance. |
+
+Invalid shapes, unknown kinds, name mismatches and built-in name collisions refuse startup; a
+`review-task` without a matching reviews entry is refused at boot.
+
+```yaml
+extensions:
+  - "@acme/saip-extension"
+```
+
+The first-party [`@saip/profile-engineer`](/saip/reference/engineer-profile) package declares the
+engineer profile, its three strategy legs, benchmark suites and review tasks; its required
+collections remain deployment declarations in this file. The shipped `saip.yaml` uses this package
+as its only model definition.
+
 ## adapters
 
 Array of first-class adapter definitions — the **adapter registry**. Entries are independent of users and scoped (`global` / `domain` / `project` / `user`). Each entry is a leaf (declares `training:` linkage) or a composite (declares `composite:` weights). Full contract: [Adapter Definitions](/saip/reference/adapter-definitions/).
@@ -305,21 +455,34 @@ serving checkpoint was also the training checkpoint" is exactly the inference th
 make explicit.
 ## users
 
-Array of user-to-adapter mappings. Each entry binds a user ID to specific adapters for inference and training. Names resolve through the adapter registry — `inference` may reference a composite.
+Array of user-to-model mappings. Each entry binds a user ID to an inference adapter. Names resolve
+through the adapter registry — `inference` may reference a profile composite.
 
 | Field                | Type     | Description                                                     |
 |----------------------|----------|-----------------------------------------------------------------|
 | `id`                 | `string` | User identifier.                                                |
 | `adapters.inference` | `string` | Adapter alias or ID used for inference (e.g. `northstar-architect@latest`). May be a composite. |
-| `adapters.training`  | `string` | Leaf adapter that receives this user's training jobs.           |
+| `adapters.training`  | `string` | Legacy compatibility field; retired from the shipped config. Profile runs select their leg adapters explicitly, and new jobs should name an adapter. |
 
 ```yaml
 users:
   - id: "default"
     adapters:
-      inference: "default-agent@latest"
-      training: "general"
+      inference: "engineer@latest"
 ```
+
+## Migration
+
+`saip config migrate` rewrites safe legacy shape automatically: a hardware-tier `profiles:` mapping
+becomes `serviceProfiles:`, and an active `profile:` becomes `serviceProfile:` (writing
+`saip.yaml.bak` first). Model-profile arrays under `profiles:` are left untouched. It performs no
+network or storage work.
+
+Legacy `libraries:`, `adapters:` and hardware `profiles:` remain readable with deprecation warnings
+for one release, but the command does not invent a composition for them: libraries need collection
+sources or selectors, and legacy adapters need strategy/profile definitions. The command reports
+those sections and leaves them unchanged; choose an extension package or declared
+strategies/profiles before removing them.
 
 ## libraries
 
@@ -327,6 +490,10 @@ A **library** is a saved selector over the knowledge corpus: a name plus a filte
 job can say `library:onboarding` instead of enumerating document ids that change every time someone
 uploads. It is a *view*, not a copy — the objects stay under `knowledge/` and the library stores only
 which members it resolved to.
+
+`libraries:` is a legacy compatibility section. New deployments declare first-class
+[`collections`](#collections) instead; legacy libraries still load and materialize, but the shipped
+config uses collections for the engineer profile.
 
 ```yaml
 libraries:
@@ -365,6 +532,230 @@ An unknown `library:<name>`, or one that resolves to zero members, is a **job fa
 structured error before any configuration is materialized** — never an empty dataset. Training on
 nothing would silently un-learn behaviors the base model had, which is the worst kind of success:
 `200`, `succeeded`, and a worse adapter. See [Learning API](/saip/reference/api-training/).
+
+## collections
+
+A **collection** is a first-class, named data set. Knowledge collections own knowledge documents:
+uploads, pulled Git repositories and arxiv saved searches populate membership, which is recorded in
+the document manifest and the collection's materialized manifest. Session and feedback collections
+are saved selectors: the inference gateway accepts their declarations, and the training gateway
+resolves their membership when a job is queued and records those keys on the job. Declaring a session
+or feedback collection does not create a `collections/<name>/manifest.json`; training resolves the
+selector against the relevant stored records.
+
+```yaml
+collections:
+  - name: engineer-knowledge
+    kind: knowledge
+    description: Engineer training corpus
+    sources:
+      - type: uploads
+        formats: ['.md', '.txt']
+      - type: git
+        url: https://github.com/fractalsynapse/saip.git
+        ref: main
+        max_files: 2000
+        max_file_bytes: 1048576
+      - type: arxiv
+        searches:
+          - query: parameter-efficient fine-tuning
+            categories: [cs.CL, cs.LG]
+            max_results: 25
+  - name: engineer-knowledge-eval
+    kind: knowledge
+    description: Held-out fidelity set
+    evaluation: true
+    sources:
+      - type: uploads
+  - name: engineer-sessions-eval
+    kind: sessions
+    evaluation: true
+    selector:
+      session_ids: []
+  - name: engineer-feedback-eval
+    kind: feedback
+    evaluation: true
+    selector:
+      session_ids: []
+  - name: engineer-sessions
+    kind: sessions
+    selector:
+      since: "2026-01-01T00:00:00Z"
+  - name: engineer-human-feedback
+    kind: feedback
+    selector:
+      sources: [human, systemone]
+  - name: engineer-model-reviews
+    kind: feedback
+    selector:
+      sources: [model-review]
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `name` | `string` | Yes | Collection identifier, unique across the section and used as the storage key. Must start with a letter or digit and contain only letters, digits, `.`, `_` or `-`. |
+| `kind` | `'knowledge' \| 'sessions' \| 'feedback'` | Yes | Collection kind. Knowledge collections are materialized by the inference gateway; session and feedback collections are selectors resolved by the training gateway at job creation. |
+| `description` | `string` | No | Human-readable purpose. |
+| `evaluation` | `boolean` | No | Marks held-out evaluation data. It is recorded on the manifest, the composition compiler refuses to attach it to a training strategy, and training collection resolution subtracts its members from every non-evaluation collection of the same kind. |
+| `sources` | `CollectionSource[]` | Knowledge | Non-empty list of declared sources for a knowledge collection. Built-in sources are `type: uploads`, `type: git` and `type: arxiv`; another `type` names a `knowledge-source` extension contribution registered by the inference gateway at boot. Forbidden for sessions and feedback collections. |
+| `selector` | `CollectionSelector` | No | Saved selector for a session or feedback collection. Absent selects every record of that kind. Knowledge collections do not accept a selector. |
+
+### session and feedback selectors
+
+Session and feedback collections are resolved from stored records when a training job is queued.
+The resulting member keys are snapshotted on the job, so later ingestion does not silently change a
+queued or running dataset.
+
+| Selector field | Type | Applies to | Description |
+|----------------|------|------------|-------------|
+| `session_ids` | `string[]` | Sessions and feedback | Keep only these session IDs; for feedback this matches the record's `session_id`. |
+| `since` | `string` (ISO 8601) | Sessions and feedback | Inclusive lower bound. Sessions compare `manifest.started_at`; feedback compares `created_at`. |
+| `until` | `string` (ISO 8601) | Sessions and feedback | Inclusive upper bound. |
+| `sources` | `('human' \| 'systemone' \| 'model-review')[]` | Feedback | Feedback provenance filter. A legacy record with no `source` matches `human`. |
+| `review_kinds` | `('success' \| 'reaction')[]` | Feedback | Model-review kind filter. |
+
+`tags` is reserved and is refused for session and feedback selectors. A selector that resolves to
+zero members fails job creation; training on an empty collection is not allowed. Session collection
+members resolve to `sessions/<id>/conversation.jsonl`; feedback collection members resolve to
+`feedback/<id>.json`; knowledge collection members resolve through the knowledge object-preference
+rule.
+
+Uploads name a collection with the `collection` request field on
+[`POST /v1/data/documents`](/saip/reference/api-inference/#post-v1datadocuments). When the config
+declares any knowledge collection, an upload without `collection` is refused with
+`400 collection_required`; deployments with no declared knowledge collections retain unscoped
+legacy uploads. An unknown or non-knowledge collection is refused with `400 unknown_collection`; an
+upload whose extension is not in the collection's declared `formats` is refused with
+`422 unsupported_type`. Identical content uploaded to another collection is not stored twice: the
+existing document gains the additional membership. Deleting a document removes it from every
+collection it belonged to.
+
+### uploads sources
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `type` | `'uploads'` | Yes | Documents are pushed through `POST /v1/data/documents`. |
+| `formats` | `string[]` | No | Accepted extensions for uploads to this collection (for example `['.md', '.txt', '.pdf', '.docx']`). Omit to accept every registered processor. |
+
+### git sources
+
+Git sources are pull sources: nothing is fetched at boot or on a timer in this build. Trigger a sync
+with [`POST /v1/data/collections/:name/sync`](/saip/reference/api-inference/#post-v1datacollectionsnamesync),
+which clones the repository shallowly into a temporary directory, reads tracked files, and feeds
+them through the same document processors as uploads. The default selection includes `.pdf` and
+`.docx` alongside text and code extensions; files above the size ceiling are recorded as skipped.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `type` | `'git'` | Yes | Source kind. |
+| `url` | `string` | Yes | Public HTTPS repository URL. Credentials, SSH and local paths are refused. |
+| `ref` | `string` | No | Branch or tag to clone. Omitted uses the remote's default branch. The resolved commit is recorded in sync state. |
+| `max_files` | `positive integer` | No | Maximum number of files ingested from this source; remaining files are recorded as skipped. |
+| `max_file_bytes` | `positive integer` | No | Per-file size ceiling in bytes; larger files are recorded as skipped. |
+
+Repeated syncs are idempotent by content hash: an unchanged document adds no new storage and is
+reported as a duplicate. Each sync writes per-source state under
+`collections/<name>/sources/<index>-git.json` (the index is the position in `sources`) with the commit,
+counts, skipped files and named errors. A failed source or document is recorded there rather than
+turning the rest of the sync into a silent partial success.
+
+### arxiv sources
+
+An arxiv source is a list of saved searches. Each sync runs each query against the arxiv API and
+stores every returned paper as a document whose text is the paper's title, abstract, authors and
+categories by default. With `full_text: true` on the source or a saved search, the sync instead downloads the paper's PDF and
+ingests its raw bytes as a `.pdf` document (`fulltext:pdf` tag), which the PDF processor extracts.
+A failed or oversized PDF download is recorded in the search errors and falls back to the abstract
+document tagged `fulltext:abstract-fallback`. Searches and PDF downloads in one sync are sequential
+and spaced three seconds apart so a collection with several searches stays within the API's rate
+guidance.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `searches` | `ArxivSearch[]` | Yes | Non-empty saved searches. |
+| `full_text` | `boolean` | No | Default for each saved search that omits its own `full_text`. Default `false`. |
+| `searches[].query` | `string` | Yes | arxiv search query. |
+| `searches[].categories` | `string[]` | No | Category filters (for example `['cs.CL', 'cs.LG']`); omitted searches all categories. |
+| `searches[].max_results` | `positive integer` | No | Maximum papers returned per search. Default `10`. |
+| `searches[].full_text` | `boolean` | No | Download each paper's PDF and ingest it as a `.pdf` document instead of only the abstract. Default `false`. |
+
+Each saved search keeps its own cursor in
+`collections/<name>/sources/<index>-arxiv.json`. After a successful sync the cursor records the
+newest paper `published` timestamp; the next sync sends a `submittedDate` range from that cursor to
+now, so a saved search finds publications that appeared after its last successful poll. The
+incremental query is oldest-first, so a `max_results` cap advances through a backlog on later syncs
+instead of skipping the remainder. An unchanged or re-seen paper is deduplicated by content hash. A
+query, category or `full_text` change starts a fresh cursor for that search. Per-search counts,
+errors and cursors are also returned in the sync report; see
+[`POST /v1/data/collections/:name/sync`](/saip/reference/api-inference/#post-v1datacollectionsnamesync).
+
+The inference gateway materializes each declared collection as
+`collections/<name>/manifest.json`, recording the held-out flag and sorted member document ids. See
+[R2 bucket layout](/saip/reference/r2-bucket-layout/) and
+[`GET /v1/data/collections`](/saip/reference/api-inference/#get-v1datacollections).
+
+Collections and [libraries](#libraries) are different views over the same corpus: a collection is
+named membership populated by a source, while a library is a saved selector over the
+knowledge corpus. A document can belong to both.
+
+## reviews
+
+Review tasks run model reviews over imported sessions. The inference gateway triggers them when a
+session is stored through [`POST /v1/data/sessions`](/saip/reference/api-inference/#post-v1datasessions);
+review records are stored regardless of which turns a training strategy later selects. A `success`
+task reviews each assistant turn with non-empty text using the session's producing model by default.
+A `reaction` task rates the last assistant response before each human message using the configured
+decision model; a turn with no following human message has no reaction rating. A session whose
+terminal state is present and not `completed` is skipped as incomplete.
+
+```yaml
+reviews:
+  - name: engineer-success
+    kind: success
+    prompt_version: v2
+    schema_version: v2
+  - name: engineer-reaction
+    kind: reaction
+    model: engineer@latest
+    prompt_version: v2
+    schema_version: v2
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `name` | `string` | Yes | Unique review task name; part of the deterministic review id. |
+| `kind` | `'success' \| 'reaction'` | Yes | Success reviews judge whether a turn achieved its objective; reaction ratings score a response using the human's next message. |
+| `model` | `string` | Reaction; optional success | Adapter reference for the reviewer. For success, omit or use `producer` to call the session's producing model; any other value is an adapter reference. Reaction tasks require an explicit decision-model reference. |
+| `feedback_collection` | `string` | No | Feedback collection that should receive the review. The collection remains a selector; boot refuses it when its selector excludes `source: model-review` or the task's `review_kind`. |
+| `prompt_version` | `string` | No | Prompt implementation version. Supported values are `v1` and `v2`; default `v2`. Unsupported values are refused at boot. |
+| `schema_version` | `string` | No | Reviewer output schema version. Supported values are `v1` and `v2`; default `v2`. It must match `prompt_version` when both are set. |
+| `description` | `string` | No | Human-readable purpose. |
+
+`v2` review prompts request a reviewer-supplied `improved_response` for success reviews and both
+`guidance` and `improved_response` for reaction ratings, in addition to the v1 fields. An empty
+`improved_response` means no improvement is warranted. `v1` remains supported for existing
+configurations and requests only the original fields. Prompt and schema versions select the same
+review revision; reviews keep their version in reviewer provenance and in their deterministic id.
+
+Feedback collections are selectors, not materialized membership lists. Naming one on a review task
+declares where its output belongs and is validated at boot: the collection must be `kind: feedback`,
+and its selector must not exclude `source: model-review` or the task's review kind. The review is
+still written to `feedback/` and every matching feedback collection resolves it when a training job
+is queued. A review task without `feedback_collection` is stored normally and can be selected by any
+matching collection.
+
+Complete reviews are stored in `feedback/` with deterministic `rev-...` ids containing the target
+message, review kind, task and reviewer version; repeated generation of the same identity is skipped.
+Malformed reviewer output is stored as a named failure under `reviews/failed/` and never fabricates a
+success or rating. When the reviewer model or its adapter version is unavailable, the session is
+marked under `reviews/pending/` and retried at boot, on a timer, or immediately through
+[`POST /v1/data/reviews/retry`](/saip/reference/api-inference/#post-v1datareviewsretry); a later
+successful review replaces the pending state by producing its feedback record. See
+[R2 bucket layout](/saip/reference/r2-bucket-layout/).
+
+Messages are identified by their stored `id` or `message_id`; a message without either is referenced
+as `<session-id>:m<index>` (zero-based position in the parsed conversation), and the review record also
+stores `message_index` for consumers that need the position.
 
 ## inference
 
@@ -426,14 +817,17 @@ Precedence into the generated Axolotl config is: top-level `training.*` → `tra
 |---------------------|--------------------|-----------------------------------------------------------------------|-------------|
 | `enabled`           | `boolean`          | Enable weighted Kahneman-Tversky Optimization method.                 | Job creation refuses with `method_disabled` when `false`. |
 | `reward_range`      | `[number, number]` | Min/max reward values (e.g. `[-3, 3]`).                               | Validated on `POST /v1/data/feedback` (the inference Data API). |
-| `magnitude_weights` | `Record<int, float>` | Per-absolute-reward multiplier. Keys are integers. | Applied as the Axolotl dataset **sampling fraction** for the matching bucket, clamped to 1.0 when above it: the trainer's `weight` subsamples a dataset (`gt=0.0, le=1.0`) and is not a loss weight. Buckets default to 1.0, so nothing is dropped unless a profile asks for it; `dataset/manifest.json` records requested, applied and clamped values (#230). |
+| `kto_desirable_weight` | `number`         | Global KTO loss factor for desirable rows. Default `1.0`.             | Multiplies `row.weight` in the worker's per-example KTO loss. |
+| `kto_undesirable_weight` | `number`       | Global KTO loss factor for undesirable rows. Default `1.0`.           | Multiplies `row.weight` in the worker's per-example KTO loss. |
+| `magnitude_weights` | `Record<int, float>` | Compatibility export setting, read from this section. Keys are integers. | Currently applies to **SFT** magnitude-bucket dataset sampling fractions (clamped to 1.0), not to KTO per-example loss weights. KTO weights come from each row's `weight` (`\|rating\|/5` or human reward/3). |
+| `params.include_improved_response` | `boolean` | Strategy/leg parameter (on a `strategies[]` entry, or the job's merged `params`), default `false`. | When `true`, a reaction review's non-empty `improved_response` also emits a desirable KTO row with the same rating-derived weight/bucket and `review.content_source: improved`. The manifest records `improved_response_records` and the sidecar marks the content source. |
 
-:::note[What `weighted_kto` means today]
-`weighted_kto` is a registered strategy **name** with no implementing plugin: queueing a job with it fails
-with `strategy_unavailable` naming the registered plugins rather than running anything. `reward_range` and
-`magnitude_weights` are live because the inference Data API and the SFT export read them respectively;
-`enabled` for `weighted_kto` therefore gates a job type that cannot succeed on its own. The KTO loss path
-and its per-sample weighting are the substance of that strategy, tracked in #196.
+:::note[KTO per-example weights and the worker image]
+`weighted_kto` is implemented. Dataset rows carry `weight` from the accepted verdict and the generated
+Axolotl config selects `trainer_cls: saip_kto.SaipKTOTrainer`. That module is copied into
+`training/Dockerfile.worker`; a worker image built before this change will fail a KTO job with an import
+error instead of training unweighted, so rebuild the worker image before queueing KTO jobs. The manifest
+records `kto_weight_semantics` with `sampling_fractions_used: false`.
 :::
 
 ```yaml

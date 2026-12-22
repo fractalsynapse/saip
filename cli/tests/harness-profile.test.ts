@@ -49,9 +49,9 @@ describe('the harness profile selects the gateway it declares (#255)', () => {
     const y = readFileSync(patchPath, 'utf8')
     expect(y).toMatch(/- id: agent-default-model/)
     expect(y).toMatch(/provider: saip/)
-    expect(y).toMatch(/model: coding/)
+    expect(y).toMatch(/model: engineer/)
     // The model named must be one the gateway reports, or selection resolves to a phantom adapter.
-    expect(y).toMatch(/- id: coding/)
+    expect(y).toMatch(/- id: engineer/)
   })
 
   it('declares a context window, or the harness over-requests and vLLM rejects the call', () => {
@@ -63,10 +63,13 @@ describe('the harness profile selects the gateway it declares (#255)', () => {
     }
   })
 
-  it('still resolves the model list from gateway adapters, so promotions need no config edit', () => {
+  it('declares only the engineer profile and still resolves its list from gateway adapters', () => {
     const y = readFileSync(patchPath, 'utf8')
-    for (const adapter of ['coding', 'general', 'default-agent']) {
-      expect(y, `adapter ${adapter} is not declared as a model`).toContain(`- id: ${adapter}`)
+    expect(y).toContain('- id: engineer')
+    for (const retired of ['coding', 'general', 'ml-engineer', 'preference', 'default-agent']) {
+      expect(y, `retired adapter ${retired} is still declared as a model`).not.toMatch(
+        new RegExp(`^\\s*-\\s+id:\\s+${retired}\\s*$`, 'm'),
+      )
     }
     // A credential value must never be committed; only the env var name is allowed.
     expect(y).not.toMatch(/apiKey:\s*\S/)

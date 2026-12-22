@@ -4,6 +4,9 @@ packages:
   - inference
   - training
   - docs
+  - extensions
+  - profile-engineer
+  - .saip/extensions
 allowBuilds:
   esbuild: true
   # node-pty 1.1.0 ships prebuilds for darwin/win32 only; on Linux pnpm runs the

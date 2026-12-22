@@ -6,21 +6,21 @@ import { MemoryStorage } from '../src/lib/backends.js'
 import { fileURLToPath } from 'node:url'
 
 const users: UserEntry[] = [
-  { id: 'default', adapters: { inference: 'default-agent@latest', training: 'general' } },
-  { id: 'alice', adapters: { inference: 'coding@latest', training: 'coding' } },
+  { id: 'default', adapters: { inference: 'engineer@latest' } },
+  { id: 'alice', adapters: { inference: 'engineer-behavior@latest' } },
 ]
 
 describe('resolveAdapterForCaller (pure)', () => {
   it('returns the known caller inference adapter', () => {
-    expect(resolveAdapterForCaller(users, 'alice')).toEqual({ userId: 'alice', adapterRef: 'coding@latest' })
+    expect(resolveAdapterForCaller(users, 'alice')).toEqual({ userId: 'alice', adapterRef: 'engineer-behavior@latest' })
   })
 
   it('falls back to the default user for an unknown caller', () => {
-    expect(resolveAdapterForCaller(users, 'nobody')).toEqual({ userId: 'default', adapterRef: 'default-agent@latest' })
+    expect(resolveAdapterForCaller(users, 'nobody')).toEqual({ userId: 'default', adapterRef: 'engineer@latest' })
   })
 
   it('falls back to the default user when no caller is provided', () => {
-    expect(resolveAdapterForCaller(users, undefined)).toEqual({ userId: 'default', adapterRef: 'default-agent@latest' })
+    expect(resolveAdapterForCaller(users, undefined)).toEqual({ userId: 'default', adapterRef: 'engineer@latest' })
   })
 
   it('returns null adapterRef when there is no default and caller unknown', () => {
@@ -37,6 +37,6 @@ describe('UserResolverService (integration)', () => {
     const ctx = (await createApp({ configPath: repoConfig, storage: new MemoryStorage() })) as any
     // shipped saip.yaml has only a `default` user
     expect(ctx.userResolver.resolve(undefined).userId).toBe('default')
-    expect(ctx.userResolver.resolve('whoever').adapterRef).toBe('default-agent@latest')
+    expect(ctx.userResolver.resolve('whoever').adapterRef).toBe('engineer@latest')
   })
 })

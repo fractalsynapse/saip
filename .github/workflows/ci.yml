@@ -49,6 +49,12 @@ jobs:
       - name: Test shared
         run: pnpm --filter @saip/shared test
 
+      - name: Typecheck & build extensions
+        run: pnpm --filter @saip/extensions build
+
+      - name: Test extensions
+        run: pnpm --filter @saip/extensions test
+
       - name: Typecheck & build inference
         run: pnpm --filter @saip/inference build
 

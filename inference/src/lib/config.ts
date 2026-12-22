@@ -8,8 +8,8 @@
  */
 
 import { existsSync } from 'node:fs'
-import { loadYamlConfig } from '@saip/shared'
-import type { AdapterDefinition, LibraryDefinition, UserEntry, ApiTokenConfig, StorageConfig } from '@saip/shared'
+import { loadYamlConfig, readServiceProfileConfig } from '@saip/shared'
+import type { AdapterDefinition, CollectionDefinition, LibraryDefinition, ProfileDefinition, ReviewDefinition, StrategyDefinition, UserEntry, ApiTokenConfig, StorageConfig } from '@saip/shared'
 import type { ProfileMap } from '@saip/shared'
 
 /**
@@ -61,13 +61,29 @@ export interface SaipRuntimeConfig {
   deprecations?: string[]
   model: ModelConfig
   /** Active service profile name; undefined means auto-resolve from the probed GPU. */
-  profile?: string
+  serviceProfile?: string
   /** Declared service profiles (hardware contract) — validated by `ProfileService`. */
-  profiles: ProfileMap
+  serviceProfiles: ProfileMap
   users: UserEntry[]
   adapters: AdapterDefinition[]
   /** Declared knowledge selectors, materialized by the Data API (#196). */
   libraries?: LibraryDefinition[]
+  /**
+   * Named collections (#422). The inference gateway materializes knowledge collections and
+   * rejects kinds/source types its consumers do not support yet, so a declaration cannot sit
+   * unread.
+   */
+  collections?: CollectionDefinition[]
+  /** Model review tasks run on session import (#422). */
+  reviews?: ReviewDefinition[]
+  /** Declarative training strategies compiled into leaf adapters (#422). */
+  strategies?: StrategyDefinition[]
+  /** Model profiles compiled into composite adapters; distinct from hardware serviceProfiles. */
+  profiles?: ProfileDefinition[]
+  /** Benchmark suite ids referenced by strategies/profiles; full suite specs live in training. */
+  suites?: Array<{ id: string }>
+  /** Installed extension package names loaded at boot (#422). */
+  extensions?: string[]
   inference: {
     port: number
     maxLoras: number
@@ -85,9 +101,14 @@ export interface SaipRuntimeConfig {
 
 const DEFAULTS: SaipRuntimeConfig = {
   model: { base: '' },
-  profiles: {},
+  serviceProfiles: {},
   users: [],
   adapters: [],
+  reviews: [],
+  strategies: [],
+  profiles: [],
+  suites: [],
+  extensions: [],
   inference: { port: 8000, maxLoras: 4, systemone: { enabled: false } },
   security: { dev_mode: false, api_tokens: [] },
 }
@@ -115,10 +136,43 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
   const inf = raw.inference ?? {}
   const kto = raw.training?.methods?.weighted_kto
   const m = raw.model ?? {}
+  if (raw.collections !== undefined && !Array.isArray(raw.collections)) {
+    throw new Error('collections must be a list')
+  }
+  if (raw.reviews !== undefined && !Array.isArray(raw.reviews)) {
+    throw new Error('reviews must be a list')
+  }
+  if (raw.strategies !== undefined && !Array.isArray(raw.strategies)) {
+    throw new Error('strategies must be a list')
+  }
+  if (raw.suites !== undefined && !Array.isArray(raw.suites)) {
+    throw new Error('suites must be a list')
+  }
+  if (raw.profiles !== undefined && !Array.isArray(raw.profiles)
+    && (typeof raw.profiles !== 'object' || raw.profiles === null)) {
+    throw new Error('profiles must be a list of model profiles')
+  }
+  if (raw.extensions !== undefined && !Array.isArray(raw.extensions)) {
+    throw new Error('extensions must be a list')
+  }
   // Retired keys are reported, never silently dropped: the file still loads, but the owner is
   // told a security-shaped setting they set does nothing. Silence here is what made #90 a
   // liability for two releases.
   const deprecations: string[] = []
+  const serviceProfiles = readServiceProfileConfig(raw as Record<string, unknown>)
+  deprecations.push(...serviceProfiles.deprecations)
+  if (Array.isArray(raw.libraries) && raw.libraries.length > 0) {
+    deprecations.push(
+      'libraries: is legacy (#422): declare first-class collections (knowledge, sessions or feedback) ' +
+      'and attach their sources or selectors instead. Existing libraries still load and materialize.',
+    )
+  }
+  if (Array.isArray(raw.adapters) && raw.adapters.length > 0) {
+    deprecations.push(
+      'adapters: is the legacy registry format (#422): declare strategies/profiles (or load an extension ' +
+      'package) for new model definitions. Legacy adapters remain readable during the compatibility window.',
+    )
+  }
   const legacyAdmin = raw.security?.ui?.admin_secret
   if (legacyAdmin) {
     deprecations.push(
@@ -139,10 +193,10 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
       language_model_only: m.language_model_only === undefined ? undefined : !!m.language_model_only,
       kv_cache_dtype: m.kv_cache_dtype,
     },
-    profile: raw.profile === undefined ? undefined : String(raw.profile),
-    // Passed through unvalidated: ProfileService (shared) owns profile semantics, so the
+    serviceProfile: serviceProfiles.profile,
+    // Passed through unvalidated: ProfileService (shared) owns tier semantics, so the
     // loader stays a parser and every package can validate the same way.
-    profiles: raw.profiles && typeof raw.profiles === 'object' ? (raw.profiles as ProfileMap) : {},
+    serviceProfiles: serviceProfiles.profiles,
     users: Array.isArray(raw.users) ? raw.users : [],
     adapters: Array.isArray(raw.adapters) ? raw.adapters : [],
     // Malformed entries are dropped rather than thrown on: the section is additive, and a typo in a
@@ -151,6 +205,14 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
     libraries: Array.isArray(raw.libraries)
       ? (raw.libraries as LibraryDefinition[]).filter((l) => typeof l?.name === 'string' && l.name.length > 0)
       : [],
+    collections: Array.isArray(raw.collections) ? (raw.collections as CollectionDefinition[]) : [],
+    reviews: Array.isArray(raw.reviews) ? (raw.reviews as ReviewDefinition[]) : [],
+    strategies: Array.isArray(raw.strategies) ? (raw.strategies as StrategyDefinition[]) : [],
+    // A mapping under `profiles` is the pre-#422 hardware-tier alias read by readServiceProfileConfig;
+    // only an array is the model-profile composition section.
+    profiles: Array.isArray(raw.profiles) ? (raw.profiles as ProfileDefinition[]) : [],
+    suites: Array.isArray(raw.suites) ? (raw.suites as Array<{ id: string }>) : [],
+    extensions: Array.isArray(raw.extensions) ? (raw.extensions as string[]) : [],
     inference: {
       port: Number(inf.port ?? 8000),
       maxLoras: Number(inf.max_loras ?? 4),

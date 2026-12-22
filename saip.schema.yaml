@@ -5,6 +5,7 @@
 #   - adapters/users   -> AdapterRegistryService (shared/src/services.ts)
 #   - hosts.yaml       -> HostRegistryService   (shared/src/services.ts)
 #   - profile/profiles -> ProfileService        (added by #53)
+#   - collections/strategies/profiles/reviews -> compileComposition (shared/src/composition.ts)
 # A whole-document JSON-Schema validator (shared/src/config-schema.ts) does not exist;
 # earlier revisions of this header claimed it did. Do not restate that claim.
 #
@@ -74,15 +75,18 @@ properties:
           output on Ampere).
 
   # --- Service profiles (hardware contract; enforced by ProfileService) ---
-  profile:
+  serviceProfile:
     type: string
     description: >-
-      Name of the active entry in `profiles`. Omit to auto-resolve from a GPU probe to the
-      highest tier the card satisfies; fails with exit code 2 if none fits.
+      Name of the active entry in `serviceProfiles`. Omit to auto-resolve from a GPU probe to the
+      highest tier the card satisfies; fails with exit code 2 if none fits. The legacy `profile:`
+      spelling is read by the loader during migration but is deprecated.
 
-  profiles:
+  serviceProfiles:
     type: object
-    description: Named service profiles, one per supported hardware tier.
+    description: >-
+      Named service profiles, one per supported hardware tier. The pre-#422 `profiles:` key is
+      read as a legacy alias while a file migrates; `profiles:` now names model profiles.
     minProperties: 1
     additionalProperties:
       type: object
@@ -227,6 +231,221 @@ properties:
                 type: string
               description: Explicit member document ids, ANDed with the other clauses
 
+  collections:
+    description: >-
+      Named data collections. Knowledge collections are materialized by the inference gateway under
+      collections/<name>/manifest.json from uploads, Git and arxiv sources. Session and feedback
+      collections are saved selectors resolved by the training gateway at job creation and recorded
+      as resolved_collections on the job.
+    type: array
+    items:
+      type: object
+      required: [name, kind]
+      additionalProperties: false
+      allOf:
+        - if:
+            properties:
+              kind:
+                const: knowledge
+            required: [kind]
+          then:
+            required: [sources]
+            not:
+              required: [selector]
+        - if:
+            properties:
+              kind:
+                enum: [sessions, feedback]
+            required: [kind]
+          then:
+            not:
+              required: [sources]
+      properties:
+        name:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+          description: Collection identifier, also used as the storage key; unique across the section.
+        kind:
+          type: string
+          enum: [knowledge, sessions, feedback]
+          description: Collection kind. Knowledge collections are materialized; session and feedback collections are selectors resolved by training.
+        description:
+          type: string
+        evaluation:
+          type: boolean
+          description: Held-out evaluation data; the composition compiler refuses to attach it to a training strategy.
+        sources:
+          description: Required for knowledge collections; forbidden for session and feedback collections.
+          type: array
+          minItems: 1
+          items:
+            oneOf:
+              - type: object
+                required: [type]
+                additionalProperties: false
+                properties:
+                  type:
+                    type: string
+                    enum: [uploads]
+                    description: Uploads are attached by naming the collection on POST /v1/data/documents.
+                  formats:
+                    type: array
+                    items:
+                      type: string
+                    description: Accepted extension list (for example ['.md', '.txt']); omitted accepts every registered processor.
+              - type: object
+                required: [type, url]
+                additionalProperties: false
+                properties:
+                  type:
+                    type: string
+                    enum: [git]
+                    description: Pull source cloned on POST /v1/data/collections/<name>/sync.
+                  url:
+                    type: string
+                    pattern: '^https://'
+                    description: Public HTTPS repository URL; credentials, SSH and local paths are refused.
+                  ref:
+                    type: string
+                    pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]*$'
+                    description: Branch or tag to clone; omitted uses the remote default branch.
+                  max_files:
+                    type: integer
+                    minimum: 1
+                    description: Maximum number of files ingested from this source; remaining files are skipped.
+                  max_file_bytes:
+                    type: integer
+                    minimum: 1
+                    description: Per-file size ceiling in bytes; larger files are skipped.
+              - type: object
+                required: [type, searches]
+                additionalProperties: false
+                properties:
+                  type:
+                    type: string
+                    enum: [arxiv]
+                    description: Pull source queried on POST /v1/data/collections/<name>/sync.
+                  full_text:
+                    type: boolean
+                    description: Default for each saved search that omits its own full_text.
+                  searches:
+                    type: array
+                    minItems: 1
+                    items:
+                      type: object
+                      required: [query]
+                      additionalProperties: false
+                      properties:
+                        query:
+                          type: string
+                          description: arxiv search query.
+                        categories:
+                          type: array
+                          items:
+                            type: string
+                          description: Optional category filters (for example [cs.CL, cs.LG]).
+                        max_results:
+                          type: integer
+                          minimum: 1
+                          description: Maximum papers returned for this saved search.
+                        full_text:
+                          type: boolean
+                          description: Download each paper's PDF and ingest it as a .pdf document; falls back to the abstract when retrieval fails.
+              - type: object
+                required: [type]
+                description: A knowledge source contributed by an extension package; extra properties belong to that source.
+                properties:
+                  type:
+                    type: string
+                    pattern: '^[a-z][a-z0-9_-]*$'
+                    description: Extension source type registered by the inference target of a loaded package.
+                not:
+                  properties:
+                    type:
+                      enum: [uploads, git, arxiv]
+        selector:
+          type: object
+          additionalProperties: false
+          description: Saved selector for session and feedback collections; absent selects every record of that kind. Not allowed on knowledge collections.
+          properties:
+            tags:
+              type: array
+              items:
+                type: string
+              description: Reserved; refused for session and feedback selectors in this build.
+            session_ids:
+              type: array
+              items:
+                type: string
+              description: Keep only these session IDs; for feedback, matches the record's session_id.
+            since:
+              type: string
+              description: Inclusive lower ISO 8601 bound (session manifest started_at or feedback created_at).
+            until:
+              type: string
+              description: Inclusive upper ISO 8601 bound.
+            sources:
+              type: array
+              items:
+                type: string
+                enum: [human, systemone, model-review]
+              description: Feedback provenance filter; absent source on legacy records counts as human.
+            review_kinds:
+              type: array
+              items:
+                type: string
+                enum: [success, reaction]
+              description: Model-review kind filter.
+
+  reviews:
+    description: >-
+      Model review tasks run by the inference gateway when sessions are imported. Success tasks
+      review assistant turns with the producing model; reaction tasks rate the last assistant
+      response before each human message with a decision model. Complete reviews are stored as
+      model-review feedback; malformed output and unavailable models are recorded under reviews/.
+    type: array
+    items:
+      type: object
+      required: [name, kind]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Unique review task name; part of the deterministic review id.
+        kind:
+          type: string
+          enum: [success, reaction]
+          description: Review task kind.
+        model:
+          type: string
+          minLength: 1
+          description: >-
+            Adapter reference for the reviewer. For success, omit or use "producer" to use the
+            session's producing model. Reaction tasks require an explicit decision-model reference.
+        feedback_collection:
+          type: string
+          minLength: 1
+          description: >-
+            Feedback collection that should receive this review's output. The collection's selector
+            must allow model-review records of this task's kind; boot refuses it otherwise. The
+            output is stored in feedback/ and resolved by matching selectors at job creation.
+        prompt_version:
+          type: string
+          minLength: 1
+          description: >-
+            Prompt implementation version; supports v1 and v2, default v2. v2 requests improved
+            responses and reaction guidance. Must match schema_version when both are set.
+        schema_version:
+          type: string
+          minLength: 1
+          description: >-
+            Output schema version; supports v1 and v2, default v2. Must match prompt_version when
+            both are set.
+        description:
+          type: string
+          description: Human-readable purpose.
+
   users:
     description: "Caller to adapter assignment: which adapter group serves a caller, and which adapter a job of theirs targets."
     type: array
@@ -250,6 +469,171 @@ properties:
   # Adapters are first-class definitions independent of users. Each is either
   # a trainable leaf (with strategy + data-scope linkage) or a composite built
   # from weighted components that version on independent cadences.
+  suites:
+    description: "Benchmark suites (#406): one scalar per artifact, folded from weighted benchmarks x repeats. Referenced by adapters[].promotion.suite."
+    type: array
+    items:
+      type: object
+      required: [id, benchmarks]
+      properties:
+        id:
+          type: string
+        repeats:
+          type: integer
+          minimum: 1
+          description: "Samples per benchmark, folded to a mean before weighting (the noise answer)."
+        benchmarks:
+          type: array
+          items:
+            type: object
+            required: [provider]
+            properties:
+              provider:
+                type: string
+                enum: [recall, lm-eval, inspect]
+              weight:
+                type: number
+              params:
+                type: object
+                description: "Provider parameters (tasks/limit for lm-eval, eval for inspect, sampleSize for recall)."
+  strategies:
+    description: >-
+      Declarative training legs. Each entry compiles into a trainable leaf adapter; names are unique
+      across strategies, model profiles and legacy adapters, and declared collections must cover the
+      strategy plugin's data scopes.
+    type: array
+    items:
+      type: object
+      required: [name, plugin, base, collections, benchmark]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+          description: Unique strategy name; also the compiled leaf adapter name.
+        description:
+          type: string
+        plugin:
+          type: string
+          minLength: 1
+          description: Registered training strategy plugin name.
+        base:
+          type: string
+          minLength: 1
+          description: Training checkpoint; model-profile legs must share one base.
+        scope:
+          type: string
+          enum: [global, domain, project, user]
+          default: global
+        project:
+          type: string
+        user:
+          type: string
+        collections:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: Named collections consumed by this strategy.
+        benchmark:
+          type: string
+          minLength: 1
+          description: Suite id declared under suites.
+        params:
+          type: object
+          additionalProperties: true
+        promotion:
+          type: object
+          additionalProperties: false
+          properties:
+            gate:
+              type: string
+              enum: [recall-benchmark, profile-benchmark]
+            margin:
+              type: number
+              minimum: 0
+            suite:
+              type: string
+  profiles:
+    description: >-
+      Model profiles composed from strategy legs. Each compiles into a non-trainable composite
+      adapter; requires at least two legs with one shared base. This is distinct from serviceProfiles
+      (hardware tiers) and from the legacy hardware profiles alias.
+    type: array
+    items:
+      type: object
+      required: [name, strategies]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+          description: Unique profile name; compiled composite adapter name.
+        description:
+          type: string
+        base:
+          type: string
+          description: Optional profile base; must agree with every leg.
+        scope:
+          type: string
+          enum: [global, domain, project, user]
+          default: global
+        project:
+          type: string
+        user:
+          type: string
+        strategies:
+          type: array
+          minItems: 2
+          items:
+            type: object
+            required: [strategy, weight]
+            additionalProperties: false
+            properties:
+              strategy:
+                type: string
+                description: Strategy name declared under strategies.
+              weight:
+                type: number
+              version:
+                type: string
+                description: Optional pinned leg version.
+        merge:
+          type: object
+          additionalProperties: false
+          properties:
+            gain:
+              type: number
+              default: 1
+            merge:
+              type: string
+              enum: [weighted_linear, ties, dare]
+              default: weighted_linear
+        benchmarkWeights:
+          type: object
+          additionalProperties:
+            type: number
+          description: Weight per strategy in the profile aggregate score; omitted means equal weights.
+        promotion:
+          type: object
+          additionalProperties: false
+          properties:
+            gate:
+              type: string
+              const: profile-benchmark
+            margin:
+              type: number
+              minimum: 0
+  extensions:
+    description: >-
+      Installed extension package names to load at boot. Packages live under a controlled extension
+      root (SAIP_EXTENSIONS_DIR, else .saip/extensions beside the active config); boot imports only
+      these packages, merges their shared definitions with config, and never installs or uses the
+      network. Missing, incompatible or conflicting packages refuse startup.
+    type: array
+    items:
+      type: string
+      minLength: 1
   adapters:
     description: "First-class adapter definitions, independent of users. Each entry defines exactly one of leaf training linkage (strategy + data scopes) or a composite merge plan over weighted components."
     type: array
@@ -299,6 +683,21 @@ properties:
               type: object
               description: Strategy-specific defaults for jobs targeting this adapter
               additionalProperties: true
+        promotion:
+          type: object
+          description: "Promotion gate (#385/#388/#406) — a trained or recompiled version is staged and benchmarked before it can serve."
+          properties:
+            gate:
+              type: string
+              enum: [recall-benchmark]
+              description: Evaluation that must clear before publish. On leaves the candidate is compared to the incumbent; on composites to every component.
+            margin:
+              type: number
+              description: "Required improvement over the comparison scalar (default 0.01; composites default 0 — ties publish, strictly-below blocks)."
+            suite:
+              type: string
+              description: "Id of a declared suites entry (#406). When present the gate scalar is the suite fold instead of raw recall fidelity."
+
         composite:
           type: object
           description: Composition spec — merged offline into a single vLLM artifact

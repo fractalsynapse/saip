@@ -1,0 +1,802 @@
+{
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "saip-platform",
+    "project": "saip"
+  },
+  "spec": {
+    "display": {
+      "name": "SAIP Platform \u2014 Overview",
+      "description": "Health, top-line metrics and the map of the specialized dashboards."
+    },
+    "duration": "1h",
+    "refreshInterval": "30s",
+    "links": [
+      {
+        "name": "SAIP Inference \u2014 vLLM Engine",
+        "url": "/projects/saip/dashboards/saip-inference-engine",
+        "tooltip": "Every vLLM 0.31.0 engine metric: capacity, tokens, caches, latency, request shape, HTTP server and process/Python runtime.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Inference \u2014 Gateway",
+        "url": "/projects/saip/dashboards/saip-inference-gateway",
+        "tooltip": "Gateway business counters and HTTP traffic by matched route (rate, latency, errors).",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Training \u2014 Learning & Jobs",
+        "url": "/projects/saip/dashboards/saip-training",
+        "tooltip": "Learning-job lifecycle, durations by outcome, queue activity and benchmark fidelity.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Telemetry \u2014 Scrape & Metrics Catalog",
+        "url": "/projects/saip/dashboards/saip-telemetry",
+        "tooltip": "Scrape health across jobs, Prometheus runtime health and a live, filterable catalog of every metric in Prometheus.",
+        "targetBlank": false
+      }
+    ],
+    "panels": {
+      "About": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "SAIP Platform \u2014 how to use this page"
+          },
+          "plugin": {
+            "kind": "Markdown",
+            "spec": {
+              "text": "**Central monitoring for the SAIP stack.** This page is the overview and the map of the rest of the dashboards.\n\n| Dashboard | What it answers |\n|---|---|\n| [Inference \u2014 Engine](/projects/saip/dashboards/saip-inference-engine) | What is the vLLM engine doing? Capacity, tokens, caches, latency distributions, engine HTTP, Python/process runtime \u2014 every metric family the engine exposes. |\n| [Inference \u2014 Gateway](/projects/saip/dashboards/saip-inference-gateway) | What is the inference gateway serving? Chat/session storage counters and HTTP request rate, latency and errors by matched route. |\n| [Training & Learning](/projects/saip/dashboards/saip-training) | What is the training gateway doing? Job lifecycle, durations by outcome, queue activity and benchmark fidelity. |\n| [Telemetry & Metrics Catalog](/projects/saip/dashboards/saip-telemetry) | Is the monitoring stack healthy, and what metrics exist? Scrape health, Prometheus runtime and a live, filterable list of every metric in Prometheus. |\n\nAll values come from Prometheus (`http://localhost:9090`), which scrapes the inference gateway, the training gateway, the vLLM engine and itself. Use the time range picker (top right) to look back over hours or days; panels are provisioned as code under `monitoring/perses/provisioning/dashboards/`."
+            }
+          }
+        }
+      },
+      "ScrapeTargetsUp": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Scrape targets up",
+            "description": "1 per scrape job while Prometheus can reach it \u2014 saip-inference, saip-training, vllm-engine, prometheus. All should be 1."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "up",
+                    "seriesNameFormat": "{{job}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineKVCache": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine KV cache utilization (0\u20131)",
+            "description": "vllm:kv_cache_usage_perc \u2014 fraction of the KV cache currently in use."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "vllm:kv_cache_usage_perc"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineRunning": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine running requests",
+            "description": "sum(vllm:num_requests_running) \u2014 requests generating right now."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(vllm:num_requests_running)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineWaiting": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine waiting requests",
+            "description": "sum(vllm:num_requests_waiting) \u2014 requests queued for a batch slot."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(vllm:num_requests_waiting)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ChatRequests": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Chat requests (since gateway start)",
+            "description": "saip_chat_requests_total \u2014 cumulative chat requests through the inference gateway."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(saip_chat_requests_total)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "SessionsCollected": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Sessions collected (since gateway start)",
+            "description": "saip_sessions_collected_total \u2014 chat sessions persisted for learning."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(saip_sessions_collected_total)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "TrainingJobs": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Training jobs by state (since start)",
+            "description": "saip_learning_jobs_total \u2014 cumulative lifecycle transitions by state (queued, running, succeeded, failed, cancelled, unmeasured)."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "saip_learning_jobs_total",
+                    "seriesNameFormat": "{{state}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "Fidelity": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Learning fidelity (latest benchmark)",
+            "description": "saip_learning_fidelity \u2014 latest recall-benchmark mean fidelity per adapter."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "saip_learning_fidelity",
+                    "seriesNameFormat": "{{adapter}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineThroughput": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Generation throughput (tokens/s)",
+            "description": "sum(rate(vllm:generation_tokens_total[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(vllm:generation_tokens_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineTTFTP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine time-to-first-token p95 (s)",
+            "description": "histogram_quantile(0.95, ... vllm:time_to_first_token_seconds_bucket)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "EngineInferenceP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Engine inference time p95 (s)",
+            "description": "histogram_quantile(0.95, ... vllm:request_inference_time_seconds_bucket)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_inference_time_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ChatRequestRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Chat request rate (per s)",
+            "description": "sum(rate(saip_chat_requests_total[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(saip_chat_requests_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "GatewayHttpLatencyP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway HTTP latency p95 (s) by route",
+            "description": "histogram_quantile(0.95, ... saip_http_request_duration_seconds_bucket), labelled by matched route."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, route) (rate(saip_http_request_duration_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "GatewayHttpErrors": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway HTTP errors (per s) by route and status",
+            "description": "sum by (route, status) (rate(saip_http_errors_total[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (route, status) (rate(saip_http_errors_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "JobDurationP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Learning job duration p95 (s) by outcome",
+            "description": "histogram_quantile(0.95, ... saip_learning_job_duration_seconds_bucket) \u2014 cumulative since gateway start."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, state) (saip_learning_job_duration_seconds_bucket))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "JobTransitions": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Learning-job transitions (per s) by state",
+            "description": "sum by (state) (rate(saip_learning_jobs_total[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (state) (rate(saip_learning_jobs_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "JobsQueuedRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Learning jobs queued (per s)",
+            "description": "sum(rate(saip_learning_jobs_queued_total[5m])) \u2014 queue arrivals."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(saip_learning_jobs_queued_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Platform health",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ScrapeTargetsUp"
+              }
+            },
+            {
+              "x": 6,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/EngineKVCache"
+              }
+            },
+            {
+              "x": 12,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/EngineRunning"
+              }
+            },
+            {
+              "x": 18,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/EngineWaiting"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/ChatRequests"
+              }
+            },
+            {
+              "x": 6,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/SessionsCollected"
+              }
+            },
+            {
+              "x": 12,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/TrainingJobs"
+              }
+            },
+            {
+              "x": 18,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/Fidelity"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Serving at a glance",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineThroughput"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineTTFTP95"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/EngineInferenceP95"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/ChatRequestRate"
+              }
+            },
+            {
+              "x": 8,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/GatewayHttpLatencyP95"
+              }
+            },
+            {
+              "x": 16,
+              "y": 7,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/GatewayHttpErrors"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Training at a glance",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/JobDurationP95"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/JobTransitions"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/JobsQueuedRate"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "How this page is organised",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 24,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/About"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

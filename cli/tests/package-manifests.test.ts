@@ -25,11 +25,13 @@ const packages = execFileSync('git', ['-C', repoRoot, 'ls-files', '*package.json
 
 /**
  * Packages that publish no JS entry point on purpose. `@saip/docs` is an Astro site — a deployable,
- * not an importable library — so declaring `main` would be the fiction. It is named individually
- * rather than excused by "has no exports field", because that inference is precisely how a package
- * whose build broke and stopped emitting an entry point would pass unnoticed.
+ * not an importable library — so declaring `main` would be the fiction. `saip-extension-root` is
+ * the checkout's controlled extension directory: it exists to link installed extension packages and
+ * is loaded by name from `node_modules`, never imported. Both are named individually rather than
+ * excused by "has no exports field", because that inference is precisely how a package whose build
+ * broke and stopped emitting an entry point would pass unnoticed.
  */
-const NO_ENTRY_POINTS = ['@saip/docs']
+const NO_ENTRY_POINTS = ['@saip/docs', 'saip-extension-root']
 
 /** Every target a manifest promises, with the specifier that named it. */
 function targets(pkg: Manifest): Array<{ where: string; target: string }> {
@@ -51,8 +53,8 @@ describe('package manifests resolve in the built output (#187)', () => {
     expect(packages.map((p) => p.pkg.name)).toContain('@saip/shared')
   })
 
-  it('the no-entry-point exemption is exactly the site package', () => {
-    expect(NO_ENTRY_POINTS).toEqual(['@saip/docs'])
+  it('the no-entry-point exemption is exactly the site package and the extension root', () => {
+    expect(NO_ENTRY_POINTS).toEqual(['@saip/docs', 'saip-extension-root'])
   })
 
   it.each(packages.map((p) => [p.pkg.name, p] as const))('%s promises only files that exist', (_name, p) => {

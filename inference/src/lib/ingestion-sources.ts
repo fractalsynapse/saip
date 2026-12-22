@@ -9,7 +9,7 @@
  * scheduling infrastructure (Phase 2c).
  */
 
-import { execSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -24,6 +24,8 @@ export interface IngestedDocument {
   content: Uint8Array
   /** Classification tags for library filtering. */
   tags: string[]
+  /** Source revision for provenance: Git commit or versioned arxiv id. */
+  revision?: string
 }
 
 /** Result of an ingestion source poll. */
@@ -38,6 +40,10 @@ export interface DocumentBatch {
   skipped?: Array<{ path: string; reason: string }>
   /** Git commit SHA at time of clone (for incremental updates). */
   commitSha?: string
+  /** Newest publication timestamp observed by a search source (arxiv cursor). */
+  latestPublished?: string
+  /** Per-document fetch failures that did not abort the batch (for example an arxiv PDF download). */
+  errors?: Array<{ source?: string; code: string; message: string }>
 }
 
 /** Configuration for an ingestion source poll. */
@@ -50,6 +56,10 @@ export interface IngestionSourceConfig {
   allowedExtensions?: string[]
   /** Maximum file size in bytes. Files exceeding this are skipped. Default: 10 MB. */
   maxFileSize?: number
+  /** Branch or tag to clone. Omitted uses the remote's default branch. */
+  ref?: string
+  /** Maximum number of files to include from this source. Extra files are skipped. */
+  maxFiles?: number
 }
 
 /**
@@ -66,11 +76,11 @@ export interface IngestionSource {
 /** Default max file size: 10 MB, matching MAX_BYTES in data-documents.ts. */
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024
 
-/** Text file extensions included when no explicit filter is set. */
-const DEFAULT_TEXT_EXTENSIONS = new Set([
+/** Extensions included when no explicit filter is set. Binary document processors handle PDF/DOCX. */
+const DEFAULT_INGEST_EXTENSIONS = new Set([
   '.md', '.mdx', '.txt', '.rst',
   '.py', '.ts', '.js', '.jsx', '.tsx', '.rs', '.go', '.java', '.rb', '.c', '.cpp', '.h',
-  '.json', '.yaml', '.yml', '.toml', '.xml', '.html', '.css', '.scss',
+  '.json', '.yaml', '.yml', '.toml', '.xml', '.html', '.css', '.scss', '.pdf', '.docx',
   '.sh', '.bash', '.zsh', '.sql', '.graphql', '.proto',
 ])
 
@@ -85,23 +95,27 @@ export const githubCloneSource: IngestionSource = {
 
   async poll(config: IngestionSourceConfig): Promise<DocumentBatch> {
     const maxFileSize = config.maxFileSize ?? DEFAULT_MAX_FILE_SIZE
+    const maxFiles = config.maxFiles
     const allowedExts = config.allowedExtensions
       ? new Set(config.allowedExtensions.map((e) => e.toLowerCase()))
-      : DEFAULT_TEXT_EXTENSIONS
+      : DEFAULT_INGEST_EXTENSIONS
 
     // Shallow clone to a temp directory
     const cloneDir = mkdtempSync(join(tmpdir(), 'saip-clone-'))
     try {
-      execSync(`git clone --depth 1 "${config.url}" "${cloneDir}"`, {
+      const cloneArgs = ['clone', '--depth', '1']
+      if (config.ref) cloneArgs.push('--branch', config.ref)
+      cloneArgs.push(config.url, cloneDir)
+      execFileSync('git', cloneArgs, {
         stdio: 'pipe',
         timeout: 120_000, // 2 minute timeout for clone
       })
 
       // Get commit SHA
-      const commitSha = execSync('git rev-parse HEAD', { cwd: cloneDir, encoding: 'utf8' }).trim()
+      const commitSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: cloneDir, encoding: 'utf8' }).trim()
 
       // List all tracked files
-      const fileList = execSync('git ls-files', { cwd: cloneDir, encoding: 'utf8' }).trim()
+      const fileList = execFileSync('git', ['ls-files'], { cwd: cloneDir, encoding: 'utf8' }).trim()
       if (!fileList) {
         return { source: config.name, timestamp: new Date().toISOString(), documents: [], commitSha }
       }
@@ -109,10 +123,16 @@ export const githubCloneSource: IngestionSource = {
       const files = fileList.split('\n').filter(Boolean)
       const documents: IngestedDocument[] = []
       const skipped: Array<{ path: string; reason: string }> = []
+      let included = 0
 
       for (const filePath of files) {
         const fullPath = join(cloneDir, filePath)
         const ext = filePath.includes('.') ? '.' + filePath.split('.').pop()!.toLowerCase() : ''
+
+        if (maxFiles !== undefined && included >= maxFiles) {
+          skipped.push({ path: filePath, reason: `file limit ${maxFiles} reached` })
+          continue
+        }
 
         // Extension filter
         if (!allowedExts.has(ext)) {
@@ -135,10 +155,12 @@ export const githubCloneSource: IngestionSource = {
         // Read as bytes
         const content = readFileSync(fullPath)
 
+        included += 1
         documents.push({
           source: `${config.name}/${filePath}`,
           source_type: 'repository',
           content,
+          revision: commitSha,
           tags: [
             `github/${config.name}`,
             `path:${filePath}`,
@@ -175,13 +197,33 @@ export interface ArxivPaper {
 }
 
 /** Configuration for arxiv search. */
-export interface ArxivConfig extends IngestionSourceConfig {
+export interface ArxivConfig extends Omit<IngestionSourceConfig, 'url'> {
   /** Search query (e.g. 'transformer attention'). */
   query: string
   /** Arxiv category filter (e.g. 'cs.CL', 'cs.LG'). Optional. */
   category?: string
+  /** Multiple category filters, combined with OR. Takes precedence over `category`. */
+  categories?: string[]
   /** Maximum results to return. Default: 10. */
   maxResults?: number
+  /** Inclusive lower publication bound (ISO timestamp) for incremental searches. */
+  fromDate?: string
+  /** Inclusive upper publication bound (ISO timestamp); defaults to now. */
+  toDate?: string
+  /** Result order. Incremental collection syncs use ascending so a capped page walks forward. */
+  sortOrder?: 'ascending' | 'descending'
+  /** Download each paper's PDF and ingest its bytes instead of the abstract (#422). */
+  fullText?: boolean
+  /** Delay between sequential PDF downloads. Internal to collection sync; omitted means no delay. */
+  pdfRequestDelayMs?: number
+}
+
+/** arxiv's submittedDate parameter uses YYYYMMDDHHmm in UTC. */
+function arxivDate(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) throw new Error(`invalid arxiv date: ${value}`)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}`
 }
 
 /**
@@ -234,25 +276,73 @@ export function parseArxivAtom(xml: string): ArxivPaper[] {
   return papers
 }
 
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+function arxivTags(cfg: ArxivConfig, paper: ArxivPaper, extra: string[] = []): string[] {
+  return [
+    `arxiv/${cfg.name}`,
+    `arxiv-id:${paper.id}`,
+    ...paper.categories.map((c) => `category:${c}`),
+    ...paper.authors.slice(0, 3).map((a) => `author:${a}`),
+    ...(paper.published ? [`published:${paper.published}`] : []),
+    ...extra,
+  ]
+}
+
+/** Metadata-plus-abstract document used by default and as the fallback when a PDF cannot be fetched. */
+function arxivAbstractDocument(cfg: ArxivConfig, paper: ArxivPaper, extraTags: string[] = []): IngestedDocument {
+  return {
+    source: `${cfg.name}/${paper.id}.md`,
+    source_type: 'document',
+    content: new TextEncoder().encode([
+      `# ${paper.title}`,
+      '',
+      `Authors: ${paper.authors.join(', ')}`,
+      `Categories: ${paper.categories.join(', ')}`,
+      '',
+      '## Abstract',
+      '',
+      paper.abstract,
+      '',
+    ].join('\n')),
+    revision: paper.id,
+    tags: arxivTags(cfg, paper, extraTags),
+  }
+}
+
+function looksLikePdf(bytes: Uint8Array): boolean {
+  return Buffer.from(bytes.subarray(0, Math.min(bytes.byteLength, 1024))).toString('latin1').includes('%PDF-')
+}
+
 /**
  * Arxiv search ingestion source.
- * Queries the arxiv API, parses the Atom response, and produces documents
- * containing paper abstracts (PDF download deferred to Phase 4c full paper processor).
+ * Queries the arxiv API, parses the Atom response, and produces abstract documents by default.
+ * With `fullText`, each paper's PDF is fetched and returned as raw bytes; a failed or oversized
+ * download is reported in `errors` while the abstract document is used as a fallback.
  */
 export const arxivSource: IngestionSource = {
   name: 'arxiv-search',
   type: 'pull',
 
   async poll(config: IngestionSourceConfig): Promise<DocumentBatch> {
-    const cfg = config as ArxivConfig
+    const cfg = config as unknown as ArxivConfig
     const maxResults = cfg.maxResults ?? 10
 
-    // Build arxiv API query
+    // Build arxiv API query. Multiple categories are ORed before the all-fields clause; a
+    // cursor becomes an inclusive submittedDate range so the next sync only sees newer papers.
+    const categories = cfg.categories?.length ? cfg.categories : cfg.category ? [cfg.category] : []
     let searchQuery = `all:${encodeURIComponent(cfg.query)}`
-    if (cfg.category) {
-      searchQuery = `cat:${cfg.category}+AND+${searchQuery}`
+    if (categories.length === 1) {
+      searchQuery = `cat:${encodeURIComponent(categories[0])}+AND+${searchQuery}`
+    } else if (categories.length > 1) {
+      searchQuery = `(${categories.map((c) => `cat:${encodeURIComponent(c)}`).join('+OR+')})+AND+${searchQuery}`
     }
-    const url = `http://export.arxiv.org/api/query?search_query=${searchQuery}&max_results=${maxResults}&sortBy=submittedDate&sortOrder=descending`
+    if (cfg.fromDate) {
+      const toDate = cfg.toDate ?? new Date().toISOString()
+      searchQuery += `+AND+submittedDate:[${arxivDate(cfg.fromDate)}+TO+${arxivDate(toDate)}]`
+    }
+    const sortOrder = cfg.sortOrder ?? 'descending'
+    const url = `https://export.arxiv.org/api/query?search_query=${searchQuery}&max_results=${maxResults}&sortBy=submittedDate&sortOrder=${sortOrder}`
 
     const response = await fetch(url)
     if (!response.ok) {
@@ -261,23 +351,55 @@ export const arxivSource: IngestionSource = {
     const xml = await response.text()
     const papers = parseArxivAtom(xml)
 
-    const documents: IngestedDocument[] = papers.map((paper) => ({
-      source: `${cfg.name}/${paper.id}`,
-      source_type: 'document' as const,
-      // For now, content is the abstract. Full PDF download is Phase 4c.
-      content: new TextEncoder().encode(paper.abstract),
-      tags: [
-        `arxiv/${cfg.name}`,
-        `arxiv-id:${paper.id}`,
-        ...paper.categories.map((c) => `category:${c}`),
-        ...paper.authors.slice(0, 3).map((a) => `author:${a}`),
-      ],
-    }))
+    const documents: IngestedDocument[] = []
+    const errors: Array<{ source?: string; code: string; message: string }> = []
+    const maxPdfBytes = cfg.maxFileSize ?? DEFAULT_MAX_FILE_SIZE
+    const pdfDelay = cfg.pdfRequestDelayMs ?? 0
+    for (let i = 0; i < papers.length; i++) {
+      const paper = papers[i]
+      if (!cfg.fullText) {
+        documents.push(arxivAbstractDocument(cfg, paper))
+        continue
+      }
+      if (i > 0 && pdfDelay > 0) await wait(pdfDelay)
+      const pdfUrl = paper.pdfUrl || `https://arxiv.org/pdf/${paper.id}`
+      const pdfSource = `${cfg.name}/${paper.id}.pdf`
+      let failureCode = 'pdf_fetch_failed'
+      try {
+        const response = await fetch(pdfUrl)
+        if (!response.ok) throw new Error(`arxiv PDF returned ${response.status}: ${response.statusText}`)
+        const bytes = new Uint8Array(await response.arrayBuffer())
+        if (!looksLikePdf(bytes)) throw new Error('arxiv PDF response was not a PDF')
+        if (bytes.byteLength > maxPdfBytes) {
+          failureCode = 'pdf_too_large'
+          throw new Error(`arxiv PDF is ${bytes.byteLength} bytes, exceeding limit ${maxPdfBytes}`)
+        }
+        documents.push({
+          source: pdfSource,
+          source_type: 'document',
+          content: bytes,
+          revision: paper.id,
+          tags: arxivTags(cfg, paper, ['fulltext:pdf']),
+        })
+        continue
+      } catch (error) {
+        errors.push({ source: pdfSource, code: failureCode, message: (error as Error).message })
+        documents.push(arxivAbstractDocument(cfg, paper, ['fulltext:abstract-fallback']))
+      }
+    }
+
+    const latestPublished = papers
+      .map((paper) => paper.published)
+      .filter(Boolean)
+      .sort()
+      .at(-1)
 
     return {
       source: cfg.name,
       timestamp: new Date().toISOString(),
       documents,
+      ...(latestPublished ? { latestPublished } : {}),
+      ...(errors.length ? { errors } : {}),
     }
   },
 }

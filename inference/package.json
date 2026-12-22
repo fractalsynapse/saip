@@ -1,28 +1,31 @@
 {
   "name": "@saip/inference",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "SAIP Inference Gateway \u2014 vLLM + Hono + Cordis",
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node ../tools/write-build-manifest.mjs .",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
     "test": "vitest run",
     "clean": "rm -rf dist"
   },
   "dependencies": {
+    "@hono/node-server": "^1.13.0",
+    "@saip/extensions": "workspace:*",
     "@saip/shared": "workspace:*",
     "cordis": "^4.0.0-rc.11",
+    "dotenv": "^16.4.0",
     "hono": "^4.7.0",
-    "@hono/node-server": "^1.13.0",
-    "yaml": "^2.6.0",
-    "dotenv": "^16.4.0"
+    "mammoth": "1.13.1",
+    "unpdf": "3.1.0",
+    "yaml": "^2.6.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "typescript": "^5.7.0",
     "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
     "vitest": "^3.0.0"
   },
   "license": "Apache-2.0"

@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { LearningJobRecord, StorageProvider } from '@saip/shared'
-import { canonicalRow, compareRows, findStrategy, type StrategyRow, type TrainingStrategyPlugin } from './strategy.js'
+import { canonicalReview, compareRows, findStrategy, type StrategyReview, type StrategyRow, type TrainingStrategyPlugin } from './strategy.js'
 import { hostPath } from './workspace.js'
 
 /** One exported file, target bucket or rejected sidecar. */
@@ -69,6 +69,19 @@ export interface DatasetExportResult {
   files: DatasetFileEntry[]
   /** The two KTO loss-weight factors actually applied (#307); absent for non-preference strategies. */
   kto_weights?: { desirable: number; undesirable: number }
+  /** How KTO per-example row weights are applied (#422); absent outside KTO exports. */
+  kto_weight_semantics?: {
+    field: 'weight'
+    applied: string
+    global_factors: string[]
+    sampling_fractions_used: false
+  }
+  /** Rows carrying non-empty reviewer guidance (#422). */
+  guidance_records?: number
+  /** Rows whose content is a reviewer-improved response rather than the original (#422). */
+  improved_response_records?: number
+  /** Sidecar carrying per-row review guidance/provenance; audit metadata, never passed to the trainer. */
+  review_metadata?: { key: string; sha256: string; records: number }
   mirror?: string
   /**
    * Rows dropped before export, each with its length and the limit that removed it (#255). Written into the
@@ -181,6 +194,8 @@ interface AlpacaRow {
   created_at: string
   /** Set when older context was shed to fit `sequence_len` (#255). */
   truncated?: boolean
+  /** Model-review provenance and guidance for this target (#422). */
+  review?: StrategyReview
 }
 
 function alpacaLine(row: AlpacaRow): string {
@@ -197,6 +212,7 @@ function alpacaLine(row: AlpacaRow): string {
   // dataset assembled from trimmed context would otherwise look identical to one built from the whole
   // conversation — the manifest claiming a fidelity the rows do not have (#255).
   if (row.truncated) out.truncated = true
+  if (row.review) out.review = canonicalReview(row.review)
   return JSON.stringify(out)
 }
 
@@ -282,6 +298,7 @@ function shape(rows: StrategyRow[], maxInstructionChars?: number): { targets: Ma
       created_at: row.created_at,
       ...(row.provenance ? { provenance: { ...row.provenance } } : {}),
       ...(row.weight !== undefined ? { weight: row.weight } : {}),
+      ...(row.review ? { review: row.review } : {}),
       // Recorded so a dataset built from trimmed context is distinguishable from one built from the whole
       // conversation — otherwise the manifest would claim a fidelity it does not have.
       ...(truncated ? { truncated: true } : {}),
@@ -301,10 +318,10 @@ function shape(rows: StrategyRow[], maxInstructionChars?: number): { targets: Ma
 }
 
 /**
- * KTO dataset files (#307): one per class × magnitude bucket, because axolotl weights whole datasets and
- * has no per-sample weight — verified in the worker image, where `kto_desirable_weight` and
- * `kto_undesirable_weight` are the only KTO knobs and no `kto_tag` column exists anywhere in the tree.
- * Row keys are the names `KTODataset` documents: `prompt`, `completion`, `label`.
+ * KTO dataset files (#307/#422): grouped by class × magnitude bucket for deterministic naming and
+ * audit, but each row carries the per-example loss `weight` read by the worker's custom
+ * `saip_kto.SaipKTOTrainer`. There is no dataset-level sampling weight for KTO. Row keys are the names
+ * `KTODataset` documents (`prompt`, `completion`, `label`) plus SAIP's `weight`.
  */
 function ktoFiles(rows: StrategyRow[]): Record<string, string> {
   const files: Record<string, string> = {}
@@ -312,7 +329,13 @@ function ktoFiles(rows: StrategyRow[]): Record<string, string> {
     const cls = row.label === true ? 'desirable' : 'undesirable'
     const bucket = String(row.bucket ?? 'light')
     const key = `kto_${cls}_${bucket}`
-    const line = JSON.stringify({ prompt: String(row.prompt ?? ''), completion: row.content, label: row.label === true })
+    const weight = typeof row.weight === 'number' && Number.isFinite(row.weight) ? Number(row.weight.toFixed(6)) : 1
+    const line = JSON.stringify({
+      prompt: String(row.prompt ?? ''),
+      completion: row.content,
+      label: row.label === true,
+      weight,
+    })
     files[key] = (files[key] ? files[key] + '\n' : '') + line
   }
   const out: Record<string, string> = {}
@@ -346,6 +369,15 @@ function ktoLossWeights(config?: { training?: { methods?: Record<string, Record<
   return { desirable: num(w.kto_desirable_weight, 1), undesirable: num(w.kto_undesirable_weight, 1) }
 }
 
+function ktoWeightSemantics(): NonNullable<DatasetExportResult['kto_weight_semantics']> {
+  return {
+    field: 'weight',
+    applied: 'per-example loss multiplier before nanmean',
+    global_factors: ['kto_desirable_weight', 'kto_undesirable_weight'],
+    sampling_fractions_used: false,
+  }
+}
+
 export async function exportDataset(opts: DatasetExportOptions): Promise<DatasetExportResult> {
   const plugin = findStrategy(opts.strategies, opts.job.strategy)
   if (!plugin) {
@@ -374,6 +406,34 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
   const written = new Map<string, string>()
   const digest = createHash('sha256')
   let totalTargets = 0
+
+  // Review guidance is part of the dataset contract even for trainers that cannot read extra row
+  // columns (KTO). Keep it in a sidecar referenced by the manifest; SFT rows also carry it directly.
+  const reviewRows = ordered.filter((row) => row.review)
+  const reviewMetadataRecords = reviewRows.map((row) => ({
+    ...(row.provenance?.session_id ? { session_id: row.provenance.session_id } : {}),
+    ...(row.provenance?.message_id ? { message_id: row.provenance.message_id } : {}),
+    created_at: row.created_at,
+    ...(row.label !== undefined ? { label: row.label } : {}),
+    ...(row.weight !== undefined ? { weight: row.weight } : {}),
+    ...(row.bucket ? { bucket: row.bucket } : {}),
+    review: canonicalReview(row.review!),
+  }))
+  const guidanceRecords = reviewRows
+    .filter((row) => typeof row.review?.guidance === 'string' && row.review.guidance.length > 0).length
+  const improvedResponseRecords = ordered
+    .filter((row) => row.review?.content_source === 'improved').length
+  let reviewSidecar: DatasetExportResult['review_metadata']
+  if (reviewMetadataRecords.length > 0) {
+    const key = `${dir}/review_metadata.jsonl`
+    const body = reviewMetadataRecords.map((record) => JSON.stringify(record)).join('\n') + '\n'
+    written.set(key, body)
+    reviewSidecar = {
+      key,
+      sha256: createHash('sha256').update(body, 'utf8').digest('hex'),
+      records: reviewMetadataRecords.length,
+    }
+  }
 
   // Buckets in fixed order: the hash must not depend on which ones happened to be populated first.
   for (const bucket of BUCKETS) {
@@ -434,17 +494,26 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
       records: totalTargets,
       format: plugin.format,
       strategy: plugin.name,
-      // Which numbers shaped this dataset, and from where — so a training run can be attributed to a
-      // profile after that profile has changed.
-      weights,
-      // Named explicitly so this manifest can never be read as claiming a loss-weighting mechanism.
-      ...(isKto ? { kto_weights: ktoLossWeights(opts.config) } : {}),
+      // SFT bucket sampling fractions. KTO has no dataset-level sampling weight; its per-example
+      // row weight and global class factors are recorded below instead.
+      ...(isKto ? {} : {
+        weights,
+        weights_semantics: 'axolotl dataset sampling fraction in (0,1]; 1.0 keeps every row',
+        weights_requested: weightsRequested,
+        weights_clamped: weightsClamped,
+      }),
+      // KTO records its global loss factors and per-example row-weight semantics; SFT records bucket
+      // sampling fractions above. Neither is silently presented as the other.
+      ...(isKto ? {
+        kto_weights: ktoLossWeights(opts.config),
+        kto_weight_semantics: ktoWeightSemantics(),
+      } : {}),
       // #327: what the strategy ignored, so a manifest can never read as complete when a class of signal
       // silently produced nothing. Sorted and de-duplicated above for digest stability (#196b).
       ...(notes.length ? { strategy_notes: notes } : {}),
-      weights_semantics: 'axolotl dataset sampling fraction in (0,1]; 1.0 keeps every row',
-      weights_requested: weightsRequested,
-      weights_clamped: weightsClamped,
+      ...(guidanceRecords ? { guidance_records: guidanceRecords } : {}),
+      ...(improvedResponseRecords ? { improved_response_records: improvedResponseRecords } : {}),
+      ...(reviewSidecar ? { review_metadata: reviewSidecar } : {}),
       files,
       rejected_records: rejected.length,
       // Rows this layer removed and why (#255). Without it, an export that produced *fewer* rows than the
@@ -477,8 +546,14 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
   }
 
   return { key: manifestKey, sha256, records: totalTargets, format: plugin.format, files, mirror,
+    ...(guidanceRecords ? { guidance_records: guidanceRecords } : {}),
+    ...(improvedResponseRecords ? { improved_response_records: improvedResponseRecords } : {}),
+    ...(reviewSidecar ? { review_metadata: reviewSidecar } : {}),
     ...(skipped.length ? { skipped } : {}),
     ...(trimmed.length ? { truncated: trimmed } : {}),
-    ...(isKto ? { kto_weights: ktoLossWeights(opts.config as never) } : {}),
+    ...(isKto ? {
+      kto_weights: ktoLossWeights(opts.config as never),
+      kto_weight_semantics: ktoWeightSemantics(),
+    } : {}),
     ...(notes.length ? { strategy_notes: notes } : {}) }
 }

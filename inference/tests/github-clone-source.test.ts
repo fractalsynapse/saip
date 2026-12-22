@@ -6,14 +6,14 @@
  * and producing DocumentBatch entries compatible with the async DocProcessor pipeline.
  */
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execSync } from 'node:child_process'
 import { githubCloneSource, type IngestionSourceConfig } from '../src/lib/ingestion-sources.js'
 
 /** Create a local bare git repo with test files for cloning. */
-function createTestRepo(files: Record<string, string>): string {
+function createTestRepo(files: Record<string, string | Uint8Array>): string {
   const dir = mkdtempSync(join(tmpdir(), 'saip-test-repo-'))
   execSync('git init -b main', { cwd: dir, stdio: 'pipe' })
   execSync('git config user.email "test@test.com"', { cwd: dir, stdio: 'pipe' })
@@ -56,6 +56,23 @@ describe('GitHub clone ingestion source — basic cloning', () => {
       expect(doc.tags).toContain('github/test-repo')
     }
 
+    rmSync(repoDir, { recursive: true, force: true })
+  })
+
+  it('includes PDF and DOCX in the default selection and records each file revision', async () => {
+    repoDir = createTestRepo({
+      'README.md': '# Binary docs\n',
+      'paper.pdf': readFileSync(new URL('./fixtures/sample.pdf', import.meta.url)),
+      'manual.docx': readFileSync(new URL('./fixtures/sample.docx', import.meta.url)),
+    })
+
+    const batch = await githubCloneSource.poll!({ url: repoDir, name: 'binary-repo' })
+    const paths = batch.documents.map((d) => d.source)
+    expect(paths).toContain('binary-repo/README.md')
+    expect(paths).toContain('binary-repo/paper.pdf')
+    expect(paths).toContain('binary-repo/manual.docx')
+    expect(batch.commitSha).toBeTruthy()
+    expect(batch.documents.every((d) => d.revision === batch.commitSha)).toBe(true)
     rmSync(repoDir, { recursive: true, force: true })
   })
 
@@ -166,6 +183,39 @@ describe('GitHub clone ingestion source — error handling', () => {
 
     expect(batch.documents).toHaveLength(0)
 
+    rmSync(repoDir, { recursive: true, force: true })
+  })
+})
+
+describe('GitHub clone ingestion source — bounds and refs', () => {
+  it('caps documents at maxFiles and records skipped files', async () => {
+    const repoDir = createTestRepo({
+      'a.md': '# A\n',
+      'b.md': '# B\n',
+      'c.md': '# C\n',
+    })
+    const batch = await githubCloneSource.poll!({
+      url: repoDir,
+      name: 'limit-test',
+      maxFiles: 2,
+    })
+    expect(batch.documents).toHaveLength(2)
+    expect(batch.skipped?.some((s) => /file limit/i.test(s.reason))).toBe(true)
+    rmSync(repoDir, { recursive: true, force: true })
+  })
+
+  it('clones the requested ref', async () => {
+    const repoDir = createTestRepo({ 'README.md': '# Main\n' })
+    execSync('git checkout -b feature', { cwd: repoDir, stdio: 'pipe' })
+    writeFileSync(join(repoDir, 'README.md'), '# Feature\n')
+    execSync('git add -A && git commit -m "feature"', { cwd: repoDir, stdio: 'pipe' })
+    const batch = await githubCloneSource.poll!({
+      url: repoDir,
+      name: 'ref-test',
+      ref: 'feature',
+    })
+    expect(batch.documents).toHaveLength(1)
+    expect(new TextDecoder().decode(batch.documents[0].content)).toContain('# Feature')
     rmSync(repoDir, { recursive: true, force: true })
   })
 })

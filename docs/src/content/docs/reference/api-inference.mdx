@@ -13,6 +13,19 @@ The API is organized into three surfaces:
 - **SystemOne** (`/v1/systemone/*`) — Grammar-constrained structured output generation
 - **Data API** (`/v1/data/*`) — Document upload, processing, session history, and feedback ingestion
 
+## GET /metrics
+
+Prometheus exposition of the gateway's own counters, gauges and histograms (#403) — chat request
+counts, adapter resolution and backend health emissions. Bearer-guarded like the rest of the API;
+the scrape job carries the token. With the default noop provider the body is an empty exposition
+and the status `200`, so observation stays opt-in and never fatal.
+
+### Responses
+
+| Status | Meaning |
+|--------|---------|
+| `200`  | `text/plain; version=0.0.4` exposition; empty under the noop provider. |
+| `401`  | No or invalid bearer credential. |
 ## Authentication
 
 Every mutating/serving route (chat, systemone, data) is protected by a pluggable
@@ -31,6 +44,7 @@ Protected route groups on this gateway:
 | `/v1/data/sessions/*` | Conversation transcripts. |
 | `/v1/data/feedback/*` | Reward records — unauthenticated writes are a way to steer any future adapter. |
 | `/v1/data/documents/*` | Knowledge corpus, same reasoning. |
+| `/v1/data/collections/*` | Named knowledge collections and their membership. |
 
 `GET /health` is intentionally public so a liveness probe needs no credential. The Data API prefixes
 were **not** guarded before #196 landed its intake protections: `GET /v1/data/sessions` returned
@@ -203,7 +217,9 @@ another.
 
 ## GET /v1/models
 
-Lists available adapters for the authenticated caller.
+Lists available **model profiles** for the authenticated caller. The shipped deployment advertises
+only `engineer`; its strategy legs are implementation components and are not advertised as public
+models. An explicit request naming a retired adapter or unknown name resolves to a 404.
 
 ### Response
 
@@ -212,11 +228,10 @@ Lists available adapters for the authenticated caller.
   "object": "list",
   "data": [
     {
-      "id": "general@000042",
+      "id": "engineer",
       "object": "model",
-      "owned_by": "saip",
-      "base_model": "Qwen/Qwen3.5-4B",
-      "training_method": "corrective_sft"
+      "scope": "global",
+      "composite": true
     }
   ]
 }
@@ -308,7 +323,7 @@ curl -X POST http://localhost:8000/v1/systemone/completions \
 
 # Data API
 
-The Data API handles document upload, processing, session history ingestion, and feedback collection. Document processor plugins run within the inference gateway because they may require model inference — OCR via Marker for PDFs, code analysis, structured extraction. Processed data is written to R2 object storage, where the training gateway reads it for fine-tuning jobs.
+The Data API handles document upload, processing, session history ingestion, and feedback collection. Document processors run within the inference gateway because they may require expensive parsing or model-backed extraction. Processed data is written to R2 object storage, where the training gateway reads it for fine-tuning jobs.
 
 ### Document Processor Plugins
 
@@ -316,7 +331,8 @@ The Data API handles document upload, processing, session history ingestion, and
 |--------|---------|------------|
 | `markdown-processor` | `.md`, `.mdx` files | Structured text with heading hierarchy |
 | `code-processor` | Source code files | Language-tagged code with file structure metadata |
-| `pdf-processor` | PDF documents | Text extraction via Marker OCR with section boundaries |
+| `pdf-processor` | PDF documents | Text extraction with PDF.js (`unpdf`); scanned/no-text files are rejected unless an OCR backend is supplied to `createPdfProcessor` |
+| `docx-processor` | Word `.docx` documents | Text extraction with Mammoth |
 | `jsonl-processor` | JSONL datasets | Validated record sequences |
 | *(extensible)* | *(new formats)* | *(canonical intermediate format)* |
 
@@ -324,13 +340,13 @@ Each data type plugin registers its own endpoint under `/v1/data/<name>` with st
 
 ## POST /v1/data/documents
 
-Submit a document for processing. The registered document processor plugins handle format-specific conversion. Documents that require model-assisted processing (e.g., PDF OCR via Marker) are processed inline since the inference gateway has access to the model backend.
+Submit a document for processing. The registered document processors handle format-specific conversion. Text documents can be sent as JSON; binary documents such as PDF and DOCX must be sent as `multipart/form-data` so their bytes are preserved exactly for the processor and stored verbatim under `source_key`. A processor failure is returned as `processing_failed` and its original bytes are retained under `knowledge/_rejected/<hash>/` with no index entry.
 
 ### Request Headers
 
 | Header         | Required | Description              |
 |----------------|----------|--------------------------|
-| `Content-Type` | Yes      | `application/json`       |
+| `Content-Type` | Yes      | `application/json` for text content, or `multipart/form-data` for a binary `file` part |
 
 ### Request Body
 
@@ -338,14 +354,13 @@ Submit a document for processing. The registered document processor plugins hand
 |---------------|-------------------------------------|----------|--------------------------------------------|
 | `source`      | `string`                            | Yes      | Origin URI or description.                 |
 | `source_type` | `'document' \| 'repository' \| 'dataset'` | Yes | Source classification.              |
-| `content`     | `string`                            | Yes      | Raw document content. Stored verbatim under `source_key`; the processor's output goes to `processed_key`. |
-| `license`     | `string`                            | No       | SPDX license identifier.                   |
+| `content`     | `string`                            | JSON text uploads only | Raw text content. Stored verbatim (UTF-8) under `source_key`; the processor's output goes to `processed_key`. |
+| `file`        | `File`                              | Multipart uploads only | Raw file bytes, kept byte-for-byte. Use this for PDF and DOCX. |
+| `license`     | `string`                            | No       | SPDX license identifier; preserved on the knowledge manifest. |
 | `tags`        | `string[]`                          | No       | Classification tags.                       |
+| `collection`  | `string`                            | Yes when the config declares knowledge collections | Declared knowledge collection to attach this upload to. An upload without one returns `400 collection_required`; an unknown collection returns `400 unknown_collection`; a format excluded by the collection's `formats` returns `422 unsupported_type`. Identical content uploaded to another collection adds membership to the existing document and responds `200` with `duplicate: true`. |
 
-Both provenances can coexist on one `message_id` — a human ↑ and a model self-rating are different facts about
-the same turn, and a caller can ask for one kind with `GET /v1/data/feedback?source=systemone`. Records
-written before `source` existed carry none and are read as `human`; the response echoes the resolved value so
-that inference is visible rather than assumed.
+For multipart uploads, `source`, `source_type`, and (when required) `collection` are text fields alongside the `file` part. A text `content` field remains accepted for compatibility. `POST /v1/data/documents?multipart=1` is accepted as a fallback when a proxy rewrites the multipart content type.
 
 ### Response `201 Created`
 
@@ -359,6 +374,7 @@ that inference is visible rather than assumed.
   "processed_by": "markdown-processor",
   "source_key": "knowledge/doc-20250115-001/source.md",
   "processed_key": "knowledge/doc-20250115-001/processed.md",
+  "collections": ["engineer-knowledge"],
   "created_at": "2025-01-15T10:30:00Z"
 }
 ```
@@ -372,9 +388,25 @@ curl -X POST http://localhost:8000/v1/data/documents \
     "source": "internal-wiki/onboarding.md",
     "source_type": "document",
     "content": "# Onboarding Guide\n...",
-    "tags": ["onboarding", "hr"]
+    "tags": ["onboarding", "hr"],
+    "collection": "engineer-knowledge"
   }'
 ```
+
+Binary example:
+
+```bash
+curl -X POST http://localhost:8000/v1/data/documents \
+  -F "source=manuals/guide.pdf" \
+  -F "source_type=document" \
+  -F "collection=engineer-knowledge" \
+  -F "file=@guide.pdf;type=application/pdf"
+```
+
+When processing fails, the response is `422` with `error.code: "processing_failed"` and
+`error.rejection` naming the retained `manifest_key` and `source_key`. The document is not added to
+`knowledge/_index.json` or any collection. An upload above the 10 MB limit returns `413` with
+`error.code: "too_large"` and records a metadata-only rejection (`bytes_retained: false`).
 
 ## GET /v1/data/documents
 
@@ -415,6 +447,163 @@ List all ingested documents.
 Remove a document and its processed outputs from R2.
 
 ### Response `204 No Content`
+
+Deleting a document also removes it from every collection membership and rewrites those collection
+manifests.
+
+## GET /v1/data/collections
+
+List the declared knowledge collections and their materialized membership. Session and feedback
+collections are accepted in `collections:` but are selectors resolved by the training gateway at job
+creation; they have no manifest here and do not appear in this list.
+
+### Response `200 OK`
+
+```json
+{
+  "entries": [
+    {
+      "name": "engineer-knowledge",
+      "kind": "knowledge",
+      "evaluation": false,
+      "members": ["doc-20250115-001"],
+      "count": 1,
+      "updated_at": "2025-01-15T10:30:00Z"
+    }
+  ],
+  "total": 1
+}
+```
+
+Declared collections with no members still appear, with `count: 0`. `members` are knowledge document
+ids, sorted. The persisted form is `collections/<name>/manifest.json` (see
+[R2 bucket layout](/saip/reference/r2-bucket-layout/)).
+
+## GET /v1/data/collections/:name
+
+Return one knowledge collection's materialized manifest. Unknown or non-knowledge collection names
+return `404 not_found`.
+
+```json
+{
+  "name": "engineer-knowledge-eval",
+  "kind": "knowledge",
+  "evaluation": true,
+  "members": [],
+  "count": 0,
+  "updated_at": "2025-01-15T10:30:00Z"
+}
+```
+
+## POST /v1/data/collections/:name/sync
+
+Pull the configured `git` and `arxiv` sources for one knowledge collection and ingest new
+documents. `uploads` sources are push sources and are skipped; a collection with no pull sources
+returns an empty `sources` list. Unknown collections return `404 not_found`; a sync already running
+for the same collection returns `409 sync_in_progress`.
+
+Each Git source is cloned shallowly, filtered to supported extensions (including `.pdf` and `.docx`)
+and processed through the same document pipeline as uploads. Each arxiv source runs its saved
+searches in order, spacing them three seconds apart, and ingests each paper's title, abstract,
+authors and categories. A search with `full_text: true` downloads the paper PDF and ingests its raw
+bytes as a `.pdf` document instead, spacing PDF downloads three seconds apart; a failed download
+is recorded in the search errors and falls back to the abstract tagged `fulltext:abstract-fallback`.
+A per-document or per-source failure (including a PDF processor rejection) is recorded in the
+report and in the source state with its `rejection_key` when one exists; the sync still returns
+`200 OK` because the attempt completed and its failures are data, not transport errors. Repeating
+a sync is idempotent by content hash.
+
+A source whose `type` is contributed by an extension package rather than `uploads`/`git`/`arxiv`
+is dispatched to that `knowledge-source` implementation with the source config, its persisted
+state, a storage view, and an `ingest` callback through this same pipeline. Its returned state is
+written under `collections/<name>/sources/<index>-<type>.json`; a configured custom type with no
+registered implementation refuses startup (`unknown_source_type`).
+
+### Response `200 OK`
+
+```json
+{
+  "collection": "engineer-knowledge",
+  "sources": [
+    {
+      "index": 1,
+      "type": "git",
+      "url": "https://github.com/fractalsynapse/saip.git",
+      "ref": "main",
+      "commit_sha": "abc123def456",
+      "fetched": 12,
+      "ingested": 10,
+      "duplicates": 2,
+      "skipped": [],
+      "errors": [],
+      "last_synced_at": "2025-01-15T11:00:00Z"
+    }
+  ],
+  "ingested": 10,
+  "duplicates": 2,
+  "failed": 0
+}
+```
+
+`index` is the source's position in the collection's `sources` array. `fetched` counts documents the
+source produced; `ingested` counts new stored documents; `duplicates` counts content hashes already
+stored (membership is still added when needed). `failed` is the total number of entries across the
+per-source `errors` arrays and the nested arxiv `searches[].errors` arrays. Git source state is
+persisted at `collections/<name>/sources/<index>-git.json`; arxiv state at
+`collections/<name>/sources/<index>-arxiv.json` (see
+[R2 bucket layout](/saip/reference/r2-bucket-layout/)).
+
+An arxiv source's result adds a `searches` list. Each search carries its query/categories,
+`max_results`, optional `from_date`/`to_date`, the same fetched/ingested/duplicate counts, `errors`,
+`last_synced_at`, and a `cursor` recording the newest `published` timestamp:
+
+```json
+{
+  "index": 2,
+  "type": "arxiv",
+  "fetched": 2,
+  "ingested": 2,
+  "duplicates": 0,
+  "skipped": [],
+  "errors": [],
+  "searches": [
+    {
+      "query": "parameter-efficient fine-tuning",
+      "categories": ["cs.CL", "cs.LG"],
+      "max_results": 25,
+      "from_date": "2025-01-01T00:00:00.000Z",
+      "to_date": "2025-01-15T11:00:00.000Z",
+      "fetched": 2,
+      "ingested": 2,
+      "duplicates": 0,
+      "errors": [],
+      "cursor": { "last_published": "2025-01-14T17:00:00Z" },
+      "last_synced_at": "2025-01-15T11:00:00Z"
+    }
+  ],
+  "last_synced_at": "2025-01-15T11:00:00Z"
+}
+```
+
+```bash
+curl -X POST http://localhost:8000/v1/data/collections/engineer-knowledge/sync
+```
+
+## GET /v1/data/collections/:name/status
+
+Reports the collection's member count and the latest per-source sync state read from
+`collections/<name>/sources/<index>-<type>.json`: `last_sync_at`, `fetched`, `ingested`, `duplicates`,
+`failed` and `errors`. Push-only (`uploads`) sources are listed with `push_source: true`. Unknown
+collections return `404 not_found`. Successful and failed sync attempts also emit
+`saip_collection_syncs_total{collection,status}` and `saip_collection_last_sync_timestamp_seconds{collection}`.
+
+## GET /v1/data/reviews/status
+
+Reports the number of pending review sessions and failed-review artifacts, whether a retry pass is active,
+and the sorted session/review ids. A session waiting on a reviewer model or adapter is listed under
+`pending_sessions`; an unparseable or schema-invalid reviewer output is listed under `failed_reviews` and
+is never counted as a completed review. Pending-session work also emits the `saip_reviews_pending` gauge,
+while completed and failed outputs increment `saip_review_outcomes_total{kind,status}`.
 
 ## POST /v1/data/sessions
 
@@ -471,21 +660,61 @@ List uploaded session histories.
 
 ## POST /v1/data/feedback
 
-Submit a feedback record linked to a session. Used as reward signal for weighted KTO and corrective SFT training strategies. Feedback is stored in R2 for the training gateway to consume.
+Submit a feedback record linked to a session. The store holds three provenances that training strategies
+must not conflate: a human arrow (`source: "human"`), a legacy model self-rating
+(`source: "systemone"`), and a structured model review (`source: "model-review"`). Records written before
+`source` existed carry none and are read as `human`; the response echoes the resolved value so that
+inference is visible rather than assumed.
+
+The gateway also creates `model-review` records automatically when sessions are imported if
+[review tasks](/saip/reference/configuration/#reviews) are configured. This endpoint remains available
+for review records produced elsewhere or submitted by an operator. Feedback collections are saved
+selectors: a review task may name the collection meant to receive its output, and boot validates that
+the collection's selector allows `model-review` records of that task's kind; membership is resolved
+from the selector when a training job is created.
 
 ### Request Body
 
-| Field           | Type                      | Required | Description                                            |
-|-----------------|---------------------------|----------|--------------------------------------------------------|
-| `session_id`    | `string`                  | Yes      | Session this feedback refers to.                       |
-| `message_id`    | `string`                  | No       | Specific message within the session.                   |
-| `reward`        | `number`                  | Yes      | Scalar reward (must be within configured `reward_range`). |
-| `confidence`    | `number`                  | No       | Confidence weight (0–1).                               |
-| `dimensions`    | `Record<string, number>`  | No       | Multi-dimensional reward breakdown.                    |
-| `feedback_text` | `string`                  | No       | Free-form human commentary.                            |
-| `source`        | `'human' \| `'systemone'`   | No       | Who produced the verdict (#299). `human` = an ↑/↓ the operator clicked in the harness; `systemone` = the model scoring its own turn via `/v1/systemone/completions`. Defaults to `human`, and an unrecognised value is **rejected rather than defaulted** — coercing it would launder model self-ratings into user approvals, which `weighted_kto` must not do. |
-| `approval`      | `number`                  | No       | Model self-rating on the operator's **-5..+5** scale (validated against `feedback.approvalRange`). Requires `source: "systemone"`; a human verdict uses `reward`. Out-of-range or non-finite values are rejected with `400 invalid_request`. |
-| `pair_message_id` | `string`                | No       | The human message that made the rated turn consequential. The KTO design runs its two invocations at a turn boundary ending in a human consequence and conditions the guidance call on that message; without this id the pairing is unrecoverable from stored data. |
+| Field           | Type                      | Required | Description |
+|-----------------|---------------------------|----------|-------------|
+| `session_id`    | `string`                  | Yes      | Session this feedback refers to. |
+| `message_id`    | `string`                  | No       | Specific message within the session. A `model-review` record needs `message_id` or `message_index`. |
+| `message_index` | `integer`                 | No       | Zero-based message position in the stored conversation. Stored with the record and used in a model-review id alongside `message_id` when present. |
+| `reward`        | `number`                  | Conditional | Scalar reward, validated against configured `reward_range`. Required for `human` and `systemone` records; must be absent for `model-review` records. |
+| `confidence`    | `number`                  | No       | Confidence weight (0–1). |
+| `dimensions`    | `Record<string, number>`  | No       | Multi-dimensional reward breakdown. |
+| `feedback_text` | `string`                  | No       | Free-form commentary. |
+| `source`        | `'human' \| 'systemone' \| 'model-review'` | No | Who produced the record (#299). `human` = an ↑/↓ the operator clicked in the harness; `systemone` = the legacy model self-rating via `/v1/systemone/completions`; `model-review` = a structured success review or reaction rating. Defaults to `human`, and an unrecognised value is **rejected rather than defaulted**. |
+| `approval`      | `number`                  | No       | Legacy model self-rating on the operator's **-5..+5** scale (validated against `feedback.approvalRange`). Requires `source: "systemone"`; rejected for `model-review` records, which use `rating`. |
+| `pair_message_id` | `string`                | No       | The human message that made the rated turn consequential. |
+| `review_kind`   | `'success' \| 'reaction'` | `model-review` | Review task kind. Success reviews carry `success`, `strengths` and `guidance`; reaction ratings carry `rating` and, from v2 prompts, `guidance` and `improved_response`. |
+| `rating`        | `number`                  | `model-review` (reaction) | Decision-model rating in **-5..+5**. Required for reaction reviews and forbidden for success reviews. |
+| `success`       | `boolean`                 | `model-review` (success) | Whether the reviewed turn achieved its objective. Forbidden for reaction reviews. |
+| `strengths`     | `string`                  | `model-review` (success) | What the turn did well. |
+| `guidance`      | `string`                  | `model-review` (success); v2 reaction | What the turn or response could improve. Success reviews require it; v2 reaction prompts request it. |
+| `improved_response` | `string`              | No       | Reviewer-supplied improved completion; v2 prompts request it for both review kinds, and it is stored when non-empty. |
+| `evidence_message_ids` | `string[]`          | `model-review` | Non-empty message ids the review used as evidence. For a reaction this includes the assistant turn and the human message that followed it. |
+| `reviewer`      | `object`                  | `model-review` | Reviewer provenance; fields below. |
+
+Review-only fields are rejected on `human` and `systemone` records rather than silently stored under a
+different provenance.
+
+### Reviewer provenance
+
+| Field            | Type     | Required     | Description |
+|------------------|----------|--------------|-------------|
+| `model`          | `string` | `model-review` | Requested reference, e.g. `producer` or an adapter reference. |
+| `resolved_model` | `string` | No           | Concrete served model used for the call (for example `general@000004`). |
+| `task`           | `string` | `model-review` | Review task name. |
+| `prompt_version` | `string` | No           | Prompt implementation version. |
+| `schema_version` | `string` | No           | Output schema version. |
+| `reviewed_at`    | `string` | No           | ISO 8601 time the review was produced; defaults to the stored `created_at`. |
+
+A model-review id is deterministic: `rev-` plus the first 32 hex characters of a SHA-256 over the session
+and target message identity, review kind, reviewer task/model/resolved model, and prompt/schema versions.
+Repeating the same review identity returns the existing record with status `200` and `duplicate: true`
+instead of creating a second record; a new reviewer or prompt/schema version creates a new id. `success`
+and `rating` are the review's result, not part of its identity.
 
 ### Response `201 Created`
 
@@ -497,6 +726,51 @@ Submit a feedback record linked to a session. Used as reward signal for weighted
   "confidence": 0.9,
   "source": "human",
   "created_at": "2025-01-15T11:00:00Z"
+}
+```
+
+A v2 success review stores its outcome, guidance and optional improved completion without a reward:
+
+```json
+{
+  "session_id": "sess-abc123",
+  "message_id": "a-1",
+  "source": "model-review",
+  "review_kind": "success",
+  "success": true,
+  "strengths": "Identified the failing import and fixed the cause.",
+  "guidance": "State the verification step before claiming completion.",
+  "improved_response": "I fixed the import and ran the test suite; all tests pass.",
+  "evidence_message_ids": ["u-1", "a-1"],
+  "reviewer": {
+    "model": "producer",
+    "resolved_model": "coding@000012",
+    "task": "success-review",
+    "prompt_version": "v2",
+    "schema_version": "v2"
+  }
+}
+```
+
+A v2 reaction review stores the decision-model rating, guidance and optional improved completion:
+
+```json
+{
+  "session_id": "sess-abc123",
+  "message_id": "a-1",
+  "source": "model-review",
+  "review_kind": "reaction",
+  "rating": -3,
+  "guidance": "Explain that the import path was checked before running the suite.",
+  "improved_response": "Check the import path before running the suite.",
+  "evidence_message_ids": ["a-1", "u-2"],
+  "reviewer": {
+    "model": "decision@latest",
+    "resolved_model": "decision@000005",
+    "task": "reaction-rating",
+    "prompt_version": "v2",
+    "schema_version": "v2"
+  }
 }
 ```
 
@@ -524,6 +798,7 @@ List feedback records.
 | `session_id` | `string` | Filter by session ID.                          |
 | `min_reward` | `number` | Minimum reward threshold.                      |
 | `max_reward` | `number` | Maximum reward threshold.                      |
+| `review_kind` | `'success' \| 'reaction'` | Filter model-review records by kind. |
 | `limit`      | `number` | Maximum records to return. Default `50`.       |
 | `offset`     | `number` | Pagination offset. Default `0`.                |
 
@@ -548,6 +823,30 @@ List feedback records.
 ```
 
 ---
+
+## POST /v1/data/reviews/retry
+
+Trigger an immediate background retry of pending model reviews. Pending sessions are the durable
+`reviews/pending/<session-id>.json` markers written when a reviewer model or adapter version was
+unavailable; boot and timer retries remain automatic. This route does not wait for reviewer model
+calls to finish and does not fabricate verdicts for malformed reviewer output (those stay under
+`reviews/failed/`).
+
+The route is authenticated like the rest of the Data API.
+
+### Responses
+
+- `200 OK` with `{ "pending": 0, "triggered": false }` when there is no pending work.
+- `202 Accepted` with `{ "pending": N, "triggered": true }` when a retry was started. If another retry
+  is already in flight, returns `202` with `triggered: false, retrying: true` and starts nothing new.
+- `409 Conflict` with `error.code: "reviews_disabled"` when no review tasks are configured.
+
+```json
+{
+  "pending": 2,
+  "triggered": true
+}
+```
 
 ## Error Responses
 

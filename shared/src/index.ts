@@ -4,6 +4,7 @@
 
 export * from './types.js'
 export * from './adapter-registry.js'
+export * from './composition.js'
 export * from './config-source.js'
 export * from './secret-catalog.js'
 export * from './secret-access.js'
@@ -16,6 +17,7 @@ export * from './scopes.js'
 export * from './auth.js'
 export * from './zstd-frames.js'
 export * from './monitoring.js'
+export * from './dirty.js'
 // Services require a Cordis runtime; import from '@saip/shared/services'.
 export {
   AdapterRegistryService, ADAPTER_REGISTRY_SERVICE,

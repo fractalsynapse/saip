@@ -9,7 +9,7 @@ SAIP is not a monolith. It is two independent services — an inference gateway 
 
 Inference and training have fundamentally different resource profiles:
 
-- **Inference** is latency-sensitive, memory-bound, and needs to be always-on for interactive use. It loads a base model once and serves many concurrent requests with dynamic adapter selection. It also handles document processing (Data API), because OCR, PDF parsing, and similar ingestion tasks need model inference.
+- **Inference** is latency-sensitive, memory-bound, and needs to be always-on for interactive use. It loads a base model once and serves many concurrent requests with dynamic adapter selection. It also handles document processing (Data API), because parsing, optional OCR, and similar ingestion tasks belong at the storage boundary and may use model-backed services.
 - **Training** is throughput-oriented, compute-bound, and batch-driven. It loads datasets from R2, runs gradient updates for minutes or hours, then exits. With data ingestion handled by inference, the training GPU is dedicated 100% to Axolotl.
 
 Running both on a single GPU simultaneously would force compromises: the inference engine would need to reserve VRAM for training buffers (starving its KV cache), or training would be starved by inference's persistent model weights. Neither workload gets the resources it actually needs.

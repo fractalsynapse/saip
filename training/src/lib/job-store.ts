@@ -14,9 +14,21 @@
 import { randomBytes } from 'node:crypto'
 import type { LearningJobIndex, LearningJobRecord, LearningJobStatus, StorageProvider } from '@saip/shared'
 
+/** A persisted status change announced to observers (#417). */
+export interface JobTransitionEvent {
+  id: string
+  from: LearningJobStatus
+  to: LearningJobStatus
+  record: LearningJobRecord
+  at: string
+}
+
+export interface JobStoreHooks {
+  /** Observe-only: called after the write; a throwing observer must never fail the transition. */
+  onTransition?: (event: JobTransitionEvent) => void
+}
+
 const INDEX_KEY = 'jobs/_index.json'
-/** When `nextQueued` last reconciled the index against the records (#335 rate limit). */
-let lastFullScanAt = 0
 /** How many records the recovery scan may read at a time — bounded, never the whole history (#335). */
 const MAX_SCAN = 12
 
@@ -66,7 +78,16 @@ const STRATEGY_CLAIM_RANK: Record<string, number> = { weighted_kto: 0 }
 const claimRank = (strategy?: string): number => STRATEGY_CLAIM_RANK[String(strategy ?? '')] ?? 1
 
 export class JobStore {
-  constructor(private readonly storage: StorageProvider) {}
+  /**
+   * When `nextQueued` last reconciled the index against the records (#335 rate limit).
+   * PER-INSTANCE, not module-level (#413): a module-global leaked across every JobStore in the
+   * process, so a test (or a second store) inherited another's cooldown state and the idle-tick
+   * read count depended on execution order — the full-suite flake. One gateway owns one store;
+   * the cooldown is that store's state, not the module's.
+   */
+  private lastFullScanAt = 0
+
+  constructor(private readonly storage: StorageProvider, private readonly hooks: JobStoreHooks = {}) {}
 
   private key(id: string): string { return `jobs/${id}.json` }
 
@@ -144,8 +165,8 @@ export class JobStore {
     // exists to remove.
     const now = opts.now ?? Date.now()
     const cooldown = opts.scanCooldownMs ?? 60_000
-    if (!opts.forceScan && now - lastFullScanAt < cooldown) return undefined
-    lastFullScanAt = now
+    if (!opts.forceScan && now - this.lastFullScanAt < cooldown) return undefined
+    this.lastFullScanAt = now
     // Bounded: newest-first by `updated_at`, at most MAX_SCAN ids. A stale summary is almost always recent
     // (the crash window is between the record write and the index write, so the job was just running), while
     // walking all ~60 ids on every cooldown is what made the claim loop expensive in the first place — the
@@ -201,6 +222,7 @@ export class JobStore {
     index.jobs[id] = this.summary(next)
     index.updated_at = at
     await this.writeIndex(index)
+    try { this.hooks.onTransition?.({ id, from: current.status, to: status, record: next, at }) } catch { /* observation never fails a job transition */ }
     return next
   }
 

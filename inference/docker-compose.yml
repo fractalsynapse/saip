@@ -28,9 +28,16 @@ services:
     volumes:
       - ../saip.yaml:/app/saip.yaml:ro
       - adapter-cache:/app/adapters
+      # The shipped config names the @saip/profile-engineer extension. Boot never installs packages;
+      # the controlled root and the workspace-linked package must already be visible to the gateway.
+      - ../.saip/extensions:/app/.saip/extensions:ro
+      - ../profile-engineer:/app/profile-engineer:ro
     environment:
       # Reach the engine by service name on the compose network.
       SAIP_VLLM_BASE_URL: http://vllm:8000/v1
+      SAIP_EXTENSIONS_DIR: /app/.saip/extensions
+      # Monitoring phase 1 (#403): Prometheus provider opt-in; noop remains the platform default.
+      SAIP_MONITORING_PROVIDER: prometheus
     depends_on:
       vllm:
         condition: service_healthy

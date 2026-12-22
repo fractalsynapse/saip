@@ -8,7 +8,12 @@
 
 import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
-import { defaultSecretsProvider, MetricsService, SecretAccessService, type SecretsProvider } from '@saip/shared'
+import { compileComposition, defaultSecretsProvider, markCollectionDirty, MetricsService, monitoringProviderFor, SecretAccessService, type SecretsProvider } from '@saip/shared'
+import { loadExtensions, resolveExtensionsRoot } from '@saip/extensions'
+import {
+  assertKnowledgeSourcesRegistered,
+  validateInferenceContributions,
+} from './lib/extension-contributions.js'
 import { AdapterCompilerService } from './plugins/adapter-compiler.js'
 import { GatewayStateService } from './plugins/gateway-state.js'
 import { UserResolverService } from './plugins/user-resolver.js'
@@ -20,6 +25,7 @@ import { SessionCollectorService } from './plugins/session-collector.js'
 import { DataDocumentsService } from './plugins/data-documents.js'
 import { DataSessionsService } from './plugins/data-sessions.js'
 import { DataFeedbackService } from './plugins/data-feedback.js'
+import { ReviewService } from './plugins/review-service.js'
 import { ServerService } from './plugins/server.js'
 import { loadConfig, type SaipRuntimeConfig } from './lib/config.js'
 import { storageProviderFor, type StorageProvider, type VllmBackend } from './lib/backends.js'
@@ -177,22 +183,67 @@ export async function createApp(opts: CreateAppOptions = {}) {
   })
   const latestVersion = await makeLatestVersion(storage, opts.latestVersion)
 
-  // Validate the registry FIRST — an invalid registry must fail loudly before any
-  // dependent plugin boots (CLI/inference/training agree on validity).
-  const validation = (ctx as any).adapterRegistry.validate({ adapters: config.adapters, users: config.users })
-  if (!validation.valid) {
-    const codes = validation.errors.map((e: any) => `${e.code}@${e.path}`).join(', ')
-    throw new Error(`invalid adapter registry: ${codes}`)
+  // Load configured extension packages first: their shared definitions merge with config and their
+  // inference target entries are validated, all before composition compilation. Boot never installs
+  // anything and resolves packages only under the controlled extension root.
+  const extensionEnv = opts.env ?? process.env
+  const extensionConfigPath = opts.configPath ?? (opts.config ? undefined : extensionEnv.SAIP_CONFIG ?? 'saip.yaml')
+  const extensionResult = await loadExtensions({
+    rootDir: resolveExtensionsRoot({ configPath: extensionConfigPath, env: extensionEnv }),
+    packages: config.extensions ?? [],
+    targets: ['inference'],
+    existingDefinitions: {
+      collections: config.collections ?? [],
+      strategies: config.strategies ?? [],
+      profiles: config.profiles ?? [],
+      reviews: config.reviews ?? [],
+      suites: config.suites ?? [],
+    },
+    existingSource: 'configuration',
+  })
+  if (!extensionResult.valid) {
+    const detail = extensionResult.errors.map((e) => `${e.code}@${e.path}: ${e.message}`).join('; ')
+    throw new Error(`invalid extensions: ${detail}`)
   }
+  const definitions = extensionResult.definitions
+  const inferenceContributions = validateInferenceContributions(extensionResult.inferenceContributions)
 
-  await ctx.plugin(MetricsService, { provider: opts.monitoring })
+  // Validate the whole composition before any dependent plugin boots: legacy adapters, compiled
+  // strategy legs, model profiles, collections, reviews, suites and users. The same compiler the
+  // extension packages and training gateway use owns the linkage rules.
+  const composition = compileComposition({
+    collections: definitions.collections,
+    strategies: definitions.strategies,
+    profiles: definitions.profiles,
+    reviews: definitions.reviews,
+    suites: definitions.suites,
+    strategyPlugins: definitions.strategyPlugins,
+    adapters: config.adapters ?? [],
+    users: config.users ?? [],
+  })
+  if (!composition.valid) {
+    const detail = composition.errors.map((e) => `${e.code}@${e.path}: ${e.message}`).join('; ')
+    throw new Error(`invalid composition config: ${detail}`)
+  }
+  const adapters = composition.adapters
+  const collections = composition.collections
+  const reviews = composition.reviews
+  assertKnowledgeSourcesRegistered(collections, inferenceContributions)
+  for (const [name, implementation] of Object.entries(inferenceContributions.reviewTasks)) {
+    const task = reviews.find((review) => review.name === name)
+    if (!task) throw new Error(`invalid extension contribution: review-task "${name}" has no matching reviews entry`)
+    if (task.kind !== implementation.kind) {
+      throw new Error(`invalid extension contribution: review-task "${name}" has kind ${implementation.kind}, but the reviews entry is ${task.kind}`)
+    }
+  }
+  await ctx.plugin(MetricsService, { provider: opts.monitoring ?? monitoringProviderFor(opts.env ?? process.env) })
   // The compiler was previously installed with no arguments at all, which made it inert: its defaults are
   // an empty adapter list and a version source that answers `undefined`, so `plan()` returned
   // `unknown_adapter` for every composite while the pure-function tests (which inject both) stayed green.
   // `makeLatestVersion`'s own docstring claims this slot is served — it is, now, with the same registry and
   // index the chat path uses (#244).
   await ctx.plugin(AdapterCompilerService, {
-    adapters: config.adapters,
+    adapters,
     // The refresh handle rides on the function itself, so the compiler can force a re-read for
     // staleness checks instead of seeing boot-time versions forever.
     versions: {
@@ -226,33 +277,70 @@ export async function createApp(opts: CreateAppOptions = {}) {
     servedBackend = (ctx as any).adapterLoader.guardedBackend
     ;(ctx as any).adapterLoaderBound = true
   }
-  await ctx.plugin(GatewayStateService, { config, storage, vllm })
+  await ctx.plugin(GatewayStateService, { config: { ...config, adapters, collections, reviews }, storage, vllm })
   await ctx.plugin(UserResolverService, { users: config.users })
   await ctx.plugin(AuthService, { security: config.security, secrets: (ctx as any).secrets })
   const authMiddleware = (ctx as any).auth.require()
-  await ctx.plugin(ApiCoreService, { modelBase: config.model.base, adapters: config.adapters, latest: (name: string) => latestVersion(name), authMiddleware,
+  await ctx.plugin(ApiCoreService, {
+    metrics: (ctx as any).metrics, modelBase: config.model.base, adapters, latest: (name: string) => latestVersion(name), authMiddleware,
     // #324: present only when an engine is attached; the route reports 503 when it is not.
     adapterLoader: (ctx as any).adapterLoader })
-  await ctx.plugin(ApiChatService, { users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })
-  await ctx.plugin(ApiSystemOneService, { enabled: config.inference.systemone.enabled, users: config.users, adapters: config.adapters, vllm: servedBackend, latestVersion, authMiddleware })
+  await ctx.plugin(ApiChatService, { users: config.users, adapters, vllm: servedBackend, latestVersion, authMiddleware })
+  await ctx.plugin(ApiSystemOneService, { enabled: config.inference.systemone.enabled, users: config.users, adapters, vllm: servedBackend, latestVersion, authMiddleware })
   await ctx.plugin(SessionCollectorService, { storage })
-  await ctx.plugin(DataDocumentsService, { storage, libraries: config.libraries, authMiddleware })
+  await ctx.plugin(DataDocumentsService, {
+    storage,
+    libraries: config.libraries,
+    collections,
+    authMiddleware,
+    processors: inferenceContributions.documentProcessors,
+    knowledgeSources: inferenceContributions.knowledgeSources,
+    chunkers: Object.values(inferenceContributions.chunkers),
+    metrics: (ctx as any).metrics,
+  })
   // Library manifests are materialized during construction; serving a chat before they exist would
   // let a job queue against stale membership (#196).
   await (ctx as any).dataDocuments.ready
   await ctx.plugin(DataSessionsService, { storage, authMiddleware })
   await ctx.plugin(DataFeedbackService, { storage, rewardRange: config.training?.methods?.weighted_kto?.reward_range, authMiddleware })
+  await ctx.plugin(ReviewService, {
+    storage,
+    vllm: servedBackend,
+    adapters,
+    latestVersion,
+    reviews,
+    dataFeedback: (ctx as any).dataFeedback,
+    authMiddleware,
+    taskImplementations: inferenceContributions.reviewTasks,
+    metrics: (ctx as any).metrics,
+  })
 
   // Monitoring bridge: map domain events → metrics. Observe-only; never affects
   // request handling (MetricsService already swallows sink errors).
   const metrics = (ctx as any).metrics
   ctx.on('chat/request', () => metrics.counter('saip_chat_requests_total'))
   ctx.on('session/complete', () => metrics.counter('saip_sessions_collected_total'))
-  ctx.on('data/stored', (evt: { kind: string }) => metrics.counter('saip_data_stored_total', { kind: evt.kind }))
+  const dirtyTargets: Record<string, typeof collections> = {
+    session: collections.filter((collection) => collection.kind === 'sessions' && !collection.evaluation),
+    feedback: collections.filter((collection) => collection.kind === 'feedback' && !collection.evaluation),
+    document: collections.filter((collection) => collection.kind === 'knowledge' && !collection.evaluation),
+  }
+  ctx.on('data/stored', (evt: { kind: string }) => {
+    metrics.counter('saip_data_stored_total', { kind: evt.kind })
+    for (const collection of dirtyTargets[evt.kind] ?? []) {
+      void markCollectionDirty(storage, {
+        collection: collection.name,
+        kind: collection.kind,
+        reason: `${evt.kind}_stored`,
+      }).catch((error) => {
+        process.stderr.write(`[saip-inference] WARNING: could not mark collection ${collection.name} dirty: ${(error as Error).message}\n`)
+      })
+    }
+  })
 
   // Compose all API sub-apps into one server (registered last so every route
   // plugin already exists on ctx).
-  await ctx.plugin(ServerService)
+  await ctx.plugin(ServerService, { metrics: (ctx as any).metrics })
   return ctx
 }
 

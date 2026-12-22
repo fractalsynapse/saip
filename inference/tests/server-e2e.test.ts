@@ -16,14 +16,14 @@ describe('full inference server (composed)', () => {
   it('serves health, models, chat (collecting a session), document upload, and feedback in one boot', async () => {
     const storage = new MemoryStorage()
     const base = (await import('../src/lib/config.js')).loadConfig(repoConfig)
-    const ctx = (await createApp({ config: { ...base, security: { dev_mode: true, api_tokens: [] } }, storage, vllm: new FakeVllm(), latestVersion: (n) => ({ general: 42, coding: 18, 'default-agent': 3 }[n]) })) as any
+    const ctx = (await createApp({ config: { ...base, security: { dev_mode: true, api_tokens: [] } }, configPath: repoConfig, storage, vllm: new FakeVllm(), latestVersion: (n) => ({ engineer: 3, 'engineer-knowledge': 42, 'engineer-behavior': 18 }[n]) })) as any
     const app = ctx.server.app
 
     // /health
     expect((await app.request('/health')).status).toBe(200)
     // /v1/models
     const models = await (await app.request('/v1/models')).json()
-    expect(models.data.length).toBeGreaterThanOrEqual(3)
+    expect(models.data.map((m: any) => m.id)).toEqual(['engineer'])
 
     // chat completion → triggers session collection via event bus
     const chat = await app.request('/v1/chat/completions', {
@@ -38,7 +38,7 @@ describe('full inference server (composed)', () => {
     // document upload
     const doc = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'a.md', source_type: 'document', content: '# A\nbody text' }),
+      body: JSON.stringify({ source: 'a.md', source_type: 'document', content: '# A\nbody text', collection: 'engineer-knowledge' }),
     })
     expect(doc.status).toBe(201)
     const docBody = await doc.json()

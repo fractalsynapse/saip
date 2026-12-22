@@ -3,7 +3,7 @@
  *
  * Extracts section hierarchy, abstract, and citation references from arxiv paper text.
  * Works with both abstract-only content (from Phase 2b arxiv search) and full paper
- * text (future PDF-to-text conversion via Marker OCR).
+ * text (future full-text PDF conversion via the configured PDF processor).
  *
  * Produces a PaperStructureResult compatible with the StructureGraph format from
  * Phase 1a, enabling the knowledge_assembled strategy to train on paper structure.

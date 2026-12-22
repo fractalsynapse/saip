@@ -72,10 +72,20 @@ names — see the comments in that file for what proves each one, and which SAIP
 
 ## Adapter aliases as models
 
-The declared models are `coding`, `general`, `default-agent` — exactly what `GET /v1/models` reports. A bare
-name resolves to `@latest` from `adapters/_index.json`, so **a newly promoted adapter becomes the model the
-harness uses without any configuration change here.** Pinning a version (`coding@000012`) is also accepted,
-which is what makes a before/after comparison in a single session possible.
+The declared model is the single public `engineer` profile — exactly what `GET /v1/models` reports. A bare
+name resolves to `@latest` from `adapters/_index.json`, so **a newly promoted profile becomes the model the
+harness uses without any configuration change here.** Pinning a version (`engineer@000003`) is also accepted,
+which is what makes a before/after comparison in a single session possible. Retired adapter names are no
+longer declared and resolve to a 404.
+
+## Learning loop
+
+`training/scripts/harness-loop.ts` runs the closed loop against the engineer profile's legs. Its
+default `SAIP_LOOP_ADAPTER` follows `SAIP_LOOP_STRATEGY`: `engineer-knowledge` for
+`knowledge_embedding`, `engineer-preference` for `weighted_kto`, and `engineer-behavior` for
+`corrective_sft`. It generates a patched harness profile whose default model and declared model id
+are that leg, boots both gateways with the configured extension root, and reads the hardware tier
+from `serviceProfiles:`.
 
 ## State and isolation
 

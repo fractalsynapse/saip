@@ -1,0 +1,15 @@
+# Perses server config for the SAIP dev stack (#403 phase 3).
+# File-backed so provisioned dashboards and anything saved from the UI survive restarts;
+# provisioning re-reads the committed folder, so dashboards stay dashboard-as-code.
+# /tmp, not a named volume: the image runs unprivileged and cannot mkdir inside a fresh
+# root-owned volume (measured: "mkdir /perses/data/projects: permission denied" looped every
+# provisioning interval). Dashboards are code-provisioned at every boot, so nothing of value
+# lives in this DB across restarts in the dev stack.
+database:
+  file:
+    folder: /tmp/perses-data
+
+provisioning:
+  folders:
+    - /etc/perses/provisioning
+  interval: 1m

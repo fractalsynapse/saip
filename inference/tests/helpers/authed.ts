@@ -16,11 +16,13 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MemoryStorage, withApiToken, type StorageProvider } from '@saip/shared'
 import { createApp } from '../../src/index.js'
+import type { VllmBackend } from '../../src/lib/backends.js'
 
 export const TEST_TOKEN_CALLER = 'adrian'
 export const TEST_TOKEN_VALUE = 'inference-suite-bearer-token'
 
 const repoConfig = fileURLToPath(new URL('../../../saip.yaml', import.meta.url))
+const repoExtensions = fileURLToPath(new URL('../../../.saip/extensions', import.meta.url))
 
 /** A copy of the committed config that names one API caller, so bearer auth is exercised for real. */
 export function tokenConfigPath(): string {
@@ -47,12 +49,25 @@ export interface AuthedBoot {
 }
 
 /** Boot the gateway the way production does — real guard, token resolved from the injected env. */
-export async function bootAuthed(options: { storage?: StorageProvider; env?: Record<string, string> } = {}): Promise<AuthedBoot> {
+export async function bootAuthed(options: {
+  storage?: StorageProvider
+  env?: Record<string, string>
+  configPath?: string
+  vllm?: VllmBackend
+  latestVersion?: (name: string) => number | undefined
+} = {}): Promise<AuthedBoot> {
   const storage = options.storage ?? new MemoryStorage()
   const ctx = (await createApp({
-    configPath: tokenConfigPath(),
+    configPath: options.configPath ?? tokenConfigPath(),
     storage,
-    env: { SAIP_STORAGE: 'memory', SAIP_SUITE_TOKEN: TEST_TOKEN_VALUE, ...options.env },
+    env: {
+      SAIP_STORAGE: 'memory',
+      SAIP_SUITE_TOKEN: TEST_TOKEN_VALUE,
+      SAIP_EXTENSIONS_DIR: repoExtensions,
+      ...options.env,
+    },
+    ...(options.vllm ? { vllm: options.vllm } : {}),
+    ...(options.latestVersion ? { latestVersion: options.latestVersion } : {}),
   })) as any
   const headers = { 'content-type': 'application/json', authorization: `Bearer ${TEST_TOKEN_VALUE}` }
   // The composed server app, not one plugin's sub-app: the guard is mounted per subtree, so tests must

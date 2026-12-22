@@ -42,9 +42,15 @@ Declares how a leaf adapter learns — the formal path from accumulated data to 
 |-------|------|----------|-------------|
 | `strategy` | string | Yes | Registered training strategy plugin name (`knowledge_embedding`, `corrective_sft`, `weighted_kto`, …) |
 | `data_scopes` | string[] | Yes | Data sources feeding this adapter: `documents`, `sessions`, `feedback`, or a saved selector `library:<name>` (see [libraries](/saip/reference/configuration/#libraries)) |
+| `collections` | string[] | No | Named collections attached to this strategy. When present, a job inherits them and may select a non-empty subset; they are authoritative for membership instead of the global `data_scopes`. |
 | `params` | object | No | Strategy-specific job defaults (epochs, learning_rate, …) |
 
-A learning job that targets an adapter inherits its `strategy` and `data_scopes` unless the request overrides them explicitly. A `library:<name>` scope resolves at job time against the manifest the inference gateway materializes from the [libraries config](/saip/reference/configuration/#libraries); an unknown or empty library fails the job before any training runs. See [Learning API](/saip/reference/api-training/).
+A learning job that targets an adapter inherits its `strategy`, `data_scopes` and, when declared,
+`collections` unless the request selects a subset. A `library:<name>` scope resolves at job time
+against the manifest the inference gateway materializes from the [libraries config](/saip/reference/configuration/#libraries);
+an unknown or empty library fails the job before any training runs. A collection-backed job resolves
+its selected collections and records the member keys in `resolved_collections`. See
+[Learning API](/saip/reference/api-training/).
 
 ## Promotion Gate (`promotion:`)
 
@@ -53,7 +59,8 @@ Without a gate, a successful training job publishes immediately: bytes verified,
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `gate` | string | No | `recall-benchmark` — the version is **staged** (uploaded, verified, manifest written, index untouched) until the gateway benchmarks it against the incumbent with the recall suite. |
-| `margin` | number | No | Improvement required to publish, absolute on benchmark fidelity (default `0.01`). Measured run-to-run noise on the live loop is ±0.005; anything smaller is a coin flip. |
+| `suite` | string | No | Id of a declared `suites:` entry (#406). When present, the gate's single scalar is the suite's weighted, repeat-folded score instead of raw recall fidelity — the comparison a hybrid specialist needs. Absent = recall-only, back-compatible. |
+| `margin` | number | No | Improvement required to publish, absolute on the gate scalar (default `0.01`). With a suite, repeats fold the ±1.5pt single-run noise before the margin is applied. |
 
 With the gate on, the flow is: job succeeds → **stage** → benchmark the candidate pinned (`name@vNNNNNN`) and the incumbent pinned, in the same engine session on the same deterministic sample → **commit iff candidate > incumbent + margin**. Otherwise the version stays staged, `latest` is untouched, and the decision is annotated on the job record and written to `adapters/<name>/decisions/<version>.json`.
 
@@ -63,7 +70,7 @@ A failed measurement neither commits nor rejects: the `unmeasured` verdict keeps
 
 ```yaml
 adapters:
-  - name: ml-engineer
+  - name: engineer-knowledge
     trainable: true
     training: { strategy: knowledge_embedding, data_scopes: [documents] }
     promotion: { gate: recall-benchmark, margin: 0.01 }
@@ -79,17 +86,50 @@ On a **composite** entry the same `promotion` block means something stronger (#3
 Verdicts (`committed` / `blocked` / `unmeasured`, with every component score) are written to `adapters/<composite>/decisions/` and listed by `GET /v1/learning/adapters/:name/decisions`. `unmeasured` — an engine that cannot be reached even after retries — neither publishes nor rejects.
 
 ```yaml
-  - name: ml-engineer-hybrid
+  - name: engineer-merge
     trainable: false
     composite:
       gain: 1.0
       merge: weighted_linear
       components:
-        - { adapter: ml-engineer, weight: 1.0 }            # knowledge_embedding leaf
-        - { adapter: ml-engineer-behavior, weight: 0.5 }   # corrective_sft leaf
-        - { adapter: ml-engineer-preference, weight: 0.5 } # weighted_kto leaf
+        - { adapter: engineer-knowledge, weight: 1.0 }            # knowledge_embedding leaf
+        - { adapter: engineer-behavior, weight: 0.5 }   # corrective_sft leaf
+        - { adapter: engineer-preference, weight: 0.5 } # weighted_kto leaf
     promotion: { gate: recall-benchmark }   # margin 0: ties publish, strictly-below blocks
 ```
+
+### Profiles: aggregate gate (`profile-benchmark`)
+
+A compiled model profile is staged when any leg publishes, then evaluated with the **profile aggregate
+gate** instead of the component-relative rule. Every strategy leg's declared benchmark suite runs
+against both the candidate and the incumbent profile using the same suites, test sets and provider
+versions; the `benchmarkWeights` weighted mean must exceed the incumbent aggregate by the margin.
+`committed` publishes the profile, while `deferred` and `unmeasured` keep the incumbent serving and
+leave the candidate staged. Decisions are written to `adapters/<profile>/decisions/<version>.json`
+with each leg's suite score, per-benchmark provider identity/test-set digest, weights, aggregates
+and the unmeasured reason. The first profile version commits with a recorded baseline when
+measurable.
+
+### Suites (`suites:`)
+
+Top-level suite declarations; each names weighted benchmark providers and a repeat count:
+
+```yaml
+suites:
+  - id: engineer-merge-suite
+    repeats: 2
+    benchmarks:
+      - provider: recall
+        weight: 1.0
+      - provider: lm-eval
+        weight: 1.0
+        params: { tasks: lambada_openai, limit: 25 }
+      - provider: inspect
+        weight: 0.5
+        params: { eval: saip-mini }
+```
+
+`recall` runs in-gateway; `lm-eval` and `inspect` exec in the dev stack's `evals` container against the pinned artifact through the serving gateway. The engineer held-out providers are `knowledge-eval` (params `collection` naming an evaluation knowledge collection; recall probes restricted to its members), `behavior-eval` and `preference-eval` (params `sessions_collection`/`feedback_collection` naming evaluation collections, plus optional `sampleSize`). The latter score generated answers against held-out success reviews/reaction preferences and record a test-set digest. Extension packages may register additional providers by name. The suite scalar is the weighted mean of per-benchmark repeat-means; any provider failure makes the whole suite `unmeasured` rather than partially scored. Each per-benchmark result records any provider-supplied identity (provider version, test-set digest and reviewer/instrument), which is carried into profile gate evidence.
 
 ## Composition Spec (`composite:`)
 

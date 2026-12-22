@@ -8,9 +8,13 @@
 
 import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
-import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider,
-  type AuthProvider, type AdapterDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider } from '@saip/shared'
+import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider, compileComposition, BUILTIN_STRATEGY_PLUGIN_SCOPES,
+  readServiceProfileConfig,
+  type AuthProvider, type AdapterDefinition, type CollectionDefinition, type ProfileDefinition, type ReviewDefinition, type StrategyDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider , monitoringProviderFor} from '@saip/shared'
+import { loadExtensions, resolveExtensionsRoot } from '@saip/extensions'
 import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
+import { traceStorage } from './lib/storage-trace.js'
+import { observeJobQueued, observeBenchmarkFidelity, observeUnmeasured, observeProfileDecision } from './lib/lifecycle-metrics.js'
 import { LearningApiService } from './plugins/learning-api.js'
 import { CorrectiveSftService, asPlugin } from './plugins/strategy-corrective-sft.js'
 import { KnowledgeEmbeddingService } from './plugins/strategy-knowledge-embedding.js'
@@ -51,8 +55,40 @@ function gateEnabled(env: Record<string, string | undefined>): boolean {
   const v = env.SAIP_TRAINING_GATE ?? ''
   return !/^(0|false|no)$/i.test(v.trim())
 }
+
+/**
+ * The strictest LoRA rank ceiling declared by any serving service profile. Composite merges write
+ * into the shared adapter store, so a rank the smallest serving profile cannot load must fail at
+ * compile time rather than waiting for an engine rejection later. A profile that enables LoRA but
+ * omits `max_lora_rank` leaves the ceiling unverified and is refused when a merge needs it.
+ */
+function servingMaxLoraRank(config: TrainingConfig | undefined): number | undefined {
+  if (!config) return undefined
+  const read = readServiceProfileConfig(config as unknown as Record<string, unknown>)
+  const loraProfiles = Object.entries(read.profiles).filter(([, profile]) => profile?.engine?.enable_lora === true)
+  if (!loraProfiles.length) return undefined
+  const missing = loraProfiles
+    .filter(([, profile]) => {
+      const rank = profile.engine.max_lora_rank
+      return !(typeof rank === 'number' && Number.isInteger(rank) && rank > 0)
+    })
+    .map(([name]) => name)
+  if (missing.length) {
+    throw new Error(
+      `service profile(s) ${missing.join(', ')} enable LoRA but declare no numeric engine.max_lora_rank; `
+      + 'cannot validate the merged rank of a composite against a serving ceiling',
+    )
+  }
+  return Math.min(...loraProfiles.map(([, profile]) => profile.engine.max_lora_rank as number))
+}
 import { R2SyncService } from './plugins/r2-sync.js'
 import { withEngineRetry } from './lib/gate-retry.js'
+import { SuiteRunner, ExecBenchmarkProvider, dockerSuiteExec, type BenchmarkProvider, type SuiteSpec, type SuiteExecCommand } from './lib/benchmark-suite.js'
+import {
+  createBehaviorEvalProvider,
+  createKnowledgeEvalProvider,
+  createPreferenceEvalProvider,
+} from './lib/engineer-eval-benchmarks.js'
 import { CompositeMergeService } from './plugins/composite-merge.js'
 import { SCANNED_SECRET_NAMES } from './lib/secret-scan.js'
 
@@ -74,9 +110,15 @@ async function resolveScannedSecretValues(secrets: any, env: NodeJS.ProcessEnv):
   return out.filter((v) => typeof v === 'string' && v.length > 0)
 }
 import { triggerCompositeRecompile } from './lib/composite-trigger.js'
+import { evaluateProfileVersion } from './lib/profile-benchmark.js'
 import type { TrainingStrategyPlugin } from './lib/strategy.js'
 import { TrainingServerService } from './plugins/server.js'
 import { createMiddleware } from 'hono/factory'
+
+const BUILTIN_BENCHMARK_PROVIDER_NAMES = new Set([
+  'recall', 'lm-eval', 'inspect',
+  'knowledge-eval', 'behavior-eval', 'preference-eval',
+])
 
 export interface SecurityConfig {
   dev_mode?: boolean
@@ -106,6 +148,18 @@ export interface TrainingConfig {
   adapters?: AdapterDefinition[]
   /** Caller → adapter assignment, the source of the inherited default training adapter. */
   users?: Array<{ id: string; adapters: { inference?: string; training?: string } }>
+  /** Declared collections, used to resolve job selectors and snapshots. */
+  collections?: CollectionDefinition[]
+  /** Declarative training strategies compiled into leaf adapters (#422). */
+  strategies?: StrategyDefinition[]
+  /** Model profiles compiled into composite adapters; legacy hardware mappings are not model profiles. */
+  profiles?: ProfileDefinition[]
+  /** Model review declarations validated with the same composition compiler (#422). */
+  reviews?: ReviewDefinition[]
+  /** Declared benchmark suites; also validated by strategy benchmark references. */
+  suites?: SuiteSpec[]
+  /** Installed extension package names loaded at boot (#422). */
+  extensions?: string[]
 }
 
 export interface CreateAppOptions {
@@ -137,6 +191,16 @@ export interface CreateAppOptions {
    * why #245's broken chain went unnoticed by every unit test that existed.
    */
   mergeRun?: (cmd: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>
+  /** Injected suite exec for tests; defaults to docker-exec into the evals container (#406). */
+  suiteRun?: SuiteExecCommand
+  /** Declared suites, injected (tests/operators); defaults to the `suites:` config block. */
+  suites?: SuiteSpec[]
+  /**
+   * Recurring dirty-input tick interval in milliseconds. When absent, an explicit
+   * `SAIP_PROFILE_AUTOMATION_INTERVAL_MS` environment value enables it; library/test
+   * construction stays quiet otherwise. The production entry point defaults to 60 s.
+   */
+  profileAutomationIntervalMs?: number
 }
 
 /**
@@ -174,7 +238,7 @@ export { exportDataset } from './lib/dataset-export.js'
 export type { DatasetExportOptions, DatasetExportResult } from './lib/dataset-export.js'
 export { CorrectiveSftService } from './plugins/strategy-corrective-sft.js'
 export { canonicalRow, compareRows, findStrategy } from './lib/strategy.js'
-export type { StrategyRow, StrategyInput, TrainingStrategyPlugin } from './lib/strategy.js'
+export type { StrategyRow, StrategyReview, StrategyInput, TrainingStrategyPlugin } from './lib/strategy.js'
 export { JobStore, newJobId, findSecretParam } from './lib/job-store.js'
 export type { JobListQuery, JobListResult } from './lib/job-store.js'
 export async function createApp(opts: CreateAppOptions = {}) {
@@ -192,11 +256,14 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // empty after a restart.
   const { config: fileConfig, unreadable } = readStorageConfig(opts)
   if (unreadable) process.stderr.write(`[saip-training] WARNING: could not read config: ${unreadable}\n`)
-  const storage = opts.storage ?? await storageProviderFor({
+  const rawStorage = opts.storage ?? await storageProviderFor({
     config: fileConfig, secrets: (ctx as any).secrets, env: opts.env ?? process.env,
     log: (line) => process.stderr.write(`[saip-training] ${line}\n`),
   })
-  await ctx.plugin(MetricsService, { provider: opts.monitoring })
+  // #409 latency work: env-gated call tracing for honest per-request R2 round-trip counts on the
+  // live gateway. Pure observation — default off, forwards every call unchanged.
+  const storage = (opts.env ?? process.env).SAIP_STORAGE_TRACE === '1' ? traceStorage(rawStorage) : rawStorage
+  await ctx.plugin(MetricsService, { provider: opts.monitoring ?? monitoringProviderFor(opts.env ?? process.env) })
 
   process.stderr.write(`[saip-training] ${storageSummary(storage)}\n`)
 
@@ -244,34 +311,226 @@ export async function createApp(opts: CreateAppOptions = {}) {
   if (methods.knowledge_assembled?.enabled !== false) plugins.push(asPlugin((ctx as any).knowledgeAssembled))
 
 
-  const registryAdapters = opts.adapters ?? fileConfig?.adapters ?? []
-  const registryUsers = opts.users ?? fileConfig?.users ?? []
-
-  // The entry point passed neither, so the shipped gateway booted with an empty registry:
-  // GET /v1/learning/strategies answered `[]` and every POST /v1/learning/jobs was
-  // `404 adapter_not_found`, whatever saip.yaml declared (#218).
-  const validation = (ctx as any).adapterRegistry.validate({ adapters: registryAdapters, users: registryUsers })
-  if (!validation.valid) {
-    throw new Error(`invalid adapter registry: ${validation.errors.map((e: any) => `${e.code}@${e.path}`).join(', ')}`)
+  // Load configured extensions before composition: their definitions merge with config (including
+  // benchmark suites), their training target entries are validated, and boot never installs or
+  // reaches the network. Extension packages live under the controlled extension root.
+  const extensionPackages = fileConfig?.extensions ?? []
+  if (!Array.isArray(extensionPackages)) {
+    throw new Error('invalid extensions: extensions must be a list')
   }
+  const extensionEnv = opts.env ?? process.env
+  const extensionConfigPath = opts.config ? undefined : extensionEnv.SAIP_CONFIG ?? 'saip.yaml'
+  const extensionResult = await loadExtensions({
+    rootDir: resolveExtensionsRoot({ configPath: extensionConfigPath, env: extensionEnv }),
+    packages: extensionPackages,
+    targets: ['training'],
+    existingDefinitions: {
+      collections: fileConfig?.collections ?? [],
+      strategies: fileConfig?.strategies ?? [],
+      profiles: Array.isArray(fileConfig?.profiles) ? fileConfig.profiles : [],
+      reviews: fileConfig?.reviews ?? [],
+      suites: (opts.suites ?? fileConfig?.suites ?? []) as any,
+    },
+    existingSource: 'configuration',
+  })
+  if (!extensionResult.valid) {
+    const detail = extensionResult.errors.map((e) => `${e.code}@${e.path}: ${e.message}`).join('; ')
+    throw new Error(`invalid extensions: ${detail}`)
+  }
+  const definitions = extensionResult.definitions
+
+  // Extension implementations are validated against the public @saip/extensions contracts before
+  // they join the built-in registries. Contribution names must match the implementation's name;
+  // built-in names are not overridable, and a contributed strategy's scopes must agree with any
+  // shared strategyPlugins declaration used by the inference compiler.
+  const extensionStrategyPlugins: Record<string, readonly string[]> = {}
+  const extensionBenchmarkProviders: BenchmarkProvider[] = []
+  const knownStrategyNames = new Set<string>([
+    ...Object.keys(BUILTIN_STRATEGY_PLUGIN_SCOPES),
+    ...plugins.map((plugin) => plugin.name),
+  ])
+  const knownBenchmarkNames = new Set<string>(BUILTIN_BENCHMARK_PROVIDER_NAMES)
+  for (const contribution of extensionResult.trainingContributions) {
+    if (contribution.kind === 'strategy') {
+      const value = contribution.value as (Partial<TrainingStrategyPlugin> & { consumes?: unknown }) | undefined
+      if (!value || value.name !== contribution.name || typeof value.build !== 'function'
+        || !Array.isArray(value.consumes) || value.consumes.some((scope: unknown) => typeof scope !== 'string')
+        || typeof value.format !== 'string' || value.format.trim().length === 0) {
+        throw new Error(`invalid extension contribution: strategy "${contribution.name}" does not implement the training strategy contract`)
+      }
+      if (knownStrategyNames.has(value.name)) {
+        throw new Error(`invalid extension contribution: strategy "${value.name}" is already registered by the gateway or another extension`)
+      }
+      knownStrategyNames.add(value.name)
+      const plugin = value as unknown as TrainingStrategyPlugin
+      plugins.push(plugin)
+      extensionStrategyPlugins[plugin.name] = plugin.consumes
+      const declared = definitions.strategyPlugins[plugin.name]
+      if (declared) {
+        const declaredSet = new Set(declared)
+        if (declaredSet.size !== new Set(plugin.consumes).size || plugin.consumes.some((scope) => !declaredSet.has(scope))) {
+          throw new Error(`invalid extension contribution: strategy "${plugin.name}" scopes [${plugin.consumes.join(', ')}] disagree with definitions.strategyPlugins [${declared.join(', ')}]`)
+        }
+      }
+    } else if (contribution.kind === 'benchmark-provider') {
+      const value = contribution.value as Partial<BenchmarkProvider> | undefined
+      if (!value || value.name !== contribution.name || typeof value.run !== 'function') {
+        throw new Error(`invalid extension contribution: benchmark-provider "${contribution.name}" does not implement the benchmark provider contract`)
+      }
+      if (knownBenchmarkNames.has(value.name)) {
+        throw new Error(`invalid extension contribution: benchmark provider "${value.name}" is already registered by the gateway or another extension`)
+      }
+      knownBenchmarkNames.add(value.name)
+      extensionBenchmarkProviders.push(value as BenchmarkProvider)
+    } else {
+      throw new Error(`invalid extension contribution: training target does not accept kind "${contribution.kind}" ("${contribution.name}")`)
+    }
+  }
+
+  const registryUsers = opts.users ?? fileConfig?.users ?? []
+  const suiteSpecs = definitions.suites as unknown as SuiteSpec[]
+
+  // Compile the whole composition before any registry consumer sees it: legacy adapters plus
+  // strategy legs, model profiles, collections, reviews, suites and users. The entry point passes
+  // none of these by default, so this is also where the shipped config's declarations reach the API.
+  const composition = compileComposition({
+    collections: definitions.collections,
+    strategies: definitions.strategies,
+    profiles: definitions.profiles,
+    reviews: definitions.reviews,
+    suites: suiteSpecs,
+    strategyPlugins: { ...definitions.strategyPlugins, ...extensionStrategyPlugins },
+    adapters: opts.adapters ?? fileConfig?.adapters ?? [],
+    users: registryUsers,
+  })
+  if (!composition.valid) {
+    const detail = composition.errors.map((e) => `${e.code}@${e.path}: ${e.message}`).join('; ')
+    throw new Error(`invalid composition config: ${detail}`)
+  }
+  const registryAdapters = composition.adapters
+  const collections = composition.collections
 
   // A caller with no explicit adapter trains the one their user entry names; requiring the request
   // body to repeat a mapping that already exists in config is how inheritance bugs get written down twice.
   const defaultAdapterFor = opts.defaultAdapterFor ?? ((callerId?: string) =>
     callerId ? registryUsers.find((u) => u.id === callerId)?.adapters.training : undefined)
 
+  // ── Benchmark suite plane (#406) ────────────────────────────────────────────
+  // Suites are declared in config; providers are recall (in-gateway) plus the two decided
+  // external evaluators exec'd into the evals container. The runner is handed to the gates and
+  // the suite route explicitly rather than parked on the context: Cordis refuses undeclared
+  // reads, and both consumers are in this scope.
+  const suiteById = new Map(suiteSpecs.map((s) => [s.id, s]))
+  const evalsEnv = opts.env ?? process.env
+  const evalsExec: SuiteExecCommand = opts.suiteRun ?? dockerSuiteExec(evalsEnv)
+  const evalsArgv = (script: string, extra: (p: Record<string, unknown>) => string[]) =>
+    (t: { adapter: string; version: number }, p: Record<string, unknown>): string[] => [
+      'docker', 'exec', evalsEnv.SAIP_EVALS_CONTAINER ?? 'saip-evals',
+      'python', `/usr/local/bin/${script}`,
+      '--base-url', evalsEnv.SAIP_INFERENCE_URL ?? 'http://localhost:8711',
+      '--model', `${t.adapter}@${String(t.version).padStart(6, '0')}`,
+      ...extra(p),
+    ]
+  const recallProvider: BenchmarkProvider = {
+    name: 'recall',
+    run: async (t, p) => {
+      const bench = (ctx as any).benchmarkService
+      if (!bench) throw new Error('benchmark_unavailable: BenchmarkService not installed')
+      const r = await bench.runRecallBenchmark(t.adapter, { version: t.version, sampleSize: Number(p.sampleSize ?? 15) })
+      return {
+        score: r.meanFidelity as number,
+        components: { fidelity: r.meanFidelity, coverage: r.meanCoverage },
+        identity: {
+          version: 'recall-v1',
+          ...(r.testSetDigest ? { testSetDigest: r.testSetDigest } : {}),
+          reviewer: 'recall-benchmark',
+        },
+      }
+    },
+  }
+  const engineerEvalDeps = {
+    storage,
+    collections,
+    inferenceUrl: evalsEnv.SAIP_INFERENCE_URL ?? 'http://localhost:8711',
+    authToken: evalsEnv.SAIP_GATEWAY_TOKEN,
+  }
+  const knowledgeEvalProvider = createKnowledgeEvalProvider({
+    ...engineerEvalDeps,
+    runRecall: async (target, params, members) => {
+      const bench = (ctx as any).benchmarkService
+      if (!bench) throw new Error('benchmark_unavailable: BenchmarkService not installed')
+      const sampleSize = Number(params.sampleSize ?? params.sample_size ?? 15)
+      const r = await bench.runRecallBenchmark(target.adapter, {
+        version: target.version,
+        sampleSize: Number.isFinite(sampleSize) && sampleSize > 0 ? sampleSize : 15,
+        documents: members,
+      })
+      return {
+        score: r.meanFidelity as number,
+        components: { fidelity: r.meanFidelity, coverage: r.meanCoverage },
+        identity: {
+          version: 'recall-v1',
+          ...(r.testSetDigest ? { testSetDigest: r.testSetDigest } : {}),
+          reviewer: 'recall-benchmark',
+        },
+      }
+    },
+  })
+  const behaviorEvalProvider = createBehaviorEvalProvider(engineerEvalDeps)
+  const preferenceEvalProvider = createPreferenceEvalProvider(engineerEvalDeps)
+  const suiteProviders = new Map<string, BenchmarkProvider>([
+    ['recall', recallProvider],
+    ['lm-eval', new ExecBenchmarkProvider('lm-eval', evalsExec, evalsArgv('saip-lm-eval.py', (p) => ['--tasks', String(p.tasks ?? 'lambada_openai'), '--limit', String(p.limit ?? 10)]), ['EVAL_GATEWAY_TOKEN'])],
+    ['inspect', new ExecBenchmarkProvider('inspect', evalsExec, evalsArgv('saip-inspect-eval.py', (p) => ['--eval', String(p.eval ?? 'saip-mini')]), ['EVAL_GATEWAY_TOKEN'])],
+    ['knowledge-eval', knowledgeEvalProvider],
+    ['behavior-eval', behaviorEvalProvider],
+    ['preference-eval', preferenceEvalProvider],
+  ])
+  for (const provider of extensionBenchmarkProviders) suiteProviders.set(provider.name, provider)
+  const suiteRunner = new SuiteRunner(suiteProviders)
+  /** One scalar per artifact: the suite fold when the gate names one, recall fidelity otherwise. */
+  const artifactScore = (gate: { suite?: string } | undefined) =>
+    async (adapter: string, version: number): Promise<number> => {
+      if (gate?.suite) {
+        const spec = suiteById.get(gate.suite)
+        if (!spec) throw new Error(`suite_unknown: gate names suite "${gate.suite}"; declared: ${[...suiteById.keys()].join(', ') || 'none'}`)
+        return (await suiteRunner.run(spec, { adapter, version })).score
+      }
+      return recallProvider.run({ adapter, version }, {})
+        .then((s) => s.score)
+    }
+
   await ctx.plugin(LearningApiService, {
     storage,
     adapters: registryAdapters,
     strategies: plugins,
+    collections,
     compositeMerge: (ctx as any).compositeMerge,
     // #376: injected like compositeMerge — the benchmark routes refuse an undeclared ctx read.
     benchmark: (ctx as any).benchmarkService,
+    // #406: the suite plane, injected like everything else the routes consume.
+    suiteRunner,
+    suites: suiteSpecs,
+    // #409: capacity preflight at the queue boundary. Supplied when the deployment has declared
+    // where outputs live (SAIP_ADAPTER_OUTPUT_DIR) — without a declared filesystem there is nothing
+    // to measure, and the previous behaviour stands. The dev compose always sets it.
+    ...((opts.env ?? process.env).SAIP_ADAPTER_OUTPUT_DIR
+      ? {
+          capacity: {
+            outputDir: (opts.env ?? process.env).SAIP_ADAPTER_OUTPUT_DIR!,
+            tmpDir: (opts.env ?? process.env).SAIP_CAPACITY_TMP_DIR ?? '/tmp',
+            minFreeBytes: Number((opts.env ?? process.env).SAIP_TRAINING_MIN_FREE_BYTES) || undefined,
+            minFreeInodes: Number((opts.env ?? process.env).SAIP_TRAINING_MIN_FREE_INODES) || undefined,
+          },
+        }
+      : {}),
     registryAdapters,
     indexStorage: storage,
     // #385: rollback is promoted-path state, and r2Sync is installed AFTER this plugin — a direct
     // reference here would be undefined at construction. Late-bound through the context instead.
     r2Sync: { rollback: (a: string, v: number) => (ctx as any).r2Sync.rollback(a, v) },
+    // #403: the metrics sink, injected at the seam (MetricsService installs above this plugin).
+    metrics: (ctx as any).metrics,
     // `training.methods` from the loaded profile, so `enabled: false` is a gate rather than a comment.
     // Read from `fileConfig` here at the composition root: the API takes the config the deployment has,
     // not a second copy resolved elsewhere (#230).
@@ -301,9 +560,18 @@ export async function createApp(opts: CreateAppOptions = {}) {
   await ctx.plugin(AxolotlRunnerService, {
     storage,
     adapters: registryAdapters,
+    // #417: the runner's own JobStore emits the running/succeeded/failed lifecycle transitions.
+    metrics: (ctx as any).metrics,
     config: fileConfig ?? {},
     dataDir: (opts.env ?? process.env).SAIP_TRAINING_DATA_DIR,
     outputDir: (opts.env ?? process.env).SAIP_ADAPTER_OUTPUT_DIR,
+    // #409: retention on every job completion — the disk-full incident's manual cleanup, automated.
+    retention: {
+      keepLastN: Number((opts.env ?? process.env).SAIP_RETENTION_KEEP_LAST ?? 3),
+      dryRun: (opts.env ?? process.env).SAIP_RETENTION_DRY_RUN === '1',
+      enabled: (opts.env ?? process.env).SAIP_RETENTION_ENABLED !== '0',
+      extraRoots: ((opts.env ?? process.env).SAIP_RETENTION_EXTRA_ROOTS ?? '').split(':').filter(Boolean),
+    },
     container: opts.container,
     strategies: plugins,
     // Credentials this deployment knows about, so every recorded worker log tail is scrubbed before it
@@ -340,6 +608,7 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
     storage,
     dataDir: (opts.env ?? process.env).SAIP_TRAINING_DATA_DIR,
     container: opts.container,
+    maxLoraRank: servingMaxLoraRank(fileConfig),
     ...(opts.mergeRun ? { run: opts.mergeRun } : {}),
   })
 
@@ -348,7 +617,7 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
     // enough to serve — the version is staged, benchmarked against the incumbent in one engine
     // session, and committed only on measured improvement beyond the margin. Without the gate the
     // chain below is exactly what it always was: promote, annotate, recompile.
-    const gate = (registryAdapters as Array<{ name: string; promotion?: { gate?: string; margin?: number } }>)
+    const gate = (registryAdapters as Array<{ name: string; promotion?: { gate?: string; margin?: number; suite?: string } }>)
       .find((a) => a.name === payload.adapter)?.promotion
     const gateEvaluate = async (candidate: number, incumbent: number | null): Promise<{ candidate: number; incumbent: number | null }> => {
       const bench = (ctx as any).benchmarkService
@@ -364,30 +633,28 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
       // candidate. `benchmark_unreachable`/`benchmark_empty` are transient engine states, so the
       // probe rides them out (8 × 30 s ≈ the observed restart + adapter-load window). Any OTHER
       // failure propagates immediately: a real evaluation error must not be laundered by retries.
-      const pinned = (v: number): Promise<number> =>
-        withEngineRetry(
-          async () => (await bench.runRecallBenchmark(payload.adapter, { version: v, sampleSize: 15 })).meanFidelity as number,
-          {
-            // Deployments restart engines at different speeds; tests must not sleep 30s per retry
-            // (hermetic-suite rule). Same env-injection pattern as every other timing knob here.
-            delayMs: Number((opts.env ?? process.env).SAIP_GATE_RETRY_DELAY_MS ?? 30_000),
-            onRetry: (attempt, e) => process.stderr.write(
-              `[saip-training] gate: engine not answering ${payload.adapter}@v${v} (attempt ${attempt}/8: ${e.message.slice(0, 80)}) — retrying\n`),
-          },
-        )
-      if (incumbent === null) return { candidate: await pinned(candidate), incumbent: null }
-      const inc = await pinned(incumbent)
-      return { candidate: await pinned(candidate), incumbent: inc }
+      const score = (name: string, version: number): Promise<number> =>
+        withEngineRetry(() => artifactScore(gate)(name, version), {
+          delayMs: Number((opts.env ?? process.env).SAIP_GATE_RETRY_DELAY_MS ?? 30_000),
+          onRetry: (attempt, e) => process.stderr.write(
+            `[saip-training] gate: engine not answering ${name}@v${version} (attempt ${attempt}/8: ${e.message.slice(0, 80)}) — retrying\n`),
+        })
+      if (incumbent === null) return { candidate: await score(payload.adapter, candidate), incumbent: null }
+      const inc = await score(payload.adapter, incumbent)
+      return { candidate: await score(payload.adapter, candidate), incumbent: inc }
     }
+    const componentGateOf = (name: string) =>
+      (registryAdapters as Array<{ name: string; promotion?: { gate?: string; margin?: number; suite?: string } }>).find((a) => a.name === name)?.promotion
     // #388: the composite gate's evaluator. Components are measured FIRST and the staged composite
     // LAST, so the persisted benchmark `latest` is the composite — the artifact the verdict is about.
-    // Same pinned pre-load path as the leaf gate (BenchmarkService), same transient-retry wrapper.
+    // Each artifact is scored with ITS OWN gate config (#406): a composite may declare a suite while
+    // its components stay recall-gated, or vice versa — the comparison stays like-for-like.
     const compositeEvaluate = async (plan: { name: string; components: Array<{ id: string; version: number }> }, compositeVersion: number) => {
-      const bench = (ctx as any).benchmarkService
-      if (!bench) throw new Error('benchmark_unavailable: BenchmarkService not installed')
+      const compositeGate = (registryAdapters as Array<{ name: string; promotion?: { gate?: string; margin?: number; suite?: string } }>)
+        .find((a) => a.name === plan.name)?.promotion
       const score = (name: string, version: number): Promise<number> =>
         withEngineRetry(
-          async () => (await bench.runRecallBenchmark(name, { version, sampleSize: 15 })).meanFidelity as number,
+          () => artifactScore(name === plan.name ? compositeGate : componentGateOf(name))(name, version),
           {
             delayMs: Number((opts.env ?? process.env).SAIP_GATE_RETRY_DELAY_MS ?? 30_000),
             onRetry: (attempt, e) => process.stderr.write(
@@ -422,13 +689,20 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
           process.stderr.write(`[saip-training] promotion ${r.decision.decision}: ${payload.adapter}@v${r.version}${published ? '' : ' — incumbent keeps serving'}
 `)
         }
+        let annotated: { created_at?: string } | undefined
         try {
-          await (ctx as any).learningApi.store.annotate(payload.job_id, { version: r.version, ...(r.decision ? { promotion: r.decision } : {}) })
+          annotated = await (ctx as any).learningApi.store.annotate(payload.job_id, { version: r.version, ...(r.decision ? { promotion: r.decision } : {}) })
         } catch (e) {
           process.stderr.write(
             `[saip-training] WARNING: promoted ${payload.adapter} to v${r.version} but could not annotate job ` +
             `${payload.job_id} (${(e as Error).message}); the adapter is published and usable\n`,
           )
+        }
+        // #417: the gate's `unmeasured` verdict is a lifecycle outcome, not a publication. Count it
+        // (observe-only) so the dashboard's jobs-by-state panel can distinguish "could not measure"
+        // from "trained and failed".
+        if (r.decision?.decision === 'unmeasured') {
+          observeUnmeasured((ctx as any).metrics, annotated?.created_at, (r.decision as { at?: string }).at)
         }
 
         // §P8 addendum: a leaf landing is the trigger for recompiling the composites that use it.
@@ -443,6 +717,27 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
               // EVERY component before publishing; the rest compile exactly as they always did.
               gates: Object.fromEntries(registryAdapters.map((a: any) => [a.name, a.promotion])),
               evaluate: compositeEvaluate,
+              evaluateProfile: async (plan, candidateVersion, incumbentVersion) => {
+                const profile = registryAdapters.find((adapter) => adapter.name === plan.name)
+                if (!profile?.profile) {
+                  throw new Error(`profile_not_configured: adapter "${plan.name}" has no profile benchmark specification`)
+                }
+                const evaluateOne = (version: number) =>
+                  withEngineRetry(
+                    () => evaluateProfileVersion({ profile, version, suites: suiteById, runner: suiteRunner }),
+                    {
+                      delayMs: Number((opts.env ?? process.env).SAIP_GATE_RETRY_DELAY_MS ?? 30_000),
+                      onRetry: (attempt, e) => process.stderr.write(
+                        `[saip-training] profile gate: engine not answering ${plan.name}@v${version} (attempt ${attempt}/8: ${e.message.slice(0, 80)}) — retrying\n`),
+                    },
+                  )
+                const incumbent = incumbentVersion === null ? null : await evaluateOne(incumbentVersion)
+                const candidate = await evaluateOne(candidateVersion)
+                return { candidate, incumbent }
+              },
+              onProfileDecision: ({ profile: profileName, decision }) => {
+                observeProfileDecision((ctx as any).metrics, { profile: profileName, decision })
+              },
             })
             if (res.failed.length) {
               process.stderr.write(
@@ -478,8 +773,23 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
   // used to log "starting" and exit 0 with a mapped port and no socket).
   await ctx.plugin(TrainingServerService, { env: opts.env ?? process.env, configPath: (opts.env ?? process.env).SAIP_CONFIG })
 
-  // Monitoring bridge: count queued learning jobs. Observe-only.
-  ctx.on('learning/job-queued', () => (ctx as any).metrics.counter('saip_learning_jobs_queued_total'))
+  // Monitoring bridge: queued jobs (legacy counter + lifecycle series) and benchmark fidelity (#417). Observe-only.
+  ctx.on('learning/job-queued', () => observeJobQueued((ctx as any).metrics))
+  ;(ctx as any).on('benchmark/completed', (p: { adapterId: string; fidelity: number }) =>
+    observeBenchmarkFidelity((ctx as any).metrics, p.adapterId, p.fidelity))
+  const automationEnv = opts.env ?? process.env
+  const automationInterval = opts.profileAutomationIntervalMs
+    ?? (automationEnv.SAIP_PROFILE_AUTOMATION_INTERVAL_MS !== undefined
+      ? Number(automationEnv.SAIP_PROFILE_AUTOMATION_INTERVAL_MS)
+      : 0)
+  if (Number.isFinite(automationInterval) && automationInterval > 0 && (ctx as any).learningApi) {
+    const timer = setInterval(() => {
+      void (ctx as any).learningApi.runDirtyProfiles().catch((e: Error) => {
+        process.stderr.write(`[saip-training] WARNING: profile automation tick failed: ${e.message}\n`)
+      })
+    }, automationInterval)
+    timer.unref?.()
+  }
   // The provider is named in boot output because it decides where job records go: an operator
   // asking "why did my job vanish" needs to know the gateway booted on a volatile store.
   // `r2Sync` (#198b) is the other consumer.
@@ -488,7 +798,14 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  void createApp()
+  void createApp({
+    profileAutomationIntervalMs: (() => {
+      const raw = process.env.SAIP_PROFILE_AUTOMATION_INTERVAL_MS
+      if (raw === undefined) return 60_000
+      const parsed = Number(raw)
+      return Number.isFinite(parsed) ? parsed : 0
+    })(),
+  })
     .then((ctx) => {
       const env = process.env
       const port = TrainingServerService.portFrom(undefined, env, env.SAIP_CONFIG)

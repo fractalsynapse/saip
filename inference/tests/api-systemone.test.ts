@@ -17,7 +17,7 @@ async function boot(enabled: boolean) {
   cfg.inference.systemone.enabled = enabled
   // systemone behavior tests run under explicit dev mode (auth covered separately).
   cfg.security = { dev_mode: true, api_tokens: [] }
-  const ctx = (await createApp({ storage: new MemoryStorage(), config: cfg, vllm: new FakeVllm(), latestVersion: (n) => ({ general: 42, coding: 18, 'default-agent': 3 }[n]) })) as any
+  const ctx = (await createApp({ storage: new MemoryStorage(), config: cfg, configPath: repoConfig, vllm: new FakeVllm(), latestVersion: (n) => ({ engineer: 3, 'engineer-knowledge': 42, 'engineer-behavior': 18 }[n]) })) as any
   return ctx
 }
 
@@ -70,7 +70,7 @@ describe('the schema is forwarded to the engine (#301)', () => {
     const cfg = (await import('../src/lib/config.js')).loadConfig(repoConfig)
     cfg.inference.systemone.enabled = true
     cfg.security = { dev_mode: true, api_tokens: [] }
-    return await createApp({ storage: new MemoryStorage(), config: cfg, vllm: vllm as never, latestVersion: (n: string) => ({ general: 42, coding: 18, 'default-agent': 3 })[n] }) as any
+    return await createApp({ storage: new MemoryStorage(), config: cfg, configPath: repoConfig, vllm: vllm as never, latestVersion: (n: string) => ({ engineer: 3, 'engineer-knowledge': 42, 'engineer-behavior': 18 })[n] }) as any
   }
 
   const schema = { type: 'object', properties: { approval: { type: 'integer' }, reason: { type: 'string' } }, required: ['approval'] }
@@ -150,11 +150,12 @@ describe('systemone suppresses the reasoning trace by default (#342)', () => {
       storage: new MemoryStorage(),
       config: { ...base, security: { dev_mode: true, api_tokens: [] } } as never,
       vllm: vllm as never,
-      latestVersion: (n: string) => ({ general: 1, coding: 1 }[n]),
+      latestVersion: (n: string) => ({ engineer: 1, 'engineer-behavior': 1 }[n]),
+      configPath: repoConfig,
     } as never) as any
     const app = ctx.apiSystemOne.app
     const body = (thinking?: boolean) => JSON.stringify({
-      model: 'coding', messages: [{ role: 'user', content: 'rate this' }],
+      model: 'engineer-behavior', messages: [{ role: 'user', content: 'rate this' }],
       schema: { type: 'object', properties: { approval: { type: 'integer' }, reason: { type: 'string' } }, required: ['approval', 'reason'] },
       ...(thinking === undefined ? {} : { thinking }),
     })

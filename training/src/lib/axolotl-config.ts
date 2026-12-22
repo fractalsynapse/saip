@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
-import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
+import { readServiceProfileConfig, type AdapterDefinition, type LearningJobRecord, type StorageProvider } from '@saip/shared'
 import { containerOutputPath, containerPath, hostPath, jobRelPath } from './workspace.js'
 import { findSecretParam } from './job-store.js'
 import { AXOLOTL_FIELDS, AXOLOTL_SCHEMA } from './axolotl-fields.js'
@@ -96,7 +96,7 @@ export const PARAM_ALIASES: Readonly<Record<string, string>> = {
  * Additions here must be read by some SAIP code path AND excluded from the emitted config; a name in this
  * set that nothing reads is the exact defect the guard exists to catch.
  */
-const SAIP_STRATEGY_PARAMS = new Set(['chunk_chars', 'code_weight', 'boost_docs'])
+const SAIP_STRATEGY_PARAMS = new Set(['chunk_chars', 'code_weight', 'boost_docs', 'include_improved_response'])
 
 function assertKnownField(key: string, origin: string): void {
   if (SAIP_STRATEGY_PARAMS.has(key)) return
@@ -142,31 +142,36 @@ export function resolveSequenceLen(
  *   tier training  <  top-level `training:`  <  `training.methods.<strategy>`  <  adapter `training.params`  <  job `params`
  *
  * — merged into the same `training` object the generator already reads, so there is no second copy
- * (#230) and no second code path. Selection: `SAIP_PROFILE` (env, wins) or the top-level `profile:` key
- * the config schema already parses; with neither, tier blocks stay inert AND a warning says so — a
+ * (#230) and no second code path. Selection: `SAIP_SERVICE_PROFILE` (or the legacy `SAIP_PROFILE`), then
+ * the top-level `serviceProfile:` key (or the legacy `profile:` when it names a hardware tier); with
+ * neither, tier blocks stay inert AND a warning says so — a
  * declared-but-unread key is the exact failure mode #230 existed for, and it must never return silently.
  * Tier-declared `methods` are deliberately not merged: the tier schema (shared `TrainingArgs`) is flat,
  * and per-strategy tier overrides would need their own precedence decision nobody has made.
  */
 export function applyTierTrainingDefaults<T extends {
+  serviceProfile?: string
+  serviceProfiles?: Record<string, { training?: Record<string, unknown> } | undefined>
   profile?: string
-  profiles?: Record<string, { training?: Record<string, unknown> } | undefined>
   training?: Record<string, unknown>
 }>(config: T, env: Record<string, string | undefined>): T {
-  const selected = env.SAIP_PROFILE ?? config.profile
-  const tiers = config.profiles ?? {}
+  const read = readServiceProfileConfig(config as Record<string, unknown>)
+  for (const warning of read.deprecations) process.stderr.write(`[saip-training] WARNING: ${warning}\n`)
+  const selected = env.SAIP_SERVICE_PROFILE ?? env.SAIP_PROFILE ?? read.profile
+  const tiers = read.profiles as unknown as Record<string, { training?: Record<string, unknown> } | undefined>
   if (!selected) {
     const inert = Object.entries(tiers).filter(([, t]) => t?.training && Object.keys(t.training).length > 0)
     if (inert.length) {
-      process.stderr.write(`[saip-training] WARNING: profiles.{${inert.map(([n]) => n).join(', ')}} declare`
-        + ' training defaults but no profile is selected (set the top-level `profile:` key or SAIP_PROFILE);'
+      process.stderr.write(`[saip-training] WARNING: serviceProfiles.{${inert.map(([n]) => n).join(', ')}} declare`
+        + ' training defaults but no service profile is selected (set the top-level `serviceProfile:` key or'
+        + ' SAIP_SERVICE_PROFILE; the legacy `profile:`/`SAIP_PROFILE` spellings still work);'
         + ' tier training defaults are NOT applied (#297)\n')
     }
     return config
   }
   const tier = tiers[selected]
   if (!tier) {
-    throw new Error(`profile "${selected}" is not declared under profiles: — refusing to train with`
+    throw new Error(`service profile "${selected}" is not declared under serviceProfiles: — refusing to train with`
       + ' defaults nobody chose (#297)')
   }
   const { methods: _tierMethods, ...tierTraining } = (tier.training ?? {}) as Record<string, unknown>
@@ -313,16 +318,16 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
     // <SAIP_ADAPTER_OUTPUT_DIR>/<jobId>, so writing inside /app/data produced a trained adapter that
     // the harvest could not find and the job reported `no_artifact` after a successful 112-second run.
     output_dir: containerOutputPath(job.id),
-    // Preference tuning (#307). Verified against the installed trainer rather than recalled:
-    // `rl: kto` is the switch (`validation.py:1187`), it REQUIRES `remove_unused_columns: false`
-    // (`validation.py:1193` otherwise raises `Set remove_unused_columns: False when using kto`), and it
-    // rejects `sample_packing`. There is no top-level `dataset_type: kto`, and no per-sample weight —
-    // only these two loss factors (`config.py:1457-1462`) — which is why magnitude reaches the trainer as
-    // per-bucket dataset files rather than a column.
+    // Preference tuning (#307/#422). `rl: kto` is the switch (`validation.py:1187`), it REQUIRES
+    // `remove_unused_columns: false` (`validation.py:1193` otherwise raises), and it rejects
+    // `sample_packing`. There is no top-level `dataset_type: kto`. Stock TRL has only the two global
+    // class factors (`config.py:1457-1462`), so the worker image ships a SAIP subclass selected by
+    // `trainer_cls`; it reads each row's `weight` and applies it to that example's KTO loss.
     ...(job.strategy === 'weighted_kto' ? {
       rl: 'kto',
       remove_unused_columns: false,
       sample_packing: false,
+      trainer_cls: 'saip_kto.SaipKTOTrainer',
       kto_desirable_weight: Number(ktoCfg.kto_desirable_weight ?? 1.0),
       kto_undesirable_weight: Number(ktoCfg.kto_undesirable_weight ?? 1.0),
     } : {}),

@@ -53,15 +53,21 @@ describe('validateRegistry — happy path', () => {
     expect(result.errors).toEqual([])
   })
 
-  it('passes against the shipped saip.yaml example', () => {
-    const here = fileURLToPath(new URL('.', import.meta.url))
+  it('shipped saip.yaml leaves model definitions to the configured engineer profile extension', () => {
     // shared/tests -> repo root is two levels up
     const configPath = new URL('../../saip.yaml', import.meta.url)
     const cfg = YAML.parse(readFileSync(configPath, 'utf8'))
-    const result = validateRegistry(cfg)
+    expect(cfg.adapters).toBeUndefined()
+    expect(cfg.extensions).toEqual(['@saip/profile-engineer'])
+    expect(cfg.collections.map((c: any) => c.name)).toEqual([
+      'engineer-knowledge', 'engineer-knowledge-eval',
+      'engineer-sessions', 'engineer-feedback',
+      'engineer-sessions-eval', 'engineer-feedback-eval',
+    ])
+    expect(cfg.collections.filter((c: any) => c.evaluation).length).toBe(3)
+    const result = validateRegistry({ adapters: [], users: [] })
     expect(result.errors).toEqual([])
     expect(result.valid).toBe(true)
-    void here
   })
 })
 

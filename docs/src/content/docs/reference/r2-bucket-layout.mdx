@@ -23,6 +23,12 @@ SAIP uses a single Cloudflare R2 bucket (configured via `storage.r2` in `saip.ya
 │       ├── processed.md          # processor intermediate text
 │       ├── content.<ext>         # legacy: pre-#198 processed text
 │       └── manifest.json
+├── collections/
+│   ├── <name>/
+│   │   ├── manifest.json
+│   │   └── sources/
+│   │       ├── <index>-git.json
+│   │       └── <index>-arxiv.json
 ├── sessions/
 │   ├── _index.json
 │   └── <session-id>/
@@ -33,6 +39,11 @@ SAIP uses a single Cloudflare R2 bucket (configured via `storage.r2` in `saip.ya
 ├── feedback/
 │   ├── _index.json
 │   └── <feedback-id>.json
+├── reviews/
+│   ├── pending/
+│   │   └── <session-id>.json
+│   └── failed/
+│       └── <review-id>.json
 ├── jobs/
 │   ├── _index.json
 │   └── <job-id>.json
@@ -147,6 +158,19 @@ fall back to it, and no re-ingestion migration is required. New writes use `sour
 | `created_at` | `string` (ISO 8601)           | Creation timestamp.                              |
 | `updated_at` | `string` (ISO 8601)           | Last update timestamp.                           |
 | `tags`       | `string[]?`                   | Optional classification tags.                    |
+| `collections` | `string[]?`                  | Knowledge collections this document belongs to.  |
+| `origin`     | `'upload' \| 'source'?`       | Whether the bytes arrived through the Data API or a collection source. |
+| `source_revision` | `string?`                | Source revision for provenance: Git commit or versioned arxiv id. |
+
+### knowledge/_rejected/\<hash\>/
+
+A rejected ingestion attempt. Processor failures (malformed PDF/DOCX, missing OCR for a scanned PDF)
+retain the original bytes at `source.<ext>` and write a `manifest.json` with `hash`, `source`,
+`source_type`, `ext`, `size_bytes`, optional `tags`, `collection`, `license`, `origin`,
+`source_revision`, `processor`, the `error { code, message }`, `bytes_retained`, `source_key` and
+`rejected_at`. These entries are never added to `knowledge/_index.json`, a library or a collection.
+Oversized uploads record the same manifest with `bytes_retained: false` and no `source_key`, because
+retaining the bytes would defeat the size limit.
 
 ## sessions/
 
@@ -188,7 +212,7 @@ Directory for non-text outputs generated during the session (images, code files,
 
 ## feedback/
 
-Stores human or automated feedback records linked to sessions, used for weighted KTO training.
+Stores human, legacy model self-rating, and structured model-review feedback records linked to sessions.
 
 ### feedback/_index.json
 
@@ -206,11 +230,61 @@ Stores human or automated feedback records linked to sessions, used for weighted
 | `id`            | `string`                  | Unique feedback record identifier.                    |
 | `session_id`    | `string`                  | Associated session ID.                                |
 | `message_id`    | `string?`                 | Specific message within the session (optional).       |
-| `reward`        | `number`                  | Scalar reward signal (within configured `reward_range`). |
+| `reward`        | `number?`                 | Scalar reward for human/self-rating records (within configured `reward_range`); absent on model-review records. |
 | `confidence`    | `number?`                 | Confidence weight for this feedback (0–1).            |
 | `dimensions`    | `Record<string, number>?` | Multi-dimensional reward breakdown.                   |
 | `feedback_text` | `string?`                 | Free-form human commentary.                           |
+| `source`        | `'human' \| 'systemone' \| 'model-review'?` | Provenance; absent is read as `human`. |
+| `approval`      | `number?`                 | Legacy model self-rating on the -5..+5 scale; requires `source: "systemone"`. |
+| `pair_message_id` | `string?`               | Human message that made a rated turn consequential. |
+| `message_index` | `number?`                 | Zero-based position of the target message in the stored conversation. |
+| `review_kind`   | `'success' \| 'reaction'?` | Model-review kind. |
+| `rating`        | `number?`                 | Decision-model reaction rating in -5..+5. |
+| `success`       | `boolean?`                | Model-review success verdict. |
+| `strengths`     | `string?`                 | What the reviewed turn did well. |
+| `guidance`      | `string?`                 | What the reviewed turn could improve. |
+| `improved_response` | `string?`             | Reviewer-supplied improved completion. |
+| `evidence_message_ids` | `string[]?`        | Message ids used as review evidence. |
+| `reviewer`      | `ReviewerProvenance?`     | Model, resolved model, task and prompt/schema versions. |
 | `created_at`    | `string` (ISO 8601)       | Record creation timestamp.                            |
+
+## reviews/
+
+Review orchestration state that is not itself a training feedback record. Complete reviews are
+written to `feedback/`; this prefix holds only pending and failed attempts.
+
+### reviews/pending/\<session-id\>.json
+
+Present while at least one review task for the session could not reach its reviewer model or resolve
+its adapter version. The gateway retries pending sessions at boot, periodically while the marker
+exists, and through [`POST /v1/data/reviews/retry`](/saip/reference/api-inference/#post-v1datareviewsretry).
+The marker is removed once every review identity has either completed or failed.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `session_id` | `string` | Session waiting for review. |
+| `tasks` | `string[]` | Review task names with outstanding work. |
+| `last_error` | `string` | Most recent model/resolution error. |
+| `updated_at` | `string` (ISO 8601) | Last retry or pending update. |
+
+### reviews/failed/\<review-id\>.json
+
+A named failed review for malformed reviewer output. No feedback record with a fabricated success,
+guidance or rating is written for this identity while this failure exists.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | `string` | Deterministic `rev-...` review id. |
+| `session_id` | `string` | Reviewed session. |
+| `message_id` | `string?` | Target message id. |
+| `message_index` | `number?` | Target message position. |
+| `review_kind` | `'success' \| 'reaction'` | Review task kind. |
+| `task` | `string` | Review task name. |
+| `reviewer` | `ReviewerProvenance` | Model reference, resolved model, task and prompt/schema versions. |
+| `evidence_message_ids` | `string[]` | Message ids used as evidence. |
+| `error` | `string` | Why the reviewer output was rejected. |
+| `raw` | `string?` | Truncated raw reviewer output, when available. |
+| `failed_at` | `string` (ISO 8601) | Failure timestamp. |
 
 ## jobs/
 
@@ -232,6 +306,11 @@ the exported rows and `jobs/<id>/dataset/manifest.json` records `sha256`, `recor
 
 The [`LearningJobRecord`](/saip/reference/api-training/#the-job-record) — status, linkage,
 dataset/config/artifact references, and the append-only `history` of transitions.
+
+The dataset export lives under `jobs/<id>/dataset/`; when model reviews shaped rows, it also contains
+`review_metadata.jsonl`, referenced by the manifest's `review_metadata` digest and not passed to the
+trainer. KTO exports carry `weight` on every row and record `kto_weights` / `kto_weight_semantics` in
+the manifest; they do not attach SFT bucket sampling fractions.
 
 **Single writer.** Only the training gateway mutates `jobs/`. Reads come from anywhere; the
 inference gateway never writes a job it did not create. This invariant is what makes the MVP's
@@ -261,6 +340,73 @@ that disappeared from config and prune its manifest.
 **Writer:** the inference gateway, on document upload/delete and on config load. **Reader:** the
 training gateway at job scope resolution. A scope that resolves to zero members fails the job
 before any configuration is materialized — training on nothing must not be reachable by typo.
+
+## collections/
+
+Knowledge collections declared in
+[`collections:` config](/saip/reference/configuration/#collections), materialized by the inference
+gateway on config load and after every upload or delete. Unlike a library, a knowledge collection's
+membership is populated by sources and uploads, not by a filter. Session and feedback collections
+are selectors resolved by the training gateway when a job is queued and have no bucket manifest.
+
+### collections/\<name\>/manifest.json
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name` | `string` | Collection identifier. |
+| `kind` | `'knowledge'` | Materialized collections are knowledge collections; session/feedback selectors are resolved into job snapshots instead. |
+| `evaluation` | `boolean` | Marks held-out evaluation data that no training strategy may attach to. |
+| `members` | `string[]` | Knowledge document ids, sorted. |
+| `count` | `number` | `members.length`. |
+| `updated_at` | `string` (ISO 8601) | Last materialization. |
+
+Membership is stored on the knowledge document manifest (`collections`) as well, so deleting a
+document can remove it from every collection. An upload to a collection that already contains the
+same content hash adds membership without storing a second copy. A collection declared but not yet
+populated still has a manifest with `count: 0`.
+
+**Writer:** the inference gateway. **Reader:** training collection resolution and the Data API.
+
+### collections/\<name\>/sources/\<index\>-git.json
+
+Last sync result for one Git source. `<index>` is the source's position in the collection's
+`sources` array. A failed pull or a per-document processing failure is recorded here rather than
+aborting the rest of the sync.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `index` | `number` | Position in the collection's `sources` array. |
+| `type` | `'git'` | Source type. |
+| `url` | `string` | Repository URL from config. |
+| `ref` | `string?` | Configured branch or tag, if any. |
+| `commit_sha` | `string?` | Resolved commit when the clone succeeded. |
+| `fetched` | `number` | Documents the source produced. |
+| `ingested` | `number` | New documents stored. |
+| `duplicates` | `number` | Content hashes already present; membership added when needed. |
+| `skipped` | `Array<{ path, reason }>` | Files excluded by extension, size or file-count limits. |
+| `errors` | `Array<{ source?, code, message, rejection_key? }>` | Source or per-document failures; processor failures carry the retained rejection manifest key. |
+| `last_synced_at` | `string` (ISO 8601) | When the sync ran. |
+
+### collections/\<name\>/sources/\<index\>-arxiv.json
+
+Last sync result and persisted search cursors for one arxiv source. Each saved search is tracked
+independently; a query, category or `full_text` change starts a fresh cursor for that search.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `index` | `number` | Position in the collection's `sources` array. |
+| `type` | `'arxiv'` | Source type. |
+| `searches` | `Array<ArxivSearchSyncResult>` | Per-search results; see below. |
+| `fetched`, `ingested`, `duplicates` | `number` | Totals across the searches. |
+| `errors` | `Array<{ source?, code, message, rejection_key? }>` | Source-level failures, plus nested search ingestion errors with rejection keys. |
+| `last_synced_at` | `string` (ISO 8601) | When the sync ran. |
+
+Each `searches[]` entry holds `query`, `categories?`, `max_results`, `from_date?`, `to_date?`,
+`full_text`, `fetched`, `ingested`, `duplicates`, `errors`, `last_synced_at`, and a `cursor` object
+with `last_published` (the newest publication timestamp seen). Counts/errors are per search; the
+sync report's `failed` counts both source-level errors and nested search errors. A failed PDF
+download appears as `pdf_fetch_failed` or `pdf_too_large` in `errors` while the fallback abstract
+document is still ingested.
 
 ## Index File Conventions
 

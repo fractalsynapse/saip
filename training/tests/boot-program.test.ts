@@ -13,6 +13,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, basename } from 'node:path'
+import { assertBuilt as assertBuiltContent } from '../../tools/assert-built.mjs'
 
 const pkgRoot = join(import.meta.dirname, '..')
 const repoRoot = join(pkgRoot, '..')
@@ -26,12 +27,9 @@ const tmp = () => mkdtempSync(join(tmpdir(), 'saip-tboot-'))
  * change broke this" when the failure is in code that no longer exists.
  */
 function assertBuilt(): void {
-  if (!existsSync(entry)) throw new Error(`${entry} is missing — run pnpm -r build before pnpm -r test`)
-  const distMtime = statSync(entry).mtimeMs
-  const stale = ['src/index.ts', 'src/plugins/learning-api.ts', 'src/lib/job-store.ts']
-    .map((f) => join(pkgRoot, f))
-    .filter((f) => existsSync(f) && statSync(f).mtimeMs > distMtime)
-  if (stale.length) throw new Error(`dist/ is older than ${stale.map((f) => basename(f)).join(', ')} — rebuild before testing the program`)
+  // Content-based (#413): compare the current source hashes against the build manifest,
+  // not wall-clock mtimes that git checkouts and parallel workers perturb.
+  assertBuiltContent(pkgRoot)
 }
 
 /**

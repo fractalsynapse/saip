@@ -16,7 +16,7 @@ class FakeVllm implements VllmBackend {
 async function bootWith(security: SaipRuntimeConfig['security']) {
   const base = (await import('../src/lib/config.js')).loadConfig(repoConfig)
   const cfg: SaipRuntimeConfig = { ...base, security }
-  const ctx = (await createApp({ storage: new MemoryStorage(), config: cfg, vllm: new FakeVllm(), latestVersion: () => 42 })) as any
+  const ctx = (await createApp({ storage: new MemoryStorage(), config: cfg, configPath: repoConfig, vllm: new FakeVllm(), latestVersion: () => 42 })) as any
   return ctx.server.app
 }
 

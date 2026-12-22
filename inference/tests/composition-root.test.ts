@@ -23,6 +23,7 @@ import { seedPromotion } from './helpers/promotion.js'
 import { MemoryStorage } from '../src/lib/backends.js'
 
 const repoConfig = fileURLToPath(new URL('../../saip.yaml', import.meta.url))
+const repoExtensions = fileURLToPath(new URL('../../.saip/extensions', import.meta.url))
 
 // Dev-mode comes from a config copy, not from injecting an auth bypass: config is data the
 // composition root legitimately reads, and bypassing it by injection would hide wiring bugs.
@@ -82,12 +83,12 @@ describe('createApp() composition root: env-selected engine backend', () => {
       // A complete promotion (files, manifest, index last), not an index alone: since #233 the gateway
       // materializes and verifies adapter bytes before serving them, so an index with no manifest is an
       // interrupted promotion and the loader refuses it rather than answering with base weights.
-      await seedPromotion(storage, 'general', 42)
-      const ctx = (await createApp({ configPath: devModeConfig(), storage })) as any
+      await seedPromotion(storage, 'engineer', 42)
+      const ctx = (await createApp({ configPath: devModeConfig(), storage, env: { ...process.env, SAIP_EXTENSIONS_DIR: repoExtensions } })) as any
 
       const res = await ctx.apiChat.app.request('/v1/chat/completions', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ model: 'general', messages: [{ role: 'user', content: 'hi' }], max_tokens: 8 }),
+        body: JSON.stringify({ model: 'engineer', messages: [{ role: 'user', content: 'hi' }], max_tokens: 8 }),
       })
 
       expect(res.status).toBe(200)
@@ -107,10 +108,10 @@ describe('createApp() composition root: env-selected engine backend', () => {
       // is the canonical zero-padded form of the adapter convention (#233). `chats`, not `seen[0]`:
       // the load registration now precedes the chat call, so positional indexing here would assert
       // against whichever request happened to arrive first.
-      expect(chats[0].body.model).toBe('general@000042')
+      expect(chats[0].body.model).toBe('engineer@000042')
       // The registration carries the padded name too — engine, cache dir and bucket prefix agree.
       const reg = seen.find((r) => r.path.endsWith('/load_lora_adapter'))!
-      expect(reg.body.lora_name).toBe('general@000042')
+      expect(reg.body.lora_name).toBe('engineer@000042')
     } finally {
       if (saved === undefined) delete process.env.SAIP_VLLM_BASE_URL
       else process.env.SAIP_VLLM_BASE_URL = saved
@@ -124,7 +125,7 @@ describe('createApp() composition root: env-selected engine backend', () => {
       // Storage is opted into by name — the composition root reads it as data, exactly as it
       // reads configPath. What stays un-injected is the collaborator this file is about: the
       // engine backend, resolved from SAIP_VLLM_BASE_URL by production code.
-      const ctx = (await createApp({ configPath: devModeConfig(), env: { SAIP_STORAGE: 'memory' } })) as any
+      const ctx = (await createApp({ configPath: devModeConfig(), env: { ...process.env, SAIP_STORAGE: 'memory', SAIP_EXTENSIONS_DIR: repoExtensions } })) as any
       const res = await ctx.apiChat.app.request('/v1/chat/completions', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] }),
@@ -145,11 +146,11 @@ describe('createApp() composition root: env-selected engine backend', () => {
       // A complete promotion (files, manifest, index last), not an index alone: since #233 the gateway
       // materializes and verifies adapter bytes before serving them, so an index with no manifest is an
       // interrupted promotion and the loader refuses it rather than answering with base weights.
-      await seedPromotion(storage, 'general', 42)
-      const ctx = (await createApp({ configPath: devModeConfig(), storage })) as any
+      await seedPromotion(storage, 'engineer', 42)
+      const ctx = (await createApp({ configPath: devModeConfig(), storage, env: { ...process.env, SAIP_EXTENSIONS_DIR: repoExtensions } })) as any
       const res = await ctx.apiChat.app.request('/v1/chat/completions', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ model: 'general', messages: [{ role: 'user', content: 'hi' }], max_tokens: 4 }),
+        body: JSON.stringify({ model: 'engineer', messages: [{ role: 'user', content: 'hi' }], max_tokens: 4 }),
       })
       expect(res.status).toBe(503)
       expect((await res.json()).error.code).toBe('backend_unavailable')
@@ -180,7 +181,7 @@ describe('secret resolution reaches the encrypted store (#93)', () => {
     // one it was handed is not testable, only accidentally passing.
     const ctx = (await createApp({
       configPath: devModeConfig(),
-      env: { ...env, SAIP_STORAGE: 'memory', SAIP_R2_BUCKET: '' },
+      env: { ...env, SAIP_STORAGE: 'memory', SAIP_R2_BUCKET: '', SAIP_EXTENSIONS_DIR: repoExtensions },
     })) as any
     // The gateway's own secrets service — the wired default, not an injected provider.
     const value = await ctx.secrets.get('SAIP_R2_BUCKET')
@@ -188,7 +189,7 @@ describe('secret resolution reaches the encrypted store (#93)', () => {
   })
 
   it('exposes the secret-access gateway as a Cordis service', async () => {
-    const ctx = (await createApp({ configPath: devModeConfig(), env: { SAIP_STORAGE: 'memory' } })) as any
+    const ctx = (await createApp({ configPath: devModeConfig(), env: { ...process.env, SAIP_STORAGE: 'memory', SAIP_EXTENSIONS_DIR: repoExtensions } })) as any
     const gw = ctx.secretAccess
     expect(gw).toBeTruthy()
     expect(typeof gw.explain).toBe('function')

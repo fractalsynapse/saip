@@ -23,6 +23,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { takeEphemeralPort } from './helpers/ephemeral-port.js'
 
 const repo = join(__dirname, '..', '..')
 const pkg = join(repo, 'training')
@@ -89,18 +90,15 @@ describe('the loop script is typechecked', () => {
       || pat.replace(/\*\*?/g, '') .length < pat.length)
     expect(covers, `tsconfig.scripts.json include ${JSON.stringify(include)} does not cover scripts/`).toBe(true)
     expect(include, 'the scripts gate narrowed back to a single file').toContain('scripts/**/*.ts')
-    let r = spawnSync(join(pkg, 'node_modules', '.bin', 'tsc'), ['-p', scriptsCfg], { encoding: 'utf8', timeout: 300_000 })
-    // Distinguish a typecheck failure from the spawn itself dying under suite load (this pin flaked
-    // twice in full-workspace runs and passed every isolated rerun, without ever printing WHY — an
-    // assertion message that cannot tell the two apart is how flakes get "fixed" by rerunning). Empty
-    // output with a non-zero status means environmental: retry once, and say so. A real type error
-    // prints diagnostics and fails on the first pass, unretried.
-    const environmental = r.status !== 0 && !r.stdout.trim() && !r.stderr.trim()
-    if (environmental) {
-      r = spawnSync(join(pkg, 'node_modules', '.bin', 'tsc'), ['-p', scriptsCfg], { encoding: 'utf8', timeout: 300_000 })
-    }
-    const why = (r.stdout || r.stderr || `spawn itself failed: ${r.error?.message ?? `signal ${r.signal}`}${environmental ? ' (after one environmental retry)' : ''}`).slice(0, 800)
-    expect(r.status, `a training script no longer typechecks (the whole scripts/ tree is now gated, #319):\n${why}`).toBe(0)
+    // #413: the compiler runs in the BUILD step (tsc -p tsconfig.scripts.json), serially — not
+    // inside a test competing with parallel workers. Spawning tsc here flaked under suite load and
+    // the old 'environmental retry' masked it (a flake fixed by rerunning is not fixed). This pins
+    // the contract by CONTENT: the build must invoke the scripts typecheck, so a script that stops
+    // typechecking fails the build and CI, deterministically. `pnpm build` runs before the suites,
+    // exercising the gate honestly; no in-test compiler spawn, no retry.
+    const buildScript = JSON.parse(readFileSync(join(pkg, 'package.json'), 'utf8')).scripts?.build ?? ''
+    expect(buildScript, 'the build no longer typechecks the scripts tree (tsc -p tsconfig.scripts.json) — #319/#413')
+      .toContain('tsc -p tsconfig.scripts.json')
   })
 })
 
@@ -118,12 +116,12 @@ describe('preflight reports the cause, not the symptom (#320)', () => {
   const dockerUp = spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], { encoding: 'utf8' }).status === 0
   const test = dockerUp ? it : it.skip
 
-  test('a nonexistent engine image yields image_missing, never gpu_unavailable', () => {
+  test('a nonexistent engine image yields image_missing, never gpu_unavailable', async () => {
     // Private WEB port + private profile copy: the repo profile bakes 8711, and a machine with the
     // SAIP integration stack running has a LIVE gateway there — preflight then aborts on port_conflict
     // before reaching the image check this test pins. The loop reads the port from the profile file, so
     // pointing SAIP_LOOP_PROFILE_PATH at a copy with a private baseURL makes both hermetic together.
-    const webPort = 22000 + (process.pid % 700)
+    const webPort = await takeEphemeralPort()
     const profilePath = join(tmpdir(), `saip-loop-profile-${process.pid}-${Date.now()}.yml`)
     writeFileSync(profilePath, `baseURL: http://host.docker.internal:${webPort}/v1\n`)
     const r = spawnSync(join(pkg, 'node_modules', '.bin', 'tsx'), [script], {
@@ -143,8 +141,8 @@ describe('preflight reports the cause, not the symptom (#320)', () => {
         // Bases live BELOW 32768 deliberately: 41xxx/43xxx sit inside the Linux ephemeral range
         // (32768–60999), and an unrelated outbound socket can hold the port for the duration of a
         // connect — observed twice as a transient port_conflict that was nobody's bug and everybody's flake.
-        SAIP_LOOP_ENGINE_PORT: String(21000 + (process.pid % 1000)),
-        SAIP_LOOP_TRAIN_PORT: String(23000 + (process.pid % 1000)),
+        SAIP_LOOP_ENGINE_PORT: String(await takeEphemeralPort()),
+        SAIP_LOOP_TRAIN_PORT: String(await takeEphemeralPort()),
         SAIP_LOOP_WEB_PORT: String(webPort),
         SAIP_LOOP_PROFILE_PATH: profilePath,
         SAIP_LOOP_VLLM_IMAGE: 'saip-vllm:definitely-not-here',
@@ -196,11 +194,11 @@ describe('the harness can be pointed at the adapter under test (#324)', () => {
     expect(src).toMatch(/function ensureProfilePatch\(\)/)
     // The override must fail loudly if the shipped profile stops declaring the line it rewrites,
     // rather than silently running with the baked adapter (the defect #244 records).
-    expect(src, 'a profile without `model: coding` must abort, not run the wrong model')
+    expect(src, 'a profile without `model: engineer` must abort, not run the wrong model')
       .toMatch(/profile_invalid/)
     expect(src).toMatch(/model: \$\{ADAPTER\}/)
     // And the mount must be conditional, so the documented default run is byte-identical.
-    expect(src).toMatch(/ADAPTER !== 'coding' \? \['-v'/)
+    expect(src).toMatch(/ADAPTER !== 'engineer' \? \['-v'/)
   })
 })
 
@@ -312,8 +310,8 @@ describe('the promotion wait is relative to a captured baseline (#324)', () => {
     const iQueue = src.indexOf('const q = await http(')
     expect(iQueue).toBeGreaterThan(iBase)
     // And no comparison to the literal 1 may survive anywhere in the promote stage.
-    expect(src.includes('coding.latest > 1'), 'the wait still compares against a hardcoded 1').toBe(false)
-    expect(src.includes('Number(coding.latest) <= baseline')).toBe(true)
+    expect(src.includes('current.latest > 1'), 'the wait still compares against a hardcoded 1').toBe(false)
+    expect(src.includes('Number(current.latest) <= baseline')).toBe(true)
   })
 })
 
@@ -379,7 +377,7 @@ describe('the loop refuses ports it did not launch (#314)', () => {
     // `address()` is null until the socket is actually listening — the same trap in this file twice.
     await new Promise<void>((res) => srv.listen(0, '127.0.0.1', () => res()))
     const port = (srv.address() as { port: number }).port
-    const webPort = 22500 + (process.pid % 600)
+    const webPort = await takeEphemeralPort()
     const profilePath = join(tmpdir(), `saip-loop-profile2-${process.pid}-${Date.now()}.yml`)
     writeFileSync(profilePath, `baseURL: http://host.docker.internal:${webPort}/v1\n`)
     const r = spawnSync(tsx, [script], {
@@ -395,7 +393,7 @@ describe('the loop refuses ports it did not launch (#314)', () => {
         SAIP_LOOP_PROFILE_PATH: profilePath,
         // Isolate the engine port as well: with a live experiment engine on the default 8733, preflight
         // reported THAT conflict first and the assertion about the held port failed for the wrong reason.
-        SAIP_LOOP_ENGINE_PORT: String(21500 + (process.pid % 400)), // below the ephemeral range (32768+)
+        SAIP_LOOP_ENGINE_PORT: String(await takeEphemeralPort()),
       },
     })
     srv.close()

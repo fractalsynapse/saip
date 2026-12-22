@@ -41,6 +41,8 @@ export interface ApiCoreConfig {
    * the sub-app directly; production always passes it (index.ts).
    */
   authMiddleware?: MiddlewareHandler<any>
+  /** Metrics sink for GET /metrics (#403), injected like the loader: absent = empty exposition. */
+  metrics?: { exposition(): string }
 }
 
 declare module 'cordis' {
@@ -103,6 +105,14 @@ export class ApiCoreService extends Service {
       const before = loader.list().length
       loader.reset()
       return c.json({ evicted: before, remaining: loader.list().length }, 200)
+    })
+
+    // #403: bearer-guarded Prometheus exposition, same posture as the training gateway. The
+    // engine's native /metrics is upstream's surface and stays as vLLM ships it; this is SAIP's.
+    if (this.cfg.authMiddleware) (this.app as any).use('/metrics', this.cfg.authMiddleware)
+    this.app.get('/metrics', (c) => {
+      const body = this.cfg.metrics?.exposition() ?? ''
+      return c.body(body ? `${body}\n` : '', 200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' })
     })
 
     this.app.get('/v1/adapters', async (c) => {
@@ -170,16 +180,22 @@ export class ApiCoreService extends Service {
       return c.json({ name, artifactId: out.artifactId, record: compiler.recordFor(out.plan) })
     })
 
-    this.app.get('/v1/models', (c) =>
-      c.json({
+    this.app.get('/v1/models', (c) => {
+      // Profile-based deployments advertise only model profiles. A composite profile is the public
+      // model; its leg adapters are implementation components. Legacy configs with no profile
+      // definitions keep their previous listing so an old adapter config remains operable.
+      const publicAdapters = adapters.some((a) => a.profile)
+        ? adapters.filter((a) => a.profile)
+        : adapters
+      return c.json({
         object: 'list',
-        data: adapters.map((a) => ({
+        data: publicAdapters.map((a) => ({
           id: a.name,
           object: 'model',
           scope: a.scope,
           composite: !!a.composite,
         })),
-      }),
-    )
+      })
+    })
   }
 }

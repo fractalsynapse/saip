@@ -15,6 +15,12 @@ export function serveVersionFor(
   latestFor: (name: string) => number | undefined,
 ): string {
   const { name, version } = parseRef(ref)
+  // A retired alias whose lineage still exists in storage must not be servable. Membership is
+  // decided by the current registry: removing an adapter from config is what retires it.
+  const def = adapters.find((a) => a.name === name)
+  if (!def) {
+    throw new Error(`unknown adapter "${name}": no such adapter is declared in this deployment`)
+  }
   // An explicit numeric pin is normalized to the padded form rather than passed through verbatim.
   //
   // It was `return \`${name}@${version}\`` before #233, which meant one adapter had two engine names:
@@ -32,7 +38,6 @@ export function serveVersionFor(
     return `${name}@${pad(Number(digits))}`
   }
 
-  const def = adapters.find((a) => a.name === name)
   const isComposite = !!def?.composite || def?.trainable === false
   const v = latestFor(name)
   if (v == null) {

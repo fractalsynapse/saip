@@ -54,6 +54,7 @@ window where the card belongs to training.
 | `SAIP_TRAINING_PORT` | `training.port` from `saip.yaml` (8001) | Listen port |
 | `SAIP_TRAINING_RUN` | unset | When `1`, poll for `queued` jobs and execute them one at a time |
 | `SAIP_TRAINING_POLL_SECONDS` | `5` | Interval between claims while running |
+| `SAIP_PROFILE_AUTOMATION_INTERVAL_MS` | `60000` in the training binary; off for library/test construction unless set | Recurring tick that consumes durable dirty collection markers and runs affected profiles; `0` disables it |
 | `SAIP_TRAINING_DATA_DIR` | — | Host directory mirrored to the worker's `/app/data`; unset means no mirror |
 | `SAIP_ADAPTER_OUTPUT_DIR` | — | Host directory for `/app/output`; unset means no artifact is found |
 
@@ -81,8 +82,9 @@ The SAIP platform separates concerns across two gateways with **R2 as the handof
 │  Document Processors        │          │  Training Strategy Plugins  │
 │  ├─ markdown-processor      │          │  ├─ knowledge_embedding     │
 │  ├─ code-processor          │          │  ├─ corrective_sft          │
-│  ├─ pdf-processor (stub)    │          │  ├─ weighted_kto            │
-│  └─ jsonl-processor         │          │  └─ (future strategies...) │
+│  ├─ pdf-processor           │          │  ├─ weighted_kto            │
+│  ├─ docx-processor          │          │  └─ (future strategies...) │
+│  └─ jsonl-processor         │          │                             │
 │                             │          │                             │
 │  Writes processed data ──────────► R2 ◄──── Reads processed data    │
 │                             │          │                             │
@@ -92,7 +94,7 @@ The SAIP platform separates concerns across two gateways with **R2 as the handof
 
 ### Why This Separation
 
-Document processing often requires model inference — OCR via Marker for PDFs, code analysis, structured extraction. Running these processors on the training GPU would compete with training workloads. By placing the Data API and document processors in the inference gateway:
+Document processing can require model inference — for example OCR for scanned PDFs or structured extraction. Running these processors on the training GPU would compete with training workloads. By placing the Data API and document processors in the inference gateway:
 
 - The **inference GPU** handles both model serving and document processing during awake mode
 - The **training GPU** is 100% dedicated to Axolotl fine-tuning jobs
@@ -109,8 +111,8 @@ The training gateway orchestrates the flow:
 ```
 R2 (processed data) ──→ Training Strategy Plugins
                          ├── knowledge_embedding → pretrain rows ({text}) from uploaded documents
-                         ├── corrective_sft      → feedback-weighted SFT datasets
-                         ├── weighted_kto        → KTO pairs with per-bucket weights (registered #307)
+                         ├── corrective_sft      → human verdicts + success-review SFT datasets
+                         ├── weighted_kto        → human verdicts + reaction ratings as KTO pairs (registered #307)
                          └── ...extensible
                                 ↓
                           Axolotl Runner
@@ -132,26 +134,92 @@ R2 (processed data) ──→ Training Strategy Plugins
 
 Type-aware parsing (the operator's design: markdown, code, and model-assisted structuring per file type) is the intended next step and replaces only step 2; the verbatim-reassembly invariant applies to whatever replaces it.
 
+### How `corrective_sft` uses reviews (#422)
+
+`corrective_sft` still trains on human arrows and legacy `systemone` self-ratings exactly as before:
+human arrows weight by `|reward| / 3`, and self-ratings by `|approval| / 5`, with the sign choosing
+`correct` vs `corrected`. It now also consumes success-review feedback (`source: "model-review"`,
+`review_kind: "success"`).
+
+- A successful turn trains on its original assistant content unless the reviewer supplied an
+  `improved_response`, in which case the improved response is the target.
+- An unsuccessful turn with an `improved_response` trains on that improved response. An unsuccessful
+  turn without one is not a training target; the strategy emits it as `corrected` so the exporter
+  places it in the rejected sidecar rather than training the wrong answer.
+- Review targets carry weight `1`. When a message also has a human verdict, the human verdict still
+  supplies the label and weight; the review's guidance remains on the row.
+- Rows retain the reviewer's `strengths`, `guidance`, improved response, task and reviewer identity in
+  the row's `review` object. The exported Alpaca rows include that object, and the dataset manifest
+  records `guidance_records` and the `review_metadata` sidecar described below.
+- Joins use `message_id` or `message_index`, so a review of a session message without an exported id
+  still reaches its target.
+
 ### How `weighted_kto` weights a verdict (#307)
 
-Axolotl has **no per-sample weight** for KTO: `kto_desirable_weight` and `kto_undesirable_weight` are the
-only two knobs (verified in the installed package, `config.py:1457-1462`; no `kto_tag` column exists in the
-tree). Magnitude therefore reaches the trainer as **dataset files** — one per class × bucket, named
-`kto_desirable_strong.jsonl`, `kto_undesirable_light.jsonl`, and so on — each carrying a `weight` derived
-from `training.methods.weighted_kto.magnitude_weights` (`saip.yaml:208`). A row is a pair of
-`prompt` / `completion` / `label` (`KTODataset`, `utils/schemas/datasets.py:325`), where `label` is the
-boolean the trainer reads, so the JSON column names here are not ours to choose.
+TRL's stock KTO loss applies only two **global** class factors (`kto_desirable_weight` and
+`kto_undesirable_weight`) and has no per-sample weight. The SAIP worker image therefore ships a custom
+trainer, `saip_kto.SaipKTOTrainer`, selected by the generated config's `trainer_cls`, with a collator that
+carries each row's `weight` into the batch. The trainer applies that weight to the per-example KTO loss
+before the batch mean, while the global class factors still multiply each class.
+
+A KTO row is `prompt` / `completion` / `label` / `weight`; `label` is the boolean the trainer reads
+(`KTODataset`, `utils/schemas/datasets.py:325`) and `weight` is the row's loss multiplier. Files may still
+be grouped by class and magnitude for deterministic naming and audit, but no dataset-level sampling
+fraction is presented or applied as the per-example weight. A row without a numeric, non-negative
+`weight` is rejected rather than silently defaulting to unweighted training.
 
 - `↑` (reward `+3`) ⇒ `label: true`; `↓` (`-3`) ⇒ `label: false`. **Neither is discarded**: the downvote is
-  the undesirable class, which is half of what preference tuning learns from (#294).
-- A turn carrying both a human arrow and a model self-rating (#299) is classed by the **human** verdict, and
-  the self-rating is stored on the row's `dimensions.systemone_approval` — the same precedence `corrective_sft`
-  uses (#302), so the two strategies cannot disagree about whose judgement counts.
-- The generated config sets `rl: kto`, `remove_unused_columns: false` and `sample_packing: false`, which the
-  installed validator **requires** (`validation.py:1189-1193` raises otherwise). It never emits
-  `dataset_type: kto` — that spelling does not exist.
+  the undesirable class, which is half of what preference tuning learns from (#294). A human arrow's row
+  weight is `|reward| / 3`; a legacy `systemone` approval uses `|approval| / 5`.
+- The strategy now also consumes reaction-rating reviews (`source: "model-review"`,
+  `review_kind: "reaction"`). A reaction's `rating` on −5..+5 gives the label and magnitude: its sign
+  chooses desirable/undesirable and `|rating| / 5` is the row weight. Human verdicts take precedence
+  over reaction ratings, which take precedence over legacy `systemone` self-ratings.
+- A turn carrying both a human arrow and a model verdict (#299) is classed by the **human** verdict, and the
+  model verdict is retained as a dimension (`systemone_approval` or `model_review_rating`) — the same
+  precedence `corrective_sft` uses (#302), so the two strategies cannot disagree about whose judgement counts.
+- The training prompt is the context before the assistant response. The following human message is
+  evidence for the label, not text the model sees at inference, so it is excluded from the prompt.
+  The sampled completion remains the original assistant response.
+- **Optional improved completion:** with the strategy/leg parameter
+  `params.include_improved_response: true`, a reaction review carrying a non-empty
+  `improved_response` also emits a second row whose completion is that improved response. That row is
+  desirable (`label: true`), keeps the same rating-derived weight/bucket and prompt context as the
+  original, and records `review.content_source: "improved"`. Without the parameter only the original
+  completion is emitted; an enabled parameter that finds no improved completion records a strategy
+  note instead of failing silently. The shipped `engineer-preference` leg enables this option.
+- Review `guidance`, any `improved_response` and reviewer provenance are carried into the dataset
+  contract through the `review_metadata` sidecar; the KTO trainer reads only
+  `prompt` / `completion` / `label` / `weight`.
+- The generated config sets `rl: kto`, `remove_unused_columns: false`, `sample_packing: false` and
+  `trainer_cls: saip_kto.SaipKTOTrainer`. The validator **requires** `remove_unused_columns: false`
+  (`validation.py:1189-1193` raises otherwise) and never accepts a `dataset_type: kto` spelling — that
+  spelling does not exist. The worker image must be rebuilt from `training/Dockerfile.worker` so the
+  custom module is present; an image without it fails the job instead of silently running unweighted.
+- The manifest records `kto_weights` (the global class factors) and `kto_weight_semantics` (`field: weight`,
+  applied before the batch mean, global factors listed, `sampling_fractions_used: false`). It does not
+  claim SFT dataset-sampling fractions for KTO files.
 - `training.methods.weighted_kto.enabled: false` removes the strategy from the accepted list at the
   composition root rather than leaving a name that resolves to nothing (#196b).
+
+### Dataset review metadata
+
+When any exported row came from a model review, the exporter writes
+`jobs/<id>/dataset/review_metadata.jsonl`. Each line records the row's `session_id`, `message_id`,
+`created_at`, `label`, `weight`, `bucket` and its `review` object (id, kind, success/rating,
+strengths, guidance, improved response, task, reviewer model/version and prompt/schema versions,
+plus `content_source: original|improved`).
+
+The dataset manifest records:
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `guidance_records` | `number?` | Count of rows carrying non-empty reviewer guidance. Present when greater than zero. |
+| `improved_response_records` | `number?` | Count of rows whose content is a reviewer-improved response (`review.content_source: improved`), including KTO desirable examples. Present when greater than zero. |
+| `review_metadata` | `{ key, sha256, records }?` | Location, digest and line count of the review metadata sidecar. Present when any row has review metadata. |
+
+The sidecar is audit metadata and is not passed to Axolotl. SFT target rows also include the same
+`review` object directly. The KTO trainer reads `prompt`, `completion`, `label` and `weight`.
 
 ```
 
@@ -200,6 +268,10 @@ than accepting a job that would resolve no data (#322): `knowledge_embedding` re
 `[documents]` (`saip.yaml:128-133`). The check is derived from the installed plugins' `consumes`, so it
 cannot drift from what is actually registered (#196b).
 
+When the adapter declares `training.collections`, those named collections are authoritative for job
+membership: the job inherits them by default, and the request may select a non-empty subset with
+`collections`. A legacy adapter with no `training.collections` keeps resolving inherited `data_scopes`.
+
 
 Trigger a new training job. Jobs target a **leaf adapter** in the registry; when `strategy` and data selection are omitted, they are inherited from the adapter's declared [training linkage](/saip/reference/adapter-definitions/#training-linkage-training).
 
@@ -219,12 +291,13 @@ non-destructive — the job stays `queued`, and `POST /v1/learning/jobs/:id/canc
 |-----------------|----------|----------|------------------------------------------------------|
 | `adapter`       | `string` | No       | Target adapter name from the registry. Defaults to the caller's `users[].adapters.training`. Must be a leaf — composites return `422`. |
 | `strategy`      | `string` | No       | Registered training strategy plugin. Defaults to the adapter's declared `training.strategy`. |
-| `data_ids`      | `string[]` | No     | Explicit document/session/feedback IDs, ANDed with the adapter's declared `data_scopes`. Matching nothing is `422 empty_scope`, not an empty dataset. |
+| `collections`   | `string[]` | No     | Non-empty subset of the adapter's `training.collections`; omitted inherits all of them. Selecting a collection the adapter does not attach, or sending `collections` for an adapter without a collection declaration, is `422 collection_not_attached`. Resolution snapshots the member keys on the job. |
+| `data_ids`      | `string[]` | No     | Explicit document/session/feedback IDs, ANDed with the job's selected collection membership (or the adapter's declared `data_scopes` for a legacy job). Matching nothing is `422 empty_scope`, not an empty dataset. |
 | `params`        | `object`   | No     | Axolotl overrides for this job. Keys must be fields the training image declares (`epochs` is accepted as SAIP's documented alias for `num_epochs`); an unknown name is `422 config_failed` naming it, never silently ignored (#230). |
 | `params`        | `object` | No       | Strategy-specific parameter overrides (defaults merge from the adapter's `training.params`). |
 
 :::note[Adapter → Strategy → Data Path]
-The registry is what makes this chain explicit: `user → users[].adapters.training → adapter definition → training.strategy + training.data_scopes → matching strategy plugin → dataset`. A job that names only an adapter inherits everything else; explicit fields override per-job for experimentation.
+The registry is what makes this chain explicit: `user → users[].adapters.training → adapter definition → training.strategy + training.data_scopes/collections → matching strategy plugin → dataset`. A job that names only an adapter inherits everything else; explicit fields override per-job for experimentation.
 :::
 
 ### Response `202 Accepted`
@@ -237,11 +310,16 @@ notification, the object in storage is the truth.
 {
   "id": "train-20261125-lx3k9q-4f2a",
   "caller": "adrian",
-  "adapter": "northstar-project",
-  "strategy": "corrective_sft",
-  "data_scopes": ["sessions", "feedback"],
-  "params": {},
-  "inherited": { "strategy": true, "data_scopes": true },
+    "adapter": "northstar-project",
+    "strategy": "corrective_sft",
+    "data_scopes": ["sessions", "feedback"],
+    "collections": ["northstar-sessions", "northstar-human-feedback"],
+    "resolved_collections": [
+      { "name": "northstar-sessions", "kind": "sessions", "keys": ["sessions/s-1/conversation.jsonl"] },
+      { "name": "northstar-human-feedback", "kind": "feedback", "keys": ["feedback/fb-1.json"] }
+    ],
+    "params": {},
+    "inherited": { "strategy": true, "data_scopes": true, "collections": true },
   "status": "queued",
   "history": [{ "at": "2026-11-25T12:00:00Z", "status": "queued" }],
   "created_at": "2026-11-25T12:00:00Z",
@@ -257,15 +335,21 @@ notification, the object in storage is the truth.
 | `404` | `adapter_not_found` | Adapter not in the registry |
 | `422` | `composite_not_trainable` | `adapter` names a composite (`trainable: false`) |
 | `422` | `unknown_strategy` | `strategy` is not a registered plugin |
+| `422` | `invalid_collections` | `collections` is not a non-empty list of unique strings |
+| `422` | `collection_not_attached` | The request selects a collection the adapter does not declare, or sends `collections` for an adapter with no collection declaration |
 | `422` | `forbidden_param` | A `params` key matches `token`/`secret`/`key`/`passw` — see the redaction rule below |
 | `422` | `unknown_scope` | An inherited `data_scopes` entry is not `sessions`, `feedback`, `documents` or `library:<name>` |
 | `422` | `library_not_found` | `library:<name>` has no materialized manifest at `libraries/<name>/manifest.json` |
+| `422` | `collection_not_found` | A selected collection name is not declared in `collections:` |
+| `422` | `collection_not_materialized` | A selected knowledge collection has no readable manifest yet; run its ingestion/sync first |
+| `422` | `invalid_collection_selector` | A saved selector uses fields unsupported by its collection kind or malformed values |
+| `422` | `evaluation_collection` | A selected collection is marked `evaluation: true` and cannot feed training |
 | `422` | `empty_scope` | A scope resolved to zero records (no sessions, no feedback, an empty library, or `data_ids` that match nothing) |
 | `422` | `method_disabled` | `training.methods.<strategy>.enabled: false` in this deployment's profile — no job record is created (#230) |
 
 :::note[A refusal is still a record]
-Queueing resolves the adapter's `data_scopes` against storage **before** accepting the job, so a typo
-in a scope name or an empty corpus is a `422` at the boundary instead of a training run that reports
+Queueing resolves the adapter's `data_scopes` or selected collections against storage **before** accepting the job, so a typo
+in a scope or collection name or an empty corpus is a `422` at the boundary instead of a training run that reports
 success after un-learning behavior. The refusal is still written to `jobs/<id>.json` with
 `status: 'failed'` and the structured error, and it appears in the list routes: an operator asking
 "why is there no job for that attempt" gets an answer. Nothing is emitted on
@@ -288,6 +372,10 @@ message alone.
 |------|-------|---------|
 | `interrupted` | boot | The record said `running` when the gateway started. It is not resumed; re-run as a new job. |
 | `empty_scope` | P1 | A declared scope resolved to zero records. Refused at the API before the job is queued. |
+| `collection_not_found` | P1 | A selected collection name is not declared. Refused at the API. |
+| `collection_not_materialized` | P1 | A selected knowledge collection has no materialized manifest. Refused at the API. |
+| `invalid_collection_selector` | P1 | A saved selector is invalid for its collection kind. Refused at the API. |
+| `evaluation_collection` | P1 | A selected collection is marked held-out/evaluation. Refused at the API. |
 | `method_disabled` | P1 | The strategy's `training.methods.<strategy>.enabled` is false in the loaded profile. The section is read at the composition root, so the deployment file is the control (#230). |
 | `config_failed` (`unknown_field: …`) | P4 | A job or adapter param is not a field the training image's Axolotl declares. Refused rather than written, because Axolotl ignores unknown keys silently — the guard's source is `training/fixtures/axolotl-config-fields.json` (#230). |
 | `unknown_scope` | P1 | A `data_scopes` entry is not one of the known scope names. |
@@ -310,7 +398,9 @@ attempts rather than only the last.
 `data_scopes` is inherited from the adapter definition (the request offers no override, which is why
 `inherited.data_scopes` is `true` by construction). At queue time the training gateway resolves each
 entry through the shared `StorageProvider` seam — never a concrete client — so the same code path runs
-against memory in tests, the in-process fake in CI, and R2 in production:
+against memory in tests, the in-process fake in CI, and R2 in production. For adapters that declare
+`training.collections`, the selected collections are authoritative: each resolves to its member keys
+and the snapshot is recorded in `resolved_collections`.
 
 | Scope | Resolves to |
 |---|---|
@@ -318,6 +408,19 @@ against memory in tests, the in-process fake in CI, and R2 in production:
 | `feedback` | every `feedback/<id>.json` |
 | `documents` | one object per knowledge document, preferring `processed.md`, then `source.<ext>`, then the legacy `content.<ext>` |
 | `library:<name>` | the member keys recorded in `libraries/<name>/manifest.json`, verified present |
+
+Named collections resolve by kind:
+
+| Collection kind | Resolves to |
+|---|---|
+| `knowledge` | the preferred object for each member in `collections/<name>/manifest.json` (the inference gateway materializes that manifest) |
+| `sessions` | `sessions/<id>/conversation.jsonl` selected by `session_ids`, `since` and `until` against the session manifest's `started_at` |
+| `feedback` | `feedback/<id>.json` selected by `session_ids`, `since`/`until` against `created_at`, `sources` and `review_kinds` |
+
+Session and feedback selectors are resolved by the training gateway from the collection definitions
+in `saip.yaml`; they do not have a materialized manifest. An absent source on an older feedback
+record is treated as `human`, matching the Data API. A selected collection that resolves to zero
+members fails with `422 empty_scope`, and the job record is kept as `failed`.
 
 Libraries are declared in [`libraries:` config](/saip/reference/configuration/#libraries) and
 materialized by the inference gateway, which owns the knowledge index; the manifest records the filter
@@ -338,11 +441,14 @@ the training gateway writes here.
 |-------|------|-------|
 | `id` | `string` | `train-<YYYYMMDD>-<base36-ms>-<base36-rand4>`. Unique across restarts — the previous counter reset on boot and minted duplicates. |
 | `caller` | `string?` | Authenticated principal, from the existing bearer path |
-| `adapter`, `strategy`, `data_scopes`, `data_ids`, `params` | — | Copied verbatim from the resolved job, which is also what the API already returned; persistence does not invent a second shape |
-| `inherited` | `{ strategy: boolean, data_scopes: boolean }` | Whether each came from the adapter declaration or the request |
+| `adapter`, `strategy`, `data_scopes`, `data_ids`, `collections`, `params` | — | Copied verbatim from the resolved job, which is also what the API already returned; persistence does not invent a second shape |
+| `profile`, `profile_run_id` | `string?` | Present when profile orchestration queued the job; names the profile and durable run |
+| `input_fingerprint` | `string?` | SHA-256 of the strategy definition and resolved/current collection inputs used to skip unchanged legs and avoid duplicate active jobs |
+| `resolved_collections` | `Array<{ name, kind, keys }>?` | Snapshot of the selected collections' member keys, recorded when the job is accepted. Strategies read this snapshot rather than re-resolving against storage. |
+| `inherited` | `{ strategy: boolean, data_scopes: boolean, collections?: boolean }` | Whether each came from the adapter declaration or the request |
 | `status` | `'queued' \| 'running' \| 'succeeded' \| 'failed' \| 'cancelled'` | There is no `completed` state; the runner produces `succeeded` |
 | `error` | `{ code, message }?` | Structured, e.g. `interrupted`, `no_artifact`, `training_oom` |
-| `dataset` | `{ key, sha256, records, format }?` | The `sha256` is the determinism proof for the export |
+| `dataset` | `{ key, sha256, records, format, guidance_records?, improved_response_records?, review_metadata?, kto_weights?, kto_weight_semantics? }?` | The `sha256` is the determinism proof for the export; review guidance and its sidecar digest augment it when reviews shaped rows, and KTO exports record global factors plus per-example weight semantics |
 | `config` | `{ key, sha256 }?` | Materialized `axolotl.yaml` |
 | `artifact` | `{ prefix, base_model }?` | Worker output directory |
 | `version` | `number?` | Assigned **only** at promotion; links back through the adapter index |
@@ -569,18 +675,120 @@ success code is the failure mode this repository keeps paying for (#230, #233, #
 |---|---|---|
 | `404` | `not_composite` | The named adapter has no `composite:` block; composites are derived, leaves are trained. |
 | `422` | `merge_unsupported` | `merge` is not `weighted_linear`. |
-| `422` | `merge_component_missing` | A component has no promoted artifact at the named version. |
+| `422` | `merge_component_missing` | A component has no promoted model or config artifact at the named version. |
+| `422` | `merge_component_invalid` | A component's adapter config is not readable JSON or has no positive integer `r`. |
+| `422` | `merge_rank_exceeds_serving` | The merged rank implied by the components, or reported by the worker, exceeds the smallest declared LoRA-enabled serving profile `max_lora_rank`. |
 | `502` | `merge_failed` | The worker's merge script exited non-zero; its stderr tail is preserved. |
 | `502` | `merge_artifact_missing` | The script exited 0 but produced no adapter files — never published to the index. |
 | `503` | `merge_worker_unavailable` | The worker container is not reachable. |
 
 Merging runs in the worker container, not in this process: the gateway composes a command, the container
 does the tensor arithmetic, and the gateway verifies and publishes what comes back through the bind-mounted
-volume. Exactness is worth stating because a rank-concatenated LoRA is **not an approximation** —
+volume. Before running the worker, the gateway materializes each component's promoted
+`adapter_model.safetensors` and `adapter_config.json` from storage into the worker's bind-mounted
+`/app/data/adapters/<id>/vNNNNNN/`, overwriting stale local copies; the merge never depends on a manual
+copy. It also refuses a merge whose component rank sum exceeds the smallest declared LoRA-enabled
+serving profile `max_lora_rank`, and re-checks the merged config's rank before uploading bytes. A
+`weighted_linear` merge sums component ranks (three rank-32 engineer legs produce rank 96), so the
+shipped profiles declare 128 and a deployment that lowers its serving ceiling fails closed at compile
+time instead of at engine load. Exactness is worth stating because a rank-concatenated LoRA is **not
+an approximation** —
 `Σ wᵢ·sᵢ·(BᵢAᵢ) = [B₁…Bₙ]·[A₁';…;Aₙ']` with each `Aᵢ'` folded to `wᵢ·sᵢ·gain·Aᵢ`, so the merged adapter
 reproduces the combined delta up to storage rounding. Measured on two real rank-16 adapters from the #197b
 hardware run: merged rank 32, 128 modules, worst relative error **2.24e-3** against an independent
 recomputation.
+
+## Profile orchestration (#422)
+
+Profile runs plan the strategy legs of a declared model profile. For each leg the gateway fingerprints the
+strategy definition and its input collections (knowledge manifests, resolved session keys, and feedback
+record content), then:
+
+- queues a new leg job when there is no active job with the same fingerprint and the latest succeeded job
+  has different inputs (or failed);
+- reuses an already queued/running job with the same fingerprint instead of duplicating it;
+- skips a leg whose latest job already succeeded with the same fingerprint;
+- records a per-leg failure for a missing/invalid collection without preventing sibling legs from queueing.
+
+The run record is durable at `profile-runs/<id>.json`; listing or reading it joins each leg with its live
+job status. A lease under `profile-runs/locks/<profile>.json` refuses a concurrent run for the same
+profile, and run operations are serialised per profile inside the gateway. Profile runs do not claim or
+start the GPU — the existing job queue and awake/sleep schedule decide when queued legs execute.
+
+### POST /v1/learning/profiles/:name/run
+
+Queues the changed legs of `name`. Optional body: `{ "force": true }` queues legs even when the latest job
+with the same fingerprint succeeded.
+
+#### Response `202 Accepted`
+
+```json
+{
+  "id": "prun-m9x1-a1b2c3d4",
+  "profile": "engineer",
+  "status": "queued",
+  "requested_at": "2026-12-21T12:00:00Z",
+  "updated_at": "2026-12-21T12:00:00Z",
+  "legs": [
+    { "adapter": "engineer-behavior", "strategy": "corrective_sft", "action": "queued",
+      "job_id": "train-20261221-…", "input_fingerprint": "…", "job_status": "queued" }
+  ]
+}
+```
+
+Actions are `queued`, `reused`, `skipped` (unchanged) and `failed`. Status folds live job states:
+`queued`, `running`, `completed`, `failed` or `partial`.
+
+### GET /v1/learning/profile-runs/:id
+
+Returns the durable run with current `job_status` per linked leg and a freshly computed `status` (`200`).
+An unknown run is `404 profile_run_not_found`.
+
+### GET /v1/learning/profiles/:name/runs
+
+Lists recent runs for one profile, newest first, each hydrated with current leg job states.
+
+Errors for `POST .../run`: `404 profile_unknown`, `409 profile_run_in_progress`.
+
+### POST /v1/learning/profiles/run-dirty
+
+Consumes the durable dirty-input markers under `dirty/collections/` and runs every declared profile whose
+strategy legs reference a marked collection. Only changed legs are queued (fingerprints still decide), and
+markers are cleared once all affected profile runs finish without error. The response reports the marked
+collections, affected profiles, run records, errors and whether markers were cleared:
+
+```json
+{ "dirty_collections": ["engineer-knowledge"], "profiles": ["engineer"], "runs": [ /* ProfileRunRecord */ ],
+  "errors": [], "cleared": true }
+```
+
+The inference gateway writes one marker per non-evaluation collection on a successful collection sync,
+on a stored session, on stored feedback and on a stored document. The training gateway never scans whole
+histories on a tick: it reads only `dirty/collections/*.json`, and a failed profile run leaves the markers
+in place for the next tick.
+
+### GET /v1/learning/profiles/status
+
+Returns each profile's pending dirty collections, latest hydrated run and latest persisted promotion
+decision alongside the raw dirty-marker list. The same decisions and paired scores are also exposed at
+`GET /v1/learning/adapters/:name/decisions` and as Prometheus metrics.
+
+### Automation and metrics
+
+The training binary runs `run-dirty` on `SAIP_PROFILE_AUTOMATION_INTERVAL_MS` (default 60 s), while
+library/test construction stays timer-free unless the variable is explicitly set or
+`profileAutomationIntervalMs` is passed. The tick is serialised per gateway so overlapping ticks cannot
+duplicate profile runs. The gateway emits:
+
+- `saip_profile_runs_total{profile,status}` — durable profile runs by computed status;
+- `saip_profile_leg_outcomes_total{profile,leg,state}` — terminal leg-job outcomes for profile-requested jobs;
+- `saip_profile_decisions_total{profile,verdict}` — every profile gate verdict (`committed`, `deferred`,
+  `first_version`, `unmeasured`);
+- `saip_profile_aggregate_score{profile,side}` — latest paired candidate/incumbent leg-suite aggregate;
+- `saip_profile_last_promotion_timestamp_seconds{profile}` — timestamp of the latest published profile
+  candidate, for promotion cadence.
+
+No secret values are recorded in these metrics; Trackio remains the training-run reporting surface.
 
 ## Error Responses
 
@@ -643,6 +851,22 @@ The promotion gate makes deferral automatic (a candidate that cannot beat the in
 | `401`  | No or invalid bearer credential — mutating route, guarded on the `/v1/learning/adapters/*` subtree. |
 | `404`  | `unknown_adapter` — no lineage for `:name`; `unknown_version` — that version was never promoted. |
 
+## GET /metrics
+
+Prometheus exposition of the gateway's own counters, gauges and histograms (#403) — present only in
+meaningful form when `SAIP_MONITORING_PROVIDER=prometheus`; the noop default answers an empty
+exposition with `200` so a misconfigured scrape reads as "no series", never as a red endpoint.
+
+Bearer-guarded on the same subtree rule as the rest of the API: the Prometheus scrape job carries the
+token (`authorization.credentials`), there is no anonymous metrics surface.
+
+### Responses
+
+| Status | Meaning |
+|--------|---------|
+| `200`  | `text/plain; version=0.0.4` exposition; empty body under the noop provider. |
+| `401`  | No or invalid bearer credential. |
+
 ## GET /v1/learning/adapters/:name/decisions
 
 List the promotion-gate verdicts for one adapter, newest version first (#388). Leaf verdicts (`committed` / `deferred` / `first_version` / `unmeasured`, from the incumbent comparison) and composite verdicts (`committed` / `blocked` / `unmeasured`, from the component comparison) share this surface — both live at `adapters/<name>/decisions/vNNNNNN.json`, and every score that drove a verdict is inside its record.
@@ -674,6 +898,16 @@ Composite decision shape:
   "blockedBy": [{ "id": "ml-engineer", "version": 8, "fidelity": 0.252 }]
 }
 ```
+
+## POST /v1/benchmark/suite
+
+Run a declared suite against one pinned artifact (#406): `{ "adapterId", "version", "suite" }`. Returns the folded scalar plus the per-benchmark, per-repeat breakdown, and persists the run under `benchmarks/<adapter>/suites/`. Bearer-guarded with the rest of `/v1/benchmark/*`. A provider that cannot run fails the whole suite with its named error — partial suites are not evidence.
+
+| Status | Meaning |
+|--------|---------|
+| `200`  | `{ suite, target, score, perBenchmark[] }` |
+| `404`  | Unknown suite id |
+| `500`  | A provider failed; the message names which and why |
 
 ## Benchmark routes (#376)
 

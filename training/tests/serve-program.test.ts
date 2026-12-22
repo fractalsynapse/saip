@@ -17,6 +17,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, basename } from 'node:path'
+import { assertBuilt as assertBuiltContent } from '../../tools/assert-built.mjs'
 
 const pkgRoot = join(import.meta.dirname, '..')
 const repoRoot = join(pkgRoot, '..')
@@ -68,6 +69,7 @@ function baseEnv(over: Record<string, string> = {}): Record<string, string> {
     SAIP_ENV_FILE: join(tmp(), 'missing.env'),
     SAIP_SECRETS_FILE: join(tmp(), 'secrets.enc.json'),
     SAIP_TRAINING_PORT: String(nextPort()),
+    SAIP_EXTENSIONS_DIR: join(repoRoot, '.saip', 'extensions'),
     ...over,
   }
 }
@@ -159,7 +161,7 @@ describe('saip training: serves the Learning API as a program', () => {
 
     // Queueing over a real socket against an empty store: the scope gate refuses, with a record.
     const created = await fetch(`http://127.0.0.1:${port}/v1/learning/jobs`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'coding' }),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'engineer-behavior' }),
     })
     expect(created.status).toBe(422)
     const refusal = await created.json()
@@ -186,11 +188,9 @@ describe('saip training: serves the Learning API as a program', () => {
 })
 
 describe('built artifact is what these tests exercise', () => {
-  it('dist exists and is newer than the sources it claims to contain', () => {
-    expect(existsSync(entry), `${entry} missing — run pnpm -r build before pnpm -r test`).toBe(true)
-    const stale = ['src/index.ts', 'src/plugins/server.ts', 'src/plugins/learning-api.ts', 'src/plugins/axolotl-runner.ts']
-      .map((f) => join(pkgRoot, f))
-      .filter((f) => existsSync(f) && statSync(f).mtimeMs > statSync(entry).mtimeMs)
-    if (stale.length) throw new Error(`dist/ is older than ${stale.map((f) => basename(f)).join(', ')} — rebuild before testing the program`)
+  it('dist content matches the sources it claims to contain', () => {
+    // Content-based (#413): the build manifest records every source hash; mtime ordering was
+    // perturbed by git checkouts and parallel workers (identical bytes failed the old gate).
+    assertBuiltContent(pkgRoot)
   })
 })

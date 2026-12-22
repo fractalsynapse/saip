@@ -45,6 +45,19 @@ describe('harness-loop as a program (#255)', () => {
     expect(pkgJson.scripts['harness-loop']).toContain('harness-loop.ts')
   })
 
+  it('defaults to the engineer profile legs and reads hardware tiers through serviceProfiles', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain("'engineer-behavior'")
+    expect(src).toContain("'engineer-knowledge'")
+    expect(src).toContain("'engineer-preference'")
+    expect(src).not.toContain("SAIP_LOOP_ADAPTER ?? 'coding'")
+    expect(src).toContain('readServiceProfileConfig')
+    expect(src).toContain('SAIP_EXTENSIONS_DIR')
+    expect(src).toContain('model:\\s*engineer')
+    expect(src).toContain('defaultModel:\\s*engineer')
+    expect(src).toContain('- id:\\s*engineer')
+  })
+
   it('--plan lists every stage with a failure code and touches nothing', () => {
     const r = run(['--plan'])
     expect(r.code, r.out).toBe(0)
@@ -435,7 +448,7 @@ describe('harness-loop as a program (#255)', () => {
       .not.toContain('coding.latest > 1')
     // It must be a bounded wait, not an unconditional sleep, and it must not be a single read.
     const block = src.slice(src.indexOf('const PROMOTE_SETTLE_MS'))
-    expect(block.indexOf('for (;;)') < block.indexOf('if (!coding?.latest'), 'the read must be inside the wait loop').toBe(true)
+    expect(block.indexOf('for (;;)') < block.indexOf('if (!current?.latest'), 'the read must be inside the wait loop').toBe(true)
     expect(block).toContain('Date.now() > deadline')
   })
 
