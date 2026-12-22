@@ -50,6 +50,7 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { join } from 'node:path'
 import { parse } from 'yaml'
 import { tmpdir } from 'node:os'
+import { fitHarnessProfileToEngine, gpuHeadroom, parseGpuMemoryCsv } from './lib/harness-loop-resources.js'
 
 const repo = join(import.meta.dirname, '..', '..')
 const stamp = new Date().toISOString().slice(0, 10)
@@ -1091,6 +1092,7 @@ async function main(): Promise<void> {
   log(`promoted ${ADAPTER}@${promoted}`)
 
   // ── serve ─────────────────────────────────────────────────────────────────────────────────
+  await waitForGpuHeadroom()
   const restart = await sh('docker', ['start', ENGINE], { timeoutMs: 200_000 })
   if (restart.code !== 0) throw new LoopError('engine_not_ready', 'engine failed to restart for the serve leg', 'serve', restart.stderr.slice(-300))
   await waitHttp(`http://127.0.0.1:${ENGINE_PORT}/v1/models`, {}, 420_000, 'engine_not_ready', 'serve',
@@ -1389,6 +1391,48 @@ async function seedBucket(src: string): Promise<void> {
  * test (#324, item 4). Written once per process.
  */
 let profilePatchPath = ''
+/**
+ * #474: training and serving time-share the card. The worker can still be releasing its GPU memory
+ * when the adapter is promoted, so wait for enough free memory to satisfy the engine's utilization
+ * budget before `docker start`; otherwise the restart fails with a misleading engine_not_ready or
+ * OOMs during run 2. The probe runs inside the engine image for the same reason as gpuProbe (#235).
+ */
+async function waitForGpuHeadroom(): Promise<void> {
+  const args = engineArgsFromProfile()
+  const utilIndex = args.indexOf('--gpu-memory-utilization')
+  const utilization = utilIndex >= 0 ? Number(args[utilIndex + 1]) : Number.NaN
+  if (!Number.isFinite(utilization) || utilization <= 0) {
+    throw new LoopError('profile_invalid', 'engine args did not expose --gpu-memory-utilization',
+      'serve', args.slice(-14).join(' '))
+  }
+  const waitMs = 300_000
+  const started = Date.now()
+  let reported = false
+  for (;;) {
+    const probe = await sh('docker', ['run', '--rm', '--gpus', 'all', '--entrypoint', 'nvidia-smi', VLLM_IMAGE,
+      '--query-gpu=memory.free,memory.total', '--format=csv,noheader,nounits'], { timeoutMs: 120_000 })
+    const mem = probe.code === 0 ? parseGpuMemoryCsv(probe.stdout) : undefined
+    const headroom = mem ? gpuHeadroom(mem.freeMiB, mem.totalMiB, utilization) : undefined
+    if (headroom?.ready) {
+      log(`GPU headroom ready before engine restart: ${headroom.freeMiB} MiB free, engine needs ${headroom.neededMiB} MiB`)
+      return
+    }
+    const detail = mem
+      ? `free ${mem.freeMiB} MiB, need ${Math.ceil(utilization * mem.totalMiB)} MiB`
+      : `nvidia-smi probe failed: ${(probe.stderr || probe.stdout).trim().slice(-160)}`
+    if (!reported) {
+      log(`waiting for training GPU memory to release: ${detail}`)
+      reported = true
+    }
+    if (Date.now() - started > waitMs) {
+      throw new LoopError('engine_not_ready',
+        `GPU memory was not released within ${Math.round(waitMs / 1000)}s before the engine restart: ${detail}`,
+        'serve', 'the training worker or another GPU process is still holding memory; inspect docker ps and nvidia-smi')
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5_000))
+  }
+}
+
 function ensureProfilePatch(): string {
   if (profilePatchPath) return profilePatchPath
   const src = readFileSync(join(repo, 'harness', 'profile', 'cordis.patch.yml'), 'utf8')
@@ -1397,12 +1441,27 @@ function ensureProfilePatch(): string {
       'harness/profile/cordis.patch.yml has no `model: engineer` line to override; the loop assumes it does',
       'preflight', 'the agent-default-model entry must declare the engineer profile the loop patches')
   }
-  const patched = src
+  // #475: the engine tier owns max_model_len; the harness profile must advertise limits that fit it,
+  // not the full-loop defaults. Fit the generated copy only — the tracked profile remains the full-loop
+  // source and is not rewritten per tier.
+  const engineArgs = engineArgsFromProfile()
+  const maxModelIndex = engineArgs.indexOf('--max-model-len')
+  const maxModelLen = maxModelIndex >= 0 ? Number(engineArgs[maxModelIndex + 1]) : Number.NaN
+  let fitted: ReturnType<typeof fitHarnessProfileToEngine>
+  try {
+    fitted = fitHarnessProfileToEngine(src, maxModelLen)
+  } catch (e) {
+    throw new LoopError('profile_invalid',
+      `could not fit the harness profile limits to the engine max_model_len: ${(e as Error).message}`, 'preflight',
+      `engine args: ${engineArgs.join(' ')}`)
+  }
+  const patched = fitted.patched
     .replace(/^(\s*)model:\s*engineer\s*$/m, `$1model: ${ADAPTER}`)
     .replace(/^(\s*)defaultModel:\s*engineer\s*$/m, `$1defaultModel: ${ADAPTER}`)
     .replace(/^(\s*)- id:\s*engineer\s*$/m, `$1- id: ${ADAPTER}`)
   const out = join(repo, 'var', 'loop-profile-patch.yml')
   writeFileSync(out, patched)
+  log(`harness profile limits: contextWindow=${fitted.limits.contextWindow}, maxTokens=${fitted.limits.maxTokens}`)
   profilePatchPath = out
   return out
 }

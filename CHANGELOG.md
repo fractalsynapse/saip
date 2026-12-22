@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- training: **Harness loop fits context/output limits to the active engine tier and waits for training GPU memory before restarting the engine (#474, #475).** The generated harness profile now advertises the selected service profile's `max_model_len` with a bounded output budget (for example 24,576 context / 6,144 output on `inference-8gb`), and the serve restart waits for free GPU memory instead of racing the training worker's release.
 
 ## [0.8.2] - 2026-12-21
 ### Fixed
