@@ -864,6 +864,13 @@ async function main(): Promise<void> {
     ...baseEnv, SAIP_TRAINING_RUN: '1', SAIP_TRAINING_PORT: String(TRAIN_PORT),
     SAIP_TRAINING_DATA_DIR: join(repo, 'var/training-data'), SAIP_ADAPTER_OUTPUT_DIR: join(repo, 'var/adapter-output'),
     CONTAINER_NAME: WORKER,
+    // #474: the loop owns the single card for this iteration. The gateway's production default would run
+    // the dirty-profile automation tick every 60 s; the feedback records posted for this loop mark the
+    // shared sessions/feedback collections dirty, so that tick enqueues other leg jobs (observed as
+    // train-...-6ntg / -720q) that begin using the GPU just as the engine is restarted. Keep the
+    // ephemeral loop gateway deterministic: only the loop's own job trains; profile orchestration has
+    // its own tests and its own runs.
+    SAIP_PROFILE_AUTOMATION_INTERVAL_MS: '0',
   })
   labelChild(web, 'inference')
   labelChild(train, 'training')

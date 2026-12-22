@@ -67,6 +67,8 @@ describe('harness-loop as a program (#255)', () => {
     const restart = src.indexOf("const restart = await sh('docker', ['start', ENGINE]")
     expect(wait, 'the serve restart must wait for GPU headroom').toBeGreaterThanOrEqual(0)
     expect(restart, 'the engine restart must remain in the loop').toBeGreaterThan(wait)
+    expect(src, 'the loop gateway must not enqueue profile-automation jobs while it owns the card')
+      .toContain("SAIP_PROFILE_AUTOMATION_INTERVAL_MS: '0'")
   })
 
   it('--plan lists every stage with a failure code and touches nothing', () => {
