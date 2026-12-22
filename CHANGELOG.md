@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- ci: **Release verification runs package tests sequentially (#468).** `.github/workflows/release.yml` now invokes `pnpm -r --workspace-concurrency=1 test`, matching CI's per-package order; parallel workspace tests on the release runner had pushed integration tests past Vitest's 5 s default and blocked binary publication for timing reasons unrelated to the tagged code.
 
 ## [0.8.1] - 2026-12-21
 ### Fixed
