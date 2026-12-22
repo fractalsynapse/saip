@@ -58,6 +58,17 @@ describe('harness-loop as a program (#255)', () => {
     expect(src).toContain('- id:\\s*engineer')
   })
 
+  it('fits the harness profile to the engine window and waits for GPU headroom before restart (#474, #475)', () => {
+    const src = readFileSync(script, 'utf8')
+    expect(src).toContain('fitHarnessProfileToEngine')
+    expect(src).toContain('gpuHeadroom')
+    expect(src).toContain('--max-model-len')
+    const wait = src.indexOf('await waitForGpuHeadroom()')
+    const restart = src.indexOf("const restart = await sh('docker', ['start', ENGINE]")
+    expect(wait, 'the serve restart must wait for GPU headroom').toBeGreaterThanOrEqual(0)
+    expect(restart, 'the engine restart must remain in the loop').toBeGreaterThan(wait)
+  })
+
   it('--plan lists every stage with a failure code and touches nothing', () => {
     const r = run(['--plan'])
     expect(r.code, r.out).toBe(0)

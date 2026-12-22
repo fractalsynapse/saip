@@ -86,7 +86,9 @@
           # `max_tokens=128000 cannot be greater than max_model_len=65536` — which surfaces to the operator
           # as a 502 from the gateway, three hops from the missing number. The values match the 3080 profile's
           # `max_model_len: 65536` in saip.yaml; a profile that raised or lowered it must revisit these, and
-          # §A's engine-args generator is where the authoritative number lives (#235).
+          # §A's engine-args generator is where the authoritative number lives (#235). `training/scripts/harness-loop.ts`
+          # generates a copy fitted to the active service profile's `max_model_len` (and caps output to a quarter of
+          # the window) so the inference-8gb tier does not advertise the full-loop limits (#475).
           - id: engineer
             contextWindow: 65536
             maxTokens: 8192

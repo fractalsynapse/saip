@@ -31,15 +31,25 @@ const script = join(pkg, 'scripts', 'harness-loop.ts')
 // training/scripts so import.meta.dirname still resolves the repo. The temp file is removed in
 // afterAll. This is the same "test the built program" stance boot/serve-program take.
 const compiled = join(pkg, 'scripts', '.reclaim-under-test.mjs')
+const helper = join(pkg, 'scripts', 'lib', 'harness-loop-resources.ts')
+const compiledHelper = join(pkg, 'scripts', 'lib', '.reclaim-harness-loop-resources.mjs')
 
 beforeAll(() => {
+  // #474/#475 added a pure helper module; transpile it too so the plain-node harness still resolves
+  // its relative import without tsx.
   const out = transpileModule(readFileSync(script, 'utf8'), {
     compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022 },
-  }).outputText
+  }).outputText.replaceAll('./lib/harness-loop-resources.js', './lib/.reclaim-harness-loop-resources.mjs')
   writeFileSync(compiled, out)
+  const helperOut = transpileModule(readFileSync(helper, 'utf8'), {
+    compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022 },
+  }).outputText
+  writeFileSync(compiledHelper, helperOut)
 })
 afterAll(() => {
-  try { rmSync(compiled, { force: true }) } catch { /* absent is fine */ }
+  for (const f of [compiled, compiledHelper]) {
+    try { rmSync(f, { force: true }) } catch { /* absent is fine */ }
+  }
 })
 
 
