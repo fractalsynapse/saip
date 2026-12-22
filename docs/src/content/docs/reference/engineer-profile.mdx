@@ -36,6 +36,9 @@ rather than silently dropping a leg or review target.
     desirable example alongside the rated original.
 - **One profile**: `engineer`, a `weighted_linear` composite with merge weights 0.5 / 0.3 / 0.2,
   benchmark weights 0.4 / 0.35 / 0.25, and a `profile-benchmark` promotion gate with margin `0.02`.
+  The three rank-32 legs merge to rank 96, so both shipped serving profiles declare
+  `max_lora_rank: 128`; composite compilation fails closed when the merged rank would exceed the
+  serving ceiling.
 - **Three held-out benchmark suites** attached to the legs: `engineer-knowledge-suite`
   (`knowledge-eval` over `engineer-knowledge-eval`), `engineer-behavior-suite` (`behavior-eval`
   over the held-out session/feedback collections) and `engineer-preference-suite`

@@ -675,14 +675,24 @@ success code is the failure mode this repository keeps paying for (#230, #233, #
 |---|---|---|
 | `404` | `not_composite` | The named adapter has no `composite:` block; composites are derived, leaves are trained. |
 | `422` | `merge_unsupported` | `merge` is not `weighted_linear`. |
-| `422` | `merge_component_missing` | A component has no promoted artifact at the named version. |
+| `422` | `merge_component_missing` | A component has no promoted model or config artifact at the named version. |
+| `422` | `merge_component_invalid` | A component's adapter config is not readable JSON or has no positive integer `r`. |
+| `422` | `merge_rank_exceeds_serving` | The merged rank implied by the components, or reported by the worker, exceeds the smallest declared LoRA-enabled serving profile `max_lora_rank`. |
 | `502` | `merge_failed` | The worker's merge script exited non-zero; its stderr tail is preserved. |
 | `502` | `merge_artifact_missing` | The script exited 0 but produced no adapter files — never published to the index. |
 | `503` | `merge_worker_unavailable` | The worker container is not reachable. |
 
 Merging runs in the worker container, not in this process: the gateway composes a command, the container
 does the tensor arithmetic, and the gateway verifies and publishes what comes back through the bind-mounted
-volume. Exactness is worth stating because a rank-concatenated LoRA is **not an approximation** —
+volume. Before running the worker, the gateway materializes each component's promoted
+`adapter_model.safetensors` and `adapter_config.json` from storage into the worker's bind-mounted
+`/app/data/adapters/<id>/vNNNNNN/`, overwriting stale local copies; the merge never depends on a manual
+copy. It also refuses a merge whose component rank sum exceeds the smallest declared LoRA-enabled
+serving profile `max_lora_rank`, and re-checks the merged config's rank before uploading bytes. A
+`weighted_linear` merge sums component ranks (three rank-32 engineer legs produce rank 96), so the
+shipped profiles declare 128 and a deployment that lowers its serving ceiling fails closed at compile
+time instead of at engine load. Exactness is worth stating because a rank-concatenated LoRA is **not
+an approximation** —
 `Σ wᵢ·sᵢ·(BᵢAᵢ) = [B₁…Bₙ]·[A₁';…;Aₙ']` with each `Aᵢ'` folded to `wᵢ·sᵢ·gain·Aᵢ`, so the merged adapter
 reproduces the combined delta up to storage rounding. Measured on two real rank-16 adapters from the #197b
 hardware run: merged rank 32, 128 modules, worst relative error **2.24e-3** against an independent

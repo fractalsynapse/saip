@@ -77,8 +77,9 @@ serviceProfiles:
       kv_cache_dtype: auto
       enforce_eager: true
       enable_lora: true
-      max_loras: 4
-      max_lora_rank: 16
+      max_num_seqs: 4
+      max_loras: 1
+      max_lora_rank: 128
   full-loop-12gb:
     description: Serve and fine-tune, time-shared via awake/sleep
     min_vram_gib: 12
@@ -89,14 +90,23 @@ serviceProfiles:
       kv_cache_dtype: auto
       enforce_eager: false
       enable_lora: true
-      max_loras: 4
-      max_lora_rank: 16
+      max_num_seqs: 64
+      max_loras: 2
+      max_lora_rank: 128
     training:
       precision: bf16
       sequence_len: 2048
       gradient_checkpointing: true
       optimizer: adamw_bnb_8bit
 ```
+
+`max_lora_rank` is the engine's loading ceiling, not the training rank. A `weighted_linear`
+composite's rank is the sum of its component ranks (three rank-32 engineer legs merge to rank 96),
+so both shipped profiles declare 128. Composite compilation checks the implied and actual merged
+rank against the smallest declared LoRA-enabled serving profile ceiling and fails closed rather
+than uploading an adapter the engine cannot load. The 8 GB tier uses one LoRA slot and
+`max_num_seqs: 4` to fit the Mamba blocks; the 12 GB tier uses two slots at `max_num_seqs: 64` so
+a paired profile gate can hold candidate and incumbent without losing the KV-cache budget.
 
 ### `serviceProfiles.<name>.training`
 

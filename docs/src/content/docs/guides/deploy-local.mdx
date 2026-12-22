@@ -141,7 +141,8 @@ The profile, not the user, owns these settings; the values below are shown for c
 | `kv_cache_dtype` | `auto` (16-bit) | `auto` (16-bit) |
 | `language_model_only` | `true` | `true` |
 | `enforce_eager` | `true` | `false` |
-| `max_loras` / `max_lora_rank` | 4 / 16 | 4 / 16 |
+| `max_num_seqs` | 4 | 64 |
+| `max_loras` / `max_lora_rank` | 1 / 128 | 2 / 128 |
 | VRAM ceiling | 7.0 GiB | 11.0 GiB |
 
 `gpu_memory_utilization` is **derived**, not configured: the profile divides its ceiling
