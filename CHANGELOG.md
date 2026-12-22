@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-21
+### Fixed
+- ci: **Release verification runs package tests sequentially (#468).** `.github/workflows/release.yml` now invokes `pnpm -r --workspace-concurrency=1 test`, matching CI's per-package order; parallel workspace tests on the release runner had pushed integration tests past Vitest's 5 s default and blocked binary publication for timing reasons unrelated to the tagged code.
+
 ## [0.8.1] - 2026-12-21
 ### Fixed
 - cli: **JSON-mode integration test timeout raised for CI/release load (#463).** The test that spawns the CLI once per declared structured command now gets a 30 s timeout instead of Vitest's 5 s default; it had timed out at 6–7.5 s in the 0.8.0 release verification while the same tree passed a less-loaded CI run.

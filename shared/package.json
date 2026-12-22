@@ -1,6 +1,6 @@
 {
   "name": "@saip/shared",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "SAIP shared types, config schema, and storage clients",
   "type": "module",
   "main": "dist/index.js",

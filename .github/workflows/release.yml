@@ -54,7 +54,11 @@ jobs:
         run: |
           pnpm install --frozen-lockfile || pnpm install
           pnpm -r build
-          pnpm -r test
+          # Run package suites sequentially, matching CI's per-package steps. Parallel workspace
+          # tests on a loaded release runner push integration tests past Vitest's 5 s default
+          # (e.g. loop-script preflight, CLI JSON-mode) and block asset publication for timing
+          # reasons unrelated to the tagged code.
+          pnpm -r --workspace-concurrency=1 test
 
   # Every platform is COMPILED AND EXECUTED on a native runner before anything is uploaded. A
   # cross-compiled artifact that was never run is a file, not a release.
