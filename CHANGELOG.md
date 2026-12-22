@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- cli: **JSON-mode integration test timeout raised for CI/release load (#463).** The test that spawns the CLI once per declared structured command now gets a 30 s timeout instead of Vitest's 5 s default; it had timed out at 6–7.5 s in the 0.8.0 release verification while the same tree passed a less-loaded CI run.
 
 ## [0.8.0] - 2026-12-21
 ### Added
