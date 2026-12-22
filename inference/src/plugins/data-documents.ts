@@ -20,6 +20,7 @@ import {
 } from '../lib/ingestion-sources.js'
 import {
   markCollectionDirty,
+  readCollectionRuntimeStatus,
   selectKnowledgeObject,
   type ArxivCollectionSource,
   type CollectionDefinition,
@@ -856,46 +857,9 @@ export class DataDocumentsService extends Service {
     if (!collection) {
       return c.json({ error: { message: `unknown collection: ${name}`, code: 'not_found' } }, 404)
     }
-    const manifest = await this.readCollectionManifest(name)
-    const sources: Array<Record<string, unknown>> = []
-    let lastSyncAt: string | undefined
-    let totalErrors = 0
-    for (let index = 0; index < (collection.sources ?? []).length; index++) {
-      const source = collection.sources![index]
-      if (source.type === 'uploads') {
-        sources.push({ index, type: 'uploads', push_source: true, errors: 0 })
-        continue
-      }
-      const stateKey = `collections/${name}/sources/${index}-${String(source.type)}.json`
-      const raw = await this.cfg.storage.get(stateKey)
-      let state: any
-      try { state = raw ? JSON.parse(raw) : undefined } catch { state = undefined }
-      const errors = Array.isArray(state?.errors) ? state.errors : []
-      const searches = Array.isArray(state?.searches) ? state.searches : []
-      const searchErrors = searches.reduce((sum: number, search: any) => sum + (Array.isArray(search?.errors) ? search.errors.length : 0), 0)
-      totalErrors += errors.length + searchErrors + (typeof state?.failed === 'number' ? state.failed : 0)
-      const syncedAt = typeof state?.last_synced_at === 'string' ? state.last_synced_at : undefined
-      if (syncedAt && (!lastSyncAt || syncedAt > lastSyncAt)) lastSyncAt = syncedAt
-      sources.push({
-        index,
-        type: String(source.type),
-        last_synced_at: syncedAt ?? null,
-        fetched: state?.fetched ?? 0,
-        ingested: state?.ingested ?? 0,
-        duplicates: state?.duplicates ?? 0,
-        failed: state?.failed ?? 0,
-        errors: errors.length + searchErrors,
-      })
-    }
-    return c.json({
-      collection: name,
-      kind: collection.kind,
-      count: manifest?.count ?? 0,
-      updated_at: manifest?.updated_at ?? null,
-      last_sync_at: lastSyncAt ?? null,
-      errors: totalErrors,
-      sources,
-    }, 200)
+    // One definition of freshness/sync failures for the inference Data API and the training
+    // profile-loop status surface (#481).
+    return c.json(await readCollectionRuntimeStatus(this.cfg.storage, collection), 200)
   }
 
   private async syncCollection(c: any) {

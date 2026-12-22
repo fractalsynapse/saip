@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- observability: **Profile-loop status surface and failed-review metric (#481).** `GET /v1/learning/profiles/:name/loop-status` (and each `/v1/learning/profiles/status` entry's `loop`) reports collection freshness/sync failures, pending/failed reviews, per-leg job outcomes, and promotion decisions with the aggregate score; the inference gateway emits `saip_reviews_failed` and shares one collection runtime-status reader.
+
 ### Fixed
 - training: **Harness loop passes its task verbatim and recomputes honesty from exported session/feedback records (#479).** The task reaches DSH through an environment variable so backticked commands are not shell-evaluated before the session starts, and the report's reported/reference counts come from the decoded export and feedback target rather than stdout capture.
 - training: **Harness loop fits context/output limits to the active engine tier and waits for training GPU memory before restarting the engine (#474, #475).** The generated harness profile now advertises the selected service profile's `max_model_len` with a bounded output budget (for example 24,576 context / 6,144 output on `inference-8gb`); the serve restart waits for free GPU memory, and the loop's ephemeral training gateway disables the profile-automation tick so dirty-collection leg jobs cannot start while the engine is coming back.

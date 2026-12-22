@@ -113,7 +113,7 @@ export class ReviewService extends Service {
       if (payload.kind === 'session') this.enqueue(payload.id)
     })
     this.track(this.retryPending())
-    void this.emitPendingGauge().catch(() => undefined)
+    void this.emitReviewGauges().catch(() => undefined)
   }
 
   private async reviewStatus(c: any) {
@@ -128,10 +128,12 @@ export class ReviewService extends Service {
     }, 200)
   }
 
-  private async emitPendingGauge(): Promise<void> {
+  private async emitReviewGauges(): Promise<void> {
     if (!this.cfg.metrics) return
     const pending = (await this.cfg.storage.list('reviews/pending/')).filter((key) => key.endsWith('.json'))
+    const failed = (await this.cfg.storage.list('reviews/failed/')).filter((key) => key.endsWith('.json'))
     this.cfg.metrics.gauge('saip_reviews_pending', {}, pending.length)
+    this.cfg.metrics.gauge('saip_reviews_failed', {}, failed.length)
   }
 
   private warn(message: string): void {
@@ -426,6 +428,7 @@ export class ReviewService extends Service {
     }
     await this.cfg.storage.put(`reviews/failed/${id}.json`, JSON.stringify(artifact, null, 2))
     this.cfg.metrics?.counter('saip_review_outcomes_total', { kind: task.kind, status: 'failed' })
+    void this.emitReviewGauges().catch(() => undefined)
   }
 
   private async writePending(sessionId: string, work: PendingWork[]): Promise<void> {
@@ -441,12 +444,12 @@ export class ReviewService extends Service {
       }, null, 2),
     )
     this.scheduleRetry()
-    void this.emitPendingGauge().catch(() => undefined)
+    void this.emitReviewGauges().catch(() => undefined)
   }
 
   private async removePending(sessionId: string): Promise<void> {
     await this.cfg.storage.delete(`reviews/pending/${sessionId}.json`)
-    void this.emitPendingGauge().catch(() => undefined)
+    void this.emitReviewGauges().catch(() => undefined)
   }
 
   private scheduleRetry(): void {

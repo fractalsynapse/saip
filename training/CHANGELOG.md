@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Profile-loop status surface (#481).** `GET /v1/learning/profiles/:name/loop-status` returns collection freshness/sync failures, pending/failed reviews, per-leg job outcomes, recent promotion decisions and the latest candidate/incumbent aggregate score; `/v1/learning/profiles/status` entries include the same `loop` view.
 - **KTO KL pass filters the per-example weight column (#422).** `SaipKTOTrainer._compute_kl_logps` now excludes SAIP's `weight` column before the model forward, avoiding the Qwen3.5 `causal_conv1d_fn` multiple-values error during live KTO training; CPU regression test added.
 - **`include_improved_response` allowed as a SAIP strategy param (#422).** The Axolotl field guard accepts the KTO improved-response knob and does not emit it to the trainer; a `weighted_kto` leg with the parameter now builds a valid config.
 - **Optional KTO improved-completion desirable example (#422).** With `params.include_improved_response: true`, a reaction review carrying a non-empty `improved_response` also yields a desirable KTO row (`label: true`, same rating-derived weight/bucket and prompt, `review.content_source: improved`). Dataset manifests record `improved_response_records`, covering SFT and KTO improved rows, and an enabled option with no eligible improvement records a strategy note.

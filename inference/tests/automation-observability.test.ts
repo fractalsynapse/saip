@@ -60,6 +60,24 @@ const fakeVllm = (): VllmBackend => ({
 const tick = () => new Promise((resolve) => setTimeout(resolve, 20))
 
 describe('inference automation and observability (#422)', () => {
+  it('emits failed-review gauge alongside pending reviews at boot (#481)', async () => {
+    const storage = new MemoryStorage()
+    const sink = new Sink()
+    await storage.put('reviews/pending/sess-a.json', '{}')
+    await storage.put('reviews/failed/rev-b.json', '{}')
+    await createApp({
+      configPath: configPath(CONFIG),
+      storage,
+      env: { SAIP_EXTENSIONS_DIR: makeRoot(), SAIP_SECRETS_FILE: join(tmpdir(), 'saip-dirty-secrets.json') },
+      vllm: fakeVllm(),
+      latestVersion: (name) => name === 'fixture_knowledge' ? 1 : undefined,
+      monitoring: sink,
+    })
+    await tick()
+    expect(sink.gauges).toContainEqual({ name: 'saip_reviews_pending', tags: {}, value: 1 })
+    expect(sink.gauges).toContainEqual({ name: 'saip_reviews_failed', tags: {}, value: 1 })
+  })
+
   it('marks collection/session/feedback inputs dirty, reports sync/review status, and emits health metrics', async () => {
     const storage = new MemoryStorage()
     const sink = new Sink()
