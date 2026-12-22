@@ -127,13 +127,15 @@ R2 (processed data) ──→ Training Strategy Plugins
 `POST /v1/data/documents` stores each upload as `knowledge/<id>/source<ext>` (the bytes), `knowledge/<id>/processed.md` (the processor's normalized text) and a manifest (#198 keeps them apart so changing a processor never destroys the corpus). The strategy then:
 
 1. resolves the `documents` scope, which selects **processed text first** for each document (`selectKnowledgeObject`);
-2. packs it into `pretrain` rows of at most `params.chunk_chars` characters (default 1800), splitting on paragraph boundaries;
+2. packs it into `pretrain` rows of at most `params.chunk_chars` characters (default 1800), using the structure-aware chunker when `structure.json` is present (sections/symbols for markdown and code, paragraph fallback otherwise);
 3. writes one dataset file, `knowledge_embedding.jsonl`, whose rows are **`{"text": …}` only** — Axolotl's `pretrain` type has no instruction/output columns, and shaping these rows as `alpaca` would train instruction-following while the manifest claimed knowledge;
 4. records `doc_id` and chunk position on every row's provenance, so the exported corpus can be reassembled and audited against the source. Per-document chunk counts are computed during export but not yet written to the manifest (#376 Phase 0a tracking).
 
 **Nothing is discarded.** Chunking is a formatting decision: concatenating a document's rows reproduces its source text, which the test suite asserts directly. A document whose processed text is empty is **reported** — it means the processor produced nothing, which is a data fault, not an empty corpus to train on.
 
-Type-aware parsing (the operator's design: markdown, code, and model-assisted structuring per file type) is the intended next step and replaces only step 2; the verbatim-reassembly invariant applies to whatever replaces it.
+With `params.graph_context: true` (enabled for the engineer knowledge leg), each row begins with a compact graph envelope naming the document/source, chunk position, section/symbol path, previous/next chunk ids, image assets and links. The envelope is outside the chunk body, so concatenating rows after stripping the envelope still reproduces the source text.
+
+Type-aware parsing uses the registered document processors, including the `@saip/knowledge-parsers` extension and PDF/DOCX image preservation; assets are stored under `knowledge/<id>/assets/` and linked through the per-document structure graph and `collections/<name>/graph.json`.
 
 ### How `corrective_sft` uses reviews (#422)
 

@@ -1,0 +1,30 @@
+{
+  "name": "@saip/knowledge-parsers",
+  "version": "0.8.2",
+  "description": "SAIP knowledge document-processor extensions for structured text, markup, images and binary fallbacks",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    "./inference": "./inference.js"
+  },
+  "files": [
+    "inference.js",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "@saip/extensions": "workspace:*"
+  },
+  "saip": {
+    "apiVersion": 1,
+    "inference": "./inference.js"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "^3.0.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -1,3 +1,5 @@
+import { extractCodeStructure } from './code-structure-extractor.js'
+
 /**
  * Structure extraction for knowledge documents (#376 Phase 1a).
  *
@@ -19,11 +21,11 @@
 export interface StructureNode {
   /** Unique identifier within this document's structure graph. */
   id: string
-  /** Node type: 'document' for the root, 'heading' for section headings. */
-  type: 'document' | 'heading'
+  /** Node type. Sections/symbols drive chunking; assets and references link reconstruction state. */
+  type: 'document' | 'heading' | 'function' | 'class' | 'method' | 'interface' | 'type' | 'struct' | 'enum' | 'const' | 'asset' | 'reference'
   /** Heading depth (1-6 for markdown). Undefined for document-level nodes. */
   depth?: number
-  /** Heading title text (without the # prefix). Undefined for document-level nodes. */
+  /** Heading/symbol/reference title. Undefined for document-level nodes. */
   title?: string
   /** Character range [start, end) within the processed text that this node covers. */
   char_range: [number, number]
@@ -31,6 +33,12 @@ export interface StructureNode {
   parent: string | null
   /** IDs of child nodes, in document order. */
   children: string[]
+  /** Asset metadata for image nodes. */
+  asset_key?: string
+  mime?: string
+  alt?: string
+  /** Outbound reference target for reference nodes. */
+  target?: string
 }
 
 /** An edge in the document structure graph representing a relationship between nodes. */
@@ -39,8 +47,16 @@ export interface StructureEdge {
   from: string
   /** Target node ID. */
   to: string
-  /** Relationship type. 'contains' for parent→child hierarchy. Future: 'references', 'imports', etc. */
-  type: 'contains' | 'references'
+  /** Relationship type: hierarchy, cross-reference, import, asset ownership, or citation. */
+  type: 'contains' | 'references' | 'imports' | 'asset' | 'cites' | 'previous' | 'next'
+}
+
+/** A link parsed from processed content, retained for collection-level graph resolution. */
+export interface StructureLink {
+  kind: 'markdown' | 'image' | 'import' | 'reference' | 'url'
+  target: string
+  char_range?: [number, number]
+  label?: string
 }
 
 /** The structure sidecar artifact written to knowledge/<id>/structure.json. */
@@ -51,8 +67,10 @@ export interface StructureGraph {
   structured_by: string
   /** Ordered list of nodes. First node is always the document root. */
   nodes: StructureNode[]
-  /** Explicit edges between nodes. Derived from parent-child relationships; future parsers add cross-references. */
+  /** Explicit edges between nodes. */
   edges: StructureEdge[]
+  /** Parsed links (cross-document references, imports, image references). */
+  links?: StructureLink[]
 }
 
 /**
@@ -137,25 +155,153 @@ export function extractMarkdownStructure(text: string): StructureGraph {
   return { version: '1.0', structured_by: 'heading-extractor@1.0.0', nodes, edges }
 }
 
+const CODE_GRAPH_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.py', '.rs', '.go', '.java', '.rb'])
+
+/** Code files get symbol nodes and import reference nodes (not just a document root). */
+export function extractCodeGraph(text: string, ext: string): StructureGraph {
+  const result = extractCodeStructure(text, ext)
+  const root: StructureNode = { id: 'doc-root', type: 'document', char_range: [0, text.length], parent: null, children: [] }
+  const nodes: StructureNode[] = [root]
+  const edges: StructureEdge[] = []
+  const links: StructureLink[] = []
+  const symbolNodes: StructureNode[] = []
+  for (let i = 0; i < result.symbols.length; i++) {
+    const sym = result.symbols[i]
+    const id = `sym-${i + 1}`
+    const node: StructureNode = {
+      id, type: sym.kind as StructureNode['type'], title: sym.name,
+      char_range: [Math.max(0, sym.char_range[0]), Math.min(text.length, sym.char_range[1])],
+      parent: null, children: [],
+    }
+    symbolNodes.push(node)
+    nodes.push(node)
+  }
+  // Attach symbols to a parent symbol with the same name; top-level symbols hang off the document.
+  for (const node of symbolNodes) {
+    const sym = result.symbols[Number(node.id.slice(4)) - 1]
+    const parent = sym.parent ? symbolNodes.find((candidate) => candidate.title === sym.parent) : undefined
+    if (parent) {
+      node.parent = parent.id
+      parent.children.push(node.id)
+      edges.push({ from: parent.id, to: node.id, type: 'contains' })
+    } else {
+      node.parent = 'doc-root'
+      root.children.push(node.id)
+      edges.push({ from: 'doc-root', to: node.id, type: 'contains' })
+    }
+  }
+  result.imports.forEach((imp, i) => {
+    const id = `imp-${i + 1}`
+    const range: [number, number] = imp.char_range
+      ? [Math.max(0, imp.char_range[0]), Math.min(text.length, imp.char_range[1])]
+      : (() => { const at = text.indexOf(imp.module); return at >= 0 ? [at, at + imp.module.length] : [0, 0] })()
+    const node: StructureNode = { id, type: 'reference', title: imp.module, target: imp.module, char_range: range, parent: 'doc-root', children: [] }
+    nodes.push(node)
+    root.children.push(id)
+    edges.push({ from: 'doc-root', to: id, type: 'imports' })
+    links.push({ kind: 'import', target: imp.module, char_range: range })
+  })
+  return { version: '2.0', structured_by: `code-structure-extractor@1.0.0 (${result.parser})`, nodes, edges, links }
+}
+
+/** Attach asset nodes and parsed links to any base graph. */
+function attachLinksAndAssets(
+  graph: StructureGraph,
+  text: string,
+  options: {
+    links?: StructureLink[]
+    assets?: Array<{ key: string; mime?: string; alt?: string }>
+  },
+): StructureGraph {
+  const nodes = [...graph.nodes]
+  const edges = [...graph.edges]
+  const links: StructureLink[] = graph.links ? [...graph.links] : []
+  const root = nodes[0]
+  const addNode = (node: StructureNode, edgeType: StructureEdge['type']) => {
+    nodes.push(node)
+    if (root) root.children.push(node.id)
+    edges.push({ from: root?.id ?? 'doc-root', to: node.id, type: edgeType })
+  }
+  const assetKeys = new Set<string>()
+  for (const asset of options.assets ?? []) {
+    assetKeys.add(asset.key)
+    const needle = `assets/${asset.key}`
+    let at = text.indexOf(needle)
+    let matched = needle
+    if (at < 0) {
+      matched = asset.key
+      at = text.indexOf(matched)
+    }
+    addNode({
+      id: `asset-${assetKeys.size}`, type: 'asset', title: asset.alt ?? asset.key,
+      char_range: at >= 0 ? [at, Math.min(text.length, at + matched.length)] : [0, 0],
+      parent: 'doc-root', children: [], asset_key: asset.key,
+      ...(asset.mime ? { mime: asset.mime } : {}), ...(asset.alt ? { alt: asset.alt } : {}),
+    }, 'asset')
+  }
+  // Deduplicate links by kind+target; asset placeholder links already have an asset node.
+  const seen = new Set<string>()
+  for (const link of options.links ?? []) {
+    const key = `${link.kind}:${link.target}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    links.push(link)
+    // An image placeholder whose bytes are already a stored asset needs no separate reference node;
+    // keep the link record so collection/context consumers still see the original target.
+    if (link.kind === 'image' && [...assetKeys].some((assetKey) => link.target.endsWith(assetKey))) continue
+    const range: [number, number] = link.char_range
+      ? [Math.max(0, link.char_range[0]), Math.min(text.length, link.char_range[1])]
+      : (() => { const at = text.indexOf(link.target); return at >= 0 ? [at, at + link.target.length] : [0, 0] })()
+    addNode({
+      id: `ref-${links.length}`, type: 'reference', title: link.label ?? link.target, target: link.target,
+      char_range: range, parent: 'doc-root', children: [],
+    }, link.kind === 'import' ? 'imports' : 'references')
+  }
+  return { ...graph, nodes, edges, links }
+}
+
+/**
+ * Extract the full document graph. Markdown/DOCX/PDF use heading structure; code files get symbol
+ * and import nodes; every document gets asset nodes and cross-reference link records.
+ */
+export function extractDocumentGraph(
+  text: string,
+  ext?: string,
+  options: {
+    links?: StructureLink[]
+    assets?: Array<{ key: string; mime?: string; alt?: string }>
+  } = {},
+): StructureGraph {
+  let graph: StructureGraph
+  if (ext === '.md' || ext === '.mdx' || ext === '.docx' || ext === '.pdf') {
+    graph = extractMarkdownStructure(text)
+    if (ext === '.md' || ext === '.mdx') {
+      const markdownLinks: StructureLink[] = []
+      const imageRegex = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
+      let m: RegExpExecArray | null
+      while ((m = imageRegex.exec(text)) !== null) markdownLinks.push({ kind: 'image', target: m[2], label: m[1], char_range: [m.index, m.index + m[0].length] })
+      const linkRegex = /\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
+      while ((m = linkRegex.exec(text)) !== null) {
+        if (text[m.index - 1] !== '!') markdownLinks.push({ kind: 'markdown', target: m[2], label: m[1], char_range: [m.index, m.index + m[0].length] })
+      }
+      options = { ...options, links: [...(options.links ?? []), ...markdownLinks] }
+    }
+  } else if (ext && CODE_GRAPH_EXTS.has(ext)) {
+    graph = extractCodeGraph(text, ext)
+  } else {
+    graph = {
+      version: '2.0', structured_by: 'minimal@2.0.0',
+      nodes: [{ id: 'doc-root', type: 'document', char_range: [0, text.length], parent: null, children: [] }],
+      edges: [], links: [],
+    }
+  }
+  return attachLinksAndAssets(graph, text, options)
+}
+
 /**
  * Extract structure from processed text based on content type.
  * Returns a minimal document-level structure for unsupported types.
  */
 export function extractStructure(text: string, ext?: string): StructureGraph {
-  if (ext === '.md' || ext === '.mdx') {
-    return extractMarkdownStructure(text)
-  }
-  // Non-markdown: return minimal structure with document-level node
-  return {
-    version: '1.0',
-    structured_by: 'minimal@1.0.0',
-    nodes: [{
-      id: 'doc-root',
-      type: 'document',
-      char_range: [0, text.length],
-      parent: null,
-      children: [],
-    }],
-    edges: [],
-  }
+  return extractDocumentGraph(text, ext)
 }

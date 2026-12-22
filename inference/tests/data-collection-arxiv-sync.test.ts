@@ -183,6 +183,16 @@ describe('arxiv collection sync', () => {
       source_revision: '2402.00001v1',
     })
     expect(await storage.get(`knowledge/${manifest.id}/processed.md`)).toContain('Hello SAIP PDF')
+
+    // A repeat sync must not re-download a PDF already represented in the collection.
+    const secondFetch = vi.fn().mockResolvedValueOnce(atomResponse(ATOM_SECOND))
+    globalThis.fetch = secondFetch as any
+    const second = await app.request('/v1/data/collections/arxiv-knowledge/sync', { method: 'POST' })
+    expect(second.status).toBe(200)
+    const secondReport = await second.json()
+    expect(secondReport).toMatchObject({ ingested: 0, duplicates: 1, failed: 0 })
+    expect(secondReport.sources[0].searches[0]).toMatchObject({ fetched: 1, ingested: 0, duplicates: 1 })
+    expect(secondFetch.mock.calls).toHaveLength(1)
   })
 
   it('resets a saved search cursor when full_text changes', async () => {

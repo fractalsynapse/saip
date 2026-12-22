@@ -19,6 +19,7 @@ describe('inference compose extension root (#456)', () => {
     const volumes = service.volumes as string[]
     expect(volumes).toContain('../.saip/extensions:/app/.saip/extensions:ro')
     expect(volumes).toContain('../profile-engineer:/app/profile-engineer:ro')
+    expect(volumes).toContain('../knowledge-parsers:/app/knowledge-parsers:ro')
     expect(service.environment.SAIP_EXTENSIONS_DIR).toBe('/app/.saip/extensions')
   })
 
@@ -27,5 +28,12 @@ describe('inference compose extension root (#456)', () => {
     expect(dockerfile).toMatch(/COPY extensions\/package\.json/)
     expect(dockerfile).toMatch(/COPY extensions\/src/)
     expect(dockerfile).toContain('pnpm --filter @saip/extensions build')
+  })
+})
+
+describe('inference image runtime dependencies (#487)', () => {
+  it('installs git so git-backed knowledge collections can clone inside the gateway', () => {
+    const dockerfile = readFileSync(join(repoRoot, 'inference/Dockerfile'), 'utf8')
+    expect(dockerfile).toMatch(/apt-get install[^\n]*\bgit\b/)
   })
 })

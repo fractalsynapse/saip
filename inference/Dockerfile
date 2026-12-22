@@ -1,6 +1,12 @@
 # SAIP Inference Gateway
 FROM node:22-slim
 
+# Git is a runtime dependency of knowledge collection sync: the inference gateway clones its
+# configured public repositories inside this image. Without it every git source fails ENOENT.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 # Install dependencies

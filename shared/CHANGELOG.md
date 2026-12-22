@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Arxiv saved-search bounds and result totals (#487).** `ArxivSearchDefinition` accepts `from_date`/`to_date`/`max_file_bytes`; the compiler validates them and arxiv reports `total_results` beside fetched papers.
 - **Durable collection input snapshots and marker references (#483).** Added `updateCollectionInputSnapshot`/`readCollectionInputSnapshot`/`knowledgeCollectionInputDigest`; dirty markers carry optional `snapshot_id` and `batch_id`.
 - **Collection runtime status reader (#481).** `readCollectionRuntimeStatus` derives freshness seconds, sync failures, source state and dirty state from the persisted manifests/source states for use by both gateways.
 - **Dataset manifest improved-response count (#422).** `LearningJobRecord.dataset` accepts `improved_response_records`, the count of rows whose content is a reviewer-improved response, alongside `guidance_records`.

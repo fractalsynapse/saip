@@ -138,6 +138,8 @@ describe('training extension package loading', () => {
         extensions: ['@saip/profile-engineer'],
         collections: [
           { name: 'engineer-knowledge', kind: 'knowledge', sources: [{ type: 'uploads' }] },
+          { name: 'fractalsynapse-projects', kind: 'knowledge', sources: [{ type: 'uploads' }] },
+          { name: 'arxiv-ml-methods', kind: 'knowledge', sources: [{ type: 'uploads' }] },
           { name: 'engineer-sessions', kind: 'sessions' },
           { name: 'engineer-feedback', kind: 'feedback' },
         ],

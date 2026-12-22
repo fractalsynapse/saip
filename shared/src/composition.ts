@@ -27,6 +27,12 @@ export interface ArxivSearchDefinition {
   query: string
   categories?: string[]
   max_results?: number
+  /** Inclusive lower submittedDate bound (ISO-8601); absent uses the previous sync cursor. */
+  from_date?: string
+  /** Inclusive upper submittedDate bound (ISO-8601); absent defaults to now. */
+  to_date?: string
+  /** Per-paper PDF size ceiling in bytes; defaults to the gateway ingestion limit. */
+  max_file_bytes?: number
   /** Download the paper PDF and ingest its raw bytes instead of only the abstract. */
   full_text?: boolean
 }
@@ -275,6 +281,16 @@ function validateSource(source: unknown, path: string, errors: CompositionError[
       }
       if (isRecord(search) && search.full_text !== undefined && typeof search.full_text !== 'boolean') {
         errors.push({ path: `${path}.searches[${i}].full_text`, code: 'invalid_source', message: 'arxiv full_text must be a boolean' })
+      }
+      for (const dateKey of ['from_date', 'to_date'] as const) {
+        const value = isRecord(search) ? search[dateKey] : undefined
+        if (value !== undefined && (!isNonEmptyString(value) || Number.isNaN(Date.parse(value)))) {
+          errors.push({ path: `${path}.searches[${i}].${dateKey}`, code: 'invalid_source', message: `arxiv ${dateKey} must be an ISO-8601 date` })
+        }
+      }
+      if (isRecord(search) && search.max_file_bytes !== undefined
+        && (typeof search.max_file_bytes !== 'number' || !Number.isInteger(search.max_file_bytes) || search.max_file_bytes <= 0)) {
+        errors.push({ path: `${path}.searches[${i}].max_file_bytes`, code: 'invalid_source', message: 'arxiv max_file_bytes must be a positive integer' })
       }
     })
     return

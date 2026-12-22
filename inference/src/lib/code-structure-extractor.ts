@@ -28,6 +28,8 @@ export interface ImportEdge {
   module: string
   /** Imported names (e.g., ['readFile'] or ['default']). Empty for side-effect imports. */
   names: string[]
+  /** Character range in the processed text, used for graph/reference links. */
+  char_range?: [number, number]
 }
 
 /** Result of code structure extraction. */
@@ -43,8 +45,9 @@ export interface CodeStructureResult {
 }
 
 const LANG_MAP: Record<string, string> = {
-  '.ts': 'typescript', '.tsx': 'typescript', '.js': 'javascript', '.jsx': 'javascript',
-  '.py': 'python', '.rs': 'rust', '.go': 'go', '.java': 'java', '.rb': 'ruby',
+  '.ts': 'typescript', '.tsx': 'typescript', '.mts': 'typescript', '.cts': 'typescript',
+  '.js': 'javascript', '.jsx': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript',
+  '.astro': 'javascript', '.py': 'python', '.rs': 'rust', '.go': 'go', '.java': 'java', '.rb': 'ruby',
   '.c': 'c', '.cpp': 'cpp', '.h': 'c',
 }
 
@@ -133,20 +136,20 @@ function extractTypeScriptImports(code: string, imports: ImportEdge[]): void {
   let m: RegExpExecArray | null
   while ((m = namedRegex.exec(code)) !== null) {
     const names = m[1].split(',').map((n) => n.trim().split(/\s+as\s+/)[0].trim()).filter(Boolean)
-    imports.push({ module: m[2], names })
+    imports.push({ module: m[2], names, char_range: [m.index, m.index + m[0].length] })
   }
 
   // import name from 'module'
   const defaultRegex = /import\s+(\w+)\s+from\s+['"]([^'"]+)['"]/g
   while ((m = defaultRegex.exec(code)) !== null) {
-    imports.push({ module: m[2], names: [m[1]] })
+    imports.push({ module: m[2], names: [m[1]], char_range: [m.index, m.index + m[0].length] })
   }
 
   // import type { X } from 'module'
   const typeRegex = /import\s+type\s+\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]/g
   while ((m = typeRegex.exec(code)) !== null) {
     const names = m[1].split(',').map((n) => n.trim()).filter(Boolean)
-    imports.push({ module: m[2], names })
+    imports.push({ module: m[2], names, char_range: [m.index, m.index + m[0].length] })
   }
 }
 
@@ -186,14 +189,14 @@ function extractPythonImports(code: string, imports: ImportEdge[]): void {
   const importRegex = /^import\s+(\w+)/gm
   let m: RegExpExecArray | null
   while ((m = importRegex.exec(code)) !== null) {
-    imports.push({ module: m[1], names: [] })
+    imports.push({ module: m[1], names: [], char_range: [m.index, m.index + m[0].length] })
   }
 
   // from module import names
   const fromRegex = /^from\s+(\S+)\s+import\s+(.+)/gm
   while ((m = fromRegex.exec(code)) !== null) {
     const names = m[2].split(',').map((n) => n.trim().split(/\s+as\s+/)[0].trim()).filter(Boolean)
-    imports.push({ module: m[1], names })
+    imports.push({ module: m[1], names, char_range: [m.index, m.index + m[0].length] })
   }
 }
 
@@ -244,10 +247,10 @@ function extractRustImports(code: string, imports: ImportEdge[]): void {
     const basePath = m[1]
     if (m[2]) {
       const names = m[2].split(',').map((n) => n.trim()).filter(Boolean)
-      imports.push({ module: basePath, names })
+      imports.push({ module: basePath, names, char_range: [m.index, m.index + m[0].length] })
     } else {
       const parts = basePath.split('::')
-      imports.push({ module: parts.slice(0, -1).join('::'), names: [parts[parts.length - 1]] })
+      imports.push({ module: parts.slice(0, -1).join('::'), names: [parts[parts.length - 1]], char_range: [m.index, m.index + m[0].length] })
     }
   }
 }

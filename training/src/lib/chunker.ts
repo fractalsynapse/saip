@@ -23,6 +23,8 @@ export interface ChunkerMeta {
   sourceType?: 'document' | 'repository' | 'dataset'
   /** Explicit chunker name override (from strategy params or config). */
   chunkerName?: string
+  /** Document structure graph loaded from knowledge/<id>/structure.json (#487). */
+  structure?: StructureGraph
 }
 
 /** Options passed to every chunker, derived from the job's resolved configuration. */
@@ -127,7 +129,7 @@ export interface StructureGraph {
 
 export const structureAwareChunker: Chunker = {
   name: 'structure-aware',
-  accepts: (meta) => meta.ext === '.md' || meta.ext === '.mdx' || meta.ext === '.ts' || meta.ext === '.py' || meta.ext === '.rs' || meta.ext === '.js',
+  accepts: (meta) => Boolean(meta.structure && meta.structure.nodes.length > 1) || ['.md', '.mdx', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.rs', '.go', '.java', '.rb', '.pdf', '.docx'].includes(meta.ext ?? ''),
   chunk(text: string, opts: ChunkOptions, meta: ChunkerMeta & { structure?: StructureGraph }): Chunk[] {
     const structure = meta.structure
     if (!structure || structure.nodes.length <= 1) {

@@ -6,6 +6,7 @@ packages:
   - docs
   - extensions
   - profile-engineer
+  - knowledge-parsers
   - .saip/extensions
 allowBuilds:
   esbuild: true

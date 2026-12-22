@@ -66,6 +66,13 @@ export const FORBIDDEN: Array<{ token: string; why: string }> = FRAGMENTS.map(({
   why,
 }))
 
+/**
+ * An operator explicitly asked SAIP's engineer knowledge collection to ingest the public
+ * FractalSynapse chapters repository. That exact GitHub URL is deployment data, not SAIP
+ * adopting the sibling project's vocabulary; all other uses of the token remain forbidden.
+ */
+const ALLOWED_REPOSITORY_URL = 'github.com/fractalsynapse/' + ['dsh', '-chapters'].join('')
+
 /** The single permitted holder of these strings, by exact path. */
 const EXEMPT: readonly string[] = ['cli/tests/skill-provenance.test.ts']
 
@@ -77,6 +84,7 @@ function scanVocabulary(text: string, file: string, installed: ReadonlySet<strin
   text.split('\n').forEach((line, i) => {
     for (const { token, why } of FORBIDDEN) {
       if (why === 'a skill not installed here' && installed.has(token)) continue
+      if (token === FORBIDDEN[0].token && line.includes(ALLOWED_REPOSITORY_URL)) continue
       if (line.toLowerCase().includes(token.toLowerCase())) hits.push({ file, line: i + 1, token })
     }
   })

@@ -46,6 +46,30 @@ describe('Data API documents', () => {
     expect(manifests.length).toBe(1)
   })
 
+  it('never reuses an existing document id after the gateway restarts', async () => {
+    const storage = new MemoryStorage()
+    const first = await bootAuthed({ storage })
+    const firstRes = await first.app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'a.md', source_type: 'document', content: '# First' }),
+    })
+    expect(firstRes.status).toBe(201)
+    const firstBody = await firstRes.json()
+
+    const second = await bootAuthed({ storage })
+    const secondRes = await second.app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'b.md', source_type: 'document', content: '# Second' }),
+    })
+    expect(secondRes.status).toBe(201)
+    const secondBody = await secondRes.json()
+    expect(secondBody.id).not.toBe(firstBody.id)
+    const index = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    expect(index.documents[firstBody.id].source).toBe('a.md')
+    expect(index.documents[secondBody.id].source).toBe('b.md')
+    expect(Object.keys(index.documents)).toHaveLength(2)
+  })
+
   it('rejects unsupported type with 4xx and stores nothing', async () => {
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {
@@ -203,6 +227,41 @@ describe('Data API documents — binary uploads and rejections (#422)', () => {
     const stored = await storage.getBytes(`knowledge/${body.id}/source.docx`)
     expect(stored && Buffer.from(stored).equals(bytes)).toBe(true)
     expect(await storage.get(`knowledge/${body.id}/processed.md`)).toContain('Heading One')
+  })
+
+  it('preserves uploaded images/embedded PDF images as assets and materializes the collection graph (#487)', async () => {
+    const { app, storage } = await boot()
+    const png = fixture('sample-image.png')
+    const form = new FormData()
+    form.append('source', 'site/logo.png')
+    form.append('source_type', 'repository')
+    form.append('collection', 'fractalsynapse-projects')
+    form.append('file', new Blob([png], { type: 'image/png' }), 'logo.png')
+    const imageRes = await app.request('/v1/data/documents', await multipart(form))
+    expect(imageRes.status).toBe(201)
+    const image = await imageRes.json()
+    expect(image.processed_by).toBe('image-processor')
+    expect(image.assets?.[0]).toMatchObject({ key: 'logo.png', mime: 'image/png' })
+    const storedPng = await storage.getBytes(`knowledge/${image.id}/assets/logo.png`)
+    expect(storedPng && Buffer.from(storedPng).equals(png)).toBe(true)
+    const structure = JSON.parse((await storage.get(`knowledge/${image.id}/structure.json`))!)
+    expect(structure.nodes.some((n: any) => n.type === 'asset' && n.asset_key === 'logo.png')).toBe(true)
+
+    const pdfForm = new FormData()
+    pdfForm.append('source', 'papers/imagery.pdf')
+    pdfForm.append('source_type', 'repository')
+    pdfForm.append('collection', 'fractalsynapse-projects')
+    pdfForm.append('file', new Blob([fixture('sample-image.pdf')], { type: 'application/pdf' }), 'imagery.pdf')
+    const pdfRes = await app.request('/v1/data/documents', await multipart(pdfForm))
+    expect(pdfRes.status).toBe(201)
+    const pdf = await pdfRes.json()
+    expect(pdf.assets?.length).toBe(1)
+    expect(await storage.getBytes(`knowledge/${pdf.id}/assets/${pdf.assets[0].key}`)).toBeTruthy()
+
+    const graph = JSON.parse((await storage.get('collections/fractalsynapse-projects/graph.json'))!)
+    expect(graph.summary).toMatchObject({ documents: 2, assets: 2 })
+    expect(graph.nodes.some((n: any) => n.type === 'asset' && n.asset_key === 'logo.png')).toBe(true)
+    expect(graph.documents[image.id].assets[0].key).toBe('logo.png')
   })
 
   it('retains processor-failure bytes under knowledge/_rejected and leaves the index untouched', async () => {

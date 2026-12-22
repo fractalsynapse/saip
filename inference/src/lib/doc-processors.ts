@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto'
 import mammoth from 'mammoth'
-import { extractText, getDocumentProxy } from 'unpdf'
+import { extractImages, extractText, getDocumentProxy } from 'unpdf'
 
 /**
  * Document processor plugins (data type registry). Each converts a raw upload
@@ -14,6 +15,27 @@ import { extractText, getDocumentProxy } from 'unpdf'
 export interface ProcessMeta {
   sourceType: 'document' | 'repository' | 'dataset'
   ext?: string
+  /** Original source path/URL, useful for image names and graph links. */
+  source?: string
+}
+
+/** A binary asset preserved from a document (embedded image or a tracked image file). */
+export interface ProcessedAsset {
+  /** Filename under knowledge/<doc-id>/assets/ (already sanitized, no path traversal). */
+  key: string
+  mime: string
+  data: Uint8Array
+  alt?: string
+  /** Page number / original relationship for provenance. */
+  source?: string
+}
+
+/** An outbound reference/link parsed from a document, with its position in the intermediate text. */
+export interface ProcessedLink {
+  kind: 'markdown' | 'image' | 'import' | 'reference' | 'url'
+  target: string
+  char_range?: [number, number]
+  label?: string
 }
 
 export interface ProcessedDoc {
@@ -21,6 +43,10 @@ export interface ProcessedDoc {
   processedBy: string
   /** Parsed frontmatter metadata (YAML). Present when the source document contains a YAML frontmatter block. (#376 Phase 1c) */
   frontmatter?: Record<string, unknown>
+  /** Binary assets preserved from the source; written alongside processed.md and linked in the graph. */
+  assets?: ProcessedAsset[]
+  /** Links/references extracted by the processor for graph construction. */
+  links?: ProcessedLink[]
 }
 
 /**
@@ -105,13 +131,46 @@ export function createPdfProcessor(ocr?: PdfOcrBackend): DocProcessor {
   return {
     name: 'pdf-processor',
     accepts: (m) => m.ext === '.pdf',
-    async process(content) {
-      let text: string
+    async process(content, meta) {
+      let text = ''
       let pdf: Awaited<ReturnType<typeof getDocumentProxy>> | undefined
+      const assets: ProcessedAsset[] = []
+      const links: ProcessedLink[] = []
+      let hasPageText = false
       try {
         pdf = await getDocumentProxy(content, { verbosity: 0 })
-        const result = await extractText(pdf, { mergePages: true })
-        text = Array.isArray(result.text) ? result.text.join('\n') : result.text
+        const result = await extractText(pdf, { mergePages: false })
+        const pages = Array.isArray(result.text) ? result.text : [String(result.text ?? '')]
+        hasPageText = pages.some((page) => page.trim().length > 0)
+        const seen = new Set<string>()
+        const parts: string[] = []
+        const pageCount = Math.max(pages.length, pdf.numPages ?? 0)
+        for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
+          const pageText = pages[pageNumber - 1] ?? ''
+          parts.push(`# Page ${pageNumber}`)
+          if (pageText.trim()) parts.push(pageText)
+          let images: Awaited<ReturnType<typeof extractImages>> = []
+          try {
+            images = await extractImages(pdf, pageNumber, { format: 'png' })
+          } catch { /* an image decode failure must not lose the page text */ }
+          for (let imageIndex = 0; imageIndex < images.length; imageIndex++) {
+            const image = images[imageIndex]
+            const hash = createHash('sha256').update(image.data).digest('hex')
+            const key = `page-${pageNumber}-image-${imageIndex + 1}.png`
+            if (!seen.has(hash)) {
+              seen.add(hash)
+              assets.push({
+                key, mime: 'image/png', data: image.data,
+                alt: `Page ${pageNumber} image ${imageIndex + 1} (${image.width}x${image.height})`,
+                source: `page:${pageNumber}#${image.key ?? 'inline'}`,
+              })
+            }
+            const label = `![Page ${pageNumber} image ${imageIndex + 1} (${image.width}x${image.height})](assets/${key})`
+            parts.push(label)
+            links.push({ kind: 'image', target: `assets/${key}`, label: `Page ${pageNumber} image ${imageIndex + 1}` })
+          }
+        }
+        text = parts.join('\n\n')
       } catch (e) {
         throw new Error(`pdf-processor: invalid PDF: ${(e as Error).message}`)
       } finally {
@@ -119,17 +178,28 @@ export function createPdfProcessor(ocr?: PdfOcrBackend): DocProcessor {
           try { await pdf.loadingTask.destroy() } catch { /* best effort cleanup */ }
         }
       }
-      if (text.trim()) return { intermediate: text, processedBy: 'pdf-processor' }
-      if (ocr) {
-        let ocrText: string
-        try {
-          ocrText = await ocr.extractText(content)
-        } catch (e) {
-          throw new Error(`pdf-processor: OCR backend "${ocr.name}" failed: ${(e as Error).message}`)
+      if (!hasPageText) {
+        if (ocr) {
+          let ocrText: string
+          try {
+            ocrText = await ocr.extractText(content)
+          } catch (e) {
+            throw new Error(`pdf-processor: OCR backend "${ocr.name}" failed: ${(e as Error).message}`)
+          }
+          if (ocrText.trim()) return { intermediate: ocrText, processedBy: `pdf-processor+${ocr.name}`, assets, links }
         }
-        if (ocrText.trim()) return { intermediate: ocrText, processedBy: `pdf-processor+${ocr.name}` }
+        if (assets.length === 0) {
+          if (meta.sourceType === 'repository') {
+            return {
+              intermediate: `${text}\n\n[PDF has no extractable text or images; source bytes preserved as a tracked repository file.]`,
+              processedBy: 'pdf-processor', assets, links,
+            }
+          }
+          throw new Error('pdf-processor: no extractable text (the PDF may be scanned); no OCR backend is configured')
+        }
+        return { intermediate: text, processedBy: 'pdf-processor', assets, links }
       }
-      throw new Error('pdf-processor: no extractable text (the PDF may be scanned); no OCR backend is configured')
+      return { intermediate: text, processedBy: 'pdf-processor', assets, links }
     },
   }
 }
@@ -140,16 +210,53 @@ export const pdfProcessor: DocProcessor = createPdfProcessor()
 export const docxProcessor: DocProcessor = {
   name: 'docx-processor',
   accepts: (m) => m.ext === '.docx',
-  async process(content) {
-    let text: string
+  async process(content, meta) {
+    const assets: ProcessedAsset[] = []
+    const links: ProcessedLink[] = []
+    let counter = 0
+    const extFor = (mime: string): string => {
+      if (mime === 'image/png') return '.png'
+      if (mime === 'image/jpeg') return '.jpg'
+      if (mime === 'image/gif') return '.gif'
+      if (mime === 'image/svg+xml') return '.svg'
+      if (mime === 'image/webp') return '.webp'
+      if (mime === 'image/bmp') return '.bmp'
+      if (mime === 'image/tiff') return '.tiff'
+      return '.bin'
+    }
+    let html: string
     try {
-      const result = await mammoth.extractRawText({ buffer: Buffer.from(content) })
-      text = result.value
+      const result = await mammoth.convertToHtml({ buffer: Buffer.from(content) }, {
+        convertImage: mammoth.images.imgElement(async (image) => {
+          counter += 1
+          const buffer = await image.read()
+          const key = `image-${counter}${extFor(image.contentType)}`
+          assets.push({
+            key, mime: image.contentType || 'application/octet-stream', data: new Uint8Array(buffer),
+            alt: `Embedded image ${counter}`, source: meta.source,
+          })
+          return { src: `assets/${key}` }
+        }),
+      })
+      html = result.value
     } catch (e) {
       throw new Error(`docx-processor: invalid DOCX: ${(e as Error).message}`)
     }
+    const decode = (value: string): string => value
+      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    let text = html
+      .replace(/<img\b[^>]*src="([^"]+)"[^>]*>/gi, (_m, src: string) => {
+        links.push({ kind: 'image', target: src, label: 'Embedded image' })
+        return `\n\n![Embedded image](${decode(src)})\n\n`
+      })
+      .replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_m, level: string, inner: string) => `\n${'#'.repeat(Number(level))} ${decode(inner.replace(/<[^>]+>/g, ''))}\n`)
+      .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (_m, inner: string) => `- ${decode(inner.replace(/<[^>]+>/g, ''))}\n`)
+      .replace(/<\/(p|div|tr)>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+    text = decode(text).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
     if (!text.trim()) throw new Error('docx-processor: no extractable text')
-    return { intermediate: text, processedBy: this.name }
+    return { intermediate: text, processedBy: this.name, assets, links }
   },
 }
 

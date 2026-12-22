@@ -140,6 +140,7 @@ storage:
 # suites and review tasks; deployment-owned collection sources live below.
 extensions:
   - "@saip/profile-engineer"
+  - "@saip/knowledge-parsers"
 
 # Named collections. Knowledge collections are materialized by the inference gateway from
 # uploads, Git and arxiv sources; session and feedback collections are selectors resolved by
@@ -161,6 +162,27 @@ collections:
             max_results: 20
             full_text: true
       - type: uploads
+  - name: fractalsynapse-projects
+    kind: knowledge
+    description: "FractalSynapse project repositories; every tracked file is parsed by type"
+    sources:
+      - type: git
+        url: "https://github.com/fractalsynapse/dsh-chapters.git"
+      - type: git
+        url: "https://github.com/fractalsynapse/saip.git"
+  - name: arxiv-ml-methods
+    kind: knowledge
+    description: "Last-year arxiv papers matching 'machine learning methods' across ML/AI/NLP/statistics; full-text PDFs with preserved images"
+    sources:
+      - type: arxiv
+        searches:
+          - query: '"machine learning methods"'
+            categories: [cs.LG, cs.AI, cs.CL, stat.ML]
+            max_results: 1000
+            from_date: "2025-12-22T00:00:00Z"
+            to_date: "2026-12-22T23:59:59Z"
+            max_file_bytes: 52428800
+            full_text: true
   - name: engineer-knowledge-eval
     kind: knowledge
     description: "Held-out engineer knowledge documents for the knowledge benchmark suite; never attach to a training strategy"
