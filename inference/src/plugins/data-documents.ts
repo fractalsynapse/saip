@@ -19,9 +19,12 @@ import {
   type IngestionSourceConfig,
 } from '../lib/ingestion-sources.js'
 import {
+  knowledgeCollectionInputDigest,
   markCollectionDirty,
+  readCollectionInputSnapshot,
   readCollectionRuntimeStatus,
   selectKnowledgeObject,
+  updateCollectionInputSnapshot,
   type ArxivCollectionSource,
   type CollectionDefinition,
   type CollectionManifest,
@@ -215,7 +218,7 @@ declare module 'cordis' {
   interface Events {
     'document/uploaded'(payload: { source: string; source_type: string }): void
     'document/processed'(payload: { source: string; processed_by: string }): void
-    'data/stored'(payload: { kind: string; id: string }): void
+    'data/stored'(payload: { kind: string; id: string; review?: boolean }): void
   }
 }
 
@@ -478,11 +481,23 @@ export class DataDocumentsService extends Service {
     name: string,
     index?: { documents: Record<string, DocIndexEntry> },
     at = new Date().toISOString(),
+    dirtyReason?: string,
   ): Promise<CollectionManifest | undefined> {
     const current = index ?? await this.readIndex()
     const manifest = this.collectionManifest(name, current, at)
     if (!manifest) return undefined
     await this.cfg.storage.put(`collections/${name}/manifest.json`, JSON.stringify(manifest, null, 2))
+    // #483: a durable input snapshot is the cheap signal the training orchestrator reads; the
+    // manifest timestamp is deliberately not part of the digest. Only an actual state change is dirty.
+    const digest = await knowledgeCollectionInputDigest(this.cfg.storage, name)
+    const updated = await updateCollectionInputSnapshot(this.cfg.storage, {
+      collection: name, kind: manifest.kind, reason: dirtyReason ?? 'manifest_materialized', digest,
+    })
+    if (dirtyReason && updated.changed) {
+      await markCollectionDirty(this.cfg.storage, {
+        collection: name, kind: manifest.kind, reason: dirtyReason, snapshot_id: updated.snapshot.id,
+      })
+    }
     return manifest
   }
 
@@ -741,7 +756,7 @@ export class DataDocumentsService extends Service {
         index.documents[existing.id] = existing
         await this.writeIndex(index)
         await this.cfg.storage.put(`knowledge/${existing.id}/manifest.json`, JSON.stringify(existing, null, 2))
-        await this.writeCollectionManifest(collection, index)
+        await this.writeCollectionManifest(collection, index, undefined, 'document_stored')
       }
       return { ok: true, entry: existing, duplicate: true }
     }
@@ -797,7 +812,7 @@ export class DataDocumentsService extends Service {
     // The library views follow the index in the same request: a manifest that lags an upload by a
     // boot cycle would make a queueing decision on stale membership.
     await this.materializeLibraries()
-    if (collection) await this.writeCollectionManifest(collection, index)
+    if (collection) await this.writeCollectionManifest(collection, index, undefined, 'document_stored')
     this.ctx.emit('data/stored', { kind: 'document', id })
 
     return { ok: true, entry, duplicate: false }
@@ -825,7 +840,7 @@ export class DataDocumentsService extends Service {
     await this.writeIndex(index)
     await this.materializeLibraries()
     for (const name of memberships) {
-      if (this.knowledgeCollections.has(name)) await this.writeCollectionManifest(name, index)
+      if (this.knowledgeCollections.has(name)) await this.writeCollectionManifest(name, index, undefined, 'document_removed')
     }
     return c.body(null, 204)
   }
@@ -873,13 +888,24 @@ export class DataDocumentsService extends Service {
     }
     this.syncing.add(name)
     try {
+      const before = await readCollectionInputSnapshot(this.cfg.storage, name)
       const report = await this.runCollectionSync(collection)
       this.cfg.metrics?.counter('saip_collection_syncs_total', { collection: name, status: report.failed > 0 ? 'failed' : 'success' })
       this.cfg.metrics?.gauge('saip_collection_last_sync_timestamp_seconds', { collection: name }, Date.now() / 1000)
       try {
-        await markCollectionDirty(this.cfg.storage, { collection: name, kind: collection.kind, reason: 'collection_sync' })
+        // #483: sync ends with a durable snapshot. An unchanged sync produces no new snapshot and no
+        // dirty marker; a changed one marks the collection with the snapshot id for the orchestrator.
+        const digest = await knowledgeCollectionInputDigest(this.cfg.storage, name)
+        const updated = await updateCollectionInputSnapshot(this.cfg.storage, {
+          collection: name, kind: collection.kind, reason: 'collection_sync', digest,
+        })
+        if (!before || before.digest !== updated.snapshot.digest) {
+          await markCollectionDirty(this.cfg.storage, {
+            collection: name, kind: collection.kind, reason: 'collection_sync', snapshot_id: updated.snapshot.id,
+          })
+        }
       } catch (error) {
-        process.stderr.write(`[saip-inference] WARNING: could not mark collection ${name} dirty: ${(error as Error).message}\n`)
+        process.stderr.write(`[saip-inference] WARNING: could not record collection ${name} sync snapshot: ${(error as Error).message}\n`)
       }
       return c.json(report)
     } catch (error) {

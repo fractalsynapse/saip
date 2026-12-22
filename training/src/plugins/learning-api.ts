@@ -22,6 +22,8 @@ import {
   strategyInputFingerprint,
   newProfileRunId,
   profileRunStatus,
+  readProfileCadence,
+  writeProfileCadence,
   type ProfileRunLeg,
   type ProfileRunRecord,
 } from '../lib/profile-orchestration.js'
@@ -66,6 +68,8 @@ export interface LearningApiConfig {
   /** Suite runner + declared suites for POST /v1/benchmark/suite (#406). Absent = 503 by name. */
   suiteRunner?: { run(spec: import('../lib/benchmark-suite.js').SuiteSpec, target: { adapter: string; version: number }): Promise<import('../lib/benchmark-suite.js').SuiteResult> }
   suites?: import('../lib/benchmark-suite.js').SuiteSpec[]
+  /** Minimum interval between automatic runs of the same profile (#483); 0 disables the limit. */
+  profileAutomationMinIntervalMs?: number
   /**
    * Capacity preflight (#409): refuse to queue into a filesystem that cannot hold the run.
    * Optional for direct-instantiation tests; the composition root always supplies it, because a
@@ -121,6 +125,8 @@ export interface DirtyProfilesReport {
   profiles: string[]
   runs: ProfileRunRecord[]
   errors: Array<{ profile: string; message: string }>
+  /** Profiles skipped because their last run is inside the automation rate limit (#483). */
+  rate_limited: string[]
   cleared: boolean
 }
 
@@ -154,6 +160,7 @@ export class LearningApiService extends Service {
   private authMiddleware?: MiddlewareHandler<any>
   private r2Sync?: LearningApiConfig['r2Sync']
   private metricsSink?: LearningApiConfig['metrics']
+  private profileAutomationMinIntervalMs: number
   private mergeSvc?: { merge(plan: unknown): Promise<unknown>; available: boolean }
   private benchmark?: LearningApiConfig['benchmark']
   private suiteRunner?: LearningApiConfig['suiteRunner']
@@ -188,6 +195,7 @@ export class LearningApiService extends Service {
     this.suites = config.suites
     this.capacity = config.capacity
     this.metricsSink = config.metrics
+    this.profileAutomationMinIntervalMs = Number(config.profileAutomationMinIntervalMs ?? 0) || 0
     this.mergeSvc = config.compositeMerge
     this.benchmark = config.benchmark
     this.registryAdapters = config.registryAdapters
@@ -716,13 +724,25 @@ export class LearningApiService extends Service {
     await this.ready
     const storage = this.storeStorage()
     const markers = await listDirtyCollections(storage)
-    if (markers.length === 0) return { dirty_collections: [], profiles: [], runs: [], errors: [], cleared: true }
+    if (markers.length === 0) return { dirty_collections: [], profiles: [], runs: [], errors: [], rate_limited: [], cleared: true }
     const dirtyNames = new Set(markers.map((marker) => marker.collection))
     const affected = this.adapters.filter((adapter) =>
       adapter.profile && adapter.composite && this.profileCollectionNames(adapter).some((name) => dirtyNames.has(name)))
     const runs: ProfileRunRecord[] = []
     const errors: Array<{ profile: string; message: string }> = []
+    const rateLimited: string[] = []
     for (const profile of affected) {
+      // #483: coalesce bursts of collection/review signals into at most one automatic run per profile
+      // per interval. The durable cadence record is one small read; markers stay pending until a run
+      // is allowed so a deferred signal is never dropped.
+      if (this.profileAutomationMinIntervalMs > 0) {
+        const cadence = await readProfileCadence(storage, profile.name)
+        const last = cadence ? Date.parse(cadence.last_run_at) : Number.NaN
+        if (Number.isFinite(last) && Date.now() - last < this.profileAutomationMinIntervalMs) {
+          rateLimited.push(profile.name)
+          continue
+        }
+      }
       try {
         runs.push(await this.runProfile(profile.name))
       } catch (error) {
@@ -730,7 +750,7 @@ export class LearningApiService extends Service {
       }
     }
     let cleared = false
-    if (errors.length === 0) {
+    if (errors.length === 0 && rateLimited.length === 0) {
       for (const marker of markers) await clearDirtyCollection(storage, marker.collection)
       cleared = true
     }
@@ -739,6 +759,7 @@ export class LearningApiService extends Service {
       profiles: affected.map((profile) => profile.name),
       runs,
       errors,
+      rate_limited: rateLimited,
       cleared,
     }
   }
@@ -813,7 +834,20 @@ export class LearningApiService extends Service {
             })
             continue
           }
-          const existing = (await this.store.list({ adapter: legName, order: 'desc', limit: 0 })).entries
+          // #483: the job-store index carries the fingerprint hint; an unchanged profile is decided
+          // from the index without loading the full job history. Legacy index summaries without a
+          // fingerprint fall back to a full list so pre-upgrade jobs still cannot be duplicated.
+          const hints = await this.store.orchestrationHints(legName)
+          // Only the latest or an in-flight legacy summary lacking a fingerprint forces fallback;
+          // historical summaries without one must not make every tick scan full job history.
+          const needsLegacyScan = hints.length > 0 && (
+            hints[0].input_fingerprint === undefined
+            || hints.some((job) => (job.status === 'queued' || job.status === 'running') && job.input_fingerprint === undefined)
+          )
+          const existing: Array<{ id: string; status: string; input_fingerprint?: string }> =
+            needsLegacyScan
+              ? (await this.store.list({ adapter: legName, order: 'desc', limit: 0 })).entries
+              : hints
           const active = existing.find((job) =>
             (job.status === 'queued' || job.status === 'running') && job.input_fingerprint === fingerprint.fingerprint)
           if (active) {
@@ -873,6 +907,7 @@ export class LearningApiService extends Service {
         legs,
       }
       await storage.put(`profile-runs/${runId}.json`, JSON.stringify(record, null, 2))
+      await writeProfileCadence(storage, profileName)
       const hydrated = await this.hydrateProfileRun(record)
       this.metricsSink?.counter('saip_profile_runs_total', { profile: profileName, status: hydrated.status })
       return hydrated

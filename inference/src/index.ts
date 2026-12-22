@@ -8,7 +8,7 @@
 
 import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
-import { compileComposition, defaultSecretsProvider, markCollectionDirty, MetricsService, monitoringProviderFor, SecretAccessService, type SecretsProvider } from '@saip/shared'
+import { compileComposition, defaultSecretsProvider, markCollectionDirty, MetricsService, monitoringProviderFor, SecretAccessService, updateCollectionInputSnapshot, type SecretsProvider } from '@saip/shared'
 import { loadExtensions, resolveExtensionsRoot } from '@saip/extensions'
 import {
   assertKnowledgeSourcesRegistered,
@@ -312,6 +312,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     dataFeedback: (ctx as any).dataFeedback,
     authMiddleware,
     taskImplementations: inferenceContributions.reviewTasks,
+    collections,
     metrics: (ctx as any).metrics,
   })
 
@@ -320,19 +321,34 @@ export async function createApp(opts: CreateAppOptions = {}) {
   const metrics = (ctx as any).metrics
   ctx.on('chat/request', () => metrics.counter('saip_chat_requests_total'))
   ctx.on('session/complete', () => metrics.counter('saip_sessions_collected_total'))
+  // Deterministic collections whose membership is not materialized by the document service:
+  // sessions and feedback. Knowledge document changes write their snapshot/dirty marker in
+  // data-documents.writeCollectionManifest (which knows the affected collection(s)).
   const dirtyTargets: Record<string, typeof collections> = {
     session: collections.filter((collection) => collection.kind === 'sessions' && !collection.evaluation),
     feedback: collections.filter((collection) => collection.kind === 'feedback' && !collection.evaluation),
-    document: collections.filter((collection) => collection.kind === 'knowledge' && !collection.evaluation),
   }
-  ctx.on('data/stored', (evt: { kind: string }) => {
+  ctx.on('data/stored', (evt: { kind: string; id?: string; review?: boolean }) => {
     metrics.counter('saip_data_stored_total', { kind: evt.kind })
+    // #483: a model-review feedback record is marked dirty once by ReviewService when its whole
+    // review batch completes; marking per record would wake the orchestrator mid-batch.
+    if (evt.kind === 'feedback' && evt.review === true) return
     for (const collection of dirtyTargets[evt.kind] ?? []) {
-      void markCollectionDirty(storage, {
-        collection: collection.name,
-        kind: collection.kind,
-        reason: `${evt.kind}_stored`,
-      }).catch((error) => {
+      void (async () => {
+        const reason = `${evt.kind}_stored`
+        const updated = await updateCollectionInputSnapshot(storage, {
+          collection: collection.name,
+          kind: collection.kind,
+          reason,
+          ...(typeof evt.id === 'string' ? { event_id: evt.id } : {}),
+        })
+        await markCollectionDirty(storage, {
+          collection: collection.name,
+          kind: collection.kind,
+          reason,
+          snapshot_id: updated.snapshot.id,
+        })
+      })().catch((error) => {
         process.stderr.write(`[saip-inference] WARNING: could not mark collection ${collection.name} dirty: ${(error as Error).message}\n`)
       })
     }

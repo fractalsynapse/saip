@@ -201,6 +201,8 @@ export interface CreateAppOptions {
    * construction stays quiet otherwise. The production entry point defaults to 60 s.
    */
   profileAutomationIntervalMs?: number
+  /** Minimum interval between automatic runs of the same profile (#483); 0 disables the limit. */
+  profileAutomationMinIntervalMs?: number
 }
 
 /**
@@ -538,6 +540,13 @@ export async function createApp(opts: CreateAppOptions = {}) {
     // #376 Phase 0d: thread the full training config so the chunk_chars guard can resolve sequence_len.
     ...(fileConfig?.training ? { trainingConfig: fileConfig.training as Record<string, unknown> } : {}),
     ...(opts.registeredStrategies ? { registeredStrategies: opts.registeredStrategies } : {}),
+    profileAutomationMinIntervalMs: opts.profileAutomationMinIntervalMs
+      ?? (() => {
+        const raw = (opts.env ?? process.env).SAIP_PROFILE_AUTOMATION_MIN_INTERVAL_MS
+        if (raw === undefined) return 0
+        const parsed = Number(raw)
+        return Number.isFinite(parsed) ? parsed : 0
+      })(),
     defaultAdapterFor,
     authMiddleware,
   })
@@ -801,6 +810,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   void createApp({
     profileAutomationIntervalMs: (() => {
       const raw = process.env.SAIP_PROFILE_AUTOMATION_INTERVAL_MS
+      if (raw === undefined) return 60_000
+      const parsed = Number(raw)
+      return Number.isFinite(parsed) ? parsed : 0
+    })(),
+    profileAutomationMinIntervalMs: (() => {
+      const raw = process.env.SAIP_PROFILE_AUTOMATION_MIN_INTERVAL_MS
       if (raw === undefined) return 60_000
       const parsed = Number(raw)
       return Number.isFinite(parsed) ? parsed : 0

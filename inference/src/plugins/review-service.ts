@@ -10,7 +10,8 @@
 import { Service } from 'cordis'
 import { Hono } from 'hono'
 import type { MiddlewareHandler } from 'hono'
-import type { AdapterDefinition, ReviewerProvenance, ReviewDefinition } from '@saip/shared'
+import { createHash } from 'node:crypto'
+import { markCollectionDirty, updateCollectionInputSnapshot, type AdapterDefinition, type CollectionDefinition, type ReviewerProvenance, type ReviewDefinition, type ReviewKind } from '@saip/shared'
 import type { ReviewTaskContribution } from '@saip/extensions'
 import type { StorageProvider, VllmBackend } from '../lib/backends.js'
 import { serveVersionFor } from '../lib/serve-resolver.js'
@@ -45,6 +46,8 @@ export interface ReviewServiceConfig {
   retryIntervalMs?: number
   /** Data API guard for the manual retry route. */
   authMiddleware?: MiddlewareHandler<any>
+  /** Declared collections, used to route completed review batches to feedback collections (#483). */
+  collections?: CollectionDefinition[]
   /** Extension-provided prompt/schema/parser implementations keyed by review task name. */
   taskImplementations?: Record<string, ReviewTaskContribution>
   /** Observe-only metrics sink for completed/failed/pending reviews. */
@@ -63,6 +66,18 @@ interface SessionManifest {
 interface PendingWork {
   task: string
   error: string
+}
+
+interface CompletedReview {
+  id: string
+  task: string
+  kind: ReviewKind
+  feedback_collection?: string
+}
+
+interface TargetOutcome {
+  pendingWork?: PendingWork
+  completed?: CompletedReview
 }
 
 declare module 'cordis' {
@@ -119,9 +134,12 @@ export class ReviewService extends Service {
   private async reviewStatus(c: any) {
     const pending = (await this.cfg.storage.list('reviews/pending/')).filter((key) => key.endsWith('.json'))
     const failed = (await this.cfg.storage.list('reviews/failed/')).filter((key) => key.endsWith('.json'))
+    const batches = (await this.cfg.storage.list('reviews/batches/')).filter((key) => key.endsWith('.json')).sort()
     return c.json({
       pending: pending.length,
       failed: failed.length,
+      batches: batches.length,
+      latest_batch_id: batches.at(-1)?.slice('reviews/batches/'.length, -'.json'.length) ?? null,
       retrying: this.retrying,
       pending_sessions: pending.map((key) => key.slice('reviews/pending/'.length, -'.json'.length)).sort(),
       failed_reviews: failed.map((key) => key.slice('reviews/failed/'.length, -'.json'.length)).sort(),
@@ -221,13 +239,16 @@ export class ReviewService extends Service {
       const conversation = await this.cfg.storage.get(`sessions/${sessionId}/conversation.jsonl`)
       const messages = readSessionMessages(conversation ?? '', sessionId)
       const pendingWork: PendingWork[] = []
+      const completed: CompletedReview[] = []
       for (const task of this.cfg.reviews) {
         const targets = task.kind === 'success' ? successTargets(messages) : reactionTargets(messages)
         for (const target of targets) {
-          const pending = await this.runTarget(sessionId, manifest, task, target)
-          if (pending) pendingWork.push(pending)
+          const outcome = await this.runTarget(sessionId, manifest, task, target)
+          if (outcome?.pendingWork) pendingWork.push(outcome.pendingWork)
+          if (outcome?.completed) completed.push(outcome.completed)
         }
       }
+      if (completed.length > 0) await this.writeReviewBatch(sessionId, completed)
       if (pendingWork.length > 0) {
         await this.writePending(sessionId, pendingWork)
       } else {
@@ -244,7 +265,7 @@ export class ReviewService extends Service {
     manifest: SessionManifest,
     task: ReviewDefinition,
     target: ReviewTarget,
-  ): Promise<PendingWork | undefined> {
+  ): Promise<TargetOutcome | undefined> {
     const requested = task.kind === 'success'
       ? (task.model && task.model !== 'producer' ? task.model : manifest.adapter_id)
       : task.model
@@ -253,7 +274,7 @@ export class ReviewService extends Service {
     const version = custom ? (custom.version ?? task.prompt_version ?? 'custom') : builtinVersion
     const promptVersion = version
     const schemaVersion = version
-    if (!requested) return { task: task.name, error: 'session has no producing model and review task names no model' }
+    if (!requested) return { pendingWork: { task: task.name, error: 'session has no producing model and review task names no model' } }
     const reviewerModel = task.kind === 'success' && (!task.model || task.model === 'producer')
       ? 'producer'
       : requested
@@ -262,7 +283,7 @@ export class ReviewService extends Service {
     try {
       serveId = serveVersionFor(requested, this.cfg.adapters, this.cfg.latestVersion)
     } catch (error) {
-      return { task: task.name, error: (error as Error).message }
+      return { pendingWork: { task: task.name, error: (error as Error).message } }
     }
     const provenance: ReviewerProvenance = {
       model: reviewerModel,
@@ -280,7 +301,7 @@ export class ReviewService extends Service {
     })
     if (await this.cfg.storage.exists(`feedback/${id}.json`)
       || await this.cfg.storage.exists(`reviews/failed/${id}.json`)) return undefined
-    if (!this.cfg.vllm) return { task: task.name, error: `no model backend available for ${serveId}` }
+    if (!this.cfg.vllm) return { pendingWork: { task: task.name, error: `no model backend available for ${serveId}` } }
 
     const messages = custom
       ? custom.prompt({
@@ -323,7 +344,7 @@ export class ReviewService extends Service {
         await this.writeFailed(id, sessionId, task, target, provenance, error.message, error.raw)
         return undefined
       }
-      return { task: task.name, error: (error as Error).message }
+      return { pendingWork: { task: task.name, error: (error as Error).message } }
     }
 
     let reviewInput: ModelReviewInput
@@ -400,8 +421,41 @@ export class ReviewService extends Service {
       this.cfg.metrics?.counter('saip_review_outcomes_total', { kind: task.kind, status: 'complete' })
     } catch (error) {
       await this.writeFailed(id, sessionId, task, target, provenance, (error as Error).message, raw)
+      return undefined
     }
-    return undefined
+    return {
+      completed: {
+        id, task: task.name, kind: task.kind,
+        ...(task.feedback_collection ? { feedback_collection: task.feedback_collection } : {}),
+      },
+    }
+  }
+
+  /**
+   * Persist one durable record per completed review batch and mark its feedback collections dirty
+   * once (#483). Per-record model-review feedback no longer marks collections dirty; this batch
+   * signal is what the profile orchestrator consumes.
+   */
+  private async writeReviewBatch(sessionId: string, reviews: CompletedReview[]): Promise<void> {
+    const ids = reviews.map((review) => review.id).sort()
+    const id = `rb-${Date.now().toString(36)}-${createHash('sha256').update(`${sessionId}:${ids.join(',')}`).digest('hex').slice(0, 12)}`
+    const completedAt = new Date().toISOString()
+    const record = { id, session_id: sessionId, completed_at: completedAt, reviews }
+    await this.cfg.storage.put(`reviews/batches/${id}.json`, JSON.stringify(record, null, 2))
+    const configured = (this.cfg.collections ?? []).filter((collection) => collection.kind === 'feedback' && !collection.evaluation)
+    const targetedNames = new Set(reviews.map((review) => review.feedback_collection).filter((name): name is string => typeof name === 'string'))
+    const targets = targetedNames.size > 0
+      ? configured.filter((collection) => targetedNames.has(collection.name))
+      : configured
+    for (const collection of targets) {
+      const updated = await updateCollectionInputSnapshot(this.cfg.storage, {
+        collection: collection.name, kind: collection.kind, reason: 'review_batch', event_id: id, batch_id: id,
+      })
+      await markCollectionDirty(this.cfg.storage, {
+        collection: collection.name, kind: collection.kind, reason: 'review_batch',
+        snapshot_id: updated.snapshot.id, batch_id: id,
+      })
+    }
   }
 
   private async writeFailed(

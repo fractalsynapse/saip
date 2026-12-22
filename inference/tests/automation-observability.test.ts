@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MemoryStorage } from '../src/lib/backends.js'
 import { createApp } from '../src/index.js'
-import type { MonitoringProvider } from '@saip/shared'
+import { clearDirtyCollection, type MonitoringProvider } from '@saip/shared'
 import type { VllmBackend } from '../src/lib/backends.js'
 
 const fixtureDir = fileURLToPath(new URL('../../extensions/tests/fixtures/fixture-package', import.meta.url))
@@ -105,6 +105,16 @@ describe('inference automation and observability (#422)', () => {
     expect(sink.counters).toContainEqual({ name: 'saip_collection_syncs_total', tags: { collection: 'fixture-source-corpus', status: 'success' }, value: 1 })
     expect(sink.gauges.some((entry) => entry.name === 'saip_collection_last_sync_timestamp_seconds'
       && entry.tags.collection === 'fixture-source-corpus' && entry.value > 0)).toBe(true)
+    const firstSnapshot = JSON.parse((await storage.get('collections/fixture-source-corpus/input-snapshot.json'))!)
+    expect(firstSnapshot).toMatchObject({ collection: 'fixture-source-corpus', kind: 'knowledge' })
+
+    // A repeated sync that only rediscovers the same document must not rewrite the snapshot or leave
+    // a new dirty marker (#483).
+    await clearDirtyCollection(storage, 'fixture-source-corpus')
+    const repeat = await ctx.server.app.request('/v1/data/collections/fixture-source-corpus/sync', { method: 'POST' })
+    expect(repeat.status).toBe(200)
+    expect(await storage.get('dirty/collections/fixture-source-corpus.json')).toBeUndefined()
+    expect(JSON.parse((await storage.get('collections/fixture-source-corpus/input-snapshot.json'))!).id).toBe(firstSnapshot.id)
 
     const upload = await ctx.server.app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
@@ -125,11 +135,17 @@ describe('inference automation and observability (#422)', () => {
     await ctx.reviewService.flush()
     await tick()
     expect(JSON.parse((await storage.get('dirty/collections/fixture-sessions.json'))!)).toMatchObject({ reason: 'session_stored' })
-    expect(JSON.parse((await storage.get('dirty/collections/fixture-feedback.json'))!)).toMatchObject({ reason: 'feedback_stored' })
+    const feedbackDirty = JSON.parse((await storage.get('dirty/collections/fixture-feedback.json'))!)
+    expect(feedbackDirty).toMatchObject({ reason: 'review_batch' })
+    expect(typeof feedbackDirty.batch_id).toBe('string')
+    expect(typeof feedbackDirty.snapshot_id).toBe('string')
+    expect(await storage.get(`reviews/batches/${feedbackDirty.batch_id}.json`)).toContain(feedbackDirty.batch_id)
+    const feedbackSnapshot = JSON.parse((await storage.get('collections/fixture-feedback/input-snapshot.json'))!)
+    expect(feedbackSnapshot).toMatchObject({ collection: 'fixture-feedback', kind: 'feedback', batch_id: feedbackDirty.batch_id })
 
     const reviewStatus = await ctx.server.app.request('/v1/data/reviews/status')
     expect(reviewStatus.status).toBe(200)
-    expect(await reviewStatus.json()).toMatchObject({ pending: 0, failed: 0 })
+    expect(await reviewStatus.json()).toMatchObject({ pending: 0, failed: 0, batches: 1 })
     expect(sink.counters.some((entry) => entry.name === 'saip_review_outcomes_total'
       && entry.tags.kind === 'success' && entry.tags.status === 'complete')).toBe(true)
     expect(sink.gauges.some((entry) => entry.name === 'saip_reviews_pending')).toBe(true)

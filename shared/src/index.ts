@@ -19,6 +19,7 @@ export * from './zstd-frames.js'
 export * from './monitoring.js'
 export * from './dirty.js'
 export * from './collection-status.js'
+export * from './input-snapshots.js'
 // Services require a Cordis runtime; import from '@saip/shared/services'.
 export {
   AdapterRegistryService, ADAPTER_REGISTRY_SERVICE,

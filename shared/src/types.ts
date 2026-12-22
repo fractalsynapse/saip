@@ -232,6 +232,8 @@ export interface LearningJobSummary {
   strategy: string
   created_at: string
   updated_at: string
+  /** Input fingerprint when known. Profile orchestration reads this hint instead of full job history (#483). */
+  input_fingerprint?: string
 }
 
 /** Index of job summaries. Single-writer: only the training gateway mutates `jobs/`. */
