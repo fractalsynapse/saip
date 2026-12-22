@@ -111,4 +111,16 @@ describe('document processors — async + binary (#376 Phase 1d)', () => {
     const result = processorFor({ ext: '.custom' }, [custom])
     expect(result?.name).toBe('custom-test')
   })
+
+  it('prefers the highest-priority accepting processor, with registration order as the tie-breaker', () => {
+    const base: DocProcessor = {
+      name: 'fallback-pdf',
+      accepts: (m) => m.ext === '.pdf',
+      process: async () => ({ intermediate: 'fallback', processedBy: 'fallback-pdf' }),
+    }
+    const high: DocProcessor = { ...base, name: 'docling-pdf', priority: 50 }
+    expect(processorFor({ ext: '.pdf' }, [base, high])?.name).toBe('docling-pdf')
+    expect(processorFor({ ext: '.pdf' }, [high, base])?.name).toBe('docling-pdf')
+    expect(processorFor({ ext: '.pdf' }, [base, { ...base, name: 'other-pdf' }])?.name).toBe('fallback-pdf')
+  })
 })

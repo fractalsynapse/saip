@@ -168,6 +168,8 @@ export interface ExtensionProcessedDoc {
 
 export interface DocumentProcessorContribution {
   name: string
+  /** Higher values win dispatch; equal priority preserves registration order. */
+  priority?: number
   accepts(meta: ExtensionProcessMeta): boolean
   process(content: Uint8Array, meta: ExtensionProcessMeta): Promise<ExtensionProcessedDoc>
 }

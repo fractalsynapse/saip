@@ -68,6 +68,10 @@ describe('inference extension contributions', () => {
 
     expect(() => validateInferenceContributions([{ kind: 'nope', name: 'x', value: {} }])).toThrow(/does not accept kind/)
     expect(() => validateInferenceContributions([{ kind: 'document-processor', name: 'x', value: { name: 'x' } }])).toThrow(/does not implement/)
+    expect(() => validateInferenceContributions([{
+      kind: 'document-processor', name: 'bad-priority',
+      value: { name: 'bad-priority', priority: Number.NaN, accepts: () => false, async process() { return { intermediate: '', processedBy: 'x' } } },
+    }])).toThrow(/does not implement/)
     expect(() => validateInferenceContributions([{ kind: 'document-processor', name: 'markdown-processor', value: { name: 'markdown-processor', accepts: () => false, process: async () => ({ intermediate: '', processedBy: 'x' }) } }])).toThrow(/already registered/)
     expect(() => validateInferenceContributions([{ kind: 'knowledge-source', name: 'git', value: { type: 'git', sync: async () => ({ ingested: 0, duplicates: 0, failed: 0 }) } }])).toThrow(/already registered/)
     expect(() => validateInferenceContributions([{ kind: 'chunker', name: 'paragraph', value: { name: 'paragraph', accepts: () => true, chunk: (t: string) => [{ content: t, index: 0 }] } }])).toThrow(/already registered/)

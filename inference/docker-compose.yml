@@ -37,6 +37,12 @@ services:
       # Reach the engine by service name on the compose network.
       SAIP_VLLM_BASE_URL: http://vllm:8000/v1
       SAIP_EXTENSIONS_DIR: /app/.saip/extensions
+      # PDF parser selection: auto uses Docling only when SAIP_DOCLING_BASE_URL is set; pdfjs
+      # forces the local fallback; docling fails visibly if the service or URL is unavailable.
+      SAIP_PDF_PARSER: ${SAIP_PDF_PARSER:-auto}
+      SAIP_DOCLING_BASE_URL: ${SAIP_DOCLING_BASE_URL:-}
+      SAIP_DOCLING_VLM_PRESET: ${SAIP_DOCLING_VLM_PRESET:-granite_docling_v2_500m}
+      SAIP_DOCLING_TIMEOUT_MS: ${SAIP_DOCLING_TIMEOUT_MS:-900000}
       # Monitoring phase 1 (#403): Prometheus provider opt-in; noop remains the platform default.
       SAIP_MONITORING_PROVIDER: prometheus
     depends_on:
@@ -89,8 +95,34 @@ services:
               count: 1
               capabilities: [gpu]
 
+  # Optional layout-aware PDF service. It is isolated behind a profile so the serving engine's
+  # image and vLLM version stay untouched, and it never reserves a GPU by default.
+  # Enable with: docker compose --profile docling up -d docling
+  # Then set SAIP_DOCLING_BASE_URL=http://docling:5001 and start/restart inference-api.
+  # The image tag is pinned; v1.43.0's default VLM preset is granite_docling_v2_500m.
+  docling:
+    image: quay.io/docling-project/docling-serve-cpu:v1.43.0
+    profiles: ["docling"]
+    environment:
+      DOCLING_SERVE_ENABLE_UI: "false"
+      DOCLING_SERVE_DEFAULT_VLM_PRESET: ${SAIP_DOCLING_VLM_PRESET:-granite_docling_v2_500m}
+      HF_HOME: /cache/huggingface
+    volumes:
+      - docling-cache:/cache/huggingface
+    mem_limit: ${SAIP_DOCLING_MEM_LIMIT:-8g}
+    cpus: ${SAIP_DOCLING_CPUS:-4}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/ready')"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 300s
+    restart: unless-stopped
+
 volumes:
   model-cache:
     name: saip-model-cache
   adapter-cache:
     name: saip-adapter-cache
+  docling-cache:
+    name: saip-docling-cache

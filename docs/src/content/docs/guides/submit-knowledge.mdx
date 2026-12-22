@@ -14,7 +14,7 @@ Documents submitted through the inference gateway's Data API feed SAIP's trainin
 | Source code | `.py`, `.ts`, `.tsx`, `.js`, `.mjs`, `.rs`, `.go`, `.sh`, `.sql`, `.tf`, `.astro`, etc. | 10 MB | Language auto-detected; code symbols/imports graph-indexed |
 | Markup | `.html`, `.htm`, `.xml`, `.css`, `.scss`, `.less` | 10 MB | Preserved text plus parsed href/src links |
 | Images | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.avif`, `.svg` | 10 MB | Bytes preserved as assets; SVG markup also retained as text |
-| PDF | `.pdf` | 10 MB | Text extracted with PDF.js; embedded images preserved as assets; scanned/no-text PDFs need an OCR backend |
+| PDF | `.pdf` | 10 MB uploads; source `max_file_bytes` for imports | Docling V2 when configured (layout-aware Markdown, tables, formulas, figures); PDF.js fallback otherwise. Embedded images preserved as assets |
 | Word | `.docx` | 10 MB | Text extracted with Mammoth; embedded images preserved as assets |
 | Repository fallback | any tracked file | 10 MB | Readable text retained; other binary bytes preserved as assets |
 
@@ -164,6 +164,12 @@ document (`fulltext:pdf`); a failed/oversized download falls back to the abstrac
 `fulltext:abstract-fallback` and is recorded in the search errors. Searches and PDF downloads in one
 sync are spaced three seconds apart. A full-text PDF preserves its embedded images as assets and
 gets a document graph just like uploads.
+
+When a Docling V2 service is configured (`SAIP_DOCLING_BASE_URL`, see
+[deploy-local](/saip/guides/deploy-local/#optional-docling-v2-pdf-service)), PDFs are parsed by the
+layout-aware Docling pipeline instead of PDF.js: real section headings, paragraphs, tables, LaTeX
+formulas and figures survive into the processed Markdown. Without Docling configured, PDF.js remains
+the fallback and emits page-oriented text.
 
 #### Response
 

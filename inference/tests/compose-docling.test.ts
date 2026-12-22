@@ -1,0 +1,37 @@
+/**
+ * The optional Docling V2 sidecar must stay isolated from the serving stack and be visibly pinned.
+ */
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parse } from 'yaml'
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
+const compose = parse(readFileSync(join(repoRoot, 'inference/docker-compose.yml'), 'utf8')) as any
+const api = compose.services['inference-api']
+const docling = compose.services.docling
+
+describe('inference compose Docling V2 sidecar (#489)', () => {
+  it('runs only under the docling profile and pins the verified CPU image', () => {
+    expect(docling.profiles).toEqual(['docling'])
+    expect(docling.image).toBe('quay.io/docling-project/docling-serve-cpu:v1.43.0')
+    expect(docling.environment.DOCLING_SERVE_DEFAULT_VLM_PRESET).toBe('${SAIP_DOCLING_VLM_PRESET:-granite_docling_v2_500m}')
+  })
+
+  it('bounds CPU and memory and never reserves the serving GPU by default', () => {
+    expect(docling.mem_limit).toBeTruthy()
+    expect(docling.cpus).toBeTruthy()
+    expect(docling.deploy?.resources?.reservations?.devices).toBeUndefined()
+    expect(docling.devices).toBeUndefined()
+    expect(docling.healthcheck.test.join(' ')).toContain('http://127.0.0.1:5001/ready')
+    expect(docling.volumes).toContain('docling-cache:/cache/huggingface')
+    expect(compose.volumes['docling-cache']).toBeDefined()
+  })
+
+  it('exposes PDF parser selection and Docling URL to the gateway without forcing Docling', () => {
+    expect(api.environment.SAIP_PDF_PARSER).toBe('${SAIP_PDF_PARSER:-auto}')
+    expect(api.environment.SAIP_DOCLING_BASE_URL).toBe('${SAIP_DOCLING_BASE_URL:-}')
+    expect(api.environment.SAIP_DOCLING_VLM_PRESET).toBe('${SAIP_DOCLING_VLM_PRESET:-granite_docling_v2_500m}')
+  })
+})

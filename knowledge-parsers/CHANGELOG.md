@@ -1,4 +1,5 @@
 # Changelog — @saip/knowledge-parsers
 
 ### Added
+- **One plugin file per parser/formatter and Docling V2 PDF plugins (#489).** `inference.js` is now a thin registration manifest; each existing processor moved into `plugins/parsers/`. Added the `pdf-docling` parser and `docling-markdown` formatter plugins for the Docling V2 service: real headings, tables, LaTeX formulas, page-provenance comments, furniture removal and embedded figure assets, with no synthetic `# Page N` headings.
 - **Knowledge imports, typed parsers and graph index (#487).** Repository sync now includes every tracked file by default; the new `@saip/knowledge-parsers` extension covers structured/config/markup/code/image/fallback formats; PDF/DOCX images are preserved as assets; per-document structure graphs and collection graph indexes link docs, sections/symbols, assets and cross-document references; arxiv saved searches support date/size bounds and total-result accounting; knowledge rows can carry graph context for reconstructability.
