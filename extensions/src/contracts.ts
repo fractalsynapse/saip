@@ -158,6 +158,8 @@ export interface KnowledgeSourceContribution {
 export interface ExtensionProcessMeta {
   sourceType: 'document' | 'repository' | 'dataset'
   ext?: string
+  /** Deployment environment; processors may read their own scoped integration settings. */
+  env?: Record<string, string | undefined>
 }
 
 export interface ExtensionProcessedDoc {

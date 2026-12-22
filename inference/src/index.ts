@@ -297,6 +297,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     knowledgeSources: inferenceContributions.knowledgeSources,
     chunkers: Object.values(inferenceContributions.chunkers),
     metrics: (ctx as any).metrics,
+    env: opts.env ?? process.env,
   })
   // Library manifests are materialized during construction; serving a chat before they exist would
   // let a job queue against stale membership (#196).

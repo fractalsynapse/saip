@@ -11,6 +11,8 @@ export interface ProcessMeta {
   ext?: string
   /** Original source path/URL, useful for image names and graph links. */
   source?: string
+  /** Deployment environment supplied by the gateway; processors read their own scoped settings. */
+  env?: Record<string, string | undefined>
 }
 
 /** A binary asset preserved from a document (embedded image or a tracked image file). */

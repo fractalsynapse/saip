@@ -68,8 +68,10 @@ export interface DataDocumentsConfig {
   libraries?: LibraryDefinition[]
   /** Declared knowledge collections; the Data Documents plugin materializes their membership (#422). */
   collections?: CollectionDefinition[]
-  /** Extension document processors appended to the built-ins (first accepts() wins). */
+  /** Extension document processors appended to the built-ins (highest priority accepting processor wins). */
   processors?: DocumentProcessorContribution[]
+  /** Deployment environment passed to processors for scoped integration settings (never stored). */
+  env?: Record<string, string | undefined>
   /** Extension knowledge sources keyed by their collection source `type`. */
   knowledgeSources?: Record<string, KnowledgeSourceContribution>
   /** Extension chunkers registered by loaded packages (observable via `listChunkers`). */
@@ -729,7 +731,12 @@ export class DataDocumentsService extends Service {
       }
     }
 
-    const meta: ProcessMeta = { sourceType: input.source_type as ProcessMeta['sourceType'], ext: this.extOf(input.source), source: input.source }
+    const meta: ProcessMeta = {
+      sourceType: input.source_type as ProcessMeta['sourceType'],
+      ext: this.extOf(input.source),
+      source: input.source,
+      ...(this.cfg.env ? { env: this.cfg.env } : {}),
+    }
     const hash = 'sha256:' + createHash('sha256').update(input.content).digest('hex')
     if (input.content.byteLength > (input.max_bytes ?? MAX_BYTES)) {
       const message = 'document exceeds size limit'
