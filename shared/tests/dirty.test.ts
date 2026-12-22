@@ -30,4 +30,15 @@ describe('durable dirty-input markers (#422)', () => {
     const listed = await listDirtyCollections(storage)
     expect(listed).toEqual([{ collection: 'sessions', kind: 'sessions', reason: 'feedback_stored', at: '2026-01-02T00:00:00Z' }])
   })
+
+  it('carries snapshot and review-batch references through the durable marker (#483)', async () => {
+    const storage = new MemoryStorage()
+    await markCollectionDirty(storage, {
+      collection: 'feedback', kind: 'feedback', reason: 'review_batch', batch_id: 'rb-1', snapshot_id: 'cs-1',
+      at: '2026-01-01T00:00:00Z',
+    })
+    expect(await listDirtyCollections(storage)).toEqual([{
+      collection: 'feedback', kind: 'feedback', reason: 'review_batch', at: '2026-01-01T00:00:00Z', batch_id: 'rb-1', snapshot_id: 'cs-1',
+    }])
+  })
 })

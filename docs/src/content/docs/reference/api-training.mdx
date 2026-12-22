@@ -55,6 +55,7 @@ window where the card belongs to training.
 | `SAIP_TRAINING_RUN` | unset | When `1`, poll for `queued` jobs and execute them one at a time |
 | `SAIP_TRAINING_POLL_SECONDS` | `5` | Interval between claims while running |
 | `SAIP_PROFILE_AUTOMATION_INTERVAL_MS` | `60000` in the training binary; off for library/test construction unless set | Recurring tick that consumes durable dirty collection markers and runs affected profiles; `0` disables it |
+| `SAIP_PROFILE_AUTOMATION_MIN_INTERVAL_MS` | `60000` in the training binary; off for library/test construction unless set | Minimum interval between automatic runs of the same profile; dirty markers stay pending while rate-limited; `0` disables the limit |
 | `SAIP_TRAINING_DATA_DIR` | — | Host directory mirrored to the worker's `/app/data`; unset means no mirror |
 | `SAIP_ADAPTER_OUTPUT_DIR` | — | Host directory for `/app/output`; unset means no artifact is found |
 
@@ -754,18 +755,25 @@ Errors for `POST .../run`: `404 profile_unknown`, `409 profile_run_in_progress`.
 
 Consumes the durable dirty-input markers under `dirty/collections/` and runs every declared profile whose
 strategy legs reference a marked collection. Only changed legs are queued (fingerprints still decide), and
-markers are cleared once all affected profile runs finish without error. The response reports the marked
-collections, affected profiles, run records, errors and whether markers were cleared:
+markers are cleared once all affected profile runs finish without error or rate-limit deferral. The
+response reports the marked collections, affected profiles, run records, errors, rate-limited profiles
+and whether markers were cleared:
 
 ```json
 { "dirty_collections": ["engineer-knowledge"], "profiles": ["engineer"], "runs": [ /* ProfileRunRecord */ ],
-  "errors": [], "cleared": true }
+  "errors": [], "rate_limited": [], "cleared": true }
 ```
 
-The inference gateway writes one marker per non-evaluation collection on a successful collection sync,
-on a stored session, on stored feedback and on a stored document. The training gateway never scans whole
-histories on a tick: it reads only `dirty/collections/*.json`, and a failed profile run leaves the markers
-in place for the next tick.
+The inference gateway writes durable input snapshots (`collections/<name>/input-snapshot.json`) and
+dirty markers when a non-evaluation collection changes: a collection sync whose content digest changed,
+a stored session or human feedback record, a stored/removed document, or a completed model-review batch
+(`reviews/batches/<id>.json`; one marker per affected feedback collection). An unchanged collection sync
+does not rewrite the snapshot or write a dirty marker. The training gateway reads only
+`dirty/collections/*.json` on a tick, computes leg fingerprints from the durable snapshots (falling back
+to the legacy resolver only for collections without one), and checks the job-store index hint for the
+latest/reusable leg job. It therefore does not scan whole session/feedback/knowledge histories or the
+full job history when an unchanged profile is evaluated; a failed or rate-limited profile run leaves the
+markers in place for the next allowed tick.
 
 ### GET /v1/learning/profiles/status
 
@@ -780,7 +788,9 @@ Returns the observable profile-loop status for one declared profile. Unknown pro
 `404 profile_unknown`. The response is assembled from durable records (no model or GPU call):
 
 - `collections` — for each collection consumed by the profile's legs: `freshness_at`,
-  `freshness_seconds`, `sync_failures` / `errors`, per-source sync state, and the `dirty` marker;
+  `freshness_seconds`, `sync_failures` / `errors`, per-source sync state, the `dirty` marker and its
+  snapshot/batch references (the durable input snapshot itself lives at
+  `collections/<name>/input-snapshot.json`);
 - `reviews` — `pending` / `failed` counts with `pending_sessions` and `failed_reviews` ids;
 - `legs` — each leg adapter, its strategy and collections, terminal job `outcomes` by
   `queued`/`running`/`succeeded`/`failed`/`cancelled`, and the `latest_job` summary;
@@ -796,7 +806,9 @@ for the same stages.
 The training binary runs `run-dirty` on `SAIP_PROFILE_AUTOMATION_INTERVAL_MS` (default 60 s), while
 library/test construction stays timer-free unless the variable is explicitly set or
 `profileAutomationIntervalMs` is passed. The tick is serialised per gateway so overlapping ticks cannot
-duplicate profile runs. The gateway emits:
+duplicate profile runs, and `SAIP_PROFILE_AUTOMATION_MIN_INTERVAL_MS` (default 60 s) rate-limits automatic
+runs per profile using the durable `profile-cadence/<profile>.json` record; deferred markers remain
+pending. The gateway emits:
 
 - `saip_profile_runs_total{profile,status}` — durable profile runs by computed status;
 - `saip_profile_leg_outcomes_total{profile,leg,state}` — terminal leg-job outcomes for profile-requested jobs;

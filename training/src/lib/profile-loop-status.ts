@@ -223,6 +223,8 @@ export async function collectProfileLoopStatus(input: ProfileLoopStatusInput): P
         dirty: dirtyCollections.includes(name),
         dirty_at: null,
         dirty_reason: null,
+        dirty_snapshot_id: null,
+        dirty_batch_id: null,
       })
       continue
     }

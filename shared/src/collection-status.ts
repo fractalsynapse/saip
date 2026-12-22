@@ -36,6 +36,10 @@ export interface CollectionRuntimeStatus {
   dirty: boolean
   dirty_at: string | null
   dirty_reason: string | null
+  /** Snapshot id referenced by the dirty marker (#483). */
+  dirty_snapshot_id: string | null
+  /** Completed review batch id referenced by the dirty marker (#483). */
+  dirty_batch_id: string | null
 }
 
 function freshnessSeconds(at: string | null | undefined, now: Date): number | null {
@@ -81,6 +85,8 @@ export async function readCollectionRuntimeStatus(
     dirty: marker !== undefined,
     dirty_at: marker?.at ?? null,
     dirty_reason: marker?.reason ?? null,
+    dirty_snapshot_id: marker?.snapshot_id ?? null,
+    dirty_batch_id: marker?.batch_id ?? null,
   }
   if (collection.kind !== 'knowledge') {
     return {

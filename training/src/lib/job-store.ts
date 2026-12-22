@@ -104,7 +104,29 @@ export class JobStore {
   }
 
   private summary(rec: LearningJobRecord) {
-    return { status: rec.status, adapter: rec.adapter, strategy: rec.strategy, created_at: rec.created_at, updated_at: rec.updated_at }
+    return {
+      status: rec.status, adapter: rec.adapter, strategy: rec.strategy,
+      created_at: rec.created_at, updated_at: rec.updated_at,
+      ...(rec.input_fingerprint ? { input_fingerprint: rec.input_fingerprint } : {}),
+    }
+  }
+
+  /**
+   * Index-only orchestration hints (#483): latest job summaries for one adapter, newest first.
+   * The profile orchestrator checks these before deciding to queue/skip/reuse a leg; when the index
+   * supplies fingerprints it never reads the full job-history objects. Legacy summaries without a
+   * fingerprint are returned as-is so the caller can fall back to a full list.
+   */
+  async orchestrationHints(adapter: string): Promise<Array<{ id: string; status: string; input_fingerprint?: string }>> {
+    const index = await this.readIndex()
+    return Object.entries(index.jobs)
+      .filter(([, summary]) => summary.adapter === adapter)
+      .map(([id, summary]) => ({ id, status: summary.status, ...(summary.input_fingerprint ? { input_fingerprint: summary.input_fingerprint } : {}) }))
+      .sort((a, b) => {
+        const ka = `${index.jobs[a.id]?.created_at ?? ''}|${a.id}`
+        const kb = `${index.jobs[b.id]?.created_at ?? ''}|${b.id}`
+        return ka < kb ? 1 : ka > kb ? -1 : 0
+      })
   }
 
   /**

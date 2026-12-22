@@ -9,7 +9,7 @@
 
 import { createHash } from 'node:crypto'
 import { randomBytes } from 'node:crypto'
-import { resolveScopes, type AdapterDefinition, type CollectionDefinition, type LearningJobRecord, type StorageProvider } from '@saip/shared'
+import { readCollectionInputSnapshot, resolveScopes, type AdapterDefinition, type CollectionDefinition, type LearningJobRecord, type StorageProvider } from '@saip/shared'
 
 export interface CollectionInputDigest {
   name: string
@@ -63,6 +63,36 @@ export async function strategyInputFingerprint(args: {
 }): Promise<StrategyInputFingerprint> {
   const names = args.adapter.training?.collections ?? []
   const definitions = args.collections
+  // #483: prefer durable input snapshots. Reading one small snapshot per collection avoids resolving
+  // full knowledge/session/feedback histories just to learn the inputs are unchanged; collections
+  // without a snapshot keep the legacy resolution below.
+  if (names.length > 0) {
+    const sortedNames = [...names].sort()
+    const snapshots = await Promise.all(sortedNames.map((name) => readCollectionInputSnapshot(args.storage, name)))
+    if (snapshots.every((snapshot) => snapshot !== undefined)) {
+      const strategy = strategySpec(args.adapter)
+      const digests: CollectionInputDigest[] = sortedNames.map((name, index) => {
+        const definition = definitions.find((collection) => collection.name === name)
+        return {
+          name,
+          kind: definition?.kind ?? snapshots[index]!.kind,
+          // Snapshot content + the collection's selector definition: changing a selector changes the
+          // leg's inputs even when no new record was stored (the snapshot itself is content-based).
+          digest: sha256(canonicalJson({
+            snapshot: snapshots[index]!.digest,
+            collection: definition
+              ? { name: definition.name, kind: definition.kind, selector: definition.selector ?? null, evaluation: definition.evaluation ?? false }
+              : null,
+          })),
+        }
+      })
+      return {
+        fingerprint: sha256(canonicalJson({ strategy, collections: digests })),
+        inputs: { strategy, collections: digests },
+        errors: [],
+      }
+    }
+  }
   const resolution = names.length > 0
     ? await resolveScopes({ collections: names } as unknown as LearningJobRecord, args.storage, definitions)
     : { ok: true as const, scopes: [] as Array<{ collection?: string; keys: string[] }> }
@@ -155,4 +185,30 @@ export function profileRunStatus(legs: ProfileRunLeg[]): ProfileRunStatus {
     || leg.job_status === 'interrupted').length
   if (failed === 0) return 'completed'
   return failed === legs.length ? 'failed' : 'partial'
+}
+
+/** Durable per-profile cadence timestamp used by the rate-limited automation trigger (#483). */
+export interface ProfileCadenceRecord {
+  profile: string
+  last_run_at: string
+}
+
+export function profileCadenceKey(profile: string): string {
+  return `profile-cadence/${profile}.json`
+}
+
+export async function readProfileCadence(storage: StorageProvider, profile: string): Promise<ProfileCadenceRecord | undefined> {
+  const raw = await storage.get(profileCadenceKey(profile))
+  if (!raw) return undefined
+  try {
+    const parsed = JSON.parse(raw) as Partial<ProfileCadenceRecord>
+    if (typeof parsed.profile === 'string' && typeof parsed.last_run_at === 'string') {
+      return { profile: parsed.profile, last_run_at: parsed.last_run_at }
+    }
+  } catch { /* a corrupt cadence record means "no recent run" */ }
+  return undefined
+}
+
+export async function writeProfileCadence(storage: StorageProvider, profile: string, at: Date = new Date()): Promise<void> {
+  await storage.put(profileCadenceKey(profile), JSON.stringify({ profile, last_run_at: at.toISOString() }, null, 2))
 }

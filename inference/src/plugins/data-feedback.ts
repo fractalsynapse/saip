@@ -279,7 +279,8 @@ export class DataFeedbackService extends Service {
     await this.cfg.storage.put(`feedback/${id}.json`, JSON.stringify(entry, null, 2))
     idx.records[id] = entry
     await this.writeIndex(idx)
-    this.ctx.emit('data/stored', { kind: 'feedback', id })
+    // #483: model reviews are marked dirty once per completed batch by ReviewService, not per record.
+    this.ctx.emit('data/stored', { kind: 'feedback', id, review: true })
     return { entry, duplicate: false }
   }
 

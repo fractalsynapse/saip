@@ -598,16 +598,21 @@ also carries `freshness_at`, `freshness_seconds`, `sync_failures` (errors + fail
 and the durable `dirty` / `dirty_at` / `dirty_reason` marker state from the shared
 `readCollectionRuntimeStatus` reader. Unknown collections return `404 not_found`. Successful and failed
 sync attempts also emit `saip_collection_syncs_total{collection,status}` and
-`saip_collection_last_sync_timestamp_seconds{collection}`.
+`saip_collection_last_sync_timestamp_seconds{collection}`. A sync whose content digest changed writes
+`collections/<name>/input-snapshot.json` and marks the collection dirty with its snapshot id; a repeated
+sync over unchanged content writes neither.
 
 ## GET /v1/data/reviews/status
 
-Reports the number of pending review sessions and failed-review artifacts, whether a retry pass is active,
-and the sorted session/review ids. A session waiting on a reviewer model or adapter is listed under
-`pending_sessions`; an unparseable or schema-invalid reviewer output is listed under `failed_reviews` and
-is never counted as a completed review. Pending-session work also emits the `saip_reviews_pending` gauge,
-failed-review artifacts emit `saip_reviews_failed`, while completed and failed outputs increment
-`saip_review_outcomes_total{kind,status}`.
+Reports the number of pending review sessions and failed-review artifacts, the number of completed
+review batches and latest batch id, whether a retry pass is active, and the sorted session/review ids. A
+session waiting on a reviewer model or adapter is listed under `pending_sessions`; an unparseable or
+schema-invalid reviewer output is listed under `failed_reviews` and is never counted as a completed
+review. Pending-session work also emits the `saip_reviews_pending` gauge, failed-review artifacts emit
+`saip_reviews_failed`, while completed and failed outputs increment `saip_review_outcomes_total{kind,status}`.
+When a review batch completes, one durable record is written to `reviews/batches/<id>.json` and the
+affected feedback collections are marked dirty once with `reason: "review_batch"` plus `batch_id` and
+`snapshot_id`; per-record model-review feedback does not wake the profile orchestrator mid-batch.
 
 ## POST /v1/data/sessions
 

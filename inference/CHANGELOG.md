@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Durable collection snapshots and review-batch dirty signals (#483).** Collection syncs write `collections/<name>/input-snapshot.json` only when content changes; completed review batches write `reviews/batches/<id>.json` and mark feedback collections dirty once with batch/snapshot ids; model-review records no longer mark dirty individually.
 - **Review failed gauge and shared collection runtime status (#481).** The review service emits `saip_reviews_failed` alongside `saip_reviews_pending`; collection status responses now include freshness and dirty-state fields from the shared `readCollectionRuntimeStatus` helper.
 - **Compose stack extension mount (#456).** The inference-api container mounts `.saip/extensions` at `/app/.saip/extensions` and `profile-engineer` at `/app/profile-engineer` read-only with `SAIP_EXTENSIONS_DIR` set; the image builds `@saip/extensions`, allowing the shipped `@saip/profile-engineer` definitions to load on boot.
 - **Dirty-input markers and automation metrics (#422).** Collection syncs, stored sessions, stored feedback and stored documents mark their non-evaluation collections dirty under `dirty/collections/<name>.json`; sync now emits `saip_collection_syncs_total` and `saip_collection_last_sync_timestamp_seconds`, reviews emit `saip_review_outcomes_total`, and pending reviews expose `saip_reviews_pending`. Added `GET /v1/data/collections/:name/status` and `GET /v1/data/reviews/status`.

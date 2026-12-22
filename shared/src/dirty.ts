@@ -17,6 +17,10 @@ export interface DirtyCollectionMarker {
   kind: string
   reason: string
   at: string
+  /** Durable collection input snapshot this signal produced (#483). */
+  snapshot_id?: string
+  /** Completed review batch that produced this signal (#483). */
+  batch_id?: string
 }
 
 export function dirtyCollectionKey(collection: string): string {
@@ -27,7 +31,14 @@ export async function markCollectionDirty(
   storage: StorageProvider,
   marker: Omit<DirtyCollectionMarker, 'at'> & { at?: string },
 ): Promise<DirtyCollectionMarker> {
-  const record: DirtyCollectionMarker = { ...marker, at: marker.at ?? new Date().toISOString() }
+  const record: DirtyCollectionMarker = {
+    collection: marker.collection,
+    kind: marker.kind,
+    reason: marker.reason,
+    at: marker.at ?? new Date().toISOString(),
+    ...(marker.snapshot_id ? { snapshot_id: marker.snapshot_id } : {}),
+    ...(marker.batch_id ? { batch_id: marker.batch_id } : {}),
+  }
   await storage.put(dirtyCollectionKey(marker.collection), JSON.stringify(record, null, 2))
   return record
 }
@@ -41,7 +52,14 @@ export async function listDirtyCollections(storage: StorageProvider): Promise<Di
     try {
       const parsed = JSON.parse(raw) as Partial<DirtyCollectionMarker>
       if (typeof parsed.collection === 'string' && typeof parsed.kind === 'string' && typeof parsed.at === 'string') {
-        markers.push({ collection: parsed.collection, kind: parsed.kind, reason: String(parsed.reason ?? 'unknown'), at: parsed.at })
+        markers.push({
+          collection: parsed.collection,
+          kind: parsed.kind,
+          reason: String(parsed.reason ?? 'unknown'),
+          at: parsed.at,
+          ...(typeof parsed.snapshot_id === 'string' ? { snapshot_id: parsed.snapshot_id } : {}),
+          ...(typeof parsed.batch_id === 'string' ? { batch_id: parsed.batch_id } : {}),
+        })
       }
     } catch {
       // A corrupt marker cannot identify its collection; leave it for an operator to inspect
