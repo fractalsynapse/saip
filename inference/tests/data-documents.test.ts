@@ -46,6 +46,30 @@ describe('Data API documents', () => {
     expect(manifests.length).toBe(1)
   })
 
+  it('never reuses an existing document id after the gateway restarts', async () => {
+    const storage = new MemoryStorage()
+    const first = await bootAuthed({ storage })
+    const firstRes = await first.app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'a.md', source_type: 'document', content: '# First' }),
+    })
+    expect(firstRes.status).toBe(201)
+    const firstBody = await firstRes.json()
+
+    const second = await bootAuthed({ storage })
+    const secondRes = await second.app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'b.md', source_type: 'document', content: '# Second' }),
+    })
+    expect(secondRes.status).toBe(201)
+    const secondBody = await secondRes.json()
+    expect(secondBody.id).not.toBe(firstBody.id)
+    const index = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    expect(index.documents[firstBody.id].source).toBe('a.md')
+    expect(index.documents[secondBody.id].source).toBe('b.md')
+    expect(Object.keys(index.documents)).toHaveLength(2)
+  })
+
   it('rejects unsupported type with 4xx and stores nothing', async () => {
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {

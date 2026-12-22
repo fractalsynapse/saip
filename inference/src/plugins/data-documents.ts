@@ -795,7 +795,15 @@ export class DataDocumentsService extends Service {
     }
     this.ctx.emit('document/processed', { source: input.source, processed_by: processed.processedBy })
 
-    const id = `doc-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(++this.counter).padStart(3, '0')}`
+    // The counter is per-process, so a restarted gateway would otherwise reuse today's earlier
+    // ids and overwrite another document's index entry. Advance past every id already present.
+    const todayPrefix = `doc-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-`
+    let sequence = ++this.counter
+    let id = `${todayPrefix}${String(sequence).padStart(3, '0')}`
+    while (index.documents[id]) {
+      sequence = ++this.counter
+      id = `${todayPrefix}${String(sequence).padStart(3, '0')}`
+    }
     const contentExt = meta.ext ?? '.txt'
     // #376 Phase 1c: preserve parsed frontmatter in the manifest for library filtering and provenance.
     const entry: DocIndexEntry = {
