@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-21
+### Fixed
+- cli: **JSON-mode integration test timeout raised for CI/release load (#463).** The test that spawns the CLI once per declared structured command now gets a 30 s timeout instead of Vitest's 5 s default; it had timed out at 6–7.5 s in the 0.8.0 release verification while the same tree passed a less-loaded CI run.
+
 ## [0.8.0] - 2026-12-21
 ### Added
 - inference: **Compose stack mounts the extension root and builds `@saip/extensions` (#456).** `inference/docker-compose.yml` now mounts `.saip/extensions` and the linked `profile-engineer` package read-only and sets `SAIP_EXTENSIONS_DIR`; the inference image copies and builds the workspace `@saip/extensions` package, so the shipped engineer config boots without `unknown_adapter_ref`. Docs explain the compose mounts, real-R2 selection, and why the harness loop's local S3 stand-in differs.
