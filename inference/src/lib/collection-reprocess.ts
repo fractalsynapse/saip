@@ -76,9 +76,21 @@ export interface ReprocessDocumentState {
   structure_digest?: string
   staged?: { processed_key: string; structure_key: string; manifest_key: string; asset_keys: string[] }
   previous_processed_by?: string
+  /** Existing PDF.js fallback provenance; such documents are never treated as Docling-processed. */
+  fallback?: ReprocessFallbackSummary
   failure?: { code: string; message: string }
   updated_at: string
   applied_at?: string
+}
+
+export interface ReprocessFallbackSummary {
+  id: string
+  used: true
+  reason: string
+  parser?: string
+  formatter?: string
+  docling_task_id?: string
+  docling_error_code?: string
 }
 
 export interface ReprocessRunState {
@@ -95,6 +107,7 @@ export interface ReprocessRunState {
   pre_snapshot: { id?: string; digest: string; captured_at: string }
   post_snapshot?: { id?: string; digest: string; changed: boolean; captured_at: string }
   documents: Record<string, ReprocessDocumentState>
+  fallbacks?: ReprocessFallbackSummary[]
   failures: Array<{ id?: string; code: string; message: string; at: string }>
   applied_at?: string
 }
@@ -115,6 +128,8 @@ export interface ReprocessResult {
   stagedCount: number
   appliedCount: number
   skippedCount: number
+  fallbackCount: number
+  fallbacks: ReprocessFallbackSummary[]
   resumedCount: number
 }
 
@@ -127,6 +142,20 @@ export class ReprocessError extends Error {
 
 const sha256 = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex')
 const safe = (value: string): string => String(value).replace(/[^A-Za-z0-9._-]+/g, '_') || 'document'
+
+function entryFallback(entry: any, id: string): ReprocessFallbackSummary | undefined {
+  const fallback = entry?.fallback
+  if (!fallback || fallback.used !== true) return undefined
+  return {
+    id,
+    used: true,
+    reason: String(fallback.reason ?? 'unknown'),
+    ...(typeof fallback.parser === 'string' ? { parser: fallback.parser } : {}),
+    ...(typeof fallback.formatter === 'string' ? { formatter: fallback.formatter } : {}),
+    ...(typeof fallback.docling_task_id === 'string' ? { docling_task_id: fallback.docling_task_id } : {}),
+    ...(typeof fallback.docling_error?.code === 'string' ? { docling_error_code: fallback.docling_error.code } : {}),
+  }
+}
 
 function stateKey(collection: string, runId: string): string {
   return `reprocess/${collection}/runs/${runId}/state.json`
@@ -180,6 +209,17 @@ export function evaluateComparisonSummary(
   }
   for (const paper of papers) {
     const label = String(paper?.sourceRevision ?? paper?.source_revision ?? paper?.id ?? 'paper')
+    const doclingCapture = paper?.captures?.docling
+    if (
+      doclingCapture?.fallbackUsed === true
+      || doclingCapture?.fallback?.used === true
+      || (typeof doclingCapture?.processedBy === 'string'
+        && doclingCapture.processedBy.length > 0
+        && !doclingCapture.processedBy.startsWith('pdf-docling-processor'))
+    ) {
+      reasons.push(`${label}: docling capture is a PDF.js fallback, not Docling output`)
+      continue
+    }
     const pdfjs = metricOf(paper, 'pdfjs')
     const docling = metricOf(paper, 'docling')
     if (!docling) {
@@ -299,6 +339,10 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
   const key = stateKey(collection, runId)
 
   const selection = await selectDocuments(storage, collection, options.onlyIds)
+  const selectionFallbacks = selection.selected.flatMap(({ id, entry }) => {
+    const fallback = entryFallback(entry, id)
+    return fallback ? [fallback] : []
+  })
   const preSnapshotRow = await readCollectionInputSnapshot(storage, collection)
   const preSnapshot = {
     ...(preSnapshotRow?.id ? { id: preSnapshotRow.id } : {}),
@@ -316,11 +360,14 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
   if (dryRun) {
     const documents: Record<string, ReprocessDocumentState> = {}
     for (const { id, entry } of selection.selected) {
+      const fallback = entryFallback(entry, id)
+      const isDocling = String(entry.processed_by ?? '').startsWith(expectedProcessor) && !fallback
       documents[id] = {
         id, source: entry.source, ...(entry.source_revision ? { source_revision: entry.source_revision } : {}),
         ...(entry.hash ? { source_hash: entry.hash } : {}),
-        status: String(entry.processed_by ?? '').startsWith(expectedProcessor) && !options.force ? 'skipped' : 'staged',
+        status: isDocling && !options.force ? 'skipped' : 'staged',
         ...(entry.processed_by ? { previous_processed_by: entry.processed_by } : {}),
+        ...(fallback ? { fallback } : {}),
         updated_at: now().toISOString(),
       }
     }
@@ -332,6 +379,8 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
       stagedCount: Object.values(documents).filter((doc) => doc.status === 'staged').length,
       appliedCount: 0,
       skippedCount: Object.values(documents).filter((doc) => doc.status === 'skipped').length,
+      fallbackCount: selectionFallbacks.length,
+      fallbacks: selectionFallbacks,
       resumedCount: 0,
     }
   }
@@ -342,7 +391,9 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
       ok: true, status: 'applied_noop', collection, runId, dryRun: false, stateKey: key,
       preSnapshot: state.pre_snapshot, postSnapshot: state.post_snapshot, comparison: state.comparison, thresholds: state.thresholds,
       documents: state.documents, failures: state.failures ?? [],
-      stagedCount: 0, appliedCount: 0, skippedCount: Object.keys(state.documents).length, resumedCount: 0,
+      stagedCount: 0, appliedCount: 0, skippedCount: Object.keys(state.documents).length,
+      fallbackCount: (state.fallbacks ?? []).length, fallbacks: state.fallbacks ?? [],
+      resumedCount: 0,
     }
   }
   if (!state) {
@@ -350,7 +401,7 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
       run_id: runId, collection, parser: expectedProcessor, parser_version: parserVersion, preset,
       status: 'staging', started_at: now().toISOString(), updated_at: now().toISOString(),
       thresholds, ...(comparison ? { comparison } : {}), pre_snapshot: preSnapshot,
-      documents: {}, failures: [...selection.failures],
+      documents: {}, fallbacks: selectionFallbacks, failures: [...selection.failures],
     }
   } else {
     state.parser = expectedProcessor
@@ -359,6 +410,7 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
     state.thresholds = thresholds
     if (comparison) state.comparison = comparison
     state.failures = [...selection.failures]
+    state.fallbacks = selectionFallbacks
     state.status = 'staging'
     state.pre_snapshot = state.pre_snapshot ?? preSnapshot
   }
@@ -374,10 +426,12 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
   const failures: ReprocessRunState['failures'] = []
   for (const { id, entry } of selection.selected) {
     const prior = state.documents[id]
-    const alreadyDocling = String(entry.processed_by ?? '').startsWith(expectedProcessor)
+    const existingFallback = entryFallback(entry, id)
+    const alreadyDocling = String(entry.processed_by ?? '').startsWith(expectedProcessor) && !existingFallback
     if (alreadyDocling && !options.force) {
+      const { fallback: _priorFallback, ...priorRest } = prior ?? { id, source: entry.source, updated_at: now().toISOString() }
       state.documents[id] = {
-        ...(prior ?? { id, source: entry.source, updated_at: now().toISOString() }),
+        ...priorRest,
         status: 'skipped',
         ...(entry.source_revision ? { source_revision: entry.source_revision } : {}),
         ...(entry.hash ? { source_hash: entry.hash } : {}),
@@ -387,6 +441,8 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
       continue
     }
     if (prior?.status === 'staged' && prior.source_hash === entry.hash && prior.parser_version === parserVersion && prior.preset === preset && await stagedFilesPresent(storage, prior)) {
+      if (existingFallback) prior.fallback = existingFallback
+      else delete prior.fallback
       resumedCount += 1
       continue
     }
@@ -422,6 +478,7 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
         ...(entry.source_revision ? { source_revision: entry.source_revision } : {}),
         ...(entry.hash ? { source_hash: entry.hash } : {}),
         status: 'staged',
+        ...(existingFallback ? { fallback: existingFallback } : {}),
         parser: preview.processor,
         ...(formatter ? { formatter } : {}),
         parser_version: parserVersion,
@@ -447,6 +504,8 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
         ...(entry.hash ? { source_hash: entry.hash } : {}),
         status: 'failed', failure: { code: String(code), message }, updated_at: now().toISOString(),
       }
+      if (existingFallback) state.documents[id].fallback = existingFallback
+      else delete state.documents[id].fallback
     }
     await writeState(storage, collection, state)
   }
@@ -482,6 +541,8 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
         if (doc.status === 'applied') {
           doc.status = 'staged'
           delete doc.applied_at
+          const priorFallback = (state.fallbacks ?? []).find((fallback) => fallback.id === doc.id)
+          if (priorFallback) doc.fallback = priorFallback
         }
       }
       state.status = 'failed'
@@ -503,7 +564,9 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
     ok: true, status: 'applied_noop', collection, runId, dryRun: false, stateKey: key,
     preSnapshot: state.pre_snapshot, postSnapshot: state.post_snapshot, comparison: state.comparison,
     thresholds, documents: state.documents, failures: [],
-    stagedCount: 0, appliedCount: 0, skippedCount: skipped.length, resumedCount,
+    stagedCount: 0, appliedCount: 0, skippedCount: skipped.length,
+    fallbackCount: (state.fallbacks ?? []).length, fallbacks: state.fallbacks ?? [],
+    resumedCount,
   }
 }
 
@@ -524,6 +587,8 @@ function resultFromState(
     stagedCount,
     appliedCount,
     skippedCount: docs.filter((doc) => doc.status === 'skipped').length,
+    fallbackCount: (state.fallbacks ?? []).length,
+    fallbacks: state.fallbacks ?? [],
     resumedCount,
   }
 }
@@ -615,6 +680,7 @@ async function applyStagedRun(
       doc.status = 'applied'
       doc.applied_at = appliedAt
       doc.updated_at = appliedAt
+      delete doc.fallback
     }
     await writeState(storage, collection, state)
     return { postSnapshot: state.post_snapshot, appliedAt }

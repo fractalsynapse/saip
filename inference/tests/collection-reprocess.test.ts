@@ -182,6 +182,51 @@ describe('bounded arXiv collection re-processing (#489)', () => {
     const evaluation = evaluateComparisonSummary({ ...passingSummary(), bounded: true, fullComparison: false }, THRESHOLDS)
     expect(evaluation.ok).toBe(false)
     expect(evaluation.reasons).toContain('bounded_trial_not_full_comparison')
+    const fallbackSummary: any = passingSummary()
+    fallbackSummary.papers[0].captures.docling.processedBy = 'pdf-processor'
+    const fallbackEvaluation = evaluateComparisonSummary(fallbackSummary, THRESHOLDS)
+    expect(fallbackEvaluation.ok).toBe(false)
+    expect(fallbackEvaluation.reasons.some((reason) => reason.includes('PDF.js fallback'))).toBe(true)
+  })
+
+  it('reports fallback documents and treats them as not yet Docling-processed', async () => {
+    const index = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    const fallback = {
+      used: true,
+      reason: 'docling_task_failed',
+      parser: 'pdf-processor',
+      formatter: 'pdfjs-page-text',
+      docling_parser: 'pdf-docling-processor',
+      docling_formatter: 'docling-markdown-formatter',
+      docling_task_id: 'task-fallback',
+      docling_error: {
+        code: 'docling_task_failed', message: 'docling task failed: GPU out of memory',
+        task_id: 'task-fallback', server_message: 'GPU out of memory', phase: 'poll',
+      },
+      attempts: [],
+    }
+    for (const id of ['doc-test-1', 'doc-test-2']) {
+      index.documents[id] = {
+        ...index.documents[id],
+        processed_by: id === 'doc-test-1' ? 'pdf-processor' : 'pdf-docling-processor+docling-markdown-formatter',
+        fallback,
+      }
+      await storage.put(`knowledge/${id}/manifest.json`, JSON.stringify(index.documents[id], null, 2))
+    }
+    await storage.put('knowledge/_index.json', JSON.stringify(index, null, 2))
+
+    const result = await reprocessCollection({
+      storage, dataDocuments, collection: 'arxiv-ml-methods', runId: 'fallback-pending', dryRun: true,
+      thresholds: THRESHOLDS,
+    })
+    expect(result).toMatchObject({ ok: true, status: 'dry_run', fallbackCount: 2 })
+    expect(result.fallbacks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'doc-test-1', reason: 'docling_task_failed', docling_task_id: 'task-fallback' }),
+    ]))
+    expect(result.documents['doc-test-1']).toMatchObject({
+      status: 'staged', fallback: { used: true, reason: 'docling_task_failed' },
+    })
+    expect(result.documents['doc-test-2'].status).toBe('staged')
   })
 
   it('refuses apply below thresholds, keeps staging resumable, and records pre/post digests after a later apply', async () => {

@@ -38,6 +38,13 @@ based on Granite Docling V2 (DocLang output), while PDF.js remains an explicit f
   VLM pipeline, and a configurable page-break placeholder.
 - PDF selection:
   - `SAIP_PDF_PARSER=auto` (default): Docling when `SAIP_DOCLING_BASE_URL` is set, otherwise PDF.js.
+    If a selected Docling conversion fails at runtime (task failure, timeout, malformed/unusable
+    result, or unreachable service), auto mode records the named Docling error (task id and server
+    message when available), then runs the PDF.js processor on the same bytes. The manifest’s
+    `processed_by`/`parser`/`formatter`, `fallback`, `processing_attempts`, `processing_errors` and
+    `processing_errors_key` retain the parser/formatter names, fallback reason, Docling task id and
+    attempt timings. Fallback documents are never treated or counted as Docling-processed; collection
+    snapshots/dirty digests include the fallback identity, and re-processing stages them again.
   - `SAIP_PDF_PARSER=docling`: require Docling; a missing URL or failed service is a fail-visible
     processing error (no silent fallback).
   - `SAIP_PDF_PARSER=pdfjs`: force the always-local fallback.
@@ -71,9 +78,11 @@ knowledge-parsers/
 
 ## Failure modes and verification
 
-- Missing sidecar in `docling`/`auto`-with-URL mode produces an explicit `pdf-docling-processor`
-  error; missing sidecar in `auto` with no URL uses PDF.js.
-- Malformed/partial Docling responses, failed tasks, timeouts and empty Markdown are explicit errors.
+- Missing sidecar in `docling` mode produces an explicit named `pdf-docling-processor` error and a
+  rejection record; in `auto` with a URL, runtime failures fall back to PDF.js with retrievable
+  provenance. Missing sidecar in `auto` with no URL uses PDF.js.
+- Malformed/partial Docling responses, failed tasks, timeouts and empty Markdown are named errors;
+  auto mode falls back and docling-required mode surfaces the named failure without fallback.
 - Hermetic tests cover plugin registration/order, priority dispatch, built-in compatibility, Docling
   async client fields/polling/failure, formatter headings/page provenance/furniture removal/embedded
   image preservation, and absence of synthetic page headings.
@@ -94,7 +103,10 @@ knowledge-parsers/
   `pdf-docling-processor` through an in-process gateway with MemoryStorage, so no live collection is
   mutated;
 - writes processed Markdown, structure JSON, manifests, extracted assets, per-paper comparison JSON
-  and `SUMMARY.md` under the output directory for section/table/formula/figure/runtime comparison.
+  and `SUMMARY.md` under the output directory for section/table/formula/figure/runtime comparison;
+  a fallback-processed capture reports its fallback reason/parser/formatter/task id and is marked
+  `doclingProcessed: false`, and the collection threshold evaluator rejects a Docling capture that
+  came from PDF.js fallback.
 
 Run `node --env-file=.env inference/scripts/docling-compare.mjs --check` first; when headroom is
 available use `--start` (or start the profile manually), then run without `--check` to capture the two
@@ -149,6 +161,9 @@ two-paper comparison.
 - Non-dry-run invocation stages each document through the existing ingestion service's selected
   `pdf-docling-processor` under `reprocess/<collection>/runs/<runId>/staged/<doc-id>/`. The live
   index, processed Markdown, structure and assets are untouched during staging.
+- Fallback documents (`fallback.used`) are reported explicitly in dry-run/staging output and are
+  never skipped as Docling-processed; a successful Docling re-processing replaces the fallback
+  provenance and updates the input digest.
 - A run is resumable per document: staged documents whose source hash, parser version and preset
   still match are reused; documents already processed by Docling are skipped unless `--force` is
   supplied; named per-document failures are recorded and prevent apply.

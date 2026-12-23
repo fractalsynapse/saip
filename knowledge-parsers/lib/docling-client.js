@@ -7,6 +7,25 @@ const DEFAULT_TIMEOUT_MS = 900_000
 const DEFAULT_POLL_MS = 1_000
 const MODES = ['auto', 'docling', 'pdfjs']
 
+/**
+ * Named Docling conversion failure. The ingestion service uses these fields to record a
+ * retrievable failure and, in auto mode, to fall back to PDF.js with the task id and server message.
+ */
+export class DoclingError extends Error {
+  constructor(code, message, options = {}) {
+    super(message)
+    this.name = 'DoclingError'
+    this.code = code
+    this.taskId = options.taskId
+    this.task_id = options.taskId
+    this.serverMessage = options.serverMessage
+    this.server_message = options.serverMessage
+    this.phase = options.phase
+    this.formatter = options.formatter
+    this.fallbackEligible = options.fallbackEligible !== false
+  }
+}
+
 const positiveInt = (value, fallback) => {
   const n = Number(value)
   return Number.isFinite(n) && n > 0 ? Math.trunc(n) : fallback
@@ -44,23 +63,37 @@ const errorText = async (response) => {
   try { return (await response.text()).slice(0, 600) } catch { return '' }
 }
 
-async function requestJson(url, init, deadline) {
+async function requestJson(url, init, deadline, context = {}) {
   const remaining = deadline - Date.now()
-  if (remaining <= 0) throw new Error('timed out waiting for docling service')
+  if (remaining <= 0) throw new DoclingError('docling_timeout', 'timed out waiting for docling service', context)
   let response
   try {
     response = await fetch(url, { ...init, signal: AbortSignal.timeout(remaining) })
   } catch (error) {
-    throw new Error(`docling request failed: ${error?.message ?? String(error)}`)
+    const message = error?.message ?? String(error)
+    const timedOut = error?.name === 'AbortError' || error?.name === 'TimeoutError' || /timed? ?out|aborted/i.test(message)
+    throw new DoclingError(
+      timedOut ? 'docling_timeout' : 'docling_unreachable',
+      `docling request failed: ${message}`,
+      context,
+    )
   }
   if (!response.ok) {
     const body = await errorText(response)
-    throw new Error(`docling service returned ${response.status}${body ? `: ${body}` : ''}`)
+    throw new DoclingError(
+      'docling_http_error',
+      `docling service returned ${response.status}${body ? `: ${body}` : ''}`,
+      { ...context, serverMessage: body || undefined },
+    )
   }
   try {
     return await response.json()
   } catch (error) {
-    throw new Error(`docling service returned invalid JSON: ${error?.message ?? String(error)}`)
+    throw new DoclingError(
+      'docling_malformed_response',
+      `docling service returned invalid JSON: ${error?.message ?? String(error)}`,
+      context,
+    )
   }
 }
 
@@ -72,10 +105,10 @@ async function requestJson(url, init, deadline) {
 export async function convertPdfWithDocling(content, meta, env = process.env) {
   const cfg = doclingConfig(env)
   if (!MODES.includes(cfg.mode)) {
-    throw new Error(`SAIP_PDF_PARSER must be one of ${MODES.join(', ')} (got "${cfg.mode}")`)
+    throw new DoclingError('docling_invalid_mode', `SAIP_PDF_PARSER must be one of ${MODES.join(', ')} (got "${cfg.mode}")`, { fallbackEligible: false })
   }
   if (!cfg.baseUrl) {
-    throw new Error('SAIP_DOCLING_BASE_URL is not configured; set it when SAIP_PDF_PARSER=docling')
+    throw new DoclingError('docling_not_configured', 'SAIP_DOCLING_BASE_URL is not configured; set it when SAIP_PDF_PARSER=docling', { fallbackEligible: false })
   }
 
   const deadline = Date.now() + cfg.timeoutMs
@@ -99,30 +132,51 @@ export async function convertPdfWithDocling(content, meta, env = process.env) {
 
   const submitted = await requestJson(`${cfg.baseUrl}/v1/convert/file/async`, {
     method: 'POST', headers, body: form,
-  }, deadline)
+  }, deadline, { phase: 'submit' })
   // A future/simple service may answer synchronously; support that without changing the protocol.
   if (submitted && typeof submitted === 'object' && submitted.document) return submitted
   const taskId = submitted?.task_id
-  if (!taskId) throw new Error('docling service did not return a task_id')
+  if (!taskId) {
+    throw new DoclingError('docling_malformed_response', 'docling service did not return a task_id', {
+      phase: 'submit', serverMessage: submitted == null ? 'empty response' : JSON.stringify(submitted).slice(0, 600),
+    })
+  }
 
   let task = submitted
   for (;;) {
     const status = task?.task_status ?? task?.status
     if (status === 'success') break
     if (status === 'failure') {
-      throw new Error(`docling task failed: ${task?.error_message ?? task?.error ?? 'unknown error'}`)
+      const serverMessage = typeof task?.error_message === 'string'
+        ? task.error_message
+        : (typeof task?.error === 'string' ? task.error : (task?.failure ? JSON.stringify(task.failure).slice(0, 600) : undefined))
+      throw new DoclingError('docling_task_failed', `docling task failed: ${serverMessage || 'unknown error'}`, {
+        taskId, serverMessage, phase: 'poll',
+      })
     }
     if (status !== 'pending' && status !== 'started') {
-      throw new Error(`docling task returned unknown status: ${String(status)}`)
+      throw new DoclingError('docling_malformed_response', `docling task returned unknown status: ${String(status)}`, {
+        taskId, phase: 'poll',
+      })
     }
-    if (Date.now() >= deadline) throw new Error('timed out waiting for docling task')
+    if (Date.now() >= deadline) {
+      throw new DoclingError('docling_timeout', 'timed out waiting for docling task', { taskId, phase: 'poll' })
+    }
     await sleep(Math.min(cfg.pollMs, Math.max(1, deadline - Date.now())))
     task = await requestJson(`${cfg.baseUrl}/v1/status/poll/${encodeURIComponent(taskId)}`, {
       method: 'GET', headers,
-    }, deadline)
+    }, deadline, { phase: 'poll', taskId })
   }
 
-  return await requestJson(`${cfg.baseUrl}/v1/result/${encodeURIComponent(taskId)}`, {
+  const result = await requestJson(`${cfg.baseUrl}/v1/result/${encodeURIComponent(taskId)}`, {
     method: 'GET', headers,
-  }, deadline)
+  }, deadline, { phase: 'result', taskId })
+  if (!result || typeof result !== 'object' || (!result.document && !result.content)) {
+    throw new DoclingError('docling_malformed_result', 'docling result did not include a document', {
+      taskId, phase: 'result',
+      ...(Array.isArray(result?.errors) && result.errors.length ? { serverMessage: JSON.stringify(result.errors).slice(0, 600) } : {}),
+    })
+  }
+  try { Object.defineProperty(result, '__saipTaskId', { value: taskId, enumerable: false, configurable: true }) } catch { /* ignore */ }
+  return result
 }

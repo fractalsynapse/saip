@@ -34,6 +34,39 @@ export interface ProcessedLink {
   label?: string
 }
 
+/** Named failure from one parser/formatter attempt (retrievable on the document manifest). */
+export interface ProcessingErrorRecord {
+  code: string
+  message: string
+  task_id?: string
+  server_message?: string
+  phase?: string
+}
+
+/** Timing and outcome for each parser/formatter attempt, including a failed Docling attempt. */
+export interface ProcessingAttempt {
+  parser: string
+  formatter?: string
+  started_at: string
+  finished_at: string
+  elapsed_ms: number
+  ok: boolean
+  error?: ProcessingErrorRecord
+}
+
+/** Provenance when auto mode fell back from Docling to the local PDF.js parser. */
+export interface FallbackProvenance {
+  used: true
+  reason: string
+  parser: string
+  formatter?: string
+  docling_parser: string
+  docling_formatter?: string
+  docling_task_id?: string
+  docling_error: ProcessingErrorRecord
+  attempts: ProcessingAttempt[]
+}
+
 export interface ProcessedDoc {
   intermediate: string
   processedBy: string

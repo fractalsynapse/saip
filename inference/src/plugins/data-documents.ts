@@ -40,7 +40,10 @@ import type {
   KnowledgeSourceContribution,
   KnowledgeSourceSyncResult,
 } from '@saip/extensions'
-import { BUILTIN_PROCESSORS, processorFor, type DocProcessor, type ProcessMeta, type ProcessedDoc } from '../lib/doc-processors.js'
+import {
+  BUILTIN_PROCESSORS, processorFor, type DocProcessor, type FallbackProvenance, type ProcessMeta,
+  type ProcessedDoc, type ProcessingAttempt, type ProcessingErrorRecord,
+} from '../lib/doc-processors.js'
 import { extractDocumentGraph } from '../lib/structure-extractor.js'
 import { collectionGraphKey, rebuildCollectionGraph, type GraphDocumentEntry } from '../lib/collection-graph.js'
 import { ReprocessPreviewError, type ReprocessPreview } from '../lib/reprocess-types.js'
@@ -55,6 +58,42 @@ function inLibrary(entry: DocIndexEntry, filter?: LibraryDefinition['filter']): 
     if (!filter.tags.every((t) => have.has(t))) return false
   }
   return true
+}
+
+const splitProcessedBy = (value: string): { parser: string; formatter?: string } => {
+  const [parser, ...rest] = String(value).split('+')
+  return { parser: parser || String(value), ...(rest.length ? { formatter: rest.join('+') } : {}) }
+}
+
+const formatterForProcessor = (name: string): string | undefined => (
+  name === 'pdf-docling-processor' ? 'docling-markdown-formatter' : undefined
+)
+
+const failureFromError = (error: any, processorName: string): {
+  record: ProcessingErrorRecord
+  formatter?: string
+  fallbackEligible: boolean
+} => {
+  const message = error instanceof Error ? error.message : String(error?.message ?? error)
+  const taskId = typeof error?.taskId === 'string'
+    ? error.taskId
+    : (typeof error?.task_id === 'string' ? error.task_id : undefined)
+  const serverMessage = typeof error?.serverMessage === 'string'
+    ? error.serverMessage
+    : (typeof error?.server_message === 'string' ? error.server_message : undefined)
+  const phase = typeof error?.phase === 'string' ? error.phase : undefined
+  const formatter = typeof error?.formatter === 'string' ? error.formatter : formatterForProcessor(processorName)
+  return {
+    record: {
+      code: typeof error?.code === 'string' ? error.code : 'processing_failed',
+      message,
+      ...(taskId ? { task_id: taskId } : {}),
+      ...(serverMessage ? { server_message: serverMessage } : {}),
+      ...(phase ? { phase } : {}),
+    },
+    ...(formatter ? { formatter } : {}),
+    fallbackEligible: error?.fallbackEligible !== false,
+  }
 }
 
 export interface DataDocumentsConfig {
@@ -118,6 +157,17 @@ interface DocIndexEntry {
   source_revision?: string
   /** Binary assets preserved from this document (embedded images or tracked image files). */
   assets?: Array<{ key: string; mime: string; size_bytes: number; sha256: string; alt?: string; source?: string }>
+  /** Parser/formatter identity that actually produced processed.md (PDF.js on fallback). */
+  parser?: string
+  formatter?: string
+  /** Named Docling failure and PDF.js fallback provenance when auto mode fell back (#489). */
+  fallback?: FallbackProvenance
+  /** Every parser attempt with timings, including failed Docling and successful fallback. */
+  processing_attempts?: ProcessingAttempt[]
+  /** Named processing failures retrievable from the manifest (task id and server message when available). */
+  processing_errors?: ProcessingErrorRecord[]
+  /** Storage key of the full processing-errors/fallback record written for fallback documents. */
+  processing_errors_key?: string
 }
 
 /** One sync's in-memory index; flushed once instead of rewriting the growing index per document. */
@@ -145,7 +195,7 @@ interface IngestRejectionRef {
 
 type IngestResult =
   | { ok: true; entry: DocIndexEntry; duplicate: boolean }
-  | { ok: false; error: { code: string; message: string; rejection?: IngestRejectionRef }; status: number }
+  | { ok: false; error: { code: string; message: string; detail?: ProcessingErrorRecord; rejection?: IngestRejectionRef }; status: number }
 
 interface ParsedUpload {
   source: string
@@ -174,7 +224,7 @@ interface RejectedDocumentRecord {
   origin: 'upload' | 'source'
   source_revision?: string
   processor?: string
-  error: { code: string; message: string }
+  error: { code: string; message: string; failure?: ProcessingErrorRecord }
   bytes_retained: boolean
   source_key?: string
   rejected_at: string
@@ -685,7 +735,7 @@ export class DataDocumentsService extends Service {
     input: IngestInput,
     meta: ProcessMeta,
     hash: string,
-    error: { code: string; message: string },
+    error: { code: string; message: string; failure?: ProcessingErrorRecord },
     processor: string | undefined,
     retainBytes: boolean,
   ): Promise<IngestRejectionRef> {
@@ -789,19 +839,107 @@ export class DataDocumentsService extends Service {
     }
 
     this.ctx.emit('document/uploaded', { source: input.source, source_type: input.source_type })
-    let processed: ProcessedDoc
-    try {
-      // A processor must never be able to alter the bytes we store: PDF.js takes ownership of its
-      // input and can detach the buffer, which would otherwise leave source_key empty/corrupt.
-      processed = await processor.process(input.content.slice(), meta)
-    } catch (e: any) {
-      const message = e?.message ?? String(e)
-      const rejection = await this.recordRejection(
-        input, meta, hash, { code: 'processing_failed', message }, processor.name, true,
-      )
-      return { ok: false, error: { code: 'processing_failed', message, rejection }, status: 422 }
+    const parserMode = String(this.cfg.env?.SAIP_PDF_PARSER ?? 'auto').trim().toLowerCase() || 'auto'
+    const attempts: ProcessingAttempt[] = []
+    let processed!: ProcessedDoc
+    let fallback: FallbackProvenance | undefined
+    const tryProcess = async (candidate: DocProcessor): Promise<
+      | { ok: true; processed: ProcessedDoc }
+      | { ok: false; failure: ReturnType<typeof failureFromError> }
+    > => {
+      const startedAt = new Date()
+      const startedMs = Date.now()
+      try {
+        // A processor must never be able to alter the bytes we store: PDF.js takes ownership of its
+        // input and can detach the buffer, which would otherwise leave source_key empty/corrupt.
+        const result = await candidate.process(input.content.slice(), meta)
+        const finishedAt = new Date()
+        const parts = splitProcessedBy(result.processedBy)
+        const attemptFormatter = parts.formatter ?? (candidate.name === 'pdf-processor' ? 'pdfjs-page-text' : undefined)
+        attempts.push({
+          parser: candidate.name,
+          ...(attemptFormatter ? { formatter: attemptFormatter } : {}),
+          started_at: startedAt.toISOString(),
+          finished_at: finishedAt.toISOString(),
+          elapsed_ms: finishedAt.getTime() - startedMs,
+          ok: true,
+        })
+        return { ok: true, processed: result }
+      } catch (error) {
+        const failure = failureFromError(error, candidate.name)
+        const finishedAt = new Date()
+        attempts.push({
+          parser: candidate.name,
+          ...(failure.formatter ? { formatter: failure.formatter } : {}),
+          started_at: startedAt.toISOString(),
+          finished_at: finishedAt.toISOString(),
+          elapsed_ms: finishedAt.getTime() - startedMs,
+          ok: false,
+          error: failure.record,
+        })
+        return { ok: false, failure }
+      }
     }
-    this.ctx.emit('document/processed', { source: input.source, processed_by: processed.processedBy })
+    const first = await tryProcess(processor)
+    if (first.ok) {
+      processed = first.processed
+    } else {
+      const firstFailure = first.failure
+      const fallbackProcessor = parserMode === 'auto'
+        && processor.name === 'pdf-docling-processor'
+        && firstFailure.fallbackEligible
+        ? this.processors.find((candidate) => candidate.name === 'pdf-processor' && candidate.accepts(meta))
+        : undefined
+      if (!fallbackProcessor) {
+        const message = firstFailure.record.message
+        const rejection = await this.recordRejection(
+          input, meta, hash, { code: 'processing_failed', message, failure: firstFailure.record },
+          processor.name, true,
+        )
+        return {
+          ok: false,
+          error: { code: 'processing_failed', message, detail: firstFailure.record, rejection },
+          status: 422,
+        }
+      }
+      const second = await tryProcess(fallbackProcessor)
+      if (!second.ok) {
+        const message = `${firstFailure.record.message}; pdfjs fallback failed: ${second.failure.record.message}`
+        const combined: ProcessingErrorRecord = {
+          code: 'processing_failed', message,
+          ...(firstFailure.record.task_id ? { task_id: firstFailure.record.task_id } : {}),
+          ...(firstFailure.record.server_message ? { server_message: firstFailure.record.server_message } : {}),
+        }
+        const rejection = await this.recordRejection(
+          input, meta, hash, { code: 'processing_failed', message, failure: combined }, processor.name, true,
+        )
+        return { ok: false, error: { code: 'processing_failed', message, detail: combined, rejection }, status: 422 }
+      }
+      processed = second.processed
+      const fallbackParts = splitProcessedBy(processed.processedBy)
+      fallback = {
+        used: true,
+        reason: firstFailure.record.code,
+        parser: fallbackParts.parser,
+        formatter: fallbackParts.formatter ?? 'pdfjs-page-text',
+        docling_parser: processor.name,
+        ...(firstFailure.formatter ? { docling_formatter: firstFailure.formatter } : {}),
+        ...(firstFailure.record.task_id ? { docling_task_id: firstFailure.record.task_id } : {}),
+        docling_error: firstFailure.record,
+        attempts: attempts.map((attempt) => ({
+          ...attempt,
+          ...(attempt.error ? { error: { ...attempt.error } } : {}),
+        })),
+      }
+    }
+    const processingErrors = attempts
+      .filter((attempt) => !attempt.ok && attempt.error)
+      .map((attempt) => ({ ...attempt.error! }))
+    const processedParts = splitProcessedBy(processed.processedBy)
+    const processedFormatter = fallback?.formatter ?? processedParts.formatter
+    this.ctx.emit('document/processed', {
+      source: input.source, processed_by: processed.processedBy, ...(fallback ? { fallback } : {}),
+    })
 
     // The counter is per-process, so a restarted gateway would otherwise reuse today's earlier
     // ids and overwrite another document's index entry. Advance past every id already present.
@@ -817,6 +955,14 @@ export class DataDocumentsService extends Service {
     const entry: DocIndexEntry = {
       id, source: input.source, source_type: input.source_type, hash, size_bytes: input.content.byteLength,
       processed_by: processed.processedBy, tags: input.tags, created_at: new Date().toISOString(),
+      parser: processedParts.parser,
+      ...(processedFormatter ? { formatter: processedFormatter } : {}),
+      processing_attempts: attempts,
+      ...(fallback ? {
+        fallback,
+        processing_errors: processingErrors,
+        processing_errors_key: `knowledge/${id}/processing-errors.json`,
+      } : processingErrors.length > 0 ? { processing_errors: processingErrors } : {}),
       ...(input.license ? { license: input.license } : {}),
       origin: input.origin,
       ...(input.revision ? { source_revision: input.revision } : {}),
@@ -838,6 +984,12 @@ export class DataDocumentsService extends Service {
       this.cfg.storage.put(sourceKey, input.content),
       this.cfg.storage.put(processedKey, processed.intermediate),
     ]
+    if (fallback) {
+      writes.push(this.cfg.storage.put(
+        `knowledge/${id}/processing-errors.json`,
+        JSON.stringify({ errors: processingErrors, fallback, attempts }, null, 2),
+      ))
+    }
     const assets: NonNullable<DocIndexEntry['assets']> = []
     const usedAssetKeys = new Set<string>()
     for (const asset of processed.assets ?? []) {
@@ -935,10 +1087,17 @@ export class DataDocumentsService extends Service {
       ...(processed.links ? { links: processed.links } : {}),
       ...(assets.length > 0 ? { assets: assets.map((asset) => ({ key: asset.key, mime: asset.mime, alt: asset.alt })) } : {}),
     })
-    const { assets: _oldAssets, frontmatter: _oldFrontmatter, ...rest } = entry
+    const {
+      assets: _oldAssets, frontmatter: _oldFrontmatter, fallback: _oldFallback,
+      parser: _oldParser, formatter: _oldFormatter, processing_attempts: _oldAttempts,
+      processing_errors: _oldErrors, processing_errors_key: _oldErrorsKey, ...rest
+    } = entry
+    const previewParts = splitProcessedBy(processed.processedBy)
     const manifest: Record<string, any> = {
       ...rest,
       processed_by: processed.processedBy,
+      parser: previewParts.parser,
+      ...(previewParts.formatter ? { formatter: previewParts.formatter } : {}),
       ...(processed.frontmatter ? { frontmatter: processed.frontmatter } : {}),
       ...(assets.length > 0
         ? {

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Fallback identity in collection digests (#489).** `knowledgeCollectionInputDigest` includes a fallback marker (reason, parser/formatter, Docling task id and error code), so PDF.js fallback documents are not counted as Docling-processed and changing fallback state changes the snapshot/dirty digest.
 - **Collection input digest includes processing parser identity (#489).** `knowledgeCollectionInputDigest` now includes each member's `processed_by`, so re-processing a collection with a different parser changes the input snapshot and dirty signal instead of looking unchanged.
 - **Arxiv saved-search bounds and result totals (#487).** `ArxivSearchDefinition` accepts `from_date`/`to_date`/`max_file_bytes`; the compiler validates them and arxiv reports `total_results` beside fetched papers.
 - **Durable collection input snapshots and marker references (#483).** Added `updateCollectionInputSnapshot`/`readCollectionInputSnapshot`/`knowledgeCollectionInputDigest`; dirty markers carry optional `snapshot_id` and `batch_id`.

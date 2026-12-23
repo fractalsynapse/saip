@@ -95,6 +95,16 @@ export async function knowledgeCollectionInputDigest(storage: StorageProvider, n
         processed_by: typeof doc?.processed_by === 'string' ? doc.processed_by : null,
         processed_key: typeof doc?.processed_key === 'string' ? doc.processed_key : null,
         source_revision: typeof doc?.source_revision === 'string' ? doc.source_revision : null,
+        fallback: doc?.fallback?.used === true
+          ? {
+              used: true,
+              reason: typeof doc.fallback.reason === 'string' ? doc.fallback.reason : null,
+              parser: typeof doc.fallback.parser === 'string' ? doc.fallback.parser : null,
+              formatter: typeof doc.fallback.formatter === 'string' ? doc.fallback.formatter : null,
+              docling_task_id: typeof doc.fallback.docling_task_id === 'string' ? doc.fallback.docling_task_id : null,
+              docling_error_code: typeof doc.fallback.docling_error?.code === 'string' ? doc.fallback.docling_error.code : null,
+            }
+          : null,
       }
     }),
   }))

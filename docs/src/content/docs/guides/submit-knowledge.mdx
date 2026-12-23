@@ -192,6 +192,13 @@ used for the collection apply. It also downloads the selected Granite Docling V2
 image's artifacts path and records the service capabilities, model-cache state, container logs and
 task failure detail in the run output.
 
+With `SAIP_PDF_PARSER=auto`, a Docling task failure, timeout, malformed result or mid-run service
+outage falls back to the local PDF.js parser on the same source bytes. The document manifest keeps
+the named Docling error, task id/server message, fallback reason and attempt timings; the processed
+document is labelled as PDF.js fallback and is not considered Docling-processed. Collection
+re-processing reports these documents as fallback and re-processes them later. `SAIP_PDF_PARSER=docling`
+remains fail-visible with no fallback.
+
 #### Response
 
 ```json

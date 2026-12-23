@@ -123,10 +123,15 @@ async function main() {
     postSnapshot: result.postSnapshot, comparison: result.comparison ? {
       digest: result.comparison.digest, ok: result.comparison.ok, reasons: result.comparison.reasons,
     } : undefined,
-    counts: { staged: result.stagedCount, applied: result.appliedCount, skipped: result.skippedCount, resumed: result.resumedCount },
+    counts: {
+      staged: result.stagedCount, applied: result.appliedCount, skipped: result.skippedCount,
+      fallback: result.fallbackCount, resumed: result.resumedCount,
+    },
+    fallbacks: result.fallbacks,
     failures: result.failures,
     documents: Object.fromEntries(Object.entries(result.documents).map(([id, doc]) => [id, {
       status: doc.status, parser: doc.parser, parser_version: doc.parser_version, processed_by: doc.processed_by,
+      fallback: doc.fallback,
       pages: doc.pages, page_markers: doc.page_markers, assets: doc.assets?.length ?? 0,
       processed_digest: doc.processed_digest, structure_digest: doc.structure_digest, failure: doc.failure,
     }])),

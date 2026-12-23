@@ -538,8 +538,19 @@ function metrics(processed, manifest, structure) {
   const latexCommands = String(processed).match(/\\[A-Za-z]+/g) ?? []
   const imageLinks = String(processed).match(/!\[[^\]]*\]\(assets\/[^)]+\)/g) ?? []
   const assets = manifest?.assets ?? []
+  const fallback = manifest?.fallback
   return {
     processedBy: manifest?.processed_by,
+    parser: manifest?.parser ?? null,
+    formatter: manifest?.formatter ?? null,
+    doclingProcessed: String(manifest?.processed_by ?? '').startsWith('pdf-docling-processor') && fallback?.used !== true,
+    fallbackUsed: fallback?.used === true,
+    fallbackReason: fallback?.reason ?? null,
+    fallbackParser: fallback?.parser ?? null,
+    fallbackFormatter: fallback?.formatter ?? null,
+    doclingTaskId: fallback?.docling_task_id ?? null,
+    doclingErrorCode: fallback?.docling_error?.code ?? null,
+    processingErrors: manifest?.processing_errors ?? [],
     docId: manifest?.id,
     bytes: Buffer.byteLength(String(processed)),
     headings: headings.length,
@@ -607,7 +618,23 @@ async function writeCaptured(dir, rev, mode, capture) {
 }
 
 function summaryRow(rev, mode, metric, elapsedMs, processedBy) {
-  return `| ${rev} | ${mode} | ${processedBy ?? ''} | ${metric.semanticHeadings} | ${metric.pageHeadings} | ${metric.pageMarkers} | ${metric.tableBlocks} | ${metric.tableRows} | ${metric.formulaBlocks} | ${metric.latexCommands} | ${metric.assets} | ${metric.imageLinks} | ${elapsedMs} |`
+  const fallback = metric.fallbackUsed
+    ? `${metric.fallbackReason ?? 'fallback'} -> ${metric.fallbackParser ?? ''}${metric.fallbackFormatter ? `+${metric.fallbackFormatter}` : ''} (task ${metric.doclingTaskId ?? 'unknown'})`
+    : 'no'
+  return `| ${rev} | ${mode} | ${processedBy ?? ''} | ${metric.semanticHeadings} | ${metric.pageHeadings} | ${metric.pageMarkers} | ${metric.tableBlocks} | ${metric.tableRows} | ${metric.formulaBlocks} | ${metric.latexCommands} | ${metric.assets} | ${metric.imageLinks} | ${fallback} | ${elapsedMs} |`
+}
+
+function captureRecord(capture, metric, assetKeys) {
+  return {
+    metric, elapsedMs: capture.elapsedMs, processedBy: capture.manifest.processed_by, id: capture.id, assetKeys,
+    fallbackUsed: metric.fallbackUsed,
+    ...(metric.fallbackUsed ? {
+      fallback: {
+        used: true, reason: metric.fallbackReason, parser: metric.fallbackParser,
+        formatter: metric.fallbackFormatter, taskId: metric.doclingTaskId, errorCode: metric.doclingErrorCode,
+      },
+    } : {}),
+  }
 }
 
 async function runBoundedTrial(args, report) {
@@ -631,7 +658,7 @@ async function runBoundedTrial(args, report) {
     SAIP_DOCLING_DEBUG_ERROR_DETAILS: 'true',
     SAIP_DOCLING_LOG_LEVEL: 'debug',
   }
-  const rows = ['| Paper | Parser | processedBy | semantic headings | page headings | page markers | table blocks | pipe rows | formula blocks | LaTeX commands | assets | image links | ms |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
+  const rows = ['| Paper | Parser | processedBy | semantic headings | page headings | page markers | table blocks | pipe rows | formula blocks | LaTeX commands | assets | image links | fallback | ms |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|']
   let entryInfo = null
   let bytes = null
   let pdfSha256 = null
@@ -659,7 +686,7 @@ async function runBoundedTrial(args, report) {
       const capture = await runParser('pdfjs', rev, bytes, args)
       const { assetKeys } = await writeCaptured(outDir, rev, 'pdfjs', capture)
       const metric = metrics(capture.processed, capture.manifest, capture.structure)
-      pdfjs = { metric, elapsedMs: capture.elapsedMs, processedBy: capture.manifest.processed_by, id: capture.id, assetKeys }
+      pdfjs = captureRecord(capture, metric, assetKeys)
       rows.push(summaryRow(rev, 'pdfjs', metric, capture.elapsedMs, capture.manifest.processed_by))
     } catch (error) {
       failure = { code: 'pdfjs_baseline_failed', message: String(error?.message ?? error) }
@@ -713,7 +740,7 @@ async function runBoundedTrial(args, report) {
     const capture = await runParser('docling', rev, bytes, args)
     const { assetKeys } = await writeCaptured(outDir, rev, 'docling', capture)
     const metric = metrics(capture.processed, capture.manifest, capture.structure)
-    docling = { metric, elapsedMs: capture.elapsedMs, processedBy: capture.manifest.processed_by, id: capture.id, assetKeys }
+    docling = captureRecord(capture, metric, assetKeys)
     rows.push(summaryRow(rev, 'docling', metric, capture.elapsedMs, capture.manifest.processed_by))
   } catch (error) {
     const code = error?.code && error.code !== 'bounded_container_aborted'
@@ -818,7 +845,7 @@ async function main() {
   const outDir = resolve(repoRoot, args.out)
   mkdirSync(outDir, { recursive: true })
   const entries = await fetchAllDocuments(args)
-  const rows = ['| Paper | Parser | processedBy | semantic headings | page headings | page markers | table blocks | pipe rows | formula blocks | LaTeX commands | assets | image links | ms |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
+  const rows = ['| Paper | Parser | processedBy | semantic headings | page headings | page markers | table blocks | pipe rows | formula blocks | LaTeX commands | assets | image links | fallback | ms |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|']
   const evidence = []
   for (const rev of args.ids) {
     const { entry, bytes } = await sourcePdf(rev, entries)
@@ -828,7 +855,7 @@ async function main() {
       const capture = await runParser(mode, rev, bytes, args)
       const { assetKeys } = await writeCaptured(outDir, rev, mode, capture)
       const metric = metrics(capture.processed, capture.manifest, capture.structure)
-      captures[mode] = { metric, elapsedMs: capture.elapsedMs, processedBy: capture.manifest.processed_by, id: capture.id, assetKeys }
+      captures[mode] = captureRecord(capture, metric, assetKeys)
       rows.push(summaryRow(rev, mode, metric, capture.elapsedMs, capture.manifest.processed_by))
     }
     const paper = {
