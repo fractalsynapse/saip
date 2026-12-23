@@ -425,8 +425,8 @@ documents:
 ```
 
 `provider` selects the default document-operation provider. `defaults` holds shared defaults such
-as batch size, concurrency and retries. A target collection is never defaulted: pass `--collection`
-to `saip docs reprocess` explicitly. `providers.<name>` holds adapter-specific
+as batch size, concurrency and retries. A target collection is never defaulted: pass one or more
+collection names as positional arguments to `saip docs process`. `providers.<name>` holds adapter-specific
 options; each provider validates its own keys and declares the matching CLI flags. Run
 `saip docs providers` to see registered providers and their accepted flags.
 
