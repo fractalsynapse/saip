@@ -448,7 +448,8 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
     await writeState(storage, collection, state)
   }
 
-  const staged = Object.values(state.documents).filter((doc) => doc.status === 'staged')
+  const selectedIds = new Set(selection.selected.map((doc) => doc.id))
+  const staged = Object.values(state.documents).filter((doc) => selectedIds.has(doc.id) && doc.status === 'staged')
   const skipped = Object.values(state.documents).filter((doc) => doc.status === 'skipped')
   if (failures.length > 0 || Object.values(state.documents).some((doc) => doc.status === 'failed')) {
     state.status = 'failed'
@@ -470,7 +471,7 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
     await writeState(storage, collection, state)
     let applied: { postSnapshot: ReprocessRunState['post_snapshot']; appliedAt: string }
     try {
-      applied = await applyStagedRun(storage, options, state, runId)
+      applied = await applyStagedRun(storage, options, state, runId, staged)
     } catch (error) {
       const code = (error as any)?.code ?? 'apply_failed'
       const message = (error as any)?.message ?? String(error)
@@ -529,6 +530,7 @@ async function applyStagedRun(
   options: ReprocessOptions,
   state: ReprocessRunState,
   runId: string,
+  stagedDocs: ReprocessDocumentState[],
 ): Promise<{ postSnapshot: ReprocessRunState['post_snapshot']; appliedAt: string }> {
   const collection = state.collection
   const indexKey = 'knowledge/_index.json'
@@ -536,7 +538,6 @@ async function applyStagedRun(
   const graphKey = `collections/${collection}/graph.json`
   const dirtyKey = dirtyCollectionKey(collection)
   const oldStateRaw = await storage.get(stateKey(collection, runId))
-  const stagedDocs = Object.values(state.documents).filter((doc) => doc.status === 'staged')
   const index = await readIndex(storage)
   const backups = new Map<string, { existed: boolean; value?: string | Uint8Array }>()
   const writtenNewAssets: string[] = []
