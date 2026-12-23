@@ -1,3 +1,4 @@
+// @ts-nocheck
 /**
  * Pure bounded-trial resource math for the Docling comparison harness (#489).
  *

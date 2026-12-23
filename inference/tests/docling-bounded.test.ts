@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createServer } from 'node:http'
-import { capabilityLimit, computeBoundedCapMB, parseCgroupMemoryStats, verifyBoundedContainer } from '../scripts/docling-bounded.mjs'
+import { capabilityLimit, computeBoundedCapMB, parseCgroupMemoryStats, verifyBoundedContainer } from '../src/lib/docling-bounded.js'
 import { convertPdfWithDocling } from '../../knowledge-parsers/lib/docling-client.js'
 
 const MB = 1024 * 1024

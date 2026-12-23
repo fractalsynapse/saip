@@ -26,6 +26,9 @@ importers:
       '@saip/extensions':
         specifier: workspace:*
         version: link:../extensions
+      '@saip/inference':
+        specifier: workspace:*
+        version: link:../inference
       '@saip/shared':
         specifier: workspace:*
         version: link:../shared

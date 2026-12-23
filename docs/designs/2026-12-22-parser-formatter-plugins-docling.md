@@ -97,9 +97,11 @@ knowledge-parsers/
 - Live evidence records one real arXiv PDF through Granite Docling V2 500M (and optionally 2B) before
   the arXiv collection is re-processed.
 
-## Trial harness
+## Trial command and service
 
-`inference/scripts/docling-compare.mjs` is the bounded live comparison harness. It:
+`saip docling compare` is the CLI surface for the live comparison. The engine lives in
+`inference/src/lib/docling-compare.ts`, exposed through the `DoclingOperationsService` Cordis plugin
+(`inference/src/plugins/docling-operations.ts`) and registered by `cli/src/commands/docling.ts`. It:
 
 - checks MemAvailable and free VRAM (defaults: 12 GiB RAM and 4 GiB VRAM; env overrides
   `SAIP_DOCLING_MIN_AVAILABLE_MB` / `SAIP_DOCLING_MIN_FREE_VRAM_MB`) and refuses to start or convert
@@ -114,9 +116,9 @@ knowledge-parsers/
   `doclingProcessed: false`, and the collection threshold evaluator rejects a Docling capture that
   came from PDF.js fallback.
 
-Run `node --env-file=.env inference/scripts/docling-compare.mjs --check` first; when headroom is
-available use `--start` (or start the profile manually), then run without `--check` to capture the two
-default papers (`2602.07590v1` and `2603.11249v4`).
+Run `saip docling check` first; when headroom is available use `saip docling compare --start`
+(or start the profile manually), then run `saip docling compare` to capture the two default papers
+(`2602.07590v1` and `2603.11249v4`).
 
 ### Constrained-host bounded trial
 
@@ -164,15 +166,15 @@ apply still require it. Bounded mode instead:
   The comparison is marked `bounded: true` / `fullComparison: false`; collection re-processing
   rejects such a summary (a single capped single-worker run is not acceptable quality evidence).
 
-Run `--bounded --check` for the cap/free-memory report; `--bounded` starts the capped container,
+Run `saip docling compare --bounded --check` for the cap/free-memory report; `saip docling bounded` starts the capped container,
 converts the single paper and always cleans it up. A bounded run may therefore produce useful
 fidelity observations, but it never unlocks the collection apply and does not replace the full
 two-paper comparison.
 
 ## Collection re-processing
 
-`inference/scripts/reprocess-arxiv-docling.mjs` drives the bounded re-processing path in
-`inference/src/lib/collection-reprocess.ts`:
+`saip docling reprocess` drives the guarded re-processing path in
+`inference/src/lib/collection-reprocess.ts` through the same `DoclingOperationsService` Cordis service:
 
 - `--dry-run` selects the collection's PDF documents and reports the plan without writes or model
   calls.

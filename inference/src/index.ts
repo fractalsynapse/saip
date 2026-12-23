@@ -23,6 +23,7 @@ import { ApiChatService } from './plugins/api-chat.js'
 import { ApiSystemOneService } from './plugins/api-systemone.js'
 import { SessionCollectorService } from './plugins/session-collector.js'
 import { DataDocumentsService } from './plugins/data-documents.js'
+import { DoclingOperationsService } from './plugins/docling-operations.js'
 import { DataSessionsService } from './plugins/data-sessions.js'
 import { DataFeedbackService } from './plugins/data-feedback.js'
 import { ReviewService } from './plugins/review-service.js'
@@ -302,6 +303,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // Library manifests are materialized during construction; serving a chat before they exist would
   // let a job queue against stale membership (#196).
   await (ctx as any).dataDocuments.ready
+  await ctx.plugin(DoclingOperationsService, { storage, dataDocuments: (ctx as any).dataDocuments })
   await ctx.plugin(DataSessionsService, { storage, authMiddleware })
   await ctx.plugin(DataFeedbackService, { storage, rewardRange: config.training?.methods?.weighted_kto?.reward_range, authMiddleware })
   await ctx.plugin(ReviewService, {

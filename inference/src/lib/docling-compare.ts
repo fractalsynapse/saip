@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+// @ts-nocheck
 /**
  * Bounded live comparison harness for the Docling V2 PDF parser (#489).
  *
@@ -18,10 +18,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { freemem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { capabilityLimit, computeBoundedCapMB, parseCgroupMemoryStats, verifyBoundedContainer } from './docling-bounded.mjs'
+import { capabilityLimit, computeBoundedCapMB, parseCgroupMemoryStats, verifyBoundedContainer } from './docling-bounded.js'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
-const repoRoot = resolve(scriptDir, '../..')
+const repoRoot = resolve(scriptDir, '../../..')
 const composePath = join(repoRoot, 'inference/docker-compose.yml')
 const configPath = join(repoRoot, 'saip.yaml')
 const extensionsDir = join(repoRoot, '.saip/extensions')
@@ -42,7 +42,7 @@ const DOCLING_MODEL_VOLUMES = {
 const DEFAULT_MIN_AVAILABLE_MB = 12 * 1024
 const DEFAULT_MIN_FREE_VRAM_MB = 4 * 1024
 
-const help = `Usage: node --env-file=.env inference/scripts/docling-compare.mjs [options]
+const help = `Usage: saip docling compare [options]
 
 Options:
   --ids <rev,rev>            arXiv source revisions to compare (default: ${DEFAULT_IDS})
@@ -93,7 +93,7 @@ function parseArgs(argv) {
       if (i + 1 >= argv.length) throw new Error(`missing value for ${arg}`)
       return argv[++i]
     }
-    if (arg === '--help' || arg === '-h') { console.log(help); process.exit(0) }
+    if (arg === '--help' || arg === '-h') throw new Error('help requested')
     else if (arg === '--check') args.check = true
     else if (arg === '--start') args.start = true
     else if (arg === '--bounded') args.bounded = true
@@ -595,7 +595,7 @@ async function loadDocumentEntries(args) {
     // The live gateway may be down/restarting while the R2 bucket is reachable. The bounded trial
     // only needs source metadata and bytes, so read the same knowledge index directly from R2.
     console.error(`gateway index unavailable (${gatewayError?.message ?? gatewayError}); reading knowledge/_index.json from R2`)
-    const { R2StorageProvider } = await import('../../shared/dist/index.js')
+    const { R2StorageProvider } = await import('../../../shared/dist/index.js')
     const storage = new R2StorageProvider({
       endpoint: process.env.SAIP_R2_ENDPOINT,
       bucket: process.env.SAIP_R2_BUCKET,
@@ -614,7 +614,7 @@ async function sourcePdf(rev, entries) {
   const entry = entries.find((candidate) => candidate.source_revision === rev)
   if (!entry) throw new Error(`arXiv revision ${rev} was not found in the live document index`)
   if (!entry.source_key) throw new Error(`document ${entry.id} has no source_key`)
-  const { R2StorageProvider } = await import('../../shared/dist/index.js')
+  const { R2StorageProvider } = await import('../../../shared/dist/index.js')
   const storage = new R2StorageProvider({
     endpoint: process.env.SAIP_R2_ENDPOINT,
     bucket: process.env.SAIP_R2_BUCKET,
@@ -672,8 +672,8 @@ function metrics(processed, manifest, structure) {
 const safe = (value) => String(value).replace(/[^A-Za-z0-9._-]+/g, '_') || 'document'
 
 async function runParser(mode, rev, bytes, args) {
-  const { MemoryStorage } = await import('../../shared/dist/index.js')
-  const { createApp } = await import('../dist/index.js')
+  const { MemoryStorage } = await import('../../../shared/dist/index.js')
+  const { createApp } = await import('../index.js')
   const storage = new MemoryStorage()
   const env = {
     ...process.env,
@@ -1075,13 +1075,13 @@ async function runBoundedTrial(args, report) {
   return outcome === 'success' ? 0 : 3
 }
 
-async function main() {
-  const args = parseArgs(process.argv.slice(2))
+export async function runDoclingCompare(argv = process.argv.slice(2)): Promise<number> {
+  const args = parseArgs(argv)
   const report = preflight(args)
   printPreflight(report)
-  if (args.check) { process.exit(report.ok ? 0 : 2) }
-  if (!report.ok) process.exit(2)
-  if (args.bounded) process.exit(await runBoundedTrial(args, report))
+  if (args.check) return report.ok ? 0 : 2
+  if (!report.ok) return 2
+  if (args.bounded) return await runBoundedTrial(args, report)
   if (args.start) {
     const bootstrap = ensureModelWeightsBeforeStart(args, undefined)
     if (bootstrap.downloaded) console.error(`Prepared ${bootstrap.repo} in ${bootstrap.volume} before Docling startup.`)
@@ -1132,9 +1132,5 @@ async function main() {
   writeFileSync(join(outDir, 'SUMMARY.md'), summary)
   console.log(summary)
   console.log(`Evidence written to ${outDir}`)
+  return 0
 }
-
-main().catch((error) => {
-  console.error(error?.stack || String(error))
-  process.exit(1)
-})

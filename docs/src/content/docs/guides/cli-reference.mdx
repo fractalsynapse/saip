@@ -502,6 +502,29 @@ saip jobs cancel <id>                            # stop a QUEUED job; running jo
 | `1` | The gateway refused or was unreachable — including `cannot_cancel_running` and `already_terminal`, whose codes and messages are printed verbatim because the remedies differ. |
 | `2` | Usage or credential failure (missing `--token-secret`, unresolvable name, `cancel` without an id). |
 
+## `saip docling`
+
+Integrated entry point for the resource-isolated Docling V2 service and PDF.js fallback (#489).
+Commands compose the inference Cordis application through the `doclingOperations` service; they use
+the same `saip.yaml`, `.env`, storage and extension wiring as the gateway.
+
+### Synopsis
+
+```bash
+saip docling check                       # headroom preflight only; starts nothing
+saip docling compare --start             # full PDF.js vs Docling paper comparison
+saip docling bounded                     # constrained single-paper diagnostic only
+saip docling reprocess --dry-run         # guarded collection plan, no writes
+saip docling reprocess --comparison var/docling-comparison/comparison.json
+saip docling reprocess --comparison var/docling-comparison/comparison.json \
+  --batch-size 8 --concurrency 4 --retries 1
+```
+
+`compare` uses `--ids`, `--out`, `--base-url`, `--preset` and headroom flags from `--help`.
+`reprocess` uses `--collection`, `--run-id`, `--comparison`, `--thresholds`, `--batch-size`,
+`--concurrency`, `--retries` and the fidelity threshold flags. External shell harnesses are no longer
+required for these core workflows.
+
 ## `saip status`
 
 Display the current state of SAIP services, GPU, and configuration.
