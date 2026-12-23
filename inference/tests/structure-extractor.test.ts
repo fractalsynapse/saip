@@ -5,7 +5,7 @@
  * handle edge cases, and produce explicit edges in the structure graph.
  */
 import { describe, it, expect } from 'vitest'
-import { extractMarkdownStructure, extractStructure } from '../src/lib/structure-extractor.js'
+import { extractDocumentGraph, extractMarkdownStructure, extractStructure, summarizeDocumentStructure } from '../src/lib/structure-extractor.js'
 
 describe('extractMarkdownStructure — heading hierarchy', () => {
   it('produces correct depth-ordered hierarchy for nested headings', () => {
@@ -173,5 +173,26 @@ describe('extractStructure — type dispatch', () => {
   it('returns minimal structure when no extension provided', () => {
     const graph = extractStructure('some content')
     expect(graph.structured_by).toContain('minimal')
+  })
+})
+
+
+describe('structured document blocks and figure captions (#489)', () => {
+  it('persists page provenance, tables, formulas, paragraphs and figure captions as structure nodes', () => {
+    const text = [
+      '# Title', '', 'A real paragraph.', '',
+      '| Model | MAE |', '| --- | --- |', '| A | 0.1 |', '',
+      '$$', 'E = mc^2', '$$', '',
+      '<!-- page: 2 -->', '',
+      'Figure 1: Accuracy overview.', '',
+      '![Image](assets/figure-1.png)', '',
+    ].join('\n')
+    const graph = extractDocumentGraph(text, '.pdf', { assets: [{ key: 'figure-1.png', mime: 'image/png' }] })
+    expect(graph.nodes.filter((n) => n.type === 'page').map((n) => n.page)).toEqual([2])
+    expect(graph.nodes.find((n) => n.type === 'table')).toMatchObject({ rows: 1, columns: 2, title: 'Model | MAE' })
+    expect(graph.nodes.find((n) => n.type === 'formula')?.formula).toBe('E = mc^2')
+    expect(graph.nodes.filter((n) => n.type === 'paragraph').some((n) => n.text?.includes('A real paragraph.'))).toBe(true)
+    expect(graph.nodes.find((n) => n.type === 'asset')).toMatchObject({ asset_key: 'figure-1.png', caption: 'Figure 1: Accuracy overview.' })
+    expect(summarizeDocumentStructure(graph)).toMatchObject({ headings: 1, paragraphs: 2, tables: 1, formulas: 1, page_markers: 1, pages: 2, assets: 1 })
   })
 })

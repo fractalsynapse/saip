@@ -161,6 +161,19 @@ fall back to it, and no re-ingestion migration is required. New writes use `sour
 | `collections` | `string[]?`                  | Knowledge collections this document belongs to.  |
 | `origin`     | `'upload' \| 'source'?`       | Whether the bytes arrived through the Data API or a collection source. |
 | `source_revision` | `string?`                | Source revision for provenance: Git commit or versioned arxiv id. |
+| `parser` / `formatter` | `string?`             | Parser and formatter identity that produced `processed.md` (for example `pdf-docling-processor` / `docling-markdown-formatter`). |
+| `pages`      | `number?`                     | Physical page count derived from persisted page-provenance markers. |
+| `structure_summary` | `object?`             | Counts of persisted structure elements: `headings`, `paragraphs`, `tables`, `formulas`, `figures`, `assets`, `page_markers`, `pages`. |
+| `assets`     | `object[]?`                   | Preserved image assets with `key`, `mime`, `size_bytes`, `sha256`, optional `alt`, `source` and figure `caption`. |
+
+### knowledge/\<id\>/structure.json
+
+The derived document structure graph: `version`, `structured_by`, `nodes`, `edges` and `links`.
+Node types include `document`, `heading`, `paragraph`, `table`, `formula`, `page`, `asset` and
+`reference` (code documents also have symbol nodes). Table nodes carry `rows` and `columns`, formula
+nodes carry the LaTeX `formula`, page nodes carry the 1-based `page`, and an asset node carries its
+`asset_key` and captured `caption` when the processed Markdown contains one. The graph is derived
+from the retained `processed.md` and can be recomputed without re-running the parser.
 
 ### knowledge/_rejected/\<hash\>/
 
