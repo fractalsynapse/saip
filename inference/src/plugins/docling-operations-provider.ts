@@ -12,7 +12,7 @@ import type {
   DocumentReprocessRequest,
 } from '../lib/document-operations-contracts.js'
 import { runDoclingCompare } from '../lib/docling-compare.js'
-import { reprocessCollection, reprocessCollectionBatched } from '../lib/collection-reprocess.js'
+import { readReprocessStatus, reprocessCollection, reprocessCollectionBatched } from '../lib/collection-reprocess.js'
 
 export interface DoclingOperationsProviderConfig {
   storage: StorageProvider
@@ -96,6 +96,7 @@ export const doclingOperationsProvider = {
         providerOptions: { ...(config.options ?? {}), ...(request.providerOptions ?? {}) },
       })),
       reprocess: (request) => reprocessWithDocling(config, request),
+      status: (request) => readReprocessStatus(config.storage, request.collection, request.runId),
     }
     ctx.documentOperations!.register(registered)
   },

@@ -92,7 +92,7 @@ const spec: CommandSpec = {
   name: 'docs',
   description: 'Process document collections through a registered provider',
   positional: '<action>',
-  positionalDescription: 'process, backfill-structure or verify-collection followed by collection names, or providers',
+  positionalDescription: 'process, status, backfill-structure or verify-collection followed by collection names, or providers',
   allowUnknownOptions: true,
   options: [
     { flag: '--provider <name>', description: 'Document-operation provider (default: the only registered provider)' },
@@ -117,15 +117,16 @@ const spec: CommandSpec = {
     { flag: '--retry-delay-ms <n>', description: 'Backoff between staging retries and passes' },
     { flag: '--until-complete', description: 'Retry remaining/failed documents until no progress or all complete' },
     { flag: '--max-attempts <n>', description: 'Maximum passes with --until-complete (default: 10)' },
-    { flag: '--json', description: 'Output the verification report as JSON' },
+    { flag: '--status', description: 'For process: report reprocess progress without starting or resuming a run' },
+    { flag: '--json', description: 'Output the verification/status report as JSON' },
     { flag: '--out <path>', description: 'Write the verification report JSON to this path' },
     { flag: '--enforce', description: 'Exit nonzero when verification leaves unverified members' },
   ],
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => {
     const ui = (ctx as any).ui
     const action = positional?.[0] ?? rawArgs?.[0]
-    if (!action || !['process', 'backfill-structure', 'verify-collection', 'providers'].includes(action)) {
-      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <process|backfill-structure|verify-collection|providers> [options]'] })
+    if (!action || !['process', 'status', 'backfill-structure', 'verify-collection', 'providers'].includes(action)) {
+      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <process|status|backfill-structure|verify-collection|providers> [options]'] })
       return
     }
     const env: Record<string, string | undefined> = mergedShellEnv()
@@ -205,6 +206,41 @@ const spec: CommandSpec = {
     }
     const provider = operations.getProvider(providerName)
     if (!provider) throw new Error(`document-operation provider "${providerName}" is not registered`)
+    if (action === 'status' || (action === 'process' && options.status === true)) {
+      const raw = rawArgs?.length ? rawArgs : [...(positional ?? [])]
+      const parsedStatus = parseProviderArgs(raw, { name: 'status', options: [] })
+      const collection = parsedStatus.positionals[1]
+      if (!collection) throw new Error('status requires exactly one collection name: saip docs status <collection> [--run-id <id>] [--json]')
+      const status = await operations.status(providerName, {
+        collection,
+        ...(options.runId ? { runId: String(options.runId) } : {}),
+      })
+      if (options.out !== undefined) {
+        const out = String(options.out)
+        mkdirSync(dirname(out), { recursive: true })
+        writeFileSync(out, `${JSON.stringify(status, null, 2)}\n`)
+      }
+      if (options.json === true) {
+        process.stdout.write(`${JSON.stringify(status)}\n`)
+      } else {
+        const current = status.current
+          ? `${status.current.id} (${status.current.source ?? 'unknown source'}) phase=${status.current.phase} started=${status.current.started_at}`
+          : 'none'
+        const last = status.last_completed
+          ? `${status.last_completed.id} outcome=${status.last_completed.outcome} status=${status.last_completed.status} at=${status.last_completed.at}`
+          : 'none'
+        ui?.show({ kind: 'raw', lines: [
+          `collection: ${status.collection}`,
+          `run: ${status.run_id ?? 'no run'}  status: ${status.status}  lock: ${status.lock_held ? 'held' : 'released'}`,
+          `total: ${status.total}  migrated: ${status.migrated}  PDF.js: ${status.pdfjs}  failed: ${status.failed}`,
+          `progress: staged=${status.staged} applied=${status.applied} skipped=${status.skipped} pending=${status.pending}`,
+          `current: ${current}`,
+          `last_completed: ${last}`,
+          `updated_at: ${status.updated_at ?? 'n/a'}`,
+        ] })
+      }
+      return
+    }
     const tokens = rawArgs?.length ? rawArgs : [...(positional ?? [])]
     const parsedProvider = parseProviderArgs(tokens, provider)
     const collections = parsedProvider.positionals.slice(1)

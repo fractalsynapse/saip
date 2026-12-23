@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Per-document Docling reprocess checkpoints (#489).** Batched collection re-processing persists active/current, last-completed and per-document Docling/PDF.js outcome checkpoints immediately; interrupted batches resume without re-converting completed documents. Added `saip docs status <collection>` (`process --status`) read-only progress readout and interruption/status tests.
 - **2B harness command fix (#489).** `docling:2b-compare` accepts the documented `--` argument separator, and the submission docs now describe the single-worker resource-isolation default without implying multi-worker GPU override by default.
 - **Docling fallback coverage and documentation audit (#489).** Added a hermetic service-unavailable fallback test proving the named Docling failure, attempts/fallback provenance and a usable PDF.js document; documented fallback manifest fields, resource-isolation settings, timeout and retry flags.
 - **Granite Docling 2B validation harness (#489).** Added `inference/scripts/docling-2b-compare.mjs` with isolated stop-500M/start-2B/restore-500M lifecycle, VRAM sampling, per-page latency, structural diff against saved 500M evidence and a hermetic self-check; documented the runbook.

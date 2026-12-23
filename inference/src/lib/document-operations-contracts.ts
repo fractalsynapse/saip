@@ -10,6 +10,7 @@ import type {
   BatchedReprocessResult,
   ReprocessOptions,
   ReprocessResult,
+  ReprocessStatus,
 } from './collection-reprocess.js'
 
 export interface DocumentReprocessRequest extends Omit<BatchedReprocessOptions, 'storage' | 'dataDocuments'> {
@@ -30,6 +31,12 @@ export interface DocumentCompareRequest {
   providerOptions?: Record<string, unknown>
 }
 
+export interface DocumentStatusRequest {
+  collection: string
+  /** Specific run id to inspect; omitted means the newest run state for the collection. */
+  runId?: string
+}
+
 export interface DocumentProviderOption {
   /** Stable camelCase key passed to the provider. */
   name: string
@@ -48,4 +55,6 @@ export interface DocumentOperationsProvider {
   compare?(request: DocumentCompareRequest): Promise<number>
   /** Run a guarded collection re-processing flow; implementations choose batched vs all-at-once. */
   reprocess?(request: DocumentReprocessRequest): Promise<ReprocessResult | BatchedReprocessResult>
+  /** Read-only progress/status projection over live collection counts and run state. */
+  status?(request: DocumentStatusRequest): Promise<ReprocessStatus>
 }

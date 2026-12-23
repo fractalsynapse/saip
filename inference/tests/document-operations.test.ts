@@ -15,14 +15,19 @@ describe('document operations provider registry (#489)', () => {
         calls.push(`reprocess:${request.collection}`)
         return { ok: true, status: 'applied', collection: request.collection, runId: 'r' } as any
       },
+      status: async (request) => {
+        calls.push(`status:${request.collection}:${request.runId ?? ''}`)
+        return { collection: request.collection, run_id: request.runId ?? null } as any
+      },
     })
     expect(ctx.documentOperations!.listProviders()).toEqual([{
-      name: 'alternative', description: 'fake backend', capabilities: ['compare', 'reprocess'], options: [],
+      name: 'alternative', description: 'fake backend', capabilities: ['compare', 'reprocess', 'status'], options: [],
     }])
     expect(ctx.documentOperations!.resolveProvider()?.name).toBe('alternative')
     expect(await ctx.documentOperations!.compare('alternative', { ids: ['rev'] })).toBe(0)
     await ctx.documentOperations!.reprocess('alternative', { collection: 'c' } as any)
-    expect(calls).toEqual(['compare', 'reprocess:c'])
+    await ctx.documentOperations!.status('alternative', { collection: 'c', runId: 'r1' })
+    expect(calls).toEqual(['compare', 'reprocess:c', 'status:c:r1'])
   })
 
   it('refuses duplicate provider names and reports the candidate list when resolution is ambiguous', async () => {
