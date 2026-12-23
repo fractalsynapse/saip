@@ -1,0 +1,97 @@
+---
+title: Granite Docling 2B Validation
+description: Isolated 2B comparison harness and runbook for validating against saved 500M results
+---
+
+The 2B validation harness compares Granite Docling V2 2B against the saved 500M comparison on the
+same two real arXiv papers. It runs the existing in-memory `saip arxiv compare` surface, so it does
+not mutate the `arxiv-ml-methods` collection, its index, or its membership. Output is written under
+`var/docling-comparison/2b/`.
+
+The harness is `inference/scripts/docling-2b-compare.mjs` (`pnpm --filter @saip/inference docling:2b-compare -- --self-check`).
+It samples `nvidia-smi` VRAM while the 2B comparison runs, records per-page conversion latency from
+the captured `elapsedMs` and page provenance, and diffs sections, paragraphs, tables, LaTeX formulas,
+figures/captions, page provenance and image assets against the saved 500M results. Structural
+categories are derived from each side's persisted `processed.md` and manifest assets with the
+current structure extractor, so the saved 500M sidecar predating the structure-persistence fix is
+still comparable.
+
+## Preconditions
+
+- The `docling-batched-v1` migration job has exited and
+  `reprocess/arxiv-ml-methods/apply.lock.json` is absent.
+- The 2B weights are present in the persistent `saip-docling-granite-2b` volume (the image can also
+  bootstrap them before 2B startup).
+- The default 500M Docling service is running; the harness refuses to switch if it is not.
+- `pnpm --filter @saip/inference build` and `pnpm --filter @saip/cli build` have been run, and
+  `.env` supplies the R2 credentials used for the lock check.
+
+## Self-check (hermetic)
+
+```bash
+node inference/scripts/docling-2b-compare.mjs --self-check
+```
+
+This feeds the saved 500M comparison as both base and candidate, does not touch Docker, the GPU, the
+service or R2, and must report `all_identical: true` with exact counts for all seven categories.
+The report is `var/docling-comparison/2b/self-check.json` plus `self-check.md`.
+
+## Isolated 2B run
+
+```bash
+node --env-file=.env inference/scripts/docling-2b-compare.mjs --run
+```
+
+The script performs this lifecycle and restores 500M in a `finally` block:
+
+1. Refuses if the migration apply lock exists or the 500M service is not running.
+2. Stops the 500M container with the same compose files/profile.
+3. Starts 2B with `SAIP_DOCLING_VLM_PRESET=granite_docling_v2_2b` under the same GPU override,
+   single-worker and memory/CPU isolation; verifies the container preset and `/ready`.
+4. Starts `nvidia-smi` VRAM sampling (default every 500 ms).
+5. Runs the saved two-paper `saip arxiv compare` with the 2B preset and a 3600000 ms ceiling into
+   `var/docling-comparison/2b/candidate/`.
+6. Stops sampling and restores
+   `SAIP_DOCLING_VLM_PRESET=granite_docling_v2_500m`, verifying the preset and `/ready`.
+7. Writes `var/docling-comparison/2b/2b-comparison.json` and `SUMMARY.md`.
+
+Existing candidate output can be diffed without touching the service:
+
+```bash
+node inference/scripts/docling-2b-compare.mjs --diff --candidate var/docling-comparison/2b/candidate
+```
+
+## Manual stop/start/restore runbook
+
+Use these steps if operating the lifecycle manually instead of `--run`:
+
+```bash
+cd inference
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile docling stop docling
+docker inspect -f '{{.State.Running}}' inference-docling-1   # must print false
+SAIP_DOCLING_VLM_PRESET=granite_docling_v2_2b \
+  docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile docling \
+  up -d --force-recreate docling
+curl -fsS http://127.0.0.1:5001/ready
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' inference-docling-1 | grep \
+  DOCLING_SERVE_DEFAULT_VLM_PRESET=granite_docling_v2_2b
+
+cd ..
+node --env-file=.env cli/dist/bin.js arxiv compare --provider docling \
+  --ids 2602.07590v1,2603.11249v4 --out var/docling-comparison/2b/candidate \
+  --preset granite_docling_v2_2b --base-url http://127.0.0.1:5001 --timeout-ms 3600000
+node inference/scripts/docling-2b-compare.mjs --diff
+
+cd inference
+SAIP_DOCLING_VLM_PRESET=granite_docling_v2_500m \
+  docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile docling \
+  up -d --force-recreate docling
+curl -fsS http://127.0.0.1:5001/ready
+```
+
+Always restore the 500M default service after the run. Evidence to retain:
+
+- `var/docling-comparison/2b/2b-comparison.json` — structural diff, latency and VRAM summary.
+- `var/docling-comparison/2b/SUMMARY.md` — short human summary.
+- `var/docling-comparison/2b/candidate/` — raw 2B processed Markdown, structure, manifest and assets.
+- `var/docling-comparison/2b/self-check.json` — hermetic diff self-check.
