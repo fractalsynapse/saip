@@ -25,6 +25,9 @@ import { SessionCollectorService } from './plugins/session-collector.js'
 import { DataDocumentsService } from './plugins/data-documents.js'
 import { DocumentOperationsService } from './plugins/document-operations.js'
 import { doclingOperationsProvider } from './plugins/docling-operations-provider.js'
+import { ImportOperationsService } from './plugins/import-operations.js'
+import { githubImportProvider } from './plugins/github-import-provider.js'
+import { arxivImportProvider } from './plugins/arxiv-import-provider.js'
 import { DataSessionsService } from './plugins/data-sessions.js'
 import { DataFeedbackService } from './plugins/data-feedback.js'
 import { ReviewService } from './plugins/review-service.js'
@@ -314,6 +317,9 @@ export async function createApp(opts: CreateAppOptions = {}) {
     env: opts.env ?? process.env,
     options: config.documents?.providers?.docling ?? {},
   })
+  await ctx.plugin(ImportOperationsService)
+  await ctx.plugin(githubImportProvider, { dataDocuments: (ctx as any).dataDocuments })
+  await ctx.plugin(arxivImportProvider, { dataDocuments: (ctx as any).dataDocuments })
   await ctx.plugin(DataSessionsService, { storage, authMiddleware })
   await ctx.plugin(DataFeedbackService, { storage, rewardRange: config.training?.methods?.weighted_kto?.reward_range, authMiddleware })
   await ctx.plugin(ReviewService, {

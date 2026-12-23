@@ -333,6 +333,74 @@ export class DataDocumentsService extends Service {
     this.app.post('/v1/data/collections/:name/sync', (c) => this.syncCollection(c))
   }
 
+  /**
+   * Import ad-hoc sources into an existing knowledge collection (#489). This is the service seam
+   * behind `saip import github|arxiv`: it uses the same source poll/ingest, original-file retention,
+   * dedupe, graph and snapshot path as a configured collection sync, while allowing the import
+   * command to supply repositories/searches directly instead of editing saip.yaml.
+   */
+  async importCollectionSources(
+    collectionName: string,
+    sources: Array<GitCollectionSource | ArxivCollectionSource>,
+  ): Promise<CollectionSyncReport> {
+    const collection = this.knowledgeCollections.get(collectionName)
+    if (!collection) throw new Error(`unknown collection: ${collectionName}`)
+    if (this.syncing.has(collectionName)) throw new Error(`sync already running for collection: ${collectionName}`)
+    this.syncing.add(collectionName)
+    try {
+      const before = await readCollectionInputSnapshot(this.cfg.storage, collectionName)
+      const batch: IngestionBatch = { index: await this.readIndex() }
+      const report: CollectionSyncReport = {
+        collection: collection.name, sources: [], ingested: 0, duplicates: 0, failed: 0,
+      }
+      const base = collection.sources?.length ?? 0
+      for (let offset = 0; offset < sources.length; offset += 1) {
+        const source = sources[offset]
+        const index = base + offset
+        if (source.type === 'git') {
+          const result = await this.syncGitSource(collection, source, index, batch)
+          report.sources.push(result)
+          report.ingested += result.ingested
+          report.duplicates += result.duplicates
+          report.failed += this.sourceErrorCount(result)
+          await this.cfg.storage.put(`collections/${collection.name}/sources/${index}-git.json`, JSON.stringify(result, null, 2))
+        } else if (source.type === 'arxiv') {
+          const result = await this.syncArxivSource(collection, source, index, batch)
+          report.sources.push(result)
+          report.ingested += result.ingested
+          report.duplicates += result.duplicates
+          report.failed += this.sourceErrorCount(result)
+          await this.cfg.storage.put(`collections/${collection.name}/sources/${index}-arxiv.json`, JSON.stringify(result, null, 2))
+        } else {
+          report.sources.push({
+            index, type: String((source as any).type), fetched: 0, ingested: 0, duplicates: 0, skipped: [],
+            errors: [{ code: 'unknown_source_type', message: `import source type "${(source as any).type}" is not supported` }],
+            last_synced_at: new Date().toISOString(),
+          })
+          report.failed += 1
+        }
+      }
+      await this.flushIngestionBatch(collectionName, batch)
+      await this.rebuildGraph(collectionName)
+      try {
+        const digest = await knowledgeCollectionInputDigest(this.cfg.storage, collectionName)
+        const updated = await updateCollectionInputSnapshot(this.cfg.storage, {
+          collection: collectionName, kind: collection.kind, reason: 'collection_import', digest,
+        })
+        if (!before || before.digest !== updated.snapshot.digest) {
+          await markCollectionDirty(this.cfg.storage, {
+            collection: collectionName, kind: collection.kind, reason: 'collection_import', snapshot_id: updated.snapshot.id,
+          })
+        }
+      } catch (error) {
+        process.stderr.write(`[saip-inference] WARNING: could not record collection ${collectionName} import snapshot: ${(error as Error).message}\n`)
+      }
+      return report
+    } finally {
+      this.syncing.delete(collectionName)
+    }
+  }
+
   /** Names of the chunkers available in this gateway (built-in training chunkers are separate). */
   listChunkers(): string[] {
     return this.chunkers.map((chunker) => chunker.name)

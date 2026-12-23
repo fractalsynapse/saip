@@ -502,6 +502,26 @@ saip jobs cancel <id>                            # stop a QUEUED job; running jo
 | `1` | The gateway refused or was unreachable — including `cannot_cancel_running` and `already_terminal`, whose codes and messages are printed verbatim because the remedies differ. |
 | `2` | Usage or credential failure (missing `--token-secret`, unresolvable name, `cancel` without an id). |
 
+## `saip import`
+
+Plugin-dispatched collection imports. Each import source is a first-class action (`github`, `arxiv`,
+and others registered by extensions) with its own declared options; unlike `saip docs`, the source is
+named explicitly rather than selected transparently behind the scenes.
+
+### Synopsis
+
+```bash
+saip import providers
+saip import github <collection> owner/repo [owner/repo...] [--ref main] [--max-files 100]
+saip import arxiv <collection> "search query" ["second query"...] [--category cs.LG] [--max-results 10] [--full-text]
+```
+
+`github` accepts public `org/repo` names or `https://github.com/...` URLs; `arxiv` accepts one or more
+search queries. Both retain the original source bytes under `knowledge/<id>/source.<ext>`, add the
+documents to the named collection, route each file through the normal processor selection, rebuild
+the collection graph, and record the collection snapshot/dirty state through the ingestion service.
+`saip import` with no source or with `providers` lists registered import providers and their options.
+
 ## `saip docs`
 
 Integrated entry point for document-provider comparison and collection re-processing (#489).
@@ -515,16 +535,16 @@ providers register themselves (the first is `docling`), and the command uses the
 saip docs providers                     # registered document-operation providers
 saip docs check                       # headroom preflight only; starts nothing
 saip docs compare --start               # full comparison, starting the provider
-saip docs bounded                     # constrained single-paper diagnostic only
-saip docs reprocess --collection arxiv-ml-methods --dry-run         # guarded collection plan, no writes
-saip docs reprocess --collection arxiv-ml-methods --comparison var/docling-comparison/comparison.json
-saip docs reprocess --collection arxiv-ml-methods --comparison var/docling-comparison/comparison.json \
+saip docs trial                     # constrained single-paper diagnostic only
+saip docs process --collection arxiv-ml-methods --dry-run         # guarded collection plan, no writes
+saip docs process --collection arxiv-ml-methods --comparison var/docling-comparison/comparison.json
+saip docs process --collection arxiv-ml-methods --comparison var/docling-comparison/comparison.json \
   --batch-size 8 --concurrency 4 --retries 1
 ```
 
 `compare` uses `--ids`, `--out`, `--check`/`bounded` actions, and accepts arbitrary
 provider-declared options such as `--start`, `--base-url` and `--preset` (run `saip docs providers`
-to see the registered options). `reprocess` uses `--collection`, `--run-id`, `--comparison`,
+to see the registered options). `process` uses `--collection`, `--run-id`, `--comparison`,
 `--thresholds`, `--batch-size`, `--concurrency`, `--retries` and the fidelity threshold flags.
 Defaults are locked in `documents:` in `saip.yaml`; command flags override them for one invocation.
 External shell harnesses are no longer required for these core workflows.

@@ -168,14 +168,14 @@ apply still require it. Bounded mode instead:
   The comparison is marked `bounded: true` / `fullComparison: false`; collection re-processing
   rejects such a summary (a single capped single-worker run is not acceptable quality evidence).
 
-Run `saip docs compare --bounded --check` for the cap/free-memory report; `saip docs bounded` starts the capped container,
+Run `saip docs compare --bounded --check` for the cap/free-memory report; `saip docs trial` starts the capped container,
 converts the single paper and always cleans it up. A bounded run may therefore produce useful
 fidelity observations, but it never unlocks the collection apply and does not replace the full
 two-paper comparison.
 
 ## Collection re-processing
 
-`saip docs reprocess` drives the guarded re-processing path in
+`saip docs process` drives the guarded re-processing path in
 `inference/src/lib/collection-reprocess.ts` through the same provider registry, with Docling-specific
 settings passed as provider-declared CLI flags and defaulted from `documents:` in `saip.yaml`:
 
@@ -208,6 +208,16 @@ settings passed as provider-declared CLI flags and defaulted from `documents:` i
   interruption.
 
 The durable run record is at `reprocess/<collection>/runs/<runId>/state.json`.
+
+## Import providers
+
+`saip import` is the plugin-dispatched source-import namespace. `github` and `arxiv` are registered
+import providers, each with its own positional arguments and declared options; the command dispatches
+on the explicit source name. Imports use `DataDocumentsService.importCollectionSources`, which runs
+the same source poll/ingest path as configured collection syncs: original bytes are retained under
+`knowledge/<id>/source.<ext>`, each file is routed through `processorFor`, the collection graph is
+rebuilt and its input snapshot/dirty state is updated. Target collections are always passed
+explicitly by the operator.
 
 ## Live evidence (2026-12-23)
 

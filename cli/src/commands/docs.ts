@@ -10,6 +10,8 @@ import { readFileSync } from 'node:fs'
 import { resolveConfigFile, mergedShellEnv } from '@saip/shared'
 import type { Context } from 'cordis'
 import type { CommandSpec } from '../lib/command-registry.js'
+import { parseProviderOptions } from '../lib/provider-options.js'
+export { parseProviderOptions } from '../lib/provider-options.js'
 
 const thresholdFlags: Record<string, string> = {
   '--min-compared-papers': 'minComparedPapers',
@@ -42,56 +44,6 @@ function thresholdsFromOptions(options: Record<string, unknown>): { thresholds: 
   return { thresholds, raw }
 }
 
-
-const toCamel = (value: string) => value.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
-
-/** Parse arbitrary provider flags from commander's unparsed args using the provider's descriptors. */
-export function parseProviderOptions(rawArgs: string[], provider: any): Record<string, unknown> {
-  const descriptors = provider.options ?? []
-  const byName = new Map<string, any>()
-  const byFlag = new Map<string, any>()
-  for (const descriptor of descriptors) {
-    byName.set(descriptor.name, descriptor)
-    byFlag.set(descriptor.flag ?? String(descriptor.name).replace(/[A-Z]/g, (c: string) => `-${c.toLowerCase()}`), descriptor)
-  }
-  const out: Record<string, unknown> = {}
-  const tokens = rawArgs.slice(1)
-  for (let i = 0; i < tokens.length; i += 1) {
-    const token = tokens[i]
-    if (!token.startsWith('--')) throw new Error(`unexpected argument: ${token}`)
-    let name = token.slice(2)
-    let inline: string | undefined
-    const eq = name.indexOf('=')
-    if (eq >= 0) { inline = name.slice(eq + 1); name = name.slice(0, eq) }
-    let negated = false
-    if (name.startsWith('no-')) { negated = true; name = name.slice(3) }
-    const descriptor = byFlag.get(name) ?? byName.get(toCamel(name))
-    if (!descriptor) {
-      const supported = descriptors.map((d: any) => `--${d.flag ?? String(d.name).replace(/[A-Z]/g, (c: string) => `-${c.toLowerCase()}`)}`).join(', ')
-      throw new Error(`unknown option --${name} for provider "${provider.name}"${supported ? `; supported: ${supported}` : ''}`)
-    }
-    let value: unknown
-    if (negated) value = false
-    else if (inline !== undefined) value = inline
-    else if (tokens[i + 1] !== undefined && !tokens[i + 1].startsWith('--')) { value = tokens[i + 1]; i += 1 }
-    else value = true
-    if (descriptor.type === 'boolean') {
-      if (typeof value === 'string') {
-        if (value !== 'true' && value !== 'false') throw new Error(`--${name} expects true or false`)
-        value = value === 'true'
-      }
-      value = Boolean(value)
-    } else if (descriptor.type === 'number') {
-      const n = Number(value)
-      if (!Number.isFinite(n)) throw new Error(`--${name} expects a number`)
-      value = n
-    } else {
-      if (typeof value !== 'string') throw new Error(`--${name} expects a value`)
-    }
-    out[descriptor.name] = value
-  }
-  return out
-}
 
 function printReprocessResult(ui: any, result: any): void {
   const body = JSON.stringify({
@@ -133,7 +85,7 @@ const spec: CommandSpec = {
   name: 'docs',
   description: 'Compare document providers and re-process knowledge collections',
   positional: '<action>',
-  positionalDescription: 'compare, bounded, check, reprocess, or providers',
+  positionalDescription: 'compare, trial, check, process, or providers',
   allowUnknownOptions: true,
   options: [
     { flag: '--provider <name>', description: 'Document-operation provider (default: the only registered provider)' },
@@ -161,8 +113,8 @@ const spec: CommandSpec = {
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => {
     const ui = (ctx as any).ui
     const action = positional?.[0]
-    if (!action || !['compare', 'bounded', 'check', 'reprocess', 'providers'].includes(action)) {
-      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <compare|bounded|check|reprocess|providers> [options]'] })
+    if (!action || !['compare', 'trial', 'check', 'process', 'providers'].includes(action)) {
+      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <compare|trial|check|process|providers> [options]'] })
       return
     }
     const env: Record<string, string | undefined> = mergedShellEnv()
@@ -193,12 +145,12 @@ const spec: CommandSpec = {
     const provider = operations.getProvider(providerName)
     if (!provider) throw new Error(`document-operation provider "${providerName}" is not registered`)
     const providerOptions = parseProviderOptions(rawArgs ?? [], provider)
-    if (action === 'compare' || action === 'bounded' || action === 'check') {
+    if (action === 'compare' || action === 'trial' || action === 'check') {
       const code = await operations.compare(providerName, {
         ids: options.ids ? String(options.ids).split(',').map((id) => id.trim()).filter(Boolean) : undefined,
         out: options.out ? String(options.out) : undefined,
         check: action === 'check',
-        bounded: action === 'bounded',
+        bounded: action === 'trial',
         providerOptions,
       })
       process.exitCode = Number(code) || 0
@@ -212,7 +164,7 @@ const spec: CommandSpec = {
     const { thresholds } = thresholdsFromOptions(options)
     const mergedThresholds = { ...(defaults.thresholds && typeof defaults.thresholds === 'object' ? defaults.thresholds : {}), ...thresholds }
     const batchSize = options.batchSize !== undefined ? Number(options.batchSize) : (defaults.batchSize !== undefined ? Number(defaults.batchSize) : undefined)
-    if (!options.collection) throw new Error('--collection is required for reprocess')
+    if (!options.collection) throw new Error('--collection is required for process')
     const request = {
       collection: String(options.collection),
       runId: options.runId ? String(options.runId) : (defaults.runId ? String(defaults.runId) : undefined),
