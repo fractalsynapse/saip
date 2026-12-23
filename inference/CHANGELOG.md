@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Collection verification (#489).** `DataDocumentsService.verifyCollection` audits Docling structure nodes, manifest pages/structure_summary/captions, asset objects and recorded named failures; PDF.js members without a failure are incomplete. Hermetic tests cover structured, missing-structure, missing-asset, PDF.js and recorded-failure documents.
 - **Docling structure backfill (#489).** `DataDocumentsService.backfillDoclingStructures` dry-runs/apply-regenerates derived structure and manifest metadata from processed Markdown, prior structure and stored assets; tests cover dry-run lock safety and block/caption persistence.
 - **Structured document persistence (#489).** Markdown/PDF structure extraction now emits page, table, formula and paragraph nodes and associates explicit figure captions with asset nodes; manifest writes `pages`, `structure_summary` and asset captions. Added structure/manifest persistence tests.
 - **Import provider registry and collection imports (#489).** `ImportOperationsService` registers `github`/`arxiv` providers; `DataDocumentsService.importCollectionSources` runs the source poll/ingest path with original-byte retention, processor routing, graph rebuild and snapshot/dirty updates.
