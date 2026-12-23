@@ -113,6 +113,9 @@ const spec: CommandSpec = {
     { flag: '--batch-size <n>', description: 'Apply in resumable single-writer batches' },
     { flag: '--concurrency <n>', description: 'Concurrent staging requests inside a batch' },
     { flag: '--retries <n>', description: 'Per-document staging retries' },
+    { flag: '--retry-delay-ms <n>', description: 'Backoff between staging retries and passes' },
+    { flag: '--until-complete', description: 'Retry remaining/failed documents until no progress or all complete' },
+    { flag: '--max-attempts <n>', description: 'Maximum passes with --until-complete (default: 10)' },
   ],
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => {
     const ui = (ctx as any).ui
@@ -170,11 +173,28 @@ const spec: CommandSpec = {
       batchSize,
       concurrency: options.concurrency !== undefined ? Number(options.concurrency) : (defaults.concurrency !== undefined ? Number(defaults.concurrency) : undefined),
       retries: options.retries !== undefined ? Number(options.retries) : (defaults.retries !== undefined ? Number(defaults.retries) : undefined),
+      retryDelayMs: options.retryDelayMs !== undefined ? Number(options.retryDelayMs) : (defaults.retryDelayMs !== undefined ? Number(defaults.retryDelayMs) : undefined),
       providerOptions,
     }
+    const untilComplete = options.untilComplete === true || defaults.untilComplete === true
+    const maxAttempts = Math.max(1, options.maxAttempts !== undefined ? Number(options.maxAttempts) : (defaults.maxAttempts !== undefined ? Number(defaults.maxAttempts) : 10))
+    const passDelayMs = requestTemplate.retryDelayMs ?? 0
     const results = []
     for (const collection of collections) {
-      results.push(await operations.reprocess(providerName, { ...requestTemplate, collection }))
+      let previousSignature = ''
+      let result: any
+      for (let attempt = 0; attempt < (untilComplete ? maxAttempts : 1); attempt += 1) {
+        result = await operations.reprocess(providerName, { ...requestTemplate, collection })
+        if (!untilComplete || result.ok) break
+        const signature = JSON.stringify({
+          status: result.status, applied: result.appliedCount, staged: result.stagedCount,
+          failures: result.failures?.length ?? 0, remaining: result.remainingCount ?? null,
+        })
+        if (attempt > 0 && signature === previousSignature) break
+        previousSignature = signature
+        if (passDelayMs > 0 && attempt + 1 < maxAttempts) await new Promise((resolveDelay) => setTimeout(resolveDelay, passDelayMs))
+      }
+      results.push(result)
     }
     printReprocessResults(ui, results)
     process.exitCode = results.every((result) => result.ok) ? 0 : 2
