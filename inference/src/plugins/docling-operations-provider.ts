@@ -80,6 +80,7 @@ export const doclingOperationsProvider = {
         { name: 'baseUrl', flag: 'base-url', type: 'string', description: 'Docling service base URL' },
         { name: 'preset', type: 'string', description: 'Docling VLM preset' },
         { name: 'start', type: 'boolean', description: 'Start the pinned provider service after preflight' },
+        { name: 'check', type: 'boolean', description: 'Run the preflight/check only' },
         { name: 'gateway', type: 'string', description: 'Live inference gateway URL for source metadata' },
         { name: 'minAvailableMb', type: 'number', description: 'Required free RAM before live work' },
         { name: 'minFreeVramMb', type: 'number', description: 'Required free VRAM before live work' },

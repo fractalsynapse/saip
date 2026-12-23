@@ -524,7 +524,7 @@ the collection graph, and record the collection snapshot/dirty state through the
 
 ## `saip docs`
 
-Integrated entry point for document-provider comparison and collection re-processing (#489).
+Entry point for collection processing and provider discovery (#489).
 Commands compose the inference Cordis application through the generic `documentOperations` service;
 providers register themselves (the first is `docling`), and the command uses the same `saip.yaml`,
 `.env`, storage and extension wiring as the gateway. Use `saip docs providers` to list providers.
@@ -533,21 +533,33 @@ providers register themselves (the first is `docling`), and the command uses the
 
 ```bash
 saip docs providers                     # registered document-operation providers
-saip docs check                       # headroom preflight only; starts nothing
-saip docs compare --start               # full comparison, starting the provider
-saip docs trial                     # constrained single-paper diagnostic only
 saip docs process --collection arxiv-ml-methods --dry-run         # guarded collection plan, no writes
 saip docs process --collection arxiv-ml-methods --comparison var/docling-comparison/comparison.json
 saip docs process --collection arxiv-ml-methods --comparison var/docling-comparison/comparison.json \
   --batch-size 8 --concurrency 4 --retries 1
 ```
 
-`compare` uses `--ids`, `--out`, `--check`/`bounded` actions, and accepts arbitrary
-provider-declared options such as `--start`, `--base-url` and `--preset` (run `saip docs providers`
-to see the registered options). `process` uses `--collection`, `--run-id`, `--comparison`,
-`--thresholds`, `--batch-size`, `--concurrency`, `--retries` and the fidelity threshold flags.
-Defaults are locked in `documents:` in `saip.yaml`; command flags override them for one invocation.
-External shell harnesses are no longer required for these core workflows.
+`process` requires `--collection` and uses `--run-id`, `--comparison`, `--thresholds`,
+`--batch-size`, `--concurrency`, `--retries` and the fidelity threshold flags. Defaults such as
+batch size, concurrency and retries are locked in `documents.defaults` in `saip.yaml`; command flags
+override them for one invocation. `--ids` limits the selected documents.
+
+## `saip arxiv`
+
+arXiv-specific validation of a PDF parser provider against its PDF.js baseline. This is not part of
+`saip docs` because it uses arXiv source revisions and PDFs, not a generic collection operation.
+
+### Synopsis
+
+```bash
+saip arxiv check                      # headroom preflight only; starts nothing
+saip arxiv compare --start            # full PDF.js vs provider comparison
+saip arxiv trial                      # constrained single-paper diagnostic only
+```
+
+`compare` accepts `--ids` and `--out` plus provider-declared options such as `--start`, `--base-url`,
+`--preset`, headroom and timeout flags. `trial` is the constrained diagnostic that must not be used
+as collection-apply evidence. Run `saip docs providers` to see the provider’s accepted options.
 
 ## `saip status`
 

@@ -99,7 +99,7 @@ knowledge-parsers/
 
 ## Trial command and service
 
-`saip docs compare` is the CLI surface for the live comparison. The engine lives in
+`saip arxiv compare` is the CLI surface for the live comparison. The engine lives in
 `inference/src/lib/docling-compare.ts`; `DoclingOperationsProvider` registers it with the generic
 `DocumentOperationsService` (`inference/src/plugins/document-operations.ts`), and
 `cli/src/commands/docs.ts` resolves providers without importing Docling. It:
@@ -117,9 +117,9 @@ knowledge-parsers/
   `doclingProcessed: false`, and the collection threshold evaluator rejects a Docling capture that
   came from PDF.js fallback.
 
-Run `saip docs check` first; when headroom is available use
-`saip docs compare --start` (or start the profile manually), then run
-`saip docs compare` to capture the two default papers
+Run `saip arxiv check` first; when headroom is available use
+`saip arxiv compare --start` (or start the profile manually), then run
+`saip arxiv compare` to capture the two default papers
 (`2602.07590v1` and `2603.11249v4`).
 
 ### Constrained-host bounded trial
@@ -168,7 +168,7 @@ apply still require it. Bounded mode instead:
   The comparison is marked `bounded: true` / `fullComparison: false`; collection re-processing
   rejects such a summary (a single capped single-worker run is not acceptable quality evidence).
 
-Run `saip docs compare --bounded --check` for the cap/free-memory report; `saip docs trial` starts the capped container,
+Run `saip arxiv trial --check` for the cap/free-memory report; `saip arxiv trial` starts the capped container,
 converts the single paper and always cleans it up. A bounded run may therefore produce useful
 fidelity observations, but it never unlocks the collection apply and does not replace the full
 two-paper comparison.

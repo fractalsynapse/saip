@@ -197,7 +197,7 @@ document and leaves PDF.js data in place for failed or unverified documents. A l
 `reprocess/<collection>/apply.lock.json` refuses concurrent writers; resume the same run id after
 an interruption. The GPU override may be started with multiple workers when `--concurrency` is used.
 
-On a constrained host, `saip docs trial` runs a single-paper diagnostic trial in a
+On a constrained host, `saip arxiv trial` runs a single-paper diagnostic trial in a
 hard-capped, single-worker container (with the default two-paper headroom gate left intact) and
 records the cap/oom/timeout verification. Its output is marked as bounded evidence and cannot be
 used for the collection apply. It also downloads the selected Granite Docling V2 weights into the

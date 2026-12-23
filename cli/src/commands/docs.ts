@@ -83,14 +83,13 @@ async function inferenceOperations(env: Record<string, string | undefined>) {
 
 const spec: CommandSpec = {
   name: 'docs',
-  description: 'Compare document providers and re-process knowledge collections',
+  description: 'Process document collections through a registered provider',
   positional: '<action>',
-  positionalDescription: 'compare, trial, check, process, or providers',
+  positionalDescription: 'process or providers',
   allowUnknownOptions: true,
   options: [
     { flag: '--provider <name>', description: 'Document-operation provider (default: the only registered provider)' },
     { flag: '--ids <ids>', description: 'Source revisions or document ids (comma-separated)' },
-    { flag: '--out <dir>', description: 'Comparison evidence output directory' },
     { flag: '--collection <name>', description: 'Knowledge collection to re-process (required)' },
     { flag: '--run-id <id>', description: 'Resumable re-processing run id' },
     { flag: '--dry-run', description: 'Plan re-processing without writing' },
@@ -113,8 +112,8 @@ const spec: CommandSpec = {
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => {
     const ui = (ctx as any).ui
     const action = positional?.[0]
-    if (!action || !['compare', 'trial', 'check', 'process', 'providers'].includes(action)) {
-      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <compare|trial|check|process|providers> [options]'] })
+    if (!action || !['process', 'providers'].includes(action)) {
+      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <process|providers> [options]'] })
       return
     }
     const env: Record<string, string | undefined> = mergedShellEnv()
@@ -145,19 +144,6 @@ const spec: CommandSpec = {
     const provider = operations.getProvider(providerName)
     if (!provider) throw new Error(`document-operation provider "${providerName}" is not registered`)
     const providerOptions = parseProviderOptions(rawArgs ?? [], provider)
-    if (action === 'compare' || action === 'trial' || action === 'check') {
-      const code = await operations.compare(providerName, {
-        ids: options.ids ? String(options.ids).split(',').map((id) => id.trim()).filter(Boolean) : undefined,
-        out: options.out ? String(options.out) : undefined,
-        check: action === 'check',
-        bounded: action === 'trial',
-        providerOptions,
-      })
-      process.exitCode = Number(code) || 0
-      return
-    }
-
-
     const defaults = operations.defaultsForOperations?.() ?? {}
     const comparisonPath = options.comparison ?? defaults.comparison
     const comparison = comparisonPath ? JSON.parse(readFileSync(String(comparisonPath), 'utf8')) : undefined
