@@ -64,7 +64,8 @@ function parseArgs(argv) {
       if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) throw new Error(`${token} requires a value`)
       return argv[++i]
     }
-    if (token === '--help' || token === '-h') args.help = true
+    if (token === '--') continue
+    else if (token === '--help' || token === '-h') args.help = true
     else if (token === '--self-check') args.mode = 'self-check'
     else if (token === '--diff') args.mode = 'diff'
     else if (token === '--run') args.mode = 'run'
