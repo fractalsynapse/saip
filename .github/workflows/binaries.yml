@@ -35,8 +35,8 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile || pnpm install
-      - name: Build the workspace (binaries bundle from source against built @saip/shared and @saip/extensions)
-        run: pnpm --filter @saip/shared build && pnpm --filter @saip/extensions build
+      - name: Build the workspace (binaries bundle from source against built workspace packages)
+        run: pnpm --filter @saip/shared build && pnpm --filter @saip/extensions build && pnpm --filter @saip/inference build
       - name: Compile
         run: pnpm --filter @saip/cli build:bin
       - name: Execute the artifact
