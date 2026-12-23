@@ -828,7 +828,7 @@ properties:
       defaults:
         type: object
         additionalProperties: true
-        description: "Shared defaults such as collection, batchSize, concurrency and retries."
+        description: "Shared defaults such as batchSize, concurrency and retries; target collections are always explicit."
       providers:
         type: object
         additionalProperties:

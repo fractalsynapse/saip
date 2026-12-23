@@ -414,7 +414,6 @@ these values for that invocation only.
 documents:
   provider: docling
   defaults:
-    collection: arxiv-ml-methods
     batchSize: 8
     concurrency: 2
     retries: 1
@@ -426,7 +425,8 @@ documents:
 ```
 
 `provider` selects the default document-operation provider. `defaults` holds shared defaults such
-as collection, batch size, concurrency and retries. `providers.<name>` holds adapter-specific
+as batch size, concurrency and retries. A target collection is never defaulted: pass `--collection`
+to `saip docs reprocess` explicitly. `providers.<name>` holds adapter-specific
 options; each provider validates its own keys and declares the matching CLI flags. Run
 `saip docs providers` to see registered providers and their accepted flags.
 

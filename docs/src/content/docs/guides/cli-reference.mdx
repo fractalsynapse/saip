@@ -516,9 +516,9 @@ saip docs providers                     # registered document-operation provider
 saip docs check                       # headroom preflight only; starts nothing
 saip docs compare --start               # full comparison, starting the provider
 saip docs bounded                     # constrained single-paper diagnostic only
-saip docs reprocess --dry-run         # guarded collection plan, no writes
-saip docs reprocess --comparison var/docling-comparison/comparison.json
-saip docs reprocess --comparison var/docling-comparison/comparison.json \
+saip docs reprocess --collection arxiv-ml-methods --dry-run         # guarded collection plan, no writes
+saip docs reprocess --collection arxiv-ml-methods --comparison var/docling-comparison/comparison.json
+saip docs reprocess --collection arxiv-ml-methods --comparison var/docling-comparison/comparison.json \
   --batch-size 8 --concurrency 4 --retries 1
 ```
 

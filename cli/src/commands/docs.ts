@@ -139,7 +139,7 @@ const spec: CommandSpec = {
     { flag: '--provider <name>', description: 'Document-operation provider (default: the only registered provider)' },
     { flag: '--ids <ids>', description: 'Source revisions or document ids (comma-separated)' },
     { flag: '--out <dir>', description: 'Comparison evidence output directory' },
-    { flag: '--collection <name>', description: 'Knowledge collection for reprocess (default: arxiv-ml-methods)' },
+    { flag: '--collection <name>', description: 'Knowledge collection to re-process (required)' },
     { flag: '--run-id <id>', description: 'Resumable re-processing run id' },
     { flag: '--dry-run', description: 'Plan re-processing without writing' },
     { flag: '--comparison <path>', description: 'Comparison summary required before collection apply' },
@@ -212,8 +212,9 @@ const spec: CommandSpec = {
     const { thresholds } = thresholdsFromOptions(options)
     const mergedThresholds = { ...(defaults.thresholds && typeof defaults.thresholds === 'object' ? defaults.thresholds : {}), ...thresholds }
     const batchSize = options.batchSize !== undefined ? Number(options.batchSize) : (defaults.batchSize !== undefined ? Number(defaults.batchSize) : undefined)
+    if (!options.collection) throw new Error('--collection is required for reprocess')
     const request = {
-      collection: String(options.collection ?? defaults.collection ?? 'arxiv-ml-methods'),
+      collection: String(options.collection),
       runId: options.runId ? String(options.runId) : (defaults.runId ? String(defaults.runId) : undefined),
       dryRun: options.dryRun !== undefined ? Boolean(options.dryRun) : Boolean(defaults.dryRun),
       onlyIds: options.ids ? String(options.ids).split(',').map((id) => id.trim()).filter(Boolean) : undefined,

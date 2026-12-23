@@ -278,7 +278,6 @@ security:
 documents:
   provider: docling
   defaults:
-    collection: arxiv-ml-methods
     batchSize: 8
     concurrency: 2
     retries: 1

@@ -174,8 +174,8 @@ the fallback and emits page-oriented text.
 Existing PDF collections can be re-processed with the integrated `saip docs` command:
 
 ```bash
-saip docs reprocess --dry-run
-saip docs reprocess --comparison var/docling-comparison/comparison.json
+saip docs reprocess --collection arxiv-ml-methods --dry-run
+saip docs reprocess --collection arxiv-ml-methods --comparison var/docling-comparison/comparison.json
 ```
 
 The command uses the loaded `pdf-docling` parser through the ingestion service. It stages every
@@ -187,7 +187,7 @@ recorded in the run state. `--dry-run` writes nothing.
 For a large collection use the resumable single-writer batched apply mode:
 
 ```bash
-saip docs reprocess \
+saip docs reprocess --collection arxiv-ml-methods \
   --comparison var/docling-comparison/comparison.json \
   --run-id docling-v1 --batch-size 8 --concurrency 4 --retries 1
 ```
