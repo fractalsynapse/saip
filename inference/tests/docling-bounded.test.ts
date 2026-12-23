@@ -85,6 +85,7 @@ describe('bounded Docling trial resource guards (#489)', () => {
       exitCode: 0,
       running: true,
     }
+    expect(verifyBoundedContainer({ ...base, cgroupMemoryPeakBytes: 3000 * MB + 4096 }).ok).toBe(true)
     expect(verifyBoundedContainer({ ...base, cgroupMemoryPeakBytes: 3001 * MB }).failures.map((f) => f.code))
       .toContain('memory_usage_exceeded_cap')
     expect(verifyBoundedContainer({ ...base, oomKilled: true, exitCode: 137, running: false }).failures.map((f) => f.code))

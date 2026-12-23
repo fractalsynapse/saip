@@ -31,6 +31,8 @@ const DEFAULT_OUT = 'var/docling-comparison'
 const DEFAULT_BOUNDED_IDS = '2602.07590v1'
 const DEFAULT_BOUNDED_OUT = 'var/docling-bounded-trial'
 const DEFAULT_BOUNDED_TIMEOUT_MS = 1_800_000
+const DEFAULT_BOUNDED_THREADS = 1
+const DEFAULT_BOUNDED_CPUS = 1
 const DEFAULT_MIN_AVAILABLE_MB = 12 * 1024
 const DEFAULT_MIN_FREE_VRAM_MB = 4 * 1024
 
@@ -51,6 +53,8 @@ Options:
   --bounded-mem-limit-mb <mb>  Override the bounded memory cap (default: 65% of MemAvailable+SwapFree,
                              max 6144 MiB, at least 1024 MiB, with 512 MiB host reserve)
   --timeout-ms <ms>          Bounded parser timeout (default: SAIP_DOCLING_BOUNDED_TIMEOUT_MS or 1800000)
+  --bounded-threads <n>      Bounded torch/OpenMP/MKL intra-op threads (default: 1; one worker stays fixed)
+  --bounded-cpus <n>         Bounded CPU quota in CPUs (default: 1; memory cap stays unchanged)
   --help                     Show this help
 
 Low headroom refuses both --start and the comparison; it never silently runs the model under
@@ -70,6 +74,8 @@ function parseArgs(argv) {
     minAvailableMB: Number(process.env.SAIP_DOCLING_MIN_AVAILABLE_MB || DEFAULT_MIN_AVAILABLE_MB),
     minFreeVramMB: Number(process.env.SAIP_DOCLING_MIN_FREE_VRAM_MB || DEFAULT_MIN_FREE_VRAM_MB),
     bounded: false, boundedMemLimitMB: process.env.SAIP_DOCLING_BOUNDED_MEM_LIMIT_MB,
+    boundedThreads: Number(process.env.SAIP_DOCLING_BOUNDED_THREADS || DEFAULT_BOUNDED_THREADS),
+    boundedCpus: Number(process.env.SAIP_DOCLING_BOUNDED_CPUS || DEFAULT_BOUNDED_CPUS),
     timeoutMs: undefined, outExplicit: false, idsExplicit: false,
     check: false, start: false,
   }
@@ -85,6 +91,8 @@ function parseArgs(argv) {
     else if (arg === '--bounded') args.bounded = true
     else if (arg === '--bounded-mem-limit-mb') args.boundedMemLimitMB = Number(next())
     else if (arg === '--timeout-ms') args.timeoutMs = Number(next())
+    else if (arg === '--bounded-threads') args.boundedThreads = Number(next())
+    else if (arg === '--bounded-cpus') args.boundedCpus = Number(next())
     else if (arg === '--ids') { args.ids = next(); args.idsExplicit = true }
     else if (arg === '--out') { args.out = next(); args.outExplicit = true }
     else if (arg === '--gateway') args.gateway = next()
@@ -103,6 +111,12 @@ function parseArgs(argv) {
     if (!args.outExplicit) args.out = DEFAULT_BOUNDED_OUT
     args.timeoutMs = args.timeoutMs ?? Number(process.env.SAIP_DOCLING_BOUNDED_TIMEOUT_MS || DEFAULT_BOUNDED_TIMEOUT_MS)
     if (!Number.isFinite(args.timeoutMs) || args.timeoutMs <= 0) throw new Error('invalid --timeout-ms')
+    if (!Number.isInteger(args.boundedThreads) || args.boundedThreads < 1 || args.boundedThreads > 64) {
+      throw new Error('invalid --bounded-threads')
+    }
+    if (!Number.isInteger(args.boundedCpus) || args.boundedCpus < 1 || args.boundedCpus > 64) {
+      throw new Error('invalid --bounded-cpus')
+    }
     if (args.boundedMemLimitMB !== undefined && args.boundedMemLimitMB !== null && args.boundedMemLimitMB !== ''
       && (!Number.isFinite(Number(args.boundedMemLimitMB)) || Number(args.boundedMemLimitMB) <= 0)) {
       throw new Error('invalid --bounded-mem-limit-mb')
@@ -341,11 +355,16 @@ function stopBoundedContainer() {
   }
 }
 
-function containerLogTail(id, lines = 300) {
+function containerLogTail(id, lines = 5000) {
   if (!id) return undefined
   const result = spawnSync('docker', ['logs', '--tail', String(lines), id], { encoding: 'utf8' })
   const text = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim()
-  return text ? text.slice(-24_000) : undefined
+  if (!text) return undefined
+  const meaningful = text.split('\n')
+    .filter((line) => !/GET \/v1\/status\/poll|TENANT_ID|GET \/ready|GET \/v1\/capabilities|GET \/version/.test(line))
+    .join('\n')
+    .trim()
+  return (meaningful || text).slice(-24_000)
 }
 
 async function serviceDiagnosticInfo(args) {
@@ -601,12 +620,12 @@ async function runBoundedTrial(args, report) {
     SAIP_DOCLING_PORT: process.env.SAIP_DOCLING_PORT || port,
     SAIP_DOCLING_MEM_LIMIT: `${report.capMB}m`,
     SAIP_DOCLING_MEMSWAP_LIMIT: `${report.capMB}m`,
-    SAIP_DOCLING_CPUS: '1',
+    SAIP_DOCLING_CPUS: String(args.boundedCpus),
     SAIP_DOCLING_RESTART: 'no',
     SAIP_DOCLING_UVICORN_WORKERS: '1',
     SAIP_DOCLING_LOCAL_WORKERS: '1',
     SAIP_DOCLING_SHARE_MODELS: 'true',
-    SAIP_DOCLING_NUM_THREADS: '1',
+    SAIP_DOCLING_NUM_THREADS: String(args.boundedThreads),
     SAIP_DOCLING_PAGE_BATCH_SIZE: '1',
     SAIP_DOCLING_ELEMENT_BATCH_SIZE: '1',
     SAIP_DOCLING_DEBUG_ERROR_DETAILS: 'true',
@@ -760,7 +779,7 @@ async function runBoundedTrial(args, report) {
   const summary = [
     '# Bounded Docling trial (single paper, constrained host)', '',
     `Generated ${stamp}; preset \`${args.preset}\`; service \`${args.baseUrl}\`; cap **${report.capMB} MiB**; timeout **${args.timeoutMs} ms**.`, '',
-    `Preflight: MemAvailable ${report.availableMB} MiB + SwapFree ${report.swapFreeMB} MiB; budget ${report.budgetMB} MiB; mode **bounded**; outcome **${outcome}**.`, '',
+    `Preflight: MemAvailable ${report.availableMB} MiB + SwapFree ${report.swapFreeMB} MiB; budget ${report.budgetMB} MiB; mode **bounded**; timeout **${args.timeoutMs} ms**; CPUs **${args.boundedCpus}**; intra-op threads **${args.boundedThreads}** (one worker); outcome **${outcome}**.`, '',
     `Diagnostics: VLM presets [${(diagnostics?.vlmPresets ?? []).join(', ')}]; requested \`${args.preset}\` supported=${String(diagnostics?.presetSupported)}; pipeline vlm allowed=${String(diagnostics?.pipelineAllowed)}; model-cache matches ${JSON.stringify(diagnostics?.modelCache?.matches ?? diagnostics?.modelCache?.error ?? [])}; capabilitiesError=${capabilitiesError ?? 'none'}.`, '',
     `Model bootstrap: repo=${modelBootstrap?.repo ?? 'n/a'} downloaded=${String(modelBootstrap?.downloaded ?? false)} status=${String(modelBootstrap?.downloadStatus ?? 'n/a')} presentAfter=${String(modelBootstrap?.presentAfter ?? modelBootstrap?.presentBefore ?? false)} outputTail=${JSON.stringify((modelBootstrap?.output ?? '').slice(-300))}`, '',
     ...rows, '',

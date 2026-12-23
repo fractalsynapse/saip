@@ -10,6 +10,8 @@ export const BOUNDED_CAP_MIN_MB = 1024
 export const BOUNDED_CAP_MAX_MB = 6144
 export const BOUNDED_CAP_FRACTION = 0.65
 export const BOUNDED_HOST_RESERVE_MB = 512
+// cgroup v2 memory.peak can be one kernel page above memory.max because of page accounting.
+export const BOUNDED_PEAK_TOLERANCE_BYTES = 4096
 
 const mb = (bytes) => (typeof bytes === 'number' && Number.isFinite(bytes) ? bytes / (1024 * 1024) : null)
 
@@ -95,8 +97,9 @@ export function verifyBoundedContainer({
   } else if (cgroupMemoryMaxBytes !== capBytes) {
     add('cgroup_memory_limit_mismatch', `memory.max=${cgroupMemoryMaxBytes} expected ${capBytes}`)
   }
-  if (cgroupMemoryPeakBytes !== null && cgroupMemoryPeakBytes !== undefined && cgroupMemoryPeakBytes > capBytes) {
-    add('memory_usage_exceeded_cap', `cgroup memory.peak=${cgroupMemoryPeakBytes} exceeded cap=${capBytes}`)
+  const peakTolerance = capBytes + BOUNDED_PEAK_TOLERANCE_BYTES
+  if (cgroupMemoryPeakBytes !== null && cgroupMemoryPeakBytes !== undefined && cgroupMemoryPeakBytes > peakTolerance) {
+    add('memory_usage_exceeded_cap', `cgroup memory.peak=${cgroupMemoryPeakBytes} exceeded cap=${capBytes} (tolerance ${BOUNDED_PEAK_TOLERANCE_BYTES})`)
   }
   if (oomKilled) add('memory_cap_oom_killed', 'the container was OOM-killed under the bounded memory cap')
   if (Number(cgroupOomKillEvents ?? 0) > 0) {

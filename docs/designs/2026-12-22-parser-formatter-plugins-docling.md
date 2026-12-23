@@ -110,8 +110,10 @@ apply still require it. Bounded mode instead:
   512 MiB host reserve; an explicit `--bounded-mem-limit-mb` override is refused if it exceeds that
   budget or falls below 1024 MiB;
 - starts the pinned CPU-only `docling` profile with `mem_limit` and `memswap_limit` both set to the
-  cap, one CPU, one Uvicorn worker, one Docling worker, one torch/OpenMP/MKL thread, single-item
-  page/element batches and `restart: no`, and removes its container after the trial;
+  cap, one CPU by default, one Uvicorn worker, one Docling worker, single-item page/element batches and
+  `restart: no`, and removes its container after the trial; torch/OpenMP/MKL intra-op threads
+  and the CPU quota default to one and can be raised with `--bounded-threads`/`--bounded-cpus`
+  while the memory cap stays unchanged;
 - converts only `2602.07590v1` with a timeout (`--timeout-ms` or
   `SAIP_DOCLING_BOUNDED_TIMEOUT_MS`, default 1800000 ms);
 - queries `/v1/capabilities` and `/version` for the allowed VLM presets, pipelines and page/size
@@ -126,7 +128,8 @@ apply still require it. Bounded mode instead:
 - verifies `HostConfig.Memory`/`MemorySwap` and the cgroup `memory.max`, `memory.peak` and
   `memory.events` (plus Docker's `OOMKilled`/exit status), reporting named failures such as
   `container_memory_limit_not_applied`, `cgroup_memory_limit_unverified`,
-  `memory_usage_exceeded_cap`, `memory_cap_oom_killed` or `bounded_timeout`;
+  `memory_usage_exceeded_cap`, `memory_cap_oom_killed` or `bounded_timeout` (one 4 KiB kernel
+  page of cgroup peak accounting is tolerated, and reported in the evidence);
 - writes `var/docling-bounded-trial/bounded-trial.json`, `comparison.json` and `SUMMARY.md`.
   The comparison is marked `bounded: true` / `fullComparison: false`; collection re-processing
   rejects such a summary (a single capped single-worker run is not acceptable quality evidence).
