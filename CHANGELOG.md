@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Large-paper Docling timeout (#489).** The default Docling conversion timeout is now 30 minutes, covering 200+ page papers that exceeded the previous 15-minute deadline; `SAIP_DOCLING_TIMEOUT_MS` still overrides it.
 - **Read-only collection verification (#489).** `saip docs verify-collection <collection>` audits membership and persisted Docling structure/manifest/assets, reports total/verified/remaining and per-document node counts/missing fields, supports `--json`, `--out <path>` and `--enforce`; it never invokes Docling or touches the apply lock.
 - **Structure backfill command (#489).** `saip docs backfill-structure <collection...>` dry-runs derived `structure.json` and manifest `pages`/`structure_summary`/asset captions from retained processed Markdown, structure and stored assets; `--apply` commits without invoking Docling and refuses while the apply lock is held.
 - **Structured Docling persistence hardening (#489).** `structure.json` now carries page, table (rows/columns), formula (LaTeX body), paragraph nodes and figure captions on asset nodes; manifests carry `pages`/`structure_summary` and asset captions. Hermetic tests cover the stored structure and manifest fields.
