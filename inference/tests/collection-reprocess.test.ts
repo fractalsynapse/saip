@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MemoryStorage, dirtyCollectionKey, knowledgeCollectionInputDigest, readCollectionInputSnapshot } from '@saip/shared'
 import { createApp } from '../src/index.js'
-import { evaluateComparisonSummary, reprocessCollection, type FidelityThresholds } from '../src/lib/collection-reprocess.js'
+import { evaluateComparisonSummary, reprocessCollection, reprocessCollectionBatched, type FidelityThresholds } from '../src/lib/collection-reprocess.js'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const configPath = join(repoRoot, 'saip.yaml')
@@ -349,5 +349,80 @@ describe('bounded arXiv collection re-processing (#489)', () => {
     const state = JSON.parse((await flaky.get('reprocess/arxiv-ml-methods/runs/rollback/state.json'))!)
     expect(state.status).toBe('failed')
     expect(state.documents['doc-test-1'].status).toBe('staged')
+  })
+
+  it('commits a partial batch, keeps failed PDF.js data, and resumes without reparsing applied documents', async () => {
+    const batchStorage = new MemoryStorage()
+    const batchService = await boot(batchStorage)
+    await seed(batchStorage, { missingSourceFor: 'doc-test-2' })
+    const mock = installDoclingMock()
+    const first = await reprocessCollectionBatched({
+      storage: batchStorage, dataDocuments: batchService, collection: 'arxiv-ml-methods',
+      runId: 'batched-resume', batchSize: 2, concurrency: 1, retries: 0,
+      comparison: passingSummary(), thresholds: THRESHOLDS,
+    })
+    expect(first).toMatchObject({ ok: false, status: 'partial', batches: 1, remainingCount: 1, verifiedCount: 1 })
+    const firstState = JSON.parse((await batchStorage.get('reprocess/arxiv-ml-methods/runs/batched-resume/state.json'))!)
+    expect(firstState.documents['doc-test-1'].status).toBe('applied')
+    expect(firstState.documents['doc-test-2'].status).toBe('failed')
+    expect(firstState.documents['doc-test-2'].failure.code).toBeTruthy()
+    const afterFirst = JSON.parse((await batchStorage.get('knowledge/_index.json'))!)
+    expect(afterFirst.documents['doc-test-1'].processed_by).toBe('pdf-docling-processor+docling-markdown-formatter')
+    expect(afterFirst.documents['doc-test-2'].processed_by).toBe('pdf-processor')
+    expect(await batchStorage.get('knowledge/doc-test-2/processed.md')).toContain('old pdfjs text')
+
+    await batchStorage.put('knowledge/doc-test-2/source.pdf', new Uint8Array(samplePdf))
+    const second = await reprocessCollectionBatched({
+      storage: batchStorage, dataDocuments: batchService, collection: 'arxiv-ml-methods',
+      runId: 'batched-resume', batchSize: 2, concurrency: 1, retries: 0,
+      comparison: passingSummary(), thresholds: THRESHOLDS,
+    })
+    expect(second).toMatchObject({ ok: true, status: 'applied', remainingCount: 0, verifiedCount: 2 })
+    const finalIndex = JSON.parse((await batchStorage.get('knowledge/_index.json'))!)
+    expect(finalIndex.documents['doc-test-1'].processed_by).toBe('pdf-docling-processor+docling-markdown-formatter')
+    expect(finalIndex.documents['doc-test-2'].processed_by).toBe('pdf-docling-processor+docling-markdown-formatter')
+    expect(mock.calls.submit).toBe(2)
+    expect(await batchStorage.get('reprocess/arxiv-ml-methods/apply.lock.json')).toBeUndefined()
+  })
+
+  it('commits one batch with exactly one index/graph rebuild and records the final snapshot digest', async () => {
+    const batchStorage = new MemoryStorage()
+    const batchService = await boot(batchStorage)
+    await seed(batchStorage)
+    installDoclingMock()
+    const putSpy = vi.spyOn(batchStorage, 'put')
+    const originalRebuild = batchService.rebuildCollectionGraph?.bind(batchService)
+    const rebuildSpy = vi.fn(async (collection: string) => { await originalRebuild?.(collection) })
+    ;(batchService as any).rebuildCollectionGraph = rebuildSpy
+    const result = await reprocessCollectionBatched({
+      storage: batchStorage, dataDocuments: batchService, collection: 'arxiv-ml-methods',
+      runId: 'batched-final', batchSize: 2, concurrency: 2, retries: 0,
+      comparison: passingSummary(), thresholds: THRESHOLDS,
+    })
+    expect(result).toMatchObject({ ok: true, status: 'applied', batches: 1, remainingCount: 0, verifiedCount: 2 })
+    expect(rebuildSpy).toHaveBeenCalledTimes(1)
+    const indexPuts = putSpy.mock.calls.filter(([key]) => key === 'knowledge/_index.json')
+    expect(indexPuts).toHaveLength(1)
+    const state = JSON.parse((await batchStorage.get('reprocess/arxiv-ml-methods/runs/batched-final/state.json'))!)
+    expect(state.post_snapshot.digest).toBe(await knowledgeCollectionInputDigest(batchStorage, 'arxiv-ml-methods'))
+    const index = JSON.parse((await batchStorage.get('knowledge/_index.json'))!)
+    const ids = Object.keys(index.documents)
+    expect(ids).toHaveLength(2)
+    expect(new Set(ids).size).toBe(2)
+  })
+
+  it('refuses a concurrent single-writer apply and leaves the collection untouched', async () => {
+    const batchStorage = new MemoryStorage()
+    const batchService = await boot(batchStorage)
+    await seed(batchStorage)
+    installDoclingMock()
+    await batchStorage.put('reprocess/arxiv-ml-methods/apply.lock.json', JSON.stringify({ token: 'another-writer' }))
+    const before = await liveState(batchStorage)
+    await expect(reprocessCollectionBatched({
+      storage: batchStorage, dataDocuments: batchService, collection: 'arxiv-ml-methods',
+      runId: 'batched-lock', batchSize: 2, comparison: passingSummary(), thresholds: THRESHOLDS,
+    })).rejects.toMatchObject({ code: 'apply_in_progress' })
+    expect(await liveState(batchStorage)).toEqual(before)
+    expect(String(await batchStorage.get('reprocess/arxiv-ml-methods/apply.lock.json'))).toContain('another-writer')
   })
 })

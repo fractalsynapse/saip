@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Batched, resumable collection apply (#489).** Single-writer `--batch-size` mode stages with optional `--concurrency`/`--retries`, commits only verified non-fallback Docling output, records per-document provenance/failures and checkpoints each batch for resume; a lock refuses concurrent applies.
 - **Opt-in Docling GPU override (#489).** `inference/docker-compose.gpu.yml` builds `saip-docling-gpu:v1.43.0` from the pinned `docling-serve-cu13:v1.43.0` base with the compiler/Python headers Triton needs, sets `DOCLING_DEVICE=cuda` and requests the host GPU only when explicitly layered over the base profile; CPU remains the default.
 - **Bounded Docling warm-up probe (#489).** `docling-compare.mjs --bounded` prepares VLM weights before startup, polls readiness/capabilities, runs a synthetic warm-up task with its own `--warmup-timeout-ms`, and records duration/cgroup peak/OOM/logs before the real paper conversion.
 - **Runtime PDF.js fallback and provenance (#489).** Auto-mode Docling runtime failures fall back to PDF.js with retrievable named-error/attempt provenance, fallback parsing/formatter identity and timings; fallback documents are excluded from Docling-processed skip decisions, reported by re-processing, and reflected in collection snapshots/digests. Docling-required mode remains fail-visible.

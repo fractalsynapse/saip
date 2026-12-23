@@ -185,6 +185,19 @@ and the comparison summary passes the fidelity thresholds. Runs are resumable; n
 pre/post collection snapshot digests and per-document parser/version/page/asset provenance are
 recorded in the run state. `--dry-run` writes nothing.
 
+For a large collection use the resumable single-writer batched apply mode:
+
+```bash
+node --env-file=.env inference/scripts/reprocess-arxiv-docling.mjs \
+  --comparison var/docling-comparison/comparison.json \
+  --run-id docling-v1 --batch-size 8 --concurrency 4 --retries 1
+```
+
+Each batch commits only documents verified as non-fallback Docling output, checkpoints progress per
+document and leaves PDF.js data in place for failed or unverified documents. A lock at
+`reprocess/<collection>/apply.lock.json` refuses concurrent writers; resume the same run id after
+an interruption. The GPU override may be started with multiple workers when `--concurrency` is used.
+
 On a constrained host, `docling-compare.mjs --bounded` runs a single-paper diagnostic trial in a
 hard-capped, single-worker container (with the default two-paper headroom gate left intact) and
 records the cap/oom/timeout verification. Its output is marked as bounded evidence and cannot be

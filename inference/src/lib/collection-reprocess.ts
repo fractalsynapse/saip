@@ -78,6 +78,8 @@ export interface ReprocessDocumentState {
   previous_processed_by?: string
   /** Existing PDF.js fallback provenance; such documents are never treated as Docling-processed. */
   fallback?: ReprocessFallbackSummary
+  /** Set only when this document was verified as non-fallback Docling output. */
+  verified?: boolean
   failure?: { code: string; message: string }
   updated_at: string
   applied_at?: string
@@ -99,7 +101,7 @@ export interface ReprocessRunState {
   parser: string
   parser_version: string
   preset: string
-  status: 'staging' | 'staged' | 'threshold_refused' | 'failed' | 'applying' | 'applied'
+  status: 'staging' | 'staged' | 'threshold_refused' | 'failed' | 'applying' | 'partial' | 'applied' | 'completed_with_failures'
   started_at: string
   updated_at: string
   thresholds: FidelityThresholds
@@ -131,6 +133,22 @@ export interface ReprocessResult {
   fallbackCount: number
   fallbacks: ReprocessFallbackSummary[]
   resumedCount: number
+}
+
+export interface BatchedReprocessOptions extends ReprocessOptions {
+  /** Documents staged and committed per single-writer apply batch. */
+  batchSize?: number
+  /** Maximum concurrent staging requests inside one batch. */
+  concurrency?: number
+  /** Retries per document before a named failure is recorded. */
+  retries?: number
+}
+
+export interface BatchedReprocessResult extends ReprocessResult {
+  batches: number
+  remainingCount: number
+  verifiedCount: number
+  applyLockKey: string
 }
 
 export class ReprocessError extends Error {
@@ -570,6 +588,304 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
   }
 }
 
+/**
+ * Batched, resumable apply mode for a large collection. Documents are staged in batches and
+ * only verified non-fallback Docling documents are committed; each batch is a single-writer
+ * index/graph/snapshot commit, and a per-document checkpoint is written for every stage/failure.
+ */
+export async function reprocessCollectionBatched(options: BatchedReprocessOptions): Promise<BatchedReprocessResult> {
+  const collection = options.collection
+  const runId = options.runId ?? 'docling-v1'
+  const batchSize = Math.max(1, Math.floor(options.batchSize ?? 8))
+  const concurrency = Math.max(1, Math.floor(options.concurrency ?? 1))
+  const retries = Math.max(0, Math.floor(options.retries ?? 1))
+  const thresholds = normalizeThresholds(options.thresholds)
+  const expectedProcessor = options.expectedProcessor ?? 'pdf-docling-processor'
+  const parserVersion = options.parserVersion ?? process.env.SAIP_DOCLING_SERVICE_VERSION ?? 'docling-serve-cpu:v1.43.0'
+  const preset = options.preset ?? process.env.SAIP_DOCLING_VLM_PRESET ?? 'granite_docling_v2_500m'
+  const now = options.now ?? (() => new Date())
+  const storage = options.storage
+  const key = stateKey(collection, runId)
+
+  if (options.dryRun) {
+    const result = await reprocessCollection(options)
+    return {
+      ...result, batches: 0,
+      remainingCount: Object.values(result.documents).filter((doc) => doc.status === 'staged').length,
+      verifiedCount: result.skippedCount, applyLockKey: '',
+    }
+  }
+
+  const lockKey = `reprocess/${collection}/apply.lock.json`
+  const lockToken = `${runId}:${now().toISOString()}:${Math.random().toString(36).slice(2)}`
+  if (await storage.exists(lockKey)) {
+    throw new ReprocessError('apply_in_progress', `another single-writer apply holds ${lockKey}`)
+  }
+  await storage.put(lockKey, JSON.stringify({ token: lockToken, runId, collection, started_at: now().toISOString() }))
+  let state: ReprocessRunState | undefined
+  let stateWriteChain = Promise.resolve()
+  try {
+    const selection = await selectDocuments(storage, collection, options.onlyIds)
+    const selectionFallbacks = selection.selected.flatMap(({ id, entry }) => {
+      const fallback = entryFallback(entry, id)
+      return fallback ? [fallback] : []
+    })
+    const preSnapshotRow = await readCollectionInputSnapshot(storage, collection)
+    const preSnapshot = {
+      ...(preSnapshotRow?.id ? { id: preSnapshotRow.id } : {}),
+      digest: preSnapshotRow?.digest ?? await knowledgeCollectionInputDigest(storage, collection),
+      captured_at: now().toISOString(),
+    }
+    const compared = options.comparison !== undefined ? evaluateComparisonSummary(options.comparison, thresholds) : undefined
+    const comparison: ReprocessRunState['comparison'] = compared
+      ? { digest: compared.digest, ok: compared.ok, reasons: compared.reasons, checks: compared.checks }
+      : undefined
+    const refusal = compared
+      ? (compared.ok ? undefined : compared.reasons)
+      : ['comparison summary is required before apply']
+    state = await loadState(storage, collection, runId)
+    if (state?.status === 'applied') {
+      return {
+        ...resultFromState(state, state.failures ?? [], 0, 0, 0),
+        status: 'applied_noop', batches: 0, remainingCount: 0,
+        verifiedCount: Object.values(state.documents).filter((doc) => doc.status === 'applied' || doc.status === 'skipped').length,
+        applyLockKey: lockKey,
+      }
+    }
+    if (!state) {
+      state = {
+        run_id: runId, collection, parser: expectedProcessor, parser_version: parserVersion, preset,
+        status: 'staging', started_at: now().toISOString(), updated_at: now().toISOString(),
+        thresholds, ...(comparison ? { comparison } : {}), pre_snapshot: preSnapshot,
+        documents: {}, fallbacks: selectionFallbacks, failures: [...selection.failures],
+      }
+    } else {
+      state.parser = expectedProcessor
+      state.parser_version = parserVersion
+      state.preset = preset
+      state.thresholds = thresholds
+      if (comparison) state.comparison = comparison
+      state.pre_snapshot = state.pre_snapshot ?? preSnapshot
+      state.fallbacks = selectionFallbacks
+    }
+    const persist = () => {
+      stateWriteChain = stateWriteChain.then(() => writeState(storage, collection, state!))
+      return stateWriteChain
+    }
+    if (selection.failures.length > 0) {
+      state.failures = [...selection.failures]
+      state.status = 'failed'
+      await persist()
+      return {
+        ...resultFromState(state, state.failures, 0, 0, 0),
+        batches: 0, remainingCount: selection.selected.length, verifiedCount: 0, applyLockKey: lockKey,
+      }
+    }
+    if (refusal) {
+      state.status = 'threshold_refused'
+      state.failures = refusal.map((reason) => ({ code: 'threshold_refused', message: reason, at: now().toISOString() }))
+      await persist()
+      return {
+        ...resultFromState(state, state.failures, 0, 0, 0),
+        batches: 0, remainingCount: selection.selected.length, verifiedCount: 0, applyLockKey: lockKey,
+      }
+    }
+
+    for (const { id, entry } of selection.selected) {
+      const fallback = entryFallback(entry, id)
+      const alreadyDocling = String(entry.processed_by ?? '').startsWith(expectedProcessor) && !fallback
+      if (alreadyDocling && !options.force && state.documents[id]?.status !== 'applied') {
+        state.documents[id] = {
+          ...(state.documents[id] ?? { id, source: entry.source, updated_at: now().toISOString() }),
+          status: 'skipped',
+          ...(entry.source_revision ? { source_revision: entry.source_revision } : {}),
+          ...(entry.hash ? { source_hash: entry.hash } : {}),
+          previous_processed_by: entry.processed_by,
+          updated_at: now().toISOString(),
+        }
+      }
+    }
+    const pending = selection.selected.filter(({ id, entry }) => {
+      const fallback = entryFallback(entry, id)
+      const alreadyDocling = String(entry.processed_by ?? '').startsWith(expectedProcessor) && !fallback
+      return options.force || (!alreadyDocling && state!.documents[id]?.status !== 'applied')
+    })
+
+    let resumedCount = 0
+    const failures: ReprocessRunState['failures'] = []
+    let batches = 0
+    let applyFailed = false
+
+    const stageOne = async (id: string, entry: Record<string, any>): Promise<void> => {
+      const prior = state!.documents[id]
+      const existingFallback = entryFallback(entry, id)
+      const alreadyDocling = String(entry.processed_by ?? '').startsWith(expectedProcessor) && !existingFallback
+      if (alreadyDocling && !options.force) {
+        const { fallback: _priorFallback, ...priorRest } = prior ?? { id, source: entry.source, updated_at: now().toISOString() }
+        state!.documents[id] = {
+          ...priorRest,
+          status: 'skipped',
+          ...(entry.source_revision ? { source_revision: entry.source_revision } : {}),
+          ...(entry.hash ? { source_hash: entry.hash } : {}),
+          previous_processed_by: entry.processed_by,
+          updated_at: now().toISOString(),
+        }
+        return
+      }
+      if (prior?.status === 'staged' && prior.verified === true && prior.source_hash === entry.hash
+        && prior.parser_version === parserVersion && prior.preset === preset && await stagedFilesPresent(storage, prior)) {
+        if (existingFallback) prior.fallback = existingFallback
+        resumedCount += 1
+        return
+      }
+      for (let attempt = 0; attempt <= retries; attempt += 1) {
+        try {
+          const preview = await options.dataDocuments.previewReprocessDocument(id, {
+            expectedProcessor, max_bytes: options.max_bytes ?? 100 * 1024 * 1024,
+          })
+          const processedBy = String(preview.processedBy)
+          const fallbackUsed = Boolean((preview as any).fallbackUsed ?? (preview as any).fallback?.used
+            ?? (preview.manifest as any)?.fallback?.used ?? (preview.manifest as any)?.fallback_used)
+          if (preview.processor !== expectedProcessor || !processedBy.startsWith(expectedProcessor) || fallbackUsed) {
+            throw new ReprocessError('not_verified_docling', `document ${id} did not produce verified non-fallback Docling output`)
+          }
+          const root = stagedRoot(collection, runId, id)
+          const processedKey = `${root}/processed.md`
+          const structureKey = `${root}/structure.json`
+          const manifestKey = `${root}/manifest.json`
+          const assetKeys: string[] = []
+          for (const asset of preview.assets) {
+            const assetKey = `${root}/assets/${safe(asset.key)}`
+            await storage.put(assetKey, asset.data)
+            assetKeys.push(assetKey)
+          }
+          const structureText = JSON.stringify(preview.structure, null, 2)
+          await storage.put(processedKey, preview.intermediate)
+          await storage.put(structureKey, structureText)
+          await storage.put(manifestKey, JSON.stringify(preview.manifest, null, 2))
+          const pageMarkers = (preview.intermediate.match(/<!--\s*page:\s*\d+\s*-->/g) ?? []).length
+          const assets = Array.isArray(preview.manifest.assets)
+            ? preview.manifest.assets.map((asset: any) => ({
+                key: asset.key, mime: asset.mime, size_bytes: asset.size_bytes, sha256: asset.sha256,
+                ...(asset.alt ? { alt: asset.alt } : {}), ...(asset.source ? { source: asset.source } : {}),
+              }))
+            : []
+          const formatter = processedBy.includes('+') ? processedBy.split('+').slice(1).join('+') : undefined
+          state!.documents[id] = {
+            id, source: entry.source,
+            ...(entry.source_revision ? { source_revision: entry.source_revision } : {}),
+            ...(entry.hash ? { source_hash: entry.hash } : {}),
+            status: 'staged',
+            verified: true,
+            ...(existingFallback ? { fallback: existingFallback } : {}),
+            parser: preview.processor,
+            ...(formatter ? { formatter } : {}),
+            parser_version: parserVersion,
+            preset,
+            processed_by: processedBy,
+            page_markers: pageMarkers,
+            ...(pageMarkers > 0 ? { pages: pageMarkers + 1 } : {}),
+            assets,
+            processed_digest: sha256(preview.intermediate),
+            structure_digest: sha256(structureText),
+            staged: { processed_key: processedKey, structure_key: structureKey, manifest_key: manifestKey, asset_keys: assetKeys },
+            updated_at: now().toISOString(),
+          }
+          delete state!.documents[id].failure
+          return
+        } catch (error) {
+          if (attempt < retries) continue
+          const code = String((error as any)?.code ?? 'reprocess_failed')
+          const message = (error as any)?.message ?? String(error)
+          failures.push({ id, code, message, at: now().toISOString() })
+          state!.documents[id] = {
+            ...(prior ?? { id, source: entry.source, updated_at: now().toISOString() }),
+            ...(entry.source_revision ? { source_revision: entry.source_revision } : {}),
+            ...(entry.hash ? { source_hash: entry.hash } : {}),
+            status: 'failed', verified: false, failure: { code, message }, updated_at: now().toISOString(),
+          }
+          return
+        }
+      }
+    }
+
+    for (let offset = 0; offset < pending.length && !applyFailed; offset += batchSize) {
+      const batch = pending.slice(offset, offset + batchSize)
+      let cursor = 0
+      await Promise.all(Array.from({ length: Math.min(concurrency, batch.length) }, async () => {
+        while (cursor < batch.length) {
+          const next = batch[cursor]
+          cursor += 1
+          await stageOne(next.id, next.entry)
+          await persist()
+        }
+      }))
+      const verified = batch
+        .map(({ id }) => state!.documents[id])
+        .filter((doc): doc is ReprocessDocumentState => Boolean(doc && doc.status === 'staged' && doc.verified === true
+          && doc.parser === expectedProcessor && String(doc.processed_by ?? '').startsWith(expectedProcessor)))
+      if (verified.length === 0) continue
+      state.status = 'applying'
+      await persist()
+      try {
+        await applyStagedRun(storage, options, state, runId, verified, false)
+        batches += 1
+        state.status = 'partial'
+        await persist()
+      } catch (error) {
+        const reloaded = await loadState(storage, collection, runId)
+        if (reloaded) state = reloaded
+        const code = String((error as any)?.code ?? 'batch_apply_failed')
+        const message = (error as any)?.message ?? String(error)
+        state.failures = [...(state.failures ?? []), { code, message, at: now().toISOString() }]
+        state.status = 'failed'
+        await persist()
+        applyFailed = true
+      }
+    }
+
+    const finalFailures = selection.selected.flatMap(({ id }) => {
+      const doc = state!.documents[id]
+      return doc?.status === 'failed' && doc.failure
+        ? [{ id, code: doc.failure.code, message: doc.failure.message, at: doc.updated_at }]
+        : []
+    })
+    state.failures = applyFailed ? state.failures : finalFailures
+    const remainingCount = selection.selected.filter(({ id }) => {
+      const status = state!.documents[id]?.status
+      return status !== 'applied' && status !== 'skipped'
+    }).length
+    const verifiedCount = selection.selected.filter(({ id }) => {
+      const status = state!.documents[id]?.status
+      return status === 'applied' || status === 'skipped'
+    }).length
+    if (!applyFailed) {
+      state.status = remainingCount === 0 && finalFailures.length === 0
+        ? 'applied'
+        : (remainingCount === 0 ? 'completed_with_failures' : 'partial')
+      if (state.status === 'applied') state.applied_at = now().toISOString()
+    }
+    await persist()
+    return {
+      ...resultFromState(state, state.failures, 0, 0, 0),
+      ok: state.status === 'applied',
+      status: state.status,
+      batches,
+      remainingCount,
+      verifiedCount,
+      applyLockKey: lockKey,
+    }
+  } finally {
+    try {
+      const raw = await storage.get(lockKey)
+      if (raw) {
+        const lock = JSON.parse(raw)
+        if (lock?.token === lockToken) await storage.delete(lockKey)
+      }
+    } catch { /* lock cleanup is best-effort */ }
+  }
+}
+
 function resultFromState(
   state: ReprocessRunState,
   failures: ReprocessRunState['failures'],
@@ -599,6 +915,7 @@ async function applyStagedRun(
   state: ReprocessRunState,
   runId: string,
   stagedDocs: ReprocessDocumentState[],
+  final = true,
 ): Promise<{ postSnapshot: ReprocessRunState['post_snapshot']; appliedAt: string }> {
   const collection = state.collection
   const indexKey = 'knowledge/_index.json'
@@ -672,10 +989,10 @@ async function applyStagedRun(
       })
     }
     const appliedAt = new Date().toISOString()
-    state.status = 'applied'
+    state.status = final ? 'applied' : 'partial'
     state.post_snapshot = { id: updated.snapshot.id, digest: updated.snapshot.digest, changed: updated.changed, captured_at: appliedAt }
     state.applied_at = appliedAt
-    state.failures = []
+    if (final) state.failures = []
     for (const doc of stagedDocs) {
       doc.status = 'applied'
       doc.applied_at = appliedAt

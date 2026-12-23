@@ -35,6 +35,9 @@ Options:
   --base-url <url>                 Docling URL (default: SAIP_DOCLING_BASE_URL or http://127.0.0.1:5001)
   --preset <preset>                Docling VLM preset (default: SAIP_DOCLING_VLM_PRESET or granite_docling_v2_500m)
   --max-bytes <n>                  Source size cap for re-processing (default: 104857600)
+  --batch-size <n>                 Apply in resumable single-writer batches of this size
+  --concurrency <n>                Concurrent staging requests inside one batch (default: 1)
+  --retries <n>                    Per-document staging retries before a named failure (default: 1)
   --help                           Show this help
 
 The command uses the existing ingestion service and real storage; it does not mutate the collection
@@ -73,11 +76,17 @@ function parseArgs(argv) {
     else if (arg === '--base-url') args.baseUrl = next()
     else if (arg === '--preset') args.preset = next()
     else if (arg === '--max-bytes') args.maxBytes = Number(next())
+    else if (arg === '--batch-size') args.batchSize = Number(next())
+    else if (arg === '--concurrency') args.concurrency = Number(next())
+    else if (arg === '--retries') args.retries = Number(next())
     else if (thresholdFlag[arg]) args.thresholdFlags[thresholdFlag[arg]] = Number(next())
     else throw new Error(`unknown argument: ${arg}`)
   }
   args.baseUrl = args.baseUrl.replace(/\/+$/, '')
   if (!Number.isFinite(args.maxBytes) || args.maxBytes <= 0) throw new Error('invalid --max-bytes')
+  for (const flag of ['batchSize', 'concurrency', 'retries']) {
+    if (args[flag] !== undefined && (!Number.isFinite(args[flag]) || args[flag] < (flag === 'retries' ? 0 : 1))) throw new Error(`invalid --${flag.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}`)
+  }
   for (const [key, value] of Object.entries(args.thresholdFlags)) {
     if (!Number.isFinite(value) || value < 0) throw new Error(`invalid threshold ${key}`)
   }
@@ -99,7 +108,7 @@ async function main() {
   const thresholds = loadThresholds(args)
   const comparison = args.comparison ? JSON.parse(readFileSync(args.comparison, 'utf8')) : undefined
   const { createApp } = await import('../dist/index.js')
-  const { reprocessCollection } = await import('../dist/lib/collection-reprocess.js')
+  const { reprocessCollection, reprocessCollectionBatched } = await import('../dist/lib/collection-reprocess.js')
   const ctx = await createApp({
     configPath,
     env: {
@@ -112,11 +121,16 @@ async function main() {
   const dataDocuments = ctx.dataDocuments
   const storage = dataDocuments?.cfg?.storage
   if (!storage) throw new Error('in-process ingestion service did not expose its storage provider')
-  const result = await reprocessCollection({
+  const options = {
     storage, dataDocuments, collection: args.collection, runId: args.runId,
     dryRun: args.dryRun, onlyIds: args.ids, comparison, thresholds,
     force: args.force, max_bytes: args.maxBytes, preset: args.preset,
-  })
+  }
+  const result = args.batchSize
+    ? await reprocessCollectionBatched({
+        ...options, batchSize: args.batchSize, concurrency: args.concurrency, retries: args.retries,
+      })
+    : await reprocessCollection(options)
   console.log(JSON.stringify({
     ok: result.ok, status: result.status, collection: result.collection, runId: result.runId,
     dryRun: result.dryRun, stateKey: result.stateKey, preSnapshot: result.preSnapshot,
@@ -127,6 +141,10 @@ async function main() {
       staged: result.stagedCount, applied: result.appliedCount, skipped: result.skippedCount,
       fallback: result.fallbackCount, resumed: result.resumedCount,
     },
+    ...(result.batches !== undefined ? {
+      batches: result.batches, remainingCount: result.remainingCount,
+      verifiedCount: result.verifiedCount, applyLockKey: result.applyLockKey,
+    } : {}),
     fallbacks: result.fallbacks,
     failures: result.failures,
     documents: Object.fromEntries(Object.entries(result.documents).map(([id, doc]) => [id, {

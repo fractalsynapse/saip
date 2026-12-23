@@ -195,6 +195,12 @@ two-paper comparison.
   State records pre/post snapshot digests, per-document parser/formatter/version/preset, page count
   and markers, asset digests, processed/structure digests and named failures. Apply failures roll
   back live objects and leave the collection unchanged.
+- The `--batch-size` mode stages and commits bounded batches under one single-writer lock
+  (`reprocess/<collection>/apply.lock.json`), with optional `--concurrency` staging requests and
+  `--retries`. Only documents explicitly verified as non-fallback Docling output are committed;
+  failed/unverified documents stay on PDF.js and are named in the state. Each batch updates the
+  index, graph and input snapshot once, checkpoints each document and is resumable after an
+  interruption.
 
 The durable run record is at `reprocess/<collection>/runs/<runId>/state.json`.
 
@@ -220,6 +226,16 @@ the apply path on the two compared papers using the opt-in GPU override (snapsho
 and the measured GPU rate was ~7.5–7.8 s/page (~16–17 h) versus ~102 min for the two comparison
 papers on CPU. This is a throughput blocker, not a quality-threshold or memory-gate failure; the
 remaining documents stay on PDF.js until a larger GPU/parallel run is scheduled.
+
+The resumable single-writer batch mode (`--batch-size/--concurrency/--retries`, lock at
+`reprocess/<collection>/apply.lock.json`) was then exercised on the collection under the GPU
+override. A multi-worker GPU attempt was stopped after the service restarted under 8 workers and
+left no committed batch; the retry with two workers reached a 4-document batch with 3 verified
+staged documents and 15 retryable `docling_unreachable` failures before the run was interrupted
+for time. The live collection at that checkpoint still has **2 Docling / 283 PDF.js** documents
+(the two compared papers applied earlier); the batch state has 3 staged, 15 failed and 2 skipped
+entries under `reprocess/arxiv-ml-methods/runs/docling-batched-v1/state.json` and no held lock.
+Resume with the same run id; the staged entries are reused and the failed entries are retried.
 
 ## Non-goals
 
