@@ -82,6 +82,24 @@ knowledge-parsers/
 - Live evidence records one real arXiv PDF through Granite Docling V2 500M (and optionally 2B) before
   the arXiv collection is re-processed.
 
+## Trial harness
+
+`inference/scripts/docling-compare.mjs` is the bounded live comparison harness. It:
+
+- checks MemAvailable and free VRAM (defaults: 12 GiB RAM and 4 GiB VRAM; env overrides
+  `SAIP_DOCLING_MIN_AVAILABLE_MB` / `SAIP_DOCLING_MIN_FREE_VRAM_MB`) and refuses to start or convert
+  when headroom is insufficient;
+- optionally starts the pinned `docling` Compose profile only after that preflight passes;
+- reads the original PDF bytes from R2 and runs both the built-in PDF.js parser and the loaded
+  `pdf-docling-processor` through an in-process gateway with MemoryStorage, so no live collection is
+  mutated;
+- writes processed Markdown, structure JSON, manifests, extracted assets, per-paper comparison JSON
+  and `SUMMARY.md` under the output directory for section/table/formula/figure/runtime comparison.
+
+Run `node --env-file=.env inference/scripts/docling-compare.mjs --check` first; when headroom is
+available use `--start` (or start the profile manually), then run without `--check` to capture the two
+default papers (`2602.07590v1` and `2603.11249v4`).
+
 ## Non-goals
 
 No serving-vLLM upgrade, no silent deletion/rewrite of source PDFs, no mandatory Docling dependency for

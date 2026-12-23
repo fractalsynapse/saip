@@ -103,6 +103,8 @@ services:
   docling:
     image: quay.io/docling-project/docling-serve-cpu:v1.43.0
     profiles: ["docling"]
+    ports:
+      - "${SAIP_DOCLING_PORT:-5001}:5001"
     environment:
       DOCLING_SERVE_ENABLE_UI: "false"
       DOCLING_SERVE_DEFAULT_VLM_PRESET: ${SAIP_DOCLING_VLM_PRESET:-granite_docling_v2_500m}

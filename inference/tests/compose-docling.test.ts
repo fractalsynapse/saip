@@ -24,6 +24,7 @@ describe('inference compose Docling V2 sidecar (#489)', () => {
     expect(docling.cpus).toBeTruthy()
     expect(docling.deploy?.resources?.reservations?.devices).toBeUndefined()
     expect(docling.devices).toBeUndefined()
+    expect(docling.ports).toContain('${SAIP_DOCLING_PORT:-5001}:5001')
     expect(docling.healthcheck.test.join(' ')).toContain('http://127.0.0.1:5001/ready')
     expect(docling.volumes).toContain('docling-cache:/cache/huggingface')
     expect(compose.volumes['docling-cache']).toBeDefined()
