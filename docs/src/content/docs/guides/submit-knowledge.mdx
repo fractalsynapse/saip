@@ -171,11 +171,11 @@ layout-aware Docling pipeline instead of PDF.js: real section headings, paragrap
 formulas and figures survive into the processed Markdown. Without Docling configured, PDF.js remains
 the fallback and emits page-oriented text.
 
-Existing PDF collections can be re-processed with the integrated `saip docling` command:
+Existing PDF collections can be re-processed with the integrated `saip docs` command:
 
 ```bash
-saip docling reprocess --dry-run
-saip docling reprocess --comparison var/docling-comparison/comparison.json
+saip docs reprocess --dry-run
+saip docs reprocess --comparison var/docling-comparison/comparison.json
 ```
 
 The command uses the loaded `pdf-docling` parser through the ingestion service. It stages every
@@ -187,7 +187,7 @@ recorded in the run state. `--dry-run` writes nothing.
 For a large collection use the resumable single-writer batched apply mode:
 
 ```bash
-saip docling reprocess \
+saip docs reprocess \
   --comparison var/docling-comparison/comparison.json \
   --run-id docling-v1 --batch-size 8 --concurrency 4 --retries 1
 ```
@@ -197,7 +197,7 @@ document and leaves PDF.js data in place for failed or unverified documents. A l
 `reprocess/<collection>/apply.lock.json` refuses concurrent writers; resume the same run id after
 an interruption. The GPU override may be started with multiple workers when `--concurrency` is used.
 
-On a constrained host, `saip docling bounded` runs a single-paper diagnostic trial in a
+On a constrained host, `saip docs bounded` runs a single-paper diagnostic trial in a
 hard-capped, single-worker container (with the default two-paper headroom gate left intact) and
 records the cap/oom/timeout verification. Its output is marked as bounded evidence and cannot be
 used for the collection apply. It also downloads the selected Granite Docling V2 weights into the

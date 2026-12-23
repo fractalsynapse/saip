@@ -1,11 +1,10 @@
 /**
- * saip docling — integrated entry point for the Docling comparison and guarded collection
+ * saip docs — integrated entry point for document-provider comparison and guarded collection
  * re-processing capabilities (#489).
  *
- * The durable logic lives in the inference package and is exposed through the
- * `DoclingOperationsService` Cordis service; this command is only the CLI surface. It composes an
- * in-process inference app so the operation uses the same config, storage and extension wiring as
- * the gateway instead of a bespoke Node script.
+ * Backends register a provider on the generic `documentOperations` Cordis service; this command
+ * resolves the provider by name (or the only registered provider) and passes a structured request.
+ * It never imports a document backend implementation directly.
  */
 import { readFileSync } from 'node:fs'
 import { resolveConfigFile, mergedShellEnv } from '@saip/shared'
@@ -43,29 +42,6 @@ function thresholdsFromOptions(options: Record<string, unknown>): { thresholds: 
   return { thresholds, raw }
 }
 
-function compareArgv(options: Record<string, unknown>, forced?: 'bounded' | 'check'): string[] {
-  const argv: string[] = []
-  const add = (flag: string, value: unknown) => {
-    if (value !== undefined && value !== null && value !== false && value !== '') argv.push(flag, String(value))
-  }
-  add('--ids', options.ids)
-  add('--out', options.out)
-  add('--gateway', options.gateway)
-  add('--base-url', options.baseUrl)
-  add('--preset', options.preset)
-  add('--min-available-mb', options.minAvailableMb)
-  add('--min-free-vram-mb', options.minFreeVramMb)
-  add('--bounded-mem-limit-mb', options.boundedMemLimitMb)
-  add('--timeout-ms', options.timeoutMs)
-  add('--warmup-timeout-ms', options.warmupTimeoutMs)
-  add('--bounded-threads', options.boundedThreads)
-  add('--bounded-cpus', options.boundedCpus)
-  if (options.check || forced === 'check') argv.push('--check')
-  if (options.start) argv.push('--start')
-  if (options.bounded || forced === 'bounded') argv.push('--bounded')
-  return argv
-}
-
 function printReprocessResult(ui: any, result: any): void {
   const body = JSON.stringify({
     ok: result.ok, status: result.status, collection: result.collection, runId: result.runId,
@@ -93,46 +69,25 @@ function printReprocessResult(ui: any, result: any): void {
   ui.show({ kind: 'raw', lines: body.split('\n') })
 }
 
-async function inferenceOperations(options: Record<string, unknown>, env: Record<string, string | undefined>) {
+async function inferenceOperations(env: Record<string, string | undefined>) {
   const configPath = resolveConfigFile('saip.yaml', { envVar: 'SAIP_CONFIG' }).path ?? 'saip.yaml'
-  const baseUrl = String(options.baseUrl ?? env.SAIP_DOCLING_BASE_URL ?? 'http://127.0.0.1:5001').replace(/\/+$/, '')
-  const preset = String(options.preset ?? env.SAIP_DOCLING_VLM_PRESET ?? 'granite_docling_v2_500m')
   const { createApp } = await import('@saip/inference')
-  const ctx = await createApp({
-    configPath,
-    env: {
-      ...env,
-      SAIP_PDF_PARSER: 'docling',
-      SAIP_DOCLING_BASE_URL: baseUrl,
-      SAIP_DOCLING_VLM_PRESET: preset,
-    },
-  })
-  const operations = (ctx as any).doclingOperations
-  if (!operations) throw new Error('inference app did not expose the doclingOperations service')
-  return { operations, baseUrl, preset }
+  const ctx = await createApp({ configPath, env })
+  const operations = (ctx as any).documentOperations
+  if (!operations) throw new Error('inference app did not expose the documentOperations service')
+  return { operations }
 }
 
 const spec: CommandSpec = {
-  name: 'docling',
-  description: 'Compare and re-process documents with the integrated Docling V2 service',
+  name: 'docs',
+  description: 'Compare document providers and re-process knowledge collections',
   positional: '<action>',
-  positionalDescription: 'compare, bounded, check, or reprocess',
+  positionalDescription: 'compare, bounded, check, reprocess, or providers',
   options: [
-    { flag: '--ids <ids>', description: 'Compare revisions or re-process document ids (comma-separated)' },
-    { flag: '--out <dir>', description: 'Comparison output directory' },
-    { flag: '--gateway <url>', description: 'Live inference gateway URL for source metadata' },
-    { flag: '--base-url <url>', description: 'Docling service URL' },
-    { flag: '--preset <preset>', description: 'Docling VLM preset (default: granite_docling_v2_500m)' },
-    { flag: '--min-available-mb <mb>', description: 'Required free RAM before live work' },
-    { flag: '--min-free-vram-mb <mb>', description: 'Required free VRAM before live work' },
-    { flag: '--check', description: 'Run the headroom preflight only' },
-    { flag: '--start', description: 'Start the pinned Docling profile after preflight passes' },
-    { flag: '--bounded', description: 'Run the bounded single-paper diagnostic trial' },
-    { flag: '--bounded-mem-limit-mb <mb>', description: 'Override the bounded memory cap' },
-    { flag: '--timeout-ms <ms>', description: 'Parser/warm-up timeout override' },
-    { flag: '--warmup-timeout-ms <ms>', description: 'Bounded model warm-up timeout' },
-    { flag: '--bounded-threads <n>', description: 'Bounded intra-op threads' },
-    { flag: '--bounded-cpus <n>', description: 'Bounded CPU quota' },
+    { flag: '--provider <name>', description: 'Document-operation provider (default: the only registered provider)' },
+    { flag: '--provider-options <json>', description: 'Provider-specific settings as JSON' },
+    { flag: '--ids <ids>', description: 'Source revisions or document ids (comma-separated)' },
+    { flag: '--out <dir>', description: 'Comparison evidence output directory' },
     { flag: '--collection <name>', description: 'Knowledge collection for reprocess (default: arxiv-ml-methods)' },
     { flag: '--run-id <id>', description: 'Resumable re-processing run id' },
     { flag: '--dry-run', description: 'Plan re-processing without writing' },
@@ -146,7 +101,7 @@ const spec: CommandSpec = {
     { flag: '--min-formula-blocks <n>', description: 'Default: 1' },
     { flag: '--min-assets <n>', description: 'Default: 1' },
     { flag: '--min-page-markers <n>', description: 'Default: 0' },
-    { flag: '--force', description: 'Re-stage documents already processed by Docling' },
+    { flag: '--force', description: 'Re-stage documents already processed by the selected provider' },
     { flag: '--max-bytes <n>', description: 'Source size cap for re-processing' },
     { flag: '--batch-size <n>', description: 'Apply in resumable single-writer batches' },
     { flag: '--concurrency <n>', description: 'Concurrent staging requests inside a batch' },
@@ -155,25 +110,50 @@ const spec: CommandSpec = {
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[]) => {
     const ui = (ctx as any).ui
     const action = positional?.[0]
-    if (!action || !['compare', 'bounded', 'check', 'reprocess'].includes(action)) {
-      ui?.show({ kind: 'raw', lines: ['Usage: saip docling <compare|bounded|check|reprocess> [options]'] })
+    if (!action || !['compare', 'bounded', 'check', 'reprocess', 'providers'].includes(action)) {
+      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <compare|bounded|check|reprocess|providers> [options]'] })
       return
     }
     const env: Record<string, string | undefined> = mergedShellEnv()
     for (const [key, value] of Object.entries(env)) {
       if (value !== undefined && process.env[key] === undefined) process.env[key] = value
     }
-    const { operations, baseUrl, preset } = await inferenceOperations(options, env)
+    const { operations } = await inferenceOperations(env)
+    if (action === 'providers') {
+      const providers = operations.listProviders()
+      ui?.show({ kind: 'raw', lines: providers.length
+        ? providers.map((provider: any) => `${provider.name}${provider.description ? ` — ${provider.description}` : ''} (${provider.capabilities.join(', ')})`)
+        : ['no document-operation providers registered'] })
+      return
+    }
+    const providers = operations.listProviders()
+    const providerName = options.provider
+      ? String(options.provider)
+      : (providers.length === 1 ? providers[0].name : undefined)
+    if (!providerName) {
+      throw new Error(providers.length === 0
+        ? 'no document-operation providers registered'
+        : `multiple document-operation providers registered (${providers.map((provider: any) => provider.name).join(', ')}); pass --provider`)
+    }
+    const extraProviderOptions = options.providerOptions ? JSON.parse(String(options.providerOptions)) : {}
+    const providerOptions = { ...extraProviderOptions }
     if (action === 'compare' || action === 'bounded' || action === 'check') {
-      const code = await operations.compare(compareArgv(options, action === 'bounded' ? 'bounded' : action === 'check' ? 'check' : undefined))
+      const code = await operations.compare(providerName, {
+        ids: options.ids ? String(options.ids).split(',').map((id) => id.trim()).filter(Boolean) : undefined,
+        out: options.out ? String(options.out) : undefined,
+        check: action === 'check',
+        bounded: action === 'bounded',
+        providerOptions,
+      })
       process.exitCode = Number(code) || 0
       return
     }
 
+
     const comparison = options.comparison ? JSON.parse(readFileSync(String(options.comparison), 'utf8')) : undefined
     const { thresholds } = thresholdsFromOptions(options)
     const batchSize = options.batchSize === undefined ? undefined : Number(options.batchSize)
-    const shared = {
+    const request = {
       collection: String(options.collection ?? 'arxiv-ml-methods'),
       runId: options.runId ? String(options.runId) : undefined,
       dryRun: Boolean(options.dryRun),
@@ -182,23 +162,20 @@ const spec: CommandSpec = {
       thresholds,
       force: Boolean(options.force),
       max_bytes: options.maxBytes === undefined ? undefined : Number(options.maxBytes),
-      preset,
+      batchSize,
+      concurrency: options.concurrency === undefined ? undefined : Number(options.concurrency),
+      retries: options.retries === undefined ? undefined : Number(options.retries),
+      providerOptions,
     }
-    const result = batchSize
-      ? await operations.reprocessBatched({
-          ...shared, batchSize,
-          concurrency: options.concurrency === undefined ? undefined : Number(options.concurrency),
-          retries: options.retries === undefined ? undefined : Number(options.retries),
-        })
-      : await operations.reprocess(shared)
+    const result = await operations.reprocess(providerName, request)
     printReprocessResult(ui, result)
     process.exitCode = result.ok ? 0 : 2
   },
 }
 
-function createDoclingPlugin() {
+function createDocsPlugin() {
   return {
-    name: 'doclingCommand',
+    name: 'docsCommand',
     inject: ['commandRegistry'] as const,
     apply(ctx: Context) {
       ctx.commandRegistry!.register(spec)
@@ -206,4 +183,4 @@ function createDoclingPlugin() {
   }
 }
 
-export default createDoclingPlugin()
+export default createDocsPlugin()

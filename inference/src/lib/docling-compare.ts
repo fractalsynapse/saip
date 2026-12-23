@@ -42,7 +42,7 @@ const DOCLING_MODEL_VOLUMES = {
 const DEFAULT_MIN_AVAILABLE_MB = 12 * 1024
 const DEFAULT_MIN_FREE_VRAM_MB = 4 * 1024
 
-const help = `Usage: saip docling compare [options]
+const help = `Usage: saip docs compare [options]
 
 Options:
   --ids <rev,rev>            arXiv source revisions to compare (default: ${DEFAULT_IDS})

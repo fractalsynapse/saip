@@ -35,9 +35,9 @@ import jobsPlugin from './commands/jobs.js'
 import harnessPlugin from './commands/harness.js'
 import benchmarkPlugin from './commands/benchmark.js'
 import extensionsPlugin from './commands/extensions.js'
-import doclingPlugin from './commands/docling.js'
+import docsPlugin from './commands/docs.js'
 
-const COMMAND_PLUGINS = [awakePlugin, sleepPlugin, downPlugin, statusPlugin, deployPlugin, profilesPlugin, configPlugin, sshPlugin, bridgePlugin, jobsPlugin, harnessPlugin, benchmarkPlugin, extensionsPlugin, doclingPlugin]
+const COMMAND_PLUGINS = [awakePlugin, sleepPlugin, downPlugin, statusPlugin, deployPlugin, profilesPlugin, configPlugin, sshPlugin, bridgePlugin, jobsPlugin, harnessPlugin, benchmarkPlugin, extensionsPlugin, docsPlugin]
 
 /**
  * Hand commander's parse-level decisions back to the dispatcher instead of letting it exit.
