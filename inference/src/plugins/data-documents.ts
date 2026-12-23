@@ -44,7 +44,7 @@ import {
   BUILTIN_PROCESSORS, processorFor, type DocProcessor, type FallbackProvenance, type ProcessMeta,
   type ProcessedDoc, type ProcessingAttempt, type ProcessingErrorRecord,
 } from '../lib/doc-processors.js'
-import { extractDocumentGraph } from '../lib/structure-extractor.js'
+import { extractDocumentGraph, summarizeDocumentStructure } from '../lib/structure-extractor.js'
 import { collectionGraphKey, rebuildCollectionGraph, type GraphDocumentEntry } from '../lib/collection-graph.js'
 import { ReprocessPreviewError, type ReprocessPreview } from '../lib/reprocess-types.js'
 
@@ -156,7 +156,7 @@ interface DocIndexEntry {
   /** Source revision for provenance: Git commit or versioned arxiv id (#422). */
   source_revision?: string
   /** Binary assets preserved from this document (embedded images or tracked image files). */
-  assets?: Array<{ key: string; mime: string; size_bytes: number; sha256: string; alt?: string; source?: string }>
+  assets?: Array<{ key: string; mime: string; size_bytes: number; sha256: string; alt?: string; source?: string; caption?: string }>
   /** Parser/formatter identity that actually produced processed.md (PDF.js on fallback). */
   parser?: string
   formatter?: string
@@ -168,6 +168,10 @@ interface DocIndexEntry {
   processing_errors?: ProcessingErrorRecord[]
   /** Storage key of the full processing-errors/fallback record written for fallback documents. */
   processing_errors_key?: string
+  /** Counts of structured document elements persisted in structure.json (#489). */
+  structure_summary?: ReturnType<typeof summarizeDocumentStructure>
+  /** Physical page count derived from the persisted page-provenance markers (#489). */
+  pages?: number
 }
 
 /** One sync's in-memory index; flushed once instead of rewriting the growing index per document. */
@@ -1083,6 +1087,13 @@ export class DataDocumentsService extends Service {
       ...(processed.links ? { links: processed.links } : {}),
       ...(assets.length > 0 ? { assets: assets.map((asset) => ({ key: asset.key, mime: asset.mime, alt: asset.alt })) } : {}),
     })
+    const summary = summarizeDocumentStructure(structure)
+    for (const asset of assets) {
+      const node = structure.nodes.find((candidate) => candidate.type === 'asset' && candidate.asset_key === asset.key)
+      if (node?.caption) asset.caption = node.caption
+    }
+    entry.structure_summary = summary
+    if (summary.pages > 0) entry.pages = summary.pages
     writes.push(this.cfg.storage.put(`knowledge/${id}/structure.json`, JSON.stringify(structure, null, 2)))
     // Artifacts can upload concurrently; the manifest is the commit point after all of them.
     await Promise.all(writes)
@@ -1155,6 +1166,11 @@ export class DataDocumentsService extends Service {
       ...(processed.links ? { links: processed.links } : {}),
       ...(assets.length > 0 ? { assets: assets.map((asset) => ({ key: asset.key, mime: asset.mime, alt: asset.alt })) } : {}),
     })
+    const summary = summarizeDocumentStructure(structure)
+    for (const asset of assets) {
+      const node = structure.nodes.find((candidate) => candidate.type === 'asset' && candidate.asset_key === asset.key)
+      if (node?.caption) (asset as any).caption = node.caption
+    }
     const {
       assets: _oldAssets, frontmatter: _oldFrontmatter, fallback: _oldFallback,
       parser: _oldParser, formatter: _oldFormatter, processing_attempts: _oldAttempts,
@@ -1165,6 +1181,8 @@ export class DataDocumentsService extends Service {
       ...rest,
       processed_by: processed.processedBy,
       parser: previewParts.parser,
+      structure_summary: summary,
+      ...(summary.pages > 0 ? { pages: summary.pages } : {}),
       ...(previewParts.formatter ? { formatter: previewParts.formatter } : {}),
       ...(processed.frontmatter ? { frontmatter: processed.frontmatter } : {}),
       ...(assets.length > 0
@@ -1176,6 +1194,7 @@ export class DataDocumentsService extends Service {
               sha256: createHash('sha256').update(asset.data).digest('hex'),
               ...(asset.alt ? { alt: asset.alt } : {}),
               ...(asset.source ? { source: asset.source } : {}),
+              ...((asset as any).caption ? { caption: (asset as any).caption } : {}),
             })),
           }
         : {}),

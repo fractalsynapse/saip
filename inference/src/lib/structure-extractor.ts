@@ -22,7 +22,7 @@ export interface StructureNode {
   /** Unique identifier within this document's structure graph. */
   id: string
   /** Node type. Sections/symbols drive chunking; assets and references link reconstruction state. */
-  type: 'document' | 'heading' | 'function' | 'class' | 'method' | 'interface' | 'type' | 'struct' | 'enum' | 'const' | 'asset' | 'reference'
+  type: 'document' | 'heading' | 'paragraph' | 'table' | 'formula' | 'figure' | 'page' | 'function' | 'class' | 'method' | 'interface' | 'type' | 'struct' | 'enum' | 'const' | 'asset' | 'reference'
   /** Heading depth (1-6 for markdown). Undefined for document-level nodes. */
   depth?: number
   /** Heading/symbol/reference title. Undefined for document-level nodes. */
@@ -39,6 +39,17 @@ export interface StructureNode {
   alt?: string
   /** Outbound reference target for reference nodes. */
   target?: string
+  /** 1-based page number for page-provenance nodes. */
+  page?: number
+  /** Table shape for table nodes. */
+  rows?: number
+  columns?: number
+  /** Figure caption text associated with an asset node. */
+  caption?: string
+  /** Raw LaTeX body for formula nodes. */
+  formula?: string
+  /** Paragraph text for paragraph nodes. */
+  text?: string
 }
 
 /** An edge in the document structure graph representing a relationship between nodes. */
@@ -204,6 +215,133 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
   return { version: '2.0', structured_by: `code-structure-extractor@1.0.0 (${result.parser})`, nodes, edges, links }
 }
 
+/** Attach page, table, formula and paragraph nodes derived from the canonical processed Markdown. */
+function attachDocumentBlocks(graph: StructureGraph, text: string): StructureGraph {
+  const lines = text.split('\n')
+  const starts: number[] = []
+  let cursor = 0
+  for (const line of lines) {
+    starts.push(cursor)
+    cursor += line.length + 1
+  }
+  const nodes = [...graph.nodes]
+  const edges = [...graph.edges]
+  const root = nodes[0]
+  let sequence = 0
+  const add = (node: StructureNode) => {
+    nodes.push(node)
+    root.children.push(node.id)
+    edges.push({ from: root.id, to: node.id, type: 'contains' })
+  }
+  const occupied: Array<[number, number]> = []
+  const overlaps = (start: number, end: number) => occupied.some(([from, to]) => start < to && end > from)
+  const lineEnd = (index: number) => starts[index] + lines[index].length
+
+  // Page provenance markers are emitted by Docling's formatter as HTML comments.
+  const pageRegex = /<!--\s*page:\s*(\d+)\s*-->/g
+  let pageMatch: RegExpExecArray | null
+  while ((pageMatch = pageRegex.exec(text)) !== null) {
+    const page = Number(pageMatch[1])
+    const start = pageMatch.index
+    const end = start + pageMatch[0].length
+    add({ id: `page-${++sequence}`, type: 'page', title: `Page ${page}`, page, char_range: [start, end], parent: root.id, children: [] })
+    occupied.push([start, end])
+  }
+
+  // Markdown pipe tables. A table starts at a header followed by a separator row and continues
+  // through consecutive pipe rows; capture shape so downstream consumers do not have to reparse.
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!lines[i].includes('|') || !/^\s*\|?\s*:?-{3,}/.test(lines[i + 1] ?? '')) continue
+    let endLine = i + 2
+    while (endLine < lines.length && /^\s*\|/.test(lines[endLine])) endLine += 1
+    const start = starts[i]
+    const end = lineEnd(endLine - 1)
+    if (overlaps(start, end)) continue
+    const header = lines[i].trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim())
+    add({
+      id: `table-${++sequence}`, type: 'table', title: header.join(' | ').slice(0, 200),
+      rows: Math.max(0, endLine - (i + 2)), columns: header.length,
+      char_range: [start, end], parent: root.id, children: [],
+    })
+    occupied.push([start, end])
+    i = endLine - 1
+  }
+
+  // Display formulas (including single-line `$$...$$` emitted by the Docling formatter).
+  const formulaRegex = /\$\$([\s\S]*?)\$\$/g
+  let formulaMatch: RegExpExecArray | null
+  while ((formulaMatch = formulaRegex.exec(text)) !== null) {
+    const start = formulaMatch.index
+    const end = start + formulaMatch[0].length
+    if (overlaps(start, end)) continue
+    const body = formulaMatch[1].trim()
+    add({
+      id: `formula-${++sequence}`, type: 'formula', title: body.replace(/\s+/g, ' ').slice(0, 160),
+      formula: body, char_range: [start, end], parent: root.id, children: [],
+    })
+    occupied.push([start, end])
+  }
+
+  // Paragraph blocks: prose outside headings, tables, formulas, page markers and image placeholders.
+  let paraStart = -1
+  let paraLines: string[] = []
+  const flushParagraph = (end: number) => {
+    if (paraStart < 0) return
+    const body = paraLines.join('\n').trim()
+    if (body && !overlaps(paraStart, end)) {
+      add({
+        id: `paragraph-${++sequence}`, type: 'paragraph',
+        title: body.split('\n')[0].replace(/^#+\s*/, '').slice(0, 160),
+        text: body, char_range: [paraStart, end], parent: root.id, children: [],
+      })
+    }
+    paraStart = -1
+    paraLines = []
+  }
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    const start = starts[i]
+    const end = lineEnd(i)
+    const heading = /^\s{0,3}#{1,6}\s+/.test(line)
+    const image = /^\s*!\[/.test(line)
+    const blank = line.trim() === ''
+    if (heading || image || blank || overlaps(start, end) || lines[i + 1] && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1] ?? '') && line.includes('|')) {
+      flushParagraph(start)
+      continue
+    }
+    if (paraStart < 0) paraStart = start
+    paraLines.push(line)
+  }
+  flushParagraph(text.length)
+
+  return { ...graph, nodes, edges }
+}
+
+/** Stable counts for manifests and closeout evidence. */
+export function summarizeDocumentStructure(graph: StructureGraph): {
+  headings: number
+  paragraphs: number
+  tables: number
+  formulas: number
+  figures: number
+  page_markers: number
+  pages: number
+  assets: number
+} {
+  const ofType = (type: StructureNode['type']) => graph.nodes.filter((node) => node.type === type).length
+  const pages = graph.nodes.filter((node) => node.type === 'page').map((node) => Number(node.page ?? 0))
+  return {
+    headings: ofType('heading'),
+    paragraphs: ofType('paragraph'),
+    tables: ofType('table'),
+    formulas: ofType('formula'),
+    figures: ofType('asset'),
+    page_markers: ofType('page'),
+    pages: pages.length ? Math.max(...pages) : 0,
+    assets: ofType('asset'),
+  }
+}
+
 /** Attach asset nodes and parsed links to any base graph. */
 function attachLinksAndAssets(
   graph: StructureGraph,
@@ -232,11 +370,15 @@ function attachLinksAndAssets(
       matched = asset.key
       at = text.indexOf(matched)
     }
+    const before = text.slice(Math.max(0, at - 5000), Math.max(0, at))
+    const captionMatches = [...before.matchAll(/^(?:Figure|Fig\.)\s+\d+\s*[:.][^\n]*/gim)]
+    const caption = captionMatches.at(-1)?.[0].trim()
     addNode({
-      id: `asset-${assetKeys.size}`, type: 'asset', title: asset.alt ?? asset.key,
+      id: `asset-${assetKeys.size}`, type: 'asset', title: caption ?? asset.alt ?? asset.key,
       char_range: at >= 0 ? [at, Math.min(text.length, at + matched.length)] : [0, 0],
       parent: 'doc-root', children: [], asset_key: asset.key,
       ...(asset.mime ? { mime: asset.mime } : {}), ...(asset.alt ? { alt: asset.alt } : {}),
+      ...(caption ? { caption } : {}),
     }, 'asset')
   }
   // Deduplicate links by kind+target; asset placeholder links already have an asset node.
@@ -275,6 +417,7 @@ export function extractDocumentGraph(
   let graph: StructureGraph
   if (ext === '.md' || ext === '.mdx' || ext === '.docx' || ext === '.pdf') {
     graph = extractMarkdownStructure(text)
+    graph = attachDocumentBlocks(graph, text)
     if (ext === '.md' || ext === '.mdx') {
       const markdownLinks: StructureLink[] = []
       const imageRegex = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g

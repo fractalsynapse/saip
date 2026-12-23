@@ -33,6 +33,30 @@ describe('Data API documents', () => {
     expect(keys.some((k) => k.endsWith('content.md'))).toBe(false)
   })
 
+  it('persists structured blocks and the structure summary in the manifest (#489)', async () => {
+    const { app, storage } = await boot()
+    const content = [
+      '# Structured', '', 'A paragraph.', '',
+      '| a | b |', '| --- | --- |', '| 1 | 2 |', '',
+      '$$', 'E = mc^2', '$$', '',
+      '<!-- page: 2 -->', '',
+    ].join('\n')
+    const res = await app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'blocks.md', source_type: 'document', content }),
+    })
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    const structure = JSON.parse((await storage.get(`knowledge/${body.id}/structure.json`))!)
+    const manifest = JSON.parse((await storage.get(`knowledge/${body.id}/manifest.json`))!)
+    expect(structure.nodes.some((n: any) => n.type === 'table' && n.rows === 1 && n.columns === 2)).toBe(true)
+    expect(structure.nodes.some((n: any) => n.type === 'formula' && n.formula === 'E = mc^2')).toBe(true)
+    expect(structure.nodes.some((n: any) => n.type === 'page' && n.page === 2)).toBe(true)
+    expect(structure.nodes.some((n: any) => n.type === 'paragraph' && String(n.text).includes('A paragraph.'))).toBe(true)
+    expect(manifest.pages).toBe(2)
+    expect(manifest.structure_summary).toMatchObject({ headings: 1, tables: 1, formulas: 1, page_markers: 1, pages: 2 })
+  })
+
   it('dedups identical content by hash — flagged, no duplicate stored', async () => {
     const { app, storage } = await boot()
     const payload = { collection: 'engineer-knowledge', source: 'a.md', source_type: 'document', content: '# Same\ncontent' }
