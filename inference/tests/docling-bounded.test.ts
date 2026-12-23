@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createServer } from 'node:http'
-import { computeBoundedCapMB, parseCgroupMemoryStats, verifyBoundedContainer } from '../scripts/docling-bounded.mjs'
+import { capabilityLimit, computeBoundedCapMB, parseCgroupMemoryStats, verifyBoundedContainer } from '../scripts/docling-bounded.mjs'
 import { convertPdfWithDocling } from '../../knowledge-parsers/lib/docling-client.js'
 
 const MB = 1024 * 1024
@@ -45,6 +45,15 @@ describe('bounded Docling trial resource guards (#489)', () => {
       oomKillEvents: 0,
       oomEvents: 1,
     })
+  })
+
+  it('treats null/zero/sys.maxsize capability limits as unbounded', () => {
+    expect(capabilityLimit(null)).toBeNull()
+    expect(capabilityLimit(undefined)).toBeNull()
+    expect(capabilityLimit(0)).toBeNull()
+    expect(capabilityLimit(9223372036854775807)).toBeNull()
+    expect(capabilityLimit(35)).toBe(35)
+    expect(capabilityLimit('268435456')).toBe(268435456)
   })
 
   it('accepts a container that stayed within the applied cap', () => {

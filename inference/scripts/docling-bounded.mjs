@@ -13,6 +13,17 @@ export const BOUNDED_HOST_RESERVE_MB = 512
 
 const mb = (bytes) => (typeof bytes === 'number' && Number.isFinite(bytes) ? bytes / (1024 * 1024) : null)
 
+/**
+ * Docling serve reports unbounded limits as JSON null (or a sys.maxsize-sized integer). Treat those
+ * as "no configured limit"; a zero must never be read as "nothing is allowed".
+ */
+export function capabilityLimit(value) {
+  if (value === null || value === undefined) return null
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0 || n > Number.MAX_SAFE_INTEGER) return null
+  return n
+}
+
 export function computeBoundedCapMB({ availableMB, swapFreeMB, overrideMB }) {
   const available = Number(availableMB)
   const swap = Math.max(0, Number(swapFreeMB) || 0)

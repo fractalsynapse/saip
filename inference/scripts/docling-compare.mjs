@@ -18,7 +18,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { freemem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { computeBoundedCapMB, parseCgroupMemoryStats, verifyBoundedContainer } from './docling-bounded.mjs'
+import { capabilityLimit, computeBoundedCapMB, parseCgroupMemoryStats, verifyBoundedContainer } from './docling-bounded.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(scriptDir, '../..')
@@ -30,7 +30,7 @@ const DEFAULT_IDS = '2602.07590v1,2603.11249v4'
 const DEFAULT_OUT = 'var/docling-comparison'
 const DEFAULT_BOUNDED_IDS = '2602.07590v1'
 const DEFAULT_BOUNDED_OUT = 'var/docling-bounded-trial'
-const DEFAULT_BOUNDED_TIMEOUT_MS = 600_000
+const DEFAULT_BOUNDED_TIMEOUT_MS = 1_800_000
 const DEFAULT_MIN_AVAILABLE_MB = 12 * 1024
 const DEFAULT_MIN_FREE_VRAM_MB = 4 * 1024
 
@@ -50,7 +50,7 @@ Options:
                              starts and removes its own container, and is NOT full comparison evidence
   --bounded-mem-limit-mb <mb>  Override the bounded memory cap (default: 65% of MemAvailable+SwapFree,
                              max 6144 MiB, at least 1024 MiB, with 512 MiB host reserve)
-  --timeout-ms <ms>          Bounded parser timeout (default: SAIP_DOCLING_BOUNDED_TIMEOUT_MS or 600000)
+  --timeout-ms <ms>          Bounded parser timeout (default: SAIP_DOCLING_BOUNDED_TIMEOUT_MS or 1800000)
   --help                     Show this help
 
 Low headroom refuses both --start and the comparison; it never silently runs the model under
@@ -341,11 +341,136 @@ function stopBoundedContainer() {
   }
 }
 
-function containerLogTail(id, lines = 100) {
+function containerLogTail(id, lines = 300) {
   if (!id) return undefined
   const result = spawnSync('docker', ['logs', '--tail', String(lines), id], { encoding: 'utf8' })
   const text = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim()
-  return text ? text.slice(-12_000) : undefined
+  return text ? text.slice(-24_000) : undefined
+}
+
+async function serviceDiagnosticInfo(args) {
+  const read = async (path) => {
+    const response = await fetch(`${args.baseUrl}${path}`, { signal: AbortSignal.timeout(5_000) })
+    if (!response.ok) throw new Error(`${path} returned ${response.status}`)
+    return await response.json()
+  }
+  const capabilities = await read('/v1/capabilities')
+  let version = null
+  try { version = await read('/version') } catch { /* version is optional */ }
+  return { capabilities, version }
+}
+
+function containerModelCache(id) {
+  if (!id) return { error: 'no container id' }
+  const script = [
+    'import glob, json, os',
+    'roots = [os.environ.get("HF_HOME", "/cache/huggingface"), "/opt/app-root/src/.cache/docling/models"]',
+    'matches = []',
+    'for root in roots:',
+    '    if os.path.isdir(root):',
+    '        matches.extend(sorted(glob.glob(os.path.join(root, "**", "*granite*docling*"), recursive=True)))',
+    'matches = [path for path in sorted(set(matches)) if os.path.isdir(path) and os.path.exists(os.path.join(path, "config.json")) and os.path.exists(os.path.join(path, "model.safetensors")) and os.path.exists(os.path.join(path, "tokenizer.json"))]',
+    'print(json.dumps({"roots": roots, "matches": matches[:80]}))',
+  ].join('\n')
+  const result = spawnSync('docker', ['exec', id, 'python', '-c', script], { encoding: 'utf8' })
+  if (result.status !== 0) {
+    return { error: (result.stderr || result.stdout || `docker exec failed with ${result.status}`).trim().slice(0, 2_000) }
+  }
+  try { return JSON.parse(result.stdout.trim()) } catch {
+    return { error: `could not parse model cache listing: ${result.stdout.trim().slice(0, 500)}` }
+  }
+}
+
+const MODEL_REPOS_BY_PRESET = {
+  default: 'ibm-granite/granite-docling-v2-500m',
+  granite_docling_v2_500m: 'ibm-granite/granite-docling-v2-500m',
+  granite_docling_v2_2b: 'ibm-granite/granite-docling-v2-2b',
+}
+
+function ensureModelWeights(id, args) {
+  if (!id) return { skipped: true, reason: 'no managed Docling container' }
+  const repo = MODEL_REPOS_BY_PRESET[args.preset]
+  if (!repo) return { skipped: true, reason: `preset ${args.preset} has no known HF repo mapping` }
+  const artifactsPath = '/opt/app-root/src/.cache/docling/models'
+  const modelDir = `${artifactsPath}/${repo.replace('/', '--')}`
+  const artifactsCheck = spawnSync('docker', ['exec', id, 'test', '-d', artifactsPath], { encoding: 'utf8' })
+  if (artifactsCheck.status !== 0) {
+    return { skipped: true, reason: 'image has no artifacts_path directory; Docling will auto-download', repo }
+  }
+  const hasWeights = () => spawnSync(
+    'docker',
+    ['exec', id, 'sh', '-c', `test -f '${modelDir}/config.json' && test -f '${modelDir}/model.safetensors' && test -f '${modelDir}/tokenizer.json'`],
+    { encoding: 'utf8' },
+  ).status === 0
+  const presentBefore = hasWeights()
+  if (presentBefore) return { repo, modelDir, presentBefore: true, downloaded: false }
+  // Named volumes are created root-owned; the image runs as uid 1001:0, so prepare the mount
+  // before the downloader writes its .cache metadata there.
+  const permissionPrep = spawnSync(
+    'docker',
+    ['exec', '-u', '0', id, 'sh', '-c', `mkdir -p '${modelDir}' /cache/huggingface && chown -R 1001:0 '${modelDir}' /cache/huggingface`],
+    { encoding: 'utf8' },
+  )
+  console.error(`Downloading ${repo} into the Docling artifacts path inside the capped container ...`)
+  const result = spawnSync(
+    'docker',
+    ['exec', id, 'docling-tools', 'models', 'download-hf-repo', repo, '-o', artifactsPath],
+    {
+      encoding: 'utf8',
+      timeout: Number(process.env.SAIP_DOCLING_MODEL_DOWNLOAD_TIMEOUT_MS || 900_000),
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  )
+  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim().slice(-8_000)
+  const presentAfter = hasWeights()
+  const record = {
+    repo, modelDir, presentBefore: false, downloaded: true,
+    permissionPrepStatus: permissionPrep.status,
+    ...(permissionPrep.status !== 0 ? { permissionPrepError: (permissionPrep.stderr || permissionPrep.stdout || '').trim().slice(0, 1_000) } : {}),
+    downloadStatus: result.status,
+    timedOut: Boolean(result.error?.code === 'ETIMEDOUT'),
+    output: output || undefined,
+    presentAfter,
+  }
+  if (result.error?.code === 'ETIMEDOUT') {
+    throw Object.assign(new Error(`model download for ${repo} timed out`), { code: 'model_download_timeout', modelBootstrap: record })
+  }
+  if (result.status !== 0 || !presentAfter) {
+    throw Object.assign(
+      new Error(`could not fetch model weights ${repo} into ${modelDir}: ${output.slice(-1_500) || `exit ${result.status}`}`),
+      { code: 'model_weights_unavailable', modelBootstrap: record },
+    )
+  }
+  return record
+}
+
+function summarizeDiagnostics(info, args, pdfjsMetric) {
+  const capabilities = info?.capabilities ?? {}
+  const stages = capabilities.stages ?? {}
+  const vlmStage = stages.vlm
+    ?? Object.values(stages).find((stage) => stage?.option?.includes('vlm'))
+    ?? Object.values(stages).find((stage) => (stage?.presets ?? []).some((preset) => preset.id === args.preset))
+  const vlmPresets = (vlmStage?.presets ?? []).map((preset) => preset.id)
+  const pipelines = capabilities.pipelines ?? {}
+  const limits = capabilities.limits ?? {}
+  const maxPages = capabilityLimit(limits.max_num_pages)
+  const maxFileSize = capabilityLimit(limits.max_file_size)
+  const pdfPages = Number.isFinite(Number(pdfjsMetric?.pageHeadings)) ? Number(pdfjsMetric.pageHeadings) : null
+  return {
+    capabilities,
+    version: info?.version ?? null,
+    vlmPreset: args.preset,
+    vlmDefault: vlmStage?.default ?? null,
+    vlmPresets,
+    presetSupported: vlmPresets.length ? vlmPresets.includes(args.preset) : null,
+    pipelines,
+    pipelineAllowed: Array.isArray(pipelines.allowed) ? pipelines.allowed.includes('vlm') : null,
+    limits,
+    maxPages,
+    maxFileSize,
+    pdfPages,
+    capabilitiesChecked: Boolean(info?.capabilities),
+  }
 }
 
 async function gatewayJson(args, path) {
@@ -484,6 +609,8 @@ async function runBoundedTrial(args, report) {
     SAIP_DOCLING_NUM_THREADS: '1',
     SAIP_DOCLING_PAGE_BATCH_SIZE: '1',
     SAIP_DOCLING_ELEMENT_BATCH_SIZE: '1',
+    SAIP_DOCLING_DEBUG_ERROR_DETAILS: 'true',
+    SAIP_DOCLING_LOG_LEVEL: 'debug',
   }
   const rows = ['| Paper | Parser | processedBy | semantic headings | page headings | page markers | table blocks | pipe rows | formula blocks | LaTeX commands | assets | image links | ms |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
   let entryInfo = null
@@ -495,6 +622,9 @@ async function runBoundedTrial(args, report) {
   let after = null
   let cleanup = null
   let logs = null
+  let diagnostics = null
+  let capabilitiesError = null
+  let modelBootstrap = null
   let failure = null
   let containerAttempted = false
   const timeout = (error) => /timeout|timed out|aborted|aborterror/i.test(String(error?.message ?? error))
@@ -525,6 +655,41 @@ async function runBoundedTrial(args, report) {
         new Error(`bounded cap verification failed before conversion: ${before.verification.failures.map((item) => `${item.code}: ${item.message}`).join('; ')}`),
         { code: before.verification.failures[0]?.code ?? 'bounded_cap_verification_failed' },
       )
+    }
+    try {
+      const info = await serviceDiagnosticInfo(args)
+      const modelCache = containerModelCache(before.id)
+      diagnostics = { ...summarizeDiagnostics(info, args, pdfjs?.metric), modelCache }
+      if (diagnostics.presetSupported === false) {
+        throw Object.assign(
+          new Error(`VLM preset ${args.preset} is not advertised by the service; supported: ${diagnostics.vlmPresets.join(', ') || 'none'}`),
+          { code: 'vlm_preset_not_supported' },
+        )
+      }
+      if (diagnostics.pipelineAllowed === false) {
+        throw Object.assign(
+          new Error(`VLM pipeline is not allowed by the service; allowed: ${(diagnostics.pipelines.allowed ?? []).join(', ') || 'none'}`),
+          { code: 'vlm_pipeline_not_allowed' },
+        )
+      }
+      if (diagnostics.maxPages !== null && diagnostics.pdfPages !== null && diagnostics.pdfPages > diagnostics.maxPages) {
+        throw Object.assign(
+          new Error(`PDF has ${diagnostics.pdfPages} pages, exceeding the service limit ${diagnostics.maxPages}`),
+          { code: 'document_page_limit_exceeded' },
+        )
+      }
+      if (diagnostics.maxFileSize !== null && bytes.byteLength > diagnostics.maxFileSize) {
+        throw Object.assign(
+          new Error(`PDF is ${bytes.byteLength} bytes, exceeding the service limit ${diagnostics.maxFileSize}`),
+          { code: 'document_size_limit_exceeded' },
+        )
+      }
+      modelBootstrap = ensureModelWeights(before.id, args)
+      diagnostics = { ...diagnostics, modelBootstrap, modelCache: containerModelCache(before.id) }
+    } catch (error) {
+      if (error?.modelBootstrap) modelBootstrap = error.modelBootstrap
+      if (error?.code) throw error
+      capabilitiesError = String(error?.message ?? error)
     }
     const capture = await runParser('docling', rev, bytes, args)
     const { assetKeys } = await writeCaptured(outDir, rev, 'docling', capture)
@@ -576,12 +741,19 @@ async function runBoundedTrial(args, report) {
     capMB: report.capMB,
     timeoutMs: args.timeoutMs,
     containerEnv: boundedEnv,
+    diagnostics,
+    diagnosticsError: capabilitiesError ?? undefined,
+    modelBootstrap,
     container: { before, after, cleanup, logs },
     outcome,
     failure: failure ?? undefined,
     paper,
   }
   writeFileSync(join(outDir, 'bounded-trial.json'), JSON.stringify(evidence, null, 2))
+  if (diagnostics?.capabilities) writeFileSync(join(outDir, 'capabilities.json'), JSON.stringify({
+    capabilities: diagnostics.capabilities, version: diagnostics.version,
+  }, null, 2))
+  if (logs) writeFileSync(join(outDir, 'container.log'), logs)
   writeFileSync(join(outDir, 'comparison.json'), JSON.stringify({
     generatedAt: stamp, preset: args.preset, bounded: true, fullComparison: false, papers: [paper],
   }, null, 2))
@@ -589,9 +761,12 @@ async function runBoundedTrial(args, report) {
     '# Bounded Docling trial (single paper, constrained host)', '',
     `Generated ${stamp}; preset \`${args.preset}\`; service \`${args.baseUrl}\`; cap **${report.capMB} MiB**; timeout **${args.timeoutMs} ms**.`, '',
     `Preflight: MemAvailable ${report.availableMB} MiB + SwapFree ${report.swapFreeMB} MiB; budget ${report.budgetMB} MiB; mode **bounded**; outcome **${outcome}**.`, '',
+    `Diagnostics: VLM presets [${(diagnostics?.vlmPresets ?? []).join(', ')}]; requested \`${args.preset}\` supported=${String(diagnostics?.presetSupported)}; pipeline vlm allowed=${String(diagnostics?.pipelineAllowed)}; model-cache matches ${JSON.stringify(diagnostics?.modelCache?.matches ?? diagnostics?.modelCache?.error ?? [])}; capabilitiesError=${capabilitiesError ?? 'none'}.`, '',
+    `Model bootstrap: repo=${modelBootstrap?.repo ?? 'n/a'} downloaded=${String(modelBootstrap?.downloaded ?? false)} status=${String(modelBootstrap?.downloadStatus ?? 'n/a')} presentAfter=${String(modelBootstrap?.presentAfter ?? modelBootstrap?.presentBefore ?? false)} outputTail=${JSON.stringify((modelBootstrap?.output ?? '').slice(-300))}`, '',
     ...rows, '',
     failure ? `Failure: \`${failure.code}\` — ${failure.message}` : 'No conversion or resource failure was recorded.',
     '',
+    ...(logs ? ['Container log excerpt:', '', '```', ...logs.split('\n').slice(-60), '```', ''] : []),
     'This single-paper, hard-capped, single-worker trial is diagnostic evidence only. It does **not** satisfy the default two-paper full-headroom comparison gate and must not be passed to the collection re-processing apply.',
     '',
   ].join('\n')
@@ -614,6 +789,11 @@ async function main() {
   }
   if (!(await serviceReady(args.baseUrl))) {
     throw new Error(`Docling service is not ready at ${args.baseUrl}/ready; start the docling profile or pass --start`)
+  }
+  const fullContainerId = composeContainerId()
+  if (fullContainerId) {
+    const bootstrap = ensureModelWeights(fullContainerId, args)
+    if (bootstrap.downloaded) console.error(`Downloaded ${bootstrap.repo} into the Docling artifacts path.`)
   }
 
   const outDir = resolve(repoRoot, args.out)

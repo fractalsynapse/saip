@@ -25,6 +25,11 @@ describe('inference compose Docling V2 sidecar (#489)', () => {
     expect(docling.cpus).toBeTruthy()
     expect(docling.environment.DOCLING_SERVE_ENG_LOC_NUM_WORKERS).toBe('${SAIP_DOCLING_LOCAL_WORKERS:-1}')
     expect(docling.environment.DOCLING_NUM_THREADS).toBe('${SAIP_DOCLING_NUM_THREADS:-4}')
+    expect(docling.environment.DOCLING_SERVE_DEBUG_ERROR_DETAILS).toBe('${SAIP_DOCLING_DEBUG_ERROR_DETAILS:-false}')
+    expect(docling.volumes).toEqual(expect.arrayContaining([
+      'docling-granite-500m:/opt/app-root/src/.cache/docling/models/ibm-granite--granite-docling-v2-500m',
+      'docling-granite-2b:/opt/app-root/src/.cache/docling/models/ibm-granite--granite-docling-v2-2b',
+    ]))
     expect(docling.deploy?.resources?.reservations?.devices).toBeUndefined()
     expect(docling.devices).toBeUndefined()
     expect(docling.ports).toContain('${SAIP_DOCLING_PORT:-5001}:5001')

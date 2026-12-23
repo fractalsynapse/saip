@@ -113,7 +113,16 @@ apply still require it. Bounded mode instead:
   cap, one CPU, one Uvicorn worker, one Docling worker, one torch/OpenMP/MKL thread, single-item
   page/element batches and `restart: no`, and removes its container after the trial;
 - converts only `2602.07590v1` with a timeout (`--timeout-ms` or
-  `SAIP_DOCLING_BOUNDED_TIMEOUT_MS`, default 600000 ms);
+  `SAIP_DOCLING_BOUNDED_TIMEOUT_MS`, default 1800000 ms);
+- queries `/v1/capabilities` and `/version` for the allowed VLM presets, pipelines and page/size
+  limits, inspects the model cache, and prepares the model artifacts path/mounted
+  `saip-docling-granite-500m`/`-2b` volumes as uid 1001 before downloading the selected Granite
+  Docling V2 weights (`docling-tools models download-hf-repo`) because the pinned CPU image does
+  not bake those VLM weights; a failed download is recorded as `model_weights_unavailable` or
+  `model_download_timeout` with the tool output;
+- enables `DOCLING_SERVE_DEBUG_ERROR_DETAILS` and debug logging for the bounded container and
+  captures `docker logs` (plus `container.log`) and the task failure/exception detail in
+  `bounded-trial.json`/`SUMMARY.md`, so a task failure is not reduced to the generic public message;
 - verifies `HostConfig.Memory`/`MemorySwap` and the cgroup `memory.max`, `memory.peak` and
   `memory.events` (plus Docker's `OOMKilled`/exit status), reporting named failures such as
   `container_memory_limit_not_applied`, `cgroup_memory_limit_unverified`,

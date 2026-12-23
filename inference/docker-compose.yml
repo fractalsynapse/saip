@@ -108,6 +108,8 @@ services:
     environment:
       DOCLING_SERVE_ENABLE_UI: "false"
       DOCLING_SERVE_DEFAULT_VLM_PRESET: ${SAIP_DOCLING_VLM_PRESET:-granite_docling_v2_500m}
+      DOCLING_SERVE_DEBUG_ERROR_DETAILS: ${SAIP_DOCLING_DEBUG_ERROR_DETAILS:-false}
+      DOCLING_SERVE_LOG_LEVEL: ${SAIP_DOCLING_LOG_LEVEL:-info}
       HF_HOME: /cache/huggingface
       UVICORN_WORKERS: ${SAIP_DOCLING_UVICORN_WORKERS:-1}
       DOCLING_SERVE_ENG_LOC_NUM_WORKERS: ${SAIP_DOCLING_LOCAL_WORKERS:-1}
@@ -119,6 +121,10 @@ services:
       DOCLING_PERF_ELEMENTS_BATCH_SIZE: ${SAIP_DOCLING_ELEMENT_BATCH_SIZE:-8}
     volumes:
       - docling-cache:/cache/huggingface
+      # Granite Docling V2 weights are not baked into the CPU image; the harness downloads the
+      # selected preset into its expected artifacts-path directory, persisted here across recreates.
+      - docling-granite-500m:/opt/app-root/src/.cache/docling/models/ibm-granite--granite-docling-v2-500m
+      - docling-granite-2b:/opt/app-root/src/.cache/docling/models/ibm-granite--granite-docling-v2-2b
     mem_limit: ${SAIP_DOCLING_MEM_LIMIT:-8g}
     memswap_limit: ${SAIP_DOCLING_MEMSWAP_LIMIT:-8g}
     cpus: ${SAIP_DOCLING_CPUS:-4}
@@ -137,3 +143,7 @@ volumes:
     name: saip-adapter-cache
   docling-cache:
     name: saip-docling-cache
+  docling-granite-500m:
+    name: saip-docling-granite-500m
+  docling-granite-2b:
+    name: saip-docling-granite-2b
