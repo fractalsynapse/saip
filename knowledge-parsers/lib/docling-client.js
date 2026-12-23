@@ -3,7 +3,7 @@ import { baseName } from './text.js'
 /** The formatter replaces this placeholder with page-provenance comments. */
 export const DOCLING_PAGE_BREAK = '<!-- SAIP_DOCLING_PAGE_BREAK -->'
 
-const DEFAULT_TIMEOUT_MS = 900_000
+const DEFAULT_TIMEOUT_MS = 1_800_000
 const DEFAULT_POLL_MS = 1_000
 const MODES = ['auto', 'docling', 'pdfjs']
 

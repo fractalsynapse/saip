@@ -396,7 +396,7 @@ response through the Docling Markdown formatter. Environment variables:
 | `SAIP_PDF_PARSER` | `auto` | `auto` uses Docling when `SAIP_DOCLING_BASE_URL` is set and PDF.js otherwise; `docling` requires the service and fails visibly if it is missing/unreachable; `pdfjs` forces the local fallback |
 | `SAIP_DOCLING_BASE_URL` | unset | Docling service URL, for example `http://docling:5001`; required for Docling in `docling` mode |
 | `SAIP_DOCLING_VLM_PRESET` | `granite_docling_v2_500m` | Docling VLM preset; use `granite_docling_v2_2b` for the larger open model |
-| `SAIP_DOCLING_TIMEOUT_MS` | `900000` | Total timeout for submit + poll + result |
+| `SAIP_DOCLING_TIMEOUT_MS` | `1800000` | Total timeout for submit + poll + result (30 minutes; 200+ page papers exceeded the previous 15-minute default) |
 | `SAIP_DOCLING_POLL_MS` | `1000` | Status polling interval |
 | `SAIP_DOCLING_API_KEY` | unset | Optional `X-Api-Key` for a Docling service started with API-key auth |
 

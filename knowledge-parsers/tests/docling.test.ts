@@ -39,6 +39,13 @@ describe('Docling V2 PDF parser and formatter plugins (#489)', () => {
     }
   })
 
+  it('defaults the Docling timeout to 30 minutes for 200+ page papers', () => {
+    delete process.env.SAIP_DOCLING_TIMEOUT_MS
+    expect(doclingConfig().timeoutMs).toBe(1_800_000)
+    process.env.SAIP_DOCLING_TIMEOUT_MS = '420000'
+    expect(doclingConfig().timeoutMs).toBe(420000)
+  })
+
   it('selects Docling only for explicitly configured modes', () => {
     expect(doclingConfig().preset).toBe('granite_docling_v2_500m')
     expect(shouldUseDocling()).toBe(true)
