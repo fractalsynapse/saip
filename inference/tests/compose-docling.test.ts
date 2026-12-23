@@ -9,6 +9,8 @@ import { parse } from 'yaml'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const compose = parse(readFileSync(join(repoRoot, 'inference/docker-compose.yml'), 'utf8')) as any
+const gpuCompose = parse(readFileSync(join(repoRoot, 'inference/docker-compose.gpu.yml'), 'utf8')) as any
+const gpuDockerfile = readFileSync(join(repoRoot, 'inference/Dockerfile.docling-gpu'), 'utf8')
 const api = compose.services['inference-api']
 const docling = compose.services.docling
 
@@ -42,5 +44,15 @@ describe('inference compose Docling V2 sidecar (#489)', () => {
     expect(api.environment.SAIP_PDF_PARSER).toBe('${SAIP_PDF_PARSER:-auto}')
     expect(api.environment.SAIP_DOCLING_BASE_URL).toBe('${SAIP_DOCLING_BASE_URL:-}')
     expect(api.environment.SAIP_DOCLING_VLM_PRESET).toBe('${SAIP_DOCLING_VLM_PRESET:-granite_docling_v2_500m}')
+  })
+
+  it('provides an opt-in GPU override with the same pinned Docling release', () => {
+    expect(gpuCompose.services.docling.image).toBe('saip-docling-gpu:v1.43.0')
+    expect(gpuCompose.services.docling.build.dockerfile).toBe('Dockerfile.docling-gpu')
+    expect(gpuCompose.services.docling.environment.DOCLING_DEVICE).toBe('cuda')
+    expect(gpuCompose.services.docling.gpus).toBe('all')
+    expect(gpuDockerfile).toContain('FROM quay.io/docling-project/docling-serve-cu13:v1.43.0')
+    expect(gpuDockerfile).toContain('microdnf install -y gcc gcc-c++')
+    expect(gpuDockerfile).toContain('python3.14-devel')
   })
 })

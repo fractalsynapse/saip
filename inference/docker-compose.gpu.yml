@@ -1,0 +1,17 @@
+# Opt-in GPU override for the Docling profile (#489). The base profile remains CPU-only and is the
+# default; use this override only when the serving GPU has explicit headroom (or the serving vLLM
+# engine is stopped), because Docling then competes for the same VRAM.
+#
+#   docker compose -f inference/docker-compose.yml -f inference/docker-compose.gpu.yml \
+#     --profile docling up -d docling
+#
+# Both files pin the same Docling v1.43.0 release; only the torch build/device differs.
+services:
+  docling:
+    build:
+      context: .
+      dockerfile: Dockerfile.docling-gpu
+    image: saip-docling-gpu:v1.43.0
+    environment:
+      DOCLING_DEVICE: cuda
+    gpus: all

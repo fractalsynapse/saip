@@ -194,6 +194,11 @@ task failure detail in the run output. A separate warm-up probe waits for readin
 loads the configured VLM preset with a tiny synthetic page before the real paper conversion, with
 its own timeout and retained warm-up logs/peak/OOM evidence.
 
+For a large collection re-processing run, the Docling profile can be started with the opt-in
+`inference/docker-compose.gpu.yml` override (builds a compiler-enabled image from the pinned
+`docling-serve-cu13:v1.43.0` base and requests the host GPU) when the serving GPU has headroom; the
+default profile remains CPU-only.
+
 With `SAIP_PDF_PARSER=auto`, a Docling task failure, timeout, malformed result or mid-run service
 outage falls back to the local PDF.js parser on the same source bytes. The document manifest keeps
 the named Docling error, task id/server message, fallback reason and attempt timings; the processed

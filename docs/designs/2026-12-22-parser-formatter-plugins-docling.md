@@ -33,6 +33,12 @@ based on Granite Docling V2 (DocLang output), while PDF.js remains an explicit f
   with no GPU reservation by default and explicit CPU/memory limits.
 - The sidecar is pinned to `quay.io/docling-project/docling-serve-cpu:v1.43.0`; the gateway never
   upgrades its serving vLLM image to satisfy Docling's VLM runtime.
+- The base profile is CPU-only and reserves no GPU. An opt-in
+  `inference/docker-compose.gpu.yml` override builds `saip-docling-gpu:v1.43.0` from the pinned
+  `docling-serve-cu13:v1.43.0` base with `gcc`/`python3.14-devel` (needed by Triton/torch.compile),
+  sets `DOCLING_DEVICE=cuda` and requests the host GPU; use it only when the serving GPU has explicit
+  headroom or the serving engine is stopped. Large collection re-processing may use this override
+  to make the CPU-scale corpus practical.
 - The Docling parser submits `/v1/convert/file/async`, polls `/v1/status/poll/:id`, and fetches
   `/v1/result/:id`. It requests PDF → Markdown + Docling JSON with DocLang, embedded picture images,
   VLM pipeline, and a configurable page-break placeholder.
@@ -191,6 +197,29 @@ two-paper comparison.
   back live objects and leave the collection unchanged.
 
 The durable run record is at `reprocess/<collection>/runs/<runId>/state.json`.
+
+## Live evidence (2026-12-23)
+
+The full two-paper comparison ran under the full headroom gate with Granite Docling V2 500M in the
+pinned CPU profile (`--start`, 14 CPUs/threads, full `comparison.json` under
+`var/docling-comparison/`):
+
+| Paper | Parser | Semantic headings | Page headings | Page markers | Tables (blocks/rows) | Formula blocks | LaTeX commands | Assets / image links | Elapsed |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2602.07590v1 | PDF.js | 0 | 35 | 0 | 0 / 0 | 0 | 0 | 12 / 12 | 4.5 s |
+| 2602.07590v1 | Docling | 56 | 0 | 34 | 3 / 28 | 5 | 25 | 13 / 13 | 37.2 min |
+| 2603.11249v4 | PDF.js | 0 | 55 | 0 | 0 / 8 | 0 | 0 | 52 / 55 | 9.3 s |
+| 2603.11249v4 | Docling | 41 | 0 | 53 | 6 / 97 | 54 | 784 | 37 / 37 | 63.7 min |
+
+Both Docling captures are non-fallback (`pdf-docling-processor+docling-markdown-formatter`) and
+pass the configured thresholds (digest `5d98ebde…`). The guarded re-processing CLI then validated
+the apply path on the two compared papers using the opt-in GPU override (snapshot digests changed
+`00baf1a0…` → `42961211…` → `c49547ae…`; per-document provenance recorded with parser
+`pdf-docling-processor`, formatter, version/preset, pages/page markers and assets). Full
+`arxiv-ml-methods` re-processing remains pending: the collection has **285 documents / 7,926 pages**
+and the measured GPU rate was ~7.5–7.8 s/page (~16–17 h) versus ~102 min for the two comparison
+papers on CPU. This is a throughput blocker, not a quality-threshold or memory-gate failure; the
+remaining documents stay on PDF.js until a larger GPU/parallel run is scheduled.
 
 ## Non-goals
 
