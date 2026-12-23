@@ -41,7 +41,7 @@ describe('saip docs command', () => {
     const result = spawnSync(process.execPath, [BIN, 'docs', '--help'], { encoding: 'utf8', timeout: 20_000 })
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).toContain('saip docs')
-    expect(result.stdout).toContain('process or backfill-structure')
+    expect(result.stdout).toContain('process, backfill-structure or verify-collection')
     expect(result.stdout).toContain('--batch-size')
   })
 })

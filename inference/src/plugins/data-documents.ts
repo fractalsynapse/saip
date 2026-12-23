@@ -1324,6 +1324,237 @@ export class DataDocumentsService extends Service {
     return { collection: collectionName, dryRun, selected, changed, updated, failures, documents }
   }
 
+  /**
+   * Read-only audit of collection membership and persisted document objects against the Docling
+   * acceptance contract (#489). A member is accepted when it is either a pdf-docling document with
+   * the required structure/manifest/assets, or a recorded named failure with its reason. PDF.js
+   * documents without a recorded failure are reported as incomplete.
+   */
+  async verifyCollection(collectionName: string): Promise<{
+    collection: string
+    generated_at: string
+    totals: {
+      total: number
+      verified: number
+      verified_docling: number
+      recorded_failures: number
+      remaining: number
+      invalid_docling: number
+      incomplete_pdfjs: number
+      pdfjs_members: number
+    }
+    membership: { members: number; missing_index: string[]; unlisted_documents: string[] }
+    documents: Array<{
+      id: string
+      source?: string
+      processed_by?: string
+      status: 'verified' | 'failed' | 'invalid' | 'incomplete'
+      accepted: boolean
+      pdfjs: boolean
+      node_counts: { headings: number; paragraphs: number; tables: number; formulas: number; assets: number; page_markers: number; figure_captions: number }
+      missing_fields: string[]
+      missing_assets?: string[]
+      reason?: string
+      failure?: Record<string, any>
+    }>
+  }> {
+    const collection = this.knowledgeCollections.get(collectionName)
+    if (!collection) throw new Error(`unknown collection: ${collectionName}`)
+    const collectionManifestRaw = await this.cfg.storage.get(`collections/${collectionName}/manifest.json`)
+    if (!collectionManifestRaw) throw new Error(`collection ${collectionName} has no materialized manifest`)
+    const rawMembers = ((JSON.parse(collectionManifestRaw)?.members ?? []) as string[])
+    const members = [...new Set(rawMembers)]
+    const index = await this.readIndex()
+
+    // Named failures are recorded in the resumable reprocess state; use the newest one per document.
+    const failureRecords = new Map<string, { code?: string; message?: string; run_id?: string; task_id?: string; updated_at?: string; source: string }>()
+    const runKeys = (await this.cfg.storage.list(`reprocess/${collectionName}/runs/`)).filter((key) => key.endsWith('/state.json'))
+    for (const key of runKeys) {
+      try {
+        const rawState = await this.cfg.storage.get(key)
+        if (!rawState) continue
+        const state = JSON.parse(rawState) as any
+        for (const [id, detail] of Object.entries(state.documents ?? {})) {
+          const d = detail as any
+          if (d?.status !== 'failed' || !d?.failure) continue
+          const code = typeof d.failure.code === 'string' ? d.failure.code : undefined
+          const message = typeof d.failure.message === 'string' ? d.failure.message : undefined
+          if (!code && !message) continue
+          const record = {
+            ...(code ? { code } : {}), ...(message ? { message } : {}),
+            ...(state.run_id ? { run_id: String(state.run_id) } : {}),
+            ...(d.failure.task_id ? { task_id: String(d.failure.task_id) } : {}),
+            ...(d.updated_at ? { updated_at: String(d.updated_at) } : {}),
+            source: `run:${state.run_id ?? key}`,
+          }
+          const existing = failureRecords.get(id)
+          if (!existing || String(record.updated_at ?? '') >= String(existing.updated_at ?? '')) failureRecords.set(id, record)
+        }
+      } catch {
+        // A malformed historical run state must not hide live collection verification.
+      }
+    }
+
+    const documents: Array<any> = []
+    for (const id of members) {
+      const entry = index.documents[id]
+      const base = { id, ...(entry?.source ? { source: entry.source } : {}), ...(entry?.processed_by ? { processed_by: entry.processed_by } : {}) }
+      const emptyCounts = { headings: 0, paragraphs: 0, tables: 0, formulas: 0, assets: 0, page_markers: 0, figure_captions: 0 }
+      if (!entry) {
+        documents.push({
+          ...base, status: 'incomplete', accepted: false, pdfjs: false, node_counts: emptyCounts,
+          missing_fields: ['index_entry'], reason: 'document is missing from knowledge/_index.json',
+        })
+        continue
+      }
+      const processedBy = String(entry.processed_by ?? '')
+      const isDocling = processedBy.startsWith('pdf-docling-processor')
+      const isPdfjs = !isDocling && /pdf-processor|pdfjs/i.test(processedBy)
+      let manifest: any
+      let structure: any
+      let processed: string | undefined
+      const readErrors: string[] = []
+      const manifestRaw = await this.cfg.storage.get(`knowledge/${id}/manifest.json`)
+      if (!manifestRaw) readErrors.push('manifest.json')
+      else { try { manifest = JSON.parse(manifestRaw) } catch { readErrors.push('manifest.json') } }
+      const structureRaw = await this.cfg.storage.get(`knowledge/${id}/structure.json`)
+      if (!structureRaw) readErrors.push('structure.json')
+      else { try { structure = JSON.parse(structureRaw) } catch { readErrors.push('structure.json') } }
+      processed = await this.cfg.storage.get(`knowledge/${id}/processed.md`)
+      if (processed === undefined) readErrors.push('processed.md')
+      const nodes = Array.isArray(structure?.nodes) ? structure.nodes : []
+      const ofType = (type: string) => nodes.filter((node: any) => node.type === type)
+      const assetNodes = ofType('asset')
+      const captionNodes = assetNodes.filter((node: any) => Boolean(node.caption))
+      const node_counts = {
+        headings: ofType('heading').length,
+        paragraphs: ofType('paragraph').length,
+        tables: ofType('table').length,
+        formulas: ofType('formula').length,
+        assets: assetNodes.length,
+        page_markers: ofType('page').length,
+        figure_captions: captionNodes.length,
+      }
+      if (!isDocling) {
+        const stateFailure = failureRecords.get(id)
+        let manifestFailure: Record<string, any> | undefined
+        if (!stateFailure) {
+          const errors = Array.isArray(manifest?.processing_errors) ? manifest.processing_errors : []
+          const first = errors.find((error: any) => error?.message || error?.code)
+          if (first) manifestFailure = {
+            ...(first.code ? { code: String(first.code) } : {}), ...(first.message ? { message: String(first.message) } : {}),
+            source: 'manifest:processing_errors',
+          }
+          else if (manifest?.fallback?.used) {
+            const reason = manifest.fallback.docling_error?.message ?? manifest.fallback.reason
+            if (reason) manifestFailure = { code: String(manifest.fallback.reason ?? 'fallback'), message: String(reason), source: 'manifest:fallback' }
+          }
+        }
+        const failure = stateFailure ?? manifestFailure
+        if (failure) {
+          documents.push({
+            ...base, status: 'failed', accepted: true, pdfjs: isPdfjs, node_counts, missing_fields: [],
+            reason: failure.message ?? failure.code ?? 'recorded failure', failure,
+          })
+        } else {
+          documents.push({
+            ...base, status: 'incomplete', accepted: false, pdfjs: isPdfjs, node_counts,
+            missing_fields: ['pdf_docling_processing'],
+            reason: 'still processed by PDF.js and no recorded named failure',
+          })
+        }
+        continue
+      }
+      const missing = new Set<string>(readErrors)
+      const processedText = processed ?? ''
+      const expectedTable = /^\s*\|.*\|\s*$/m.test(processedText) && /^\s*\|?\s*:?-{3,}/m.test(processedText)
+      const expectedFormula = /\$\$[\s\S]*?\$\$/.test(processedText)
+      const expectedCaption = /^(?:Figure|Fig\.)\s+\d+\s*[:.]/im.test(processedText)
+      const manifestAssets = Array.isArray(manifest?.assets) ? manifest.assets : []
+      const expectedImage = /!\[[^\]]*\]\(assets\/[^)]+\)/.test(processedText) || manifestAssets.length > 0
+      if (!node_counts.page_markers) missing.add('structure:page')
+      if (!node_counts.paragraphs) missing.add('structure:paragraph')
+      if (expectedTable && !node_counts.tables) missing.add('structure:table')
+      if (expectedFormula && !node_counts.formulas) missing.add('structure:formula')
+      if (expectedImage && !node_counts.assets) missing.add('structure:asset')
+      if (expectedCaption && !node_counts.figure_captions) missing.add('structure:figure_caption')
+      if (manifest) {
+        if (typeof manifest.pages !== 'number' || manifest.pages <= 0) missing.add('manifest:pages')
+        const summary = manifest.structure_summary
+        if (!summary || typeof summary !== 'object') missing.add('manifest:structure_summary')
+        else {
+          for (const key of ['headings', 'paragraphs', 'tables', 'formulas', 'assets', 'page_markers', 'pages']) {
+            if (typeof summary[key] !== 'number') missing.add(`manifest:structure_summary:${key}`)
+          }
+          const expectedSummary: Record<string, number> = {
+            headings: node_counts.headings, paragraphs: node_counts.paragraphs, tables: node_counts.tables,
+            formulas: node_counts.formulas, assets: node_counts.assets, page_markers: node_counts.page_markers,
+            pages: Math.max(0, ...ofType('page').map((node: any) => Number(node.page ?? 0))),
+          }
+          for (const [key, value] of Object.entries(expectedSummary)) {
+            if (typeof summary[key] === 'number' && summary[key] !== value) missing.add(`manifest:structure_summary_mismatch:${key}`)
+          }
+        }
+        if (expectedImage && manifestAssets.length === 0) missing.add('manifest:assets')
+        if (expectedCaption) {
+          if (!manifestAssets.some((asset: any) => asset?.caption)) missing.add('manifest:asset_captions')
+          for (const node of captionNodes) {
+            const asset = manifestAssets.find((candidate: any) => candidate?.key === node.asset_key)
+            if (!asset?.caption) missing.add(`manifest:asset_caption:${node.asset_key}`)
+          }
+        }
+      }
+      const referencedAssets = new Set<string>()
+      for (const node of assetNodes) if (node.asset_key) referencedAssets.add(String(node.asset_key))
+      for (const asset of manifestAssets) if (asset?.key) referencedAssets.add(String(asset.key))
+      for (const match of processedText.matchAll(/!\[[^\]]*\]\(assets\/([^)]+)\)/g)) referencedAssets.add(match[1])
+      const stored = new Set(await this.cfg.storage.list(`knowledge/${id}/assets/`))
+      const missingAssets: string[] = []
+      for (const key of referencedAssets) {
+        if (!stored.has(`knowledge/${id}/assets/${key}`)) {
+          missing.add(`asset_object:${key}`)
+          missingAssets.push(key)
+        }
+      }
+      const missingFields = [...missing]
+      if (missingFields.length) {
+        documents.push({
+          ...base, status: 'invalid', accepted: false, pdfjs: false, node_counts,
+          missing_fields: missingFields, ...(missingAssets.length ? { missing_assets: missingAssets } : {}),
+          reason: `missing persisted fields: ${missingFields.slice(0, 6).join(', ')}${missingFields.length > 6 ? '…' : ''}`,
+        })
+      } else {
+        documents.push({ ...base, status: 'verified', accepted: true, pdfjs: false, node_counts, missing_fields: [] })
+      }
+    }
+    const memberSet = new Set(members)
+    const missingIndex = members.filter((id) => !index.documents[id])
+    const unlistedDocuments = Object.values(index.documents)
+      .filter((entry: any) => entry.collections?.includes(collectionName) && !memberSet.has(entry.id))
+      .map((entry: any) => entry.id)
+    const verifiedDocling = documents.filter((doc) => doc.status === 'verified').length
+    const recordedFailures = documents.filter((doc) => doc.status === 'failed').length
+    const invalidDocling = documents.filter((doc) => doc.status === 'invalid').length
+    const incompletePdfjs = documents.filter((doc) => doc.status === 'incomplete' && doc.pdfjs).length
+    const pdfjsMembers = documents.filter((doc) => doc.pdfjs).length
+    return {
+      collection: collectionName,
+      generated_at: new Date().toISOString(),
+      totals: {
+        total: members.length,
+        verified: verifiedDocling + recordedFailures,
+        verified_docling: verifiedDocling,
+        recorded_failures: recordedFailures,
+        remaining: members.length - verifiedDocling - recordedFailures,
+        invalid_docling: invalidDocling,
+        incomplete_pdfjs: incompletePdfjs,
+        pdfjs_members: pdfjsMembers,
+      },
+      membership: { members: rawMembers.length, missing_index: missingIndex, unlisted_documents: unlistedDocuments },
+      documents,
+    }
+  }
+
   private async list(c: any) {
     const tag = c.req.query('tag')
     const limit = Number(c.req.query('limit') ?? 50)

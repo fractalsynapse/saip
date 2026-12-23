@@ -6,7 +6,8 @@
  * resolves the provider by name (or the only registered provider) and passes a structured request.
  * It never imports a document backend implementation directly.
  */
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { resolveConfigFile, mergedShellEnv } from '@saip/shared'
 import type { Context } from 'cordis'
 import type { CommandSpec } from '../lib/command-registry.js'
@@ -91,7 +92,7 @@ const spec: CommandSpec = {
   name: 'docs',
   description: 'Process document collections through a registered provider',
   positional: '<action>',
-  positionalDescription: 'process or backfill-structure followed by collection names, or providers',
+  positionalDescription: 'process, backfill-structure or verify-collection followed by collection names, or providers',
   allowUnknownOptions: true,
   options: [
     { flag: '--provider <name>', description: 'Document-operation provider (default: the only registered provider)' },
@@ -116,12 +117,15 @@ const spec: CommandSpec = {
     { flag: '--retry-delay-ms <n>', description: 'Backoff between staging retries and passes' },
     { flag: '--until-complete', description: 'Retry remaining/failed documents until no progress or all complete' },
     { flag: '--max-attempts <n>', description: 'Maximum passes with --until-complete (default: 10)' },
+    { flag: '--json', description: 'Output the verification report as JSON' },
+    { flag: '--out <path>', description: 'Write the verification report JSON to this path' },
+    { flag: '--enforce', description: 'Exit nonzero when verification leaves unverified members' },
   ],
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => {
     const ui = (ctx as any).ui
     const action = positional?.[0] ?? rawArgs?.[0]
-    if (!action || !['process', 'backfill-structure', 'providers'].includes(action)) {
-      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <process|backfill-structure|providers> [options]'] })
+    if (!action || !['process', 'backfill-structure', 'verify-collection', 'providers'].includes(action)) {
+      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <process|backfill-structure|verify-collection|providers> [options]'] })
       return
     }
     const env: Record<string, string | undefined> = mergedShellEnv()
@@ -150,6 +154,43 @@ const spec: CommandSpec = {
       }
       ui?.show({ kind: 'raw', lines: JSON.stringify({ backfill: results }, null, 2).split('\n') })
       process.exitCode = results.some((result) => result.failures?.length) ? 2 : 0
+      return
+    }
+    if (action === 'verify-collection') {
+      const raw = rawArgs?.length ? rawArgs : [...(positional ?? [])]
+      const parsed = parseProviderArgs(raw, {
+        name: 'verify-collection',
+        options: [
+          { name: 'json', type: 'boolean' },
+          { name: 'out', type: 'string' },
+          { name: 'enforce', type: 'boolean' },
+        ],
+      })
+      const collections = parsed.positionals.slice(1)
+      if (collections.length !== 1) throw new Error('verify-collection requires exactly one collection name')
+      const report = await dataDocuments.verifyCollection(collections[0])
+      const out = options.out !== undefined ? String(options.out) : (parsed.options.out ? String(parsed.options.out) : undefined)
+      const json = options.json === true || parsed.options.json === true
+      const enforce = options.enforce === true || parsed.options.enforce === true
+      if (out) {
+        mkdirSync(dirname(out), { recursive: true })
+        writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`)
+      }
+      if (json) {
+        process.stdout.write(`${JSON.stringify(report)}\n`)
+      } else {
+        const totals = report.totals
+        const lines = [
+          `collection: ${report.collection}`,
+          `total: ${totals.total}  verified: ${totals.verified} (docling: ${totals.verified_docling}, recorded failures: ${totals.recorded_failures})  remaining: ${totals.remaining} (invalid docling: ${totals.invalid_docling}, incomplete PDF.js: ${totals.incomplete_pdfjs})`,
+          `membership: ${report.membership.members} members; missing index: ${report.membership.missing_index.length}; unlisted documents: ${report.membership.unlisted_documents.length}`,
+          ...report.documents.map((doc: any) => `${doc.id}  ${doc.status}${doc.pdfjs ? ' [pdfjs]' : ''}  nodes=${JSON.stringify(doc.node_counts)}${doc.missing_fields?.length ? `  missing=${doc.missing_fields.join(',')}` : ''}${doc.reason ? `  reason=${doc.reason}` : ''}`),
+        ]
+        ui?.show({ kind: 'raw', lines })
+      }
+      if (enforce && (report.totals.remaining > 0 || report.membership.missing_index.length > 0 || report.membership.unlisted_documents.length > 0)) {
+        process.exitCode = 1
+      }
       return
     }
     const providers = operations.listProviders()
