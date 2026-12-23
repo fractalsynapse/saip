@@ -14,7 +14,7 @@ Documents submitted through the inference gateway's Data API feed SAIP's trainin
 | Source code | `.py`, `.ts`, `.tsx`, `.js`, `.mjs`, `.rs`, `.go`, `.sh`, `.sql`, `.tf`, `.astro`, etc. | 10 MB | Language auto-detected; code symbols/imports graph-indexed |
 | Markup | `.html`, `.htm`, `.xml`, `.css`, `.scss`, `.less` | 10 MB | Preserved text plus parsed href/src links |
 | Images | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.avif`, `.svg` | 10 MB | Bytes preserved as assets; SVG markup also retained as text |
-| PDF | `.pdf` | 10 MB | Text extracted with PDF.js; embedded images preserved as assets; scanned/no-text PDFs need an OCR backend |
+| PDF | `.pdf` | 10 MB uploads; source `max_file_bytes` for imports | Docling V2 when configured (layout-aware Markdown, tables, formulas, figures); PDF.js fallback otherwise. Embedded images preserved as assets |
 | Word | `.docx` | 10 MB | Text extracted with Mammoth; embedded images preserved as assets |
 | Repository fallback | any tracked file | 10 MB | Readable text retained; other binary bytes preserved as assets |
 
@@ -164,6 +164,59 @@ document (`fulltext:pdf`); a failed/oversized download falls back to the abstrac
 `fulltext:abstract-fallback` and is recorded in the search errors. Searches and PDF downloads in one
 sync are spaced three seconds apart. A full-text PDF preserves its embedded images as assets and
 gets a document graph just like uploads.
+
+When a Docling V2 service is configured (`SAIP_DOCLING_BASE_URL`, see
+[deploy-local](/saip/guides/deploy-local/#optional-docling-v2-pdf-service)), PDFs are parsed by the
+layout-aware Docling pipeline instead of PDF.js: real section headings, paragraphs, tables, LaTeX
+formulas and figures survive into the processed Markdown. Without Docling configured, PDF.js remains
+the fallback and emits page-oriented text.
+
+Existing PDF collections can be re-processed with the integrated `saip docs` command:
+
+```bash
+saip docs process arxiv-ml-methods --dry-run
+saip docs process arxiv-ml-methods --comparison var/docling-comparison/comparison.json
+```
+
+The command uses the loaded `pdf-docling` parser through the ingestion service. It stages every
+document under `reprocess/<collection>/runs/<runId>/` and applies nothing unless all documents stage
+and the comparison summary passes the fidelity thresholds. Runs are resumable; named failures,
+pre/post collection snapshot digests and per-document parser/version/page/asset provenance are
+recorded in the run state. `--dry-run` writes nothing.
+
+For a large collection use the resumable single-writer batched apply mode:
+
+```bash
+saip docs process arxiv-ml-methods \
+  --comparison var/docling-comparison/comparison.json \
+  --run-id docling-v1 --batch-size 8 --concurrency 4 --retries 1
+```
+
+Each batch commits only documents verified as non-fallback Docling output, checkpoints progress per
+document and leaves PDF.js data in place for failed or unverified documents. A lock at
+`reprocess/<collection>/apply.lock.json` refuses concurrent writers; resume the same run id after
+an interruption. The GPU override may be started with multiple workers when `--concurrency` is used.
+
+On a constrained host, `saip arxiv trial` runs a single-paper diagnostic trial in a
+hard-capped, single-worker container (with the default two-paper headroom gate left intact) and
+records the cap/oom/timeout verification. Its output is marked as bounded evidence and cannot be
+used for the collection apply. It also downloads the selected Granite Docling V2 weights into the
+image's artifacts path and records the service capabilities, model-cache state, container logs and
+task failure detail in the run output. A separate warm-up probe waits for readiness/capabilities and
+loads the configured VLM preset with a tiny synthetic page before the real paper conversion, with
+its own timeout and retained warm-up logs/peak/OOM evidence.
+
+For a large collection re-processing run, the Docling profile can be started with the opt-in
+`inference/docker-compose.gpu.yml` override (builds a compiler-enabled image from the pinned
+`docling-serve-cu13:v1.43.0` base and requests the host GPU) when the serving GPU has headroom; the
+default profile remains CPU-only.
+
+With `SAIP_PDF_PARSER=auto`, a Docling task failure, timeout, malformed result or mid-run service
+outage falls back to the local PDF.js parser on the same source bytes. The document manifest keeps
+the named Docling error, task id/server message, fallback reason and attempt timings; the processed
+document is labelled as PDF.js fallback and is not considered Docling-processed. Collection
+re-processing reports these documents as fallback and re-processes them later. `SAIP_PDF_PARSER=docling`
+remains fail-visible with no fallback.
 
 #### Response
 

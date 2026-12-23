@@ -41,7 +41,8 @@ export function validateInferenceContributions(contributions: ExtensionTargetCon
       case 'document-processor': {
         if (!isRecord(value) || value.name !== contribution.name
           || typeof value.accepts !== 'function' || typeof value.process !== 'function'
-          || typeof value.name !== 'string' || value.name.trim() === '') {
+          || typeof value.name !== 'string' || value.name.trim() === ''
+          || (value.priority !== undefined && (typeof value.priority !== 'number' || !Number.isFinite(value.priority)))) {
           throw new Error(`invalid extension contribution: document-processor "${contribution.name}" does not implement the document processor contract`)
         }
         if (processorNames.has(value.name)) {

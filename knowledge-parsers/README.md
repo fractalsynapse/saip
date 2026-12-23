@@ -1,15 +1,24 @@
 # @saip/knowledge-parsers
 
-First-party `document-processor` contributions for the inference gateway. They complement the core
-markdown/code/JSONL/PDF/DOCX processors with structured-config, markup, extra-language, image and
-binary processors so every tracked repository file can be ingested without silent skips.
+First-party parser and formatter plugins for the inference gateway. `inference.js` is only a
+registration manifest; every parser and formatter owns its own plugin file:
 
-- Structured JSON is parsed and normalized; YAML/TOML and markup/text formats preserve every byte of
-  prose with a language marker.
-- Images are stored as binary assets (`assets/<name>`) with a textual descriptor/placeholder, and SVG
-  keeps its markup in the training text.
-- The final fallback inspects the bytes: valid text is retained as text; binary content is preserved
-  as an asset with a descriptor rather than decoded as UTF-8.
+- `plugins/parsers/*.js` — one file per document parser (JSON, YAML/TOML, markup, extra code,
+  plain text, images, binary fallback, Docling PDF). They complement the core parser plugins and
+  keep the repository fallback last.
+- `plugins/formatters/docling-markdown.js` — formats the Docling V2 response into canonical SAIP
+  Markdown: real headings, page-provenance comments, furniture removal, tables/formulas and
+  extracted figure assets. It never emits synthetic `# Page N` headings.
+- `lib/` — shared text, image, code-language and Docling HTTP helpers.
 
-The package registers through the standard extension manifest (`saip.inference`) and is loaded by the
-inference gateway at boot. It never downloads content or runs installs.
+The Docling PDF parser is selected by deployment configuration, not hard-coded:
+
+- `SAIP_PDF_PARSER=auto` (default) uses Docling when `SAIP_DOCLING_BASE_URL` is set; otherwise the
+  built-in PDF.js parser handles PDFs.
+- `SAIP_PDF_PARSER=docling` requires the Docling service and fails visibly when it is missing.
+- `SAIP_PDF_PARSER=pdfjs` forces the local PDF.js fallback.
+- `SAIP_DOCLING_VLM_PRESET` defaults to `granite_docling_v2_500m`; set
+  `granite_docling_v2_2b` to select the larger open model.
+
+The package registers through the standard extension manifest (`saip.inference`) and is loaded by
+the inference gateway at boot. It never downloads content or runs installs.

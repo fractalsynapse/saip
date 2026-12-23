@@ -184,6 +184,23 @@ names. A missing root fails closed with `unknown_adapter_ref@users[0] (default).
 instead of serving a partial profile. Boot never installs packages: after changing an extension
 package's code, rebuild the image / extension distribution before restarting the stack.
 
+### Optional Docling V2 PDF service
+
+The stock compose file includes an optional `docling` service under the `docling` profile, pinned to
+`quay.io/docling-project/docling-serve-cpu:v1.43.0`. It runs without a GPU reservation by default and
+uses the Granite Docling V2 500M VLM preset. Start it and point the gateway at it:
+
+```bash
+docker compose -f inference/docker-compose.yml --profile docling up -d docling
+SAIP_DOCLING_BASE_URL=http://docling:5001 docker compose -f inference/docker-compose.yml up -d inference-api
+```
+
+Wait for the sidecar's `/ready` health check (the first run downloads the model into the
+`saip-docling-cache` volume). The gateway's `SAIP_PDF_PARSER=auto` mode switches PDFs to Docling when
+the URL is set; `SAIP_PDF_PARSER=pdfjs` forces the local PDF.js fallback. Setting the URL without
+starting the sidecar makes PDF ingestion fail visibly rather than silently falling back. For the 2B
+open model set `SAIP_DOCLING_VLM_PRESET=granite_docling_v2_2b` before starting both services.
+
 ### R2 storage versus the harness-loop stand-in
 
 The compose stacks read their storage configuration from `.env` (or the secret store): when

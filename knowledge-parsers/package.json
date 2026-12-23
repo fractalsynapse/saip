@@ -5,10 +5,14 @@
   "type": "module",
   "license": "Apache-2.0",
   "exports": {
-    "./inference": "./inference.js"
+    "./inference": "./inference.js",
+    "./plugins/*": "./plugins/*",
+    "./lib/*": "./lib/*"
   },
   "files": [
     "inference.js",
+    "plugins",
+    "lib",
     "README.md"
   ],
   "peerDependencies": {

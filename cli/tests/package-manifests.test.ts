@@ -12,10 +12,21 @@
  */
 import { describe, it, expect } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve, join } from 'node:path'
 
 const repoRoot = resolve(import.meta.dirname, '..', '..')
+
+/** Resolve a manifest target, expanding the one-level `*` export patterns packages use. */
+function targetExists(packageDir: string, target: string): boolean {
+  const resolved = resolve(join(repoRoot, packageDir), target.replace(/^\.\//, ''))
+  if (!resolved.includes('*')) return existsSync(resolved)
+  const star = resolved.indexOf('*')
+  const directory = resolved.slice(0, star)
+  const suffix = resolved.slice(star + 1)
+  if (!existsSync(directory)) return false
+  return readdirSync(directory).some((name) => existsSync(join(directory, name)) && (suffix === '' || name.endsWith(suffix)))
+}
 
 interface Manifest { name: string; main?: string; types?: string; exports?: Record<string, string> | string }
 
@@ -65,7 +76,7 @@ describe('package manifests resolve in the built output (#187)', () => {
       return
     }
     const missing = list
-      .map(({ where, target }) => ({ where, target, ok: existsSync(resolve(join(repoRoot, p.dir), target.replace(/^\.\//, ''))) }))
+      .map(({ where, target }) => ({ where, target, ok: targetExists(p.dir, target) }))
       .filter((x) => !x.ok)
     expect(missing, `${p.file} declares targets with no built file behind them:\n`
       + missing.map((m) => `  ${m.where} -> ${m.target}`).join('\n')).toEqual([])

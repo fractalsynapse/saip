@@ -35,8 +35,11 @@ import jobsPlugin from './commands/jobs.js'
 import harnessPlugin from './commands/harness.js'
 import benchmarkPlugin from './commands/benchmark.js'
 import extensionsPlugin from './commands/extensions.js'
+import docsPlugin from './commands/docs.js'
+import importPlugin from './commands/import.js'
+import arxivPlugin from './commands/arxiv.js'
 
-const COMMAND_PLUGINS = [awakePlugin, sleepPlugin, downPlugin, statusPlugin, deployPlugin, profilesPlugin, configPlugin, sshPlugin, bridgePlugin, jobsPlugin, harnessPlugin, benchmarkPlugin, extensionsPlugin]
+const COMMAND_PLUGINS = [awakePlugin, sleepPlugin, downPlugin, statusPlugin, deployPlugin, profilesPlugin, configPlugin, sshPlugin, bridgePlugin, jobsPlugin, harnessPlugin, benchmarkPlugin, extensionsPlugin, docsPlugin, importPlugin, arxivPlugin]
 
 /**
  * Hand commander's parse-level decisions back to the dispatcher instead of letting it exit.
@@ -115,6 +118,10 @@ export async function buildProgram(): Promise<Command> {
 
   for (const spec of ctx.commandRegistry!.list()) {
     const cmd = new Command(spec.name).description(spec.description)
+    if (spec.allowUnknownOptions) {
+      cmd.allowUnknownOption(true)
+      cmd.allowExcessArguments(true)
+    }
     for (const opt of spec.options ?? []) cmd.option(opt.flag, opt.description)
     // Every command may be asked for machine output, so every command answers the same way (#113).
     // Declared per command rather than as a commander global because the option must appear in
@@ -159,6 +166,7 @@ export async function buildProgram(): Promise<Command> {
       // arrived as positional ["undefined"] and requested /v1/learning/jobs/undefined. Found by the
       // program test's request log, not by reading the dispatcher (#355).
       const positional = (spec.positional ? head.slice(0, -1) : []).filter((x) => x !== undefined).map(String)
+      const rawArgs = hasCommand ? [...((last as Command).args ?? [])] : []
       // Global path flags first, before any command resolves anything (#149). `optsWithGlobals` is
       // what lets the value arrive whether it was typed before or after the command name.
       const merged = (hasCommand ? (last as Command).optsWithGlobals?.() : undefined) ?? options
@@ -189,7 +197,7 @@ export async function buildProgram(): Promise<Command> {
             return
           }
           try {
-            await spec.action(ctx, options, positional)
+            await spec.action(ctx, options, positional, rawArgs)
           } catch (err: any) {
             // The invariant is about the STREAM, so it has to hold when an action throws part way
             // through — `ssh --json` with no store on disk failed here and printed nothing, which is
@@ -210,7 +218,7 @@ export async function buildProgram(): Promise<Command> {
       }
       setJsonMode(false)
       try {
-        await spec.action(ctx, options ?? {}, positional)
+        await spec.action(ctx, options ?? {}, positional, rawArgs)
       } catch (err: any) {
         // Fail closed with a readable line instead of a raw stack trace.
         console.error(`[saip] error: ${err?.message ?? err}`)

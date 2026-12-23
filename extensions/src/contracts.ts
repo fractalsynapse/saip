@@ -158,6 +158,8 @@ export interface KnowledgeSourceContribution {
 export interface ExtensionProcessMeta {
   sourceType: 'document' | 'repository' | 'dataset'
   ext?: string
+  /** Deployment environment; processors may read their own scoped integration settings. */
+  env?: Record<string, string | undefined>
 }
 
 export interface ExtensionProcessedDoc {
@@ -168,6 +170,8 @@ export interface ExtensionProcessedDoc {
 
 export interface DocumentProcessorContribution {
   name: string
+  /** Higher values win dispatch; equal priority preserves registration order. */
+  priority?: number
   accepts(meta: ExtensionProcessMeta): boolean
   process(content: Uint8Array, meta: ExtensionProcessMeta): Promise<ExtensionProcessedDoc>
 }

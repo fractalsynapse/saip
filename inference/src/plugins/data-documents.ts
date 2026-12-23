@@ -40,9 +40,13 @@ import type {
   KnowledgeSourceContribution,
   KnowledgeSourceSyncResult,
 } from '@saip/extensions'
-import { BUILTIN_PROCESSORS, processorFor, type DocProcessor, type ProcessMeta, type ProcessedDoc } from '../lib/doc-processors.js'
+import {
+  BUILTIN_PROCESSORS, processorFor, type DocProcessor, type FallbackProvenance, type ProcessMeta,
+  type ProcessedDoc, type ProcessingAttempt, type ProcessingErrorRecord,
+} from '../lib/doc-processors.js'
 import { extractDocumentGraph } from '../lib/structure-extractor.js'
 import { collectionGraphKey, rebuildCollectionGraph, type GraphDocumentEntry } from '../lib/collection-graph.js'
+import { ReprocessPreviewError, type ReprocessPreview } from '../lib/reprocess-types.js'
 
 /** Filters a document's index entry against a library's selector clause. */
 function inLibrary(entry: DocIndexEntry, filter?: LibraryDefinition['filter']): boolean {
@@ -54,6 +58,42 @@ function inLibrary(entry: DocIndexEntry, filter?: LibraryDefinition['filter']): 
     if (!filter.tags.every((t) => have.has(t))) return false
   }
   return true
+}
+
+const splitProcessedBy = (value: string): { parser: string; formatter?: string } => {
+  const [parser, ...rest] = String(value).split('+')
+  return { parser: parser || String(value), ...(rest.length ? { formatter: rest.join('+') } : {}) }
+}
+
+const formatterForProcessor = (name: string): string | undefined => (
+  name === 'pdf-docling-processor' ? 'docling-markdown-formatter' : undefined
+)
+
+const failureFromError = (error: any, processorName: string): {
+  record: ProcessingErrorRecord
+  formatter?: string
+  fallbackEligible: boolean
+} => {
+  const message = error instanceof Error ? error.message : String(error?.message ?? error)
+  const taskId = typeof error?.taskId === 'string'
+    ? error.taskId
+    : (typeof error?.task_id === 'string' ? error.task_id : undefined)
+  const serverMessage = typeof error?.serverMessage === 'string'
+    ? error.serverMessage
+    : (typeof error?.server_message === 'string' ? error.server_message : undefined)
+  const phase = typeof error?.phase === 'string' ? error.phase : undefined
+  const formatter = typeof error?.formatter === 'string' ? error.formatter : formatterForProcessor(processorName)
+  return {
+    record: {
+      code: typeof error?.code === 'string' ? error.code : 'processing_failed',
+      message,
+      ...(taskId ? { task_id: taskId } : {}),
+      ...(serverMessage ? { server_message: serverMessage } : {}),
+      ...(phase ? { phase } : {}),
+    },
+    ...(formatter ? { formatter } : {}),
+    fallbackEligible: error?.fallbackEligible !== false,
+  }
 }
 
 export interface DataDocumentsConfig {
@@ -68,8 +108,10 @@ export interface DataDocumentsConfig {
   libraries?: LibraryDefinition[]
   /** Declared knowledge collections; the Data Documents plugin materializes their membership (#422). */
   collections?: CollectionDefinition[]
-  /** Extension document processors appended to the built-ins (first accepts() wins). */
+  /** Extension document processors appended to the built-ins (highest priority accepting processor wins). */
   processors?: DocumentProcessorContribution[]
+  /** Deployment environment passed to processors for scoped integration settings (never stored). */
+  env?: Record<string, string | undefined>
   /** Extension knowledge sources keyed by their collection source `type`. */
   knowledgeSources?: Record<string, KnowledgeSourceContribution>
   /** Extension chunkers registered by loaded packages (observable via `listChunkers`). */
@@ -115,6 +157,17 @@ interface DocIndexEntry {
   source_revision?: string
   /** Binary assets preserved from this document (embedded images or tracked image files). */
   assets?: Array<{ key: string; mime: string; size_bytes: number; sha256: string; alt?: string; source?: string }>
+  /** Parser/formatter identity that actually produced processed.md (PDF.js on fallback). */
+  parser?: string
+  formatter?: string
+  /** Named Docling failure and PDF.js fallback provenance when auto mode fell back (#489). */
+  fallback?: FallbackProvenance
+  /** Every parser attempt with timings, including failed Docling and successful fallback. */
+  processing_attempts?: ProcessingAttempt[]
+  /** Named processing failures retrievable from the manifest (task id and server message when available). */
+  processing_errors?: ProcessingErrorRecord[]
+  /** Storage key of the full processing-errors/fallback record written for fallback documents. */
+  processing_errors_key?: string
 }
 
 /** One sync's in-memory index; flushed once instead of rewriting the growing index per document. */
@@ -142,7 +195,7 @@ interface IngestRejectionRef {
 
 type IngestResult =
   | { ok: true; entry: DocIndexEntry; duplicate: boolean }
-  | { ok: false; error: { code: string; message: string; rejection?: IngestRejectionRef }; status: number }
+  | { ok: false; error: { code: string; message: string; detail?: ProcessingErrorRecord; rejection?: IngestRejectionRef }; status: number }
 
 interface ParsedUpload {
   source: string
@@ -171,7 +224,7 @@ interface RejectedDocumentRecord {
   origin: 'upload' | 'source'
   source_revision?: string
   processor?: string
-  error: { code: string; message: string }
+  error: { code: string; message: string; failure?: ProcessingErrorRecord }
   bytes_retained: boolean
   source_key?: string
   rejected_at: string
@@ -278,6 +331,74 @@ export class DataDocumentsService extends Service {
     this.app.get('/v1/data/collections/:name/status', (c) => this.collectionStatus(c))
     this.app.get('/v1/data/collections/:name/graph', (c) => this.collectionGraph(c))
     this.app.post('/v1/data/collections/:name/sync', (c) => this.syncCollection(c))
+  }
+
+  /**
+   * Import ad-hoc sources into an existing knowledge collection (#489). This is the service seam
+   * behind `saip import github|arxiv`: it uses the same source poll/ingest, original-file retention,
+   * dedupe, graph and snapshot path as a configured collection sync, while allowing the import
+   * command to supply repositories/searches directly instead of editing saip.yaml.
+   */
+  async importCollectionSources(
+    collectionName: string,
+    sources: Array<GitCollectionSource | ArxivCollectionSource>,
+  ): Promise<CollectionSyncReport> {
+    const collection = this.knowledgeCollections.get(collectionName)
+    if (!collection) throw new Error(`unknown collection: ${collectionName}`)
+    if (this.syncing.has(collectionName)) throw new Error(`sync already running for collection: ${collectionName}`)
+    this.syncing.add(collectionName)
+    try {
+      const before = await readCollectionInputSnapshot(this.cfg.storage, collectionName)
+      const batch: IngestionBatch = { index: await this.readIndex() }
+      const report: CollectionSyncReport = {
+        collection: collection.name, sources: [], ingested: 0, duplicates: 0, failed: 0,
+      }
+      const base = collection.sources?.length ?? 0
+      for (let offset = 0; offset < sources.length; offset += 1) {
+        const source = sources[offset]
+        const index = base + offset
+        if (source.type === 'git') {
+          const result = await this.syncGitSource(collection, source, index, batch)
+          report.sources.push(result)
+          report.ingested += result.ingested
+          report.duplicates += result.duplicates
+          report.failed += this.sourceErrorCount(result)
+          await this.cfg.storage.put(`collections/${collection.name}/sources/${index}-git.json`, JSON.stringify(result, null, 2))
+        } else if (source.type === 'arxiv') {
+          const result = await this.syncArxivSource(collection, source, index, batch)
+          report.sources.push(result)
+          report.ingested += result.ingested
+          report.duplicates += result.duplicates
+          report.failed += this.sourceErrorCount(result)
+          await this.cfg.storage.put(`collections/${collection.name}/sources/${index}-arxiv.json`, JSON.stringify(result, null, 2))
+        } else {
+          report.sources.push({
+            index, type: String((source as any).type), fetched: 0, ingested: 0, duplicates: 0, skipped: [],
+            errors: [{ code: 'unknown_source_type', message: `import source type "${(source as any).type}" is not supported` }],
+            last_synced_at: new Date().toISOString(),
+          })
+          report.failed += 1
+        }
+      }
+      await this.flushIngestionBatch(collectionName, batch)
+      await this.rebuildGraph(collectionName)
+      try {
+        const digest = await knowledgeCollectionInputDigest(this.cfg.storage, collectionName)
+        const updated = await updateCollectionInputSnapshot(this.cfg.storage, {
+          collection: collectionName, kind: collection.kind, reason: 'collection_import', digest,
+        })
+        if (!before || before.digest !== updated.snapshot.digest) {
+          await markCollectionDirty(this.cfg.storage, {
+            collection: collectionName, kind: collection.kind, reason: 'collection_import', snapshot_id: updated.snapshot.id,
+          })
+        }
+      } catch (error) {
+        process.stderr.write(`[saip-inference] WARNING: could not record collection ${collectionName} import snapshot: ${(error as Error).message}\n`)
+      }
+      return report
+    } finally {
+      this.syncing.delete(collectionName)
+    }
   }
 
   /** Names of the chunkers available in this gateway (built-in training chunkers are separate). */
@@ -682,7 +803,7 @@ export class DataDocumentsService extends Service {
     input: IngestInput,
     meta: ProcessMeta,
     hash: string,
-    error: { code: string; message: string },
+    error: { code: string; message: string; failure?: ProcessingErrorRecord },
     processor: string | undefined,
     retainBytes: boolean,
   ): Promise<IngestRejectionRef> {
@@ -729,7 +850,12 @@ export class DataDocumentsService extends Service {
       }
     }
 
-    const meta: ProcessMeta = { sourceType: input.source_type as ProcessMeta['sourceType'], ext: this.extOf(input.source), source: input.source }
+    const meta: ProcessMeta = {
+      sourceType: input.source_type as ProcessMeta['sourceType'],
+      ext: this.extOf(input.source),
+      source: input.source,
+      ...(this.cfg.env ? { env: this.cfg.env } : {}),
+    }
     const hash = 'sha256:' + createHash('sha256').update(input.content).digest('hex')
     if (input.content.byteLength > (input.max_bytes ?? MAX_BYTES)) {
       const message = 'document exceeds size limit'
@@ -781,19 +907,107 @@ export class DataDocumentsService extends Service {
     }
 
     this.ctx.emit('document/uploaded', { source: input.source, source_type: input.source_type })
-    let processed: ProcessedDoc
-    try {
-      // A processor must never be able to alter the bytes we store: PDF.js takes ownership of its
-      // input and can detach the buffer, which would otherwise leave source_key empty/corrupt.
-      processed = await processor.process(input.content.slice(), meta)
-    } catch (e: any) {
-      const message = e?.message ?? String(e)
-      const rejection = await this.recordRejection(
-        input, meta, hash, { code: 'processing_failed', message }, processor.name, true,
-      )
-      return { ok: false, error: { code: 'processing_failed', message, rejection }, status: 422 }
+    const parserMode = String(this.cfg.env?.SAIP_PDF_PARSER ?? 'auto').trim().toLowerCase() || 'auto'
+    const attempts: ProcessingAttempt[] = []
+    let processed!: ProcessedDoc
+    let fallback: FallbackProvenance | undefined
+    const tryProcess = async (candidate: DocProcessor): Promise<
+      | { ok: true; processed: ProcessedDoc }
+      | { ok: false; failure: ReturnType<typeof failureFromError> }
+    > => {
+      const startedAt = new Date()
+      const startedMs = Date.now()
+      try {
+        // A processor must never be able to alter the bytes we store: PDF.js takes ownership of its
+        // input and can detach the buffer, which would otherwise leave source_key empty/corrupt.
+        const result = await candidate.process(input.content.slice(), meta)
+        const finishedAt = new Date()
+        const parts = splitProcessedBy(result.processedBy)
+        const attemptFormatter = parts.formatter ?? (candidate.name === 'pdf-processor' ? 'pdfjs-page-text' : undefined)
+        attempts.push({
+          parser: candidate.name,
+          ...(attemptFormatter ? { formatter: attemptFormatter } : {}),
+          started_at: startedAt.toISOString(),
+          finished_at: finishedAt.toISOString(),
+          elapsed_ms: finishedAt.getTime() - startedMs,
+          ok: true,
+        })
+        return { ok: true, processed: result }
+      } catch (error) {
+        const failure = failureFromError(error, candidate.name)
+        const finishedAt = new Date()
+        attempts.push({
+          parser: candidate.name,
+          ...(failure.formatter ? { formatter: failure.formatter } : {}),
+          started_at: startedAt.toISOString(),
+          finished_at: finishedAt.toISOString(),
+          elapsed_ms: finishedAt.getTime() - startedMs,
+          ok: false,
+          error: failure.record,
+        })
+        return { ok: false, failure }
+      }
     }
-    this.ctx.emit('document/processed', { source: input.source, processed_by: processed.processedBy })
+    const first = await tryProcess(processor)
+    if (first.ok) {
+      processed = first.processed
+    } else {
+      const firstFailure = first.failure
+      const fallbackProcessor = parserMode === 'auto'
+        && processor.name === 'pdf-docling-processor'
+        && firstFailure.fallbackEligible
+        ? this.processors.find((candidate) => candidate.name === 'pdf-processor' && candidate.accepts(meta))
+        : undefined
+      if (!fallbackProcessor) {
+        const message = firstFailure.record.message
+        const rejection = await this.recordRejection(
+          input, meta, hash, { code: 'processing_failed', message, failure: firstFailure.record },
+          processor.name, true,
+        )
+        return {
+          ok: false,
+          error: { code: 'processing_failed', message, detail: firstFailure.record, rejection },
+          status: 422,
+        }
+      }
+      const second = await tryProcess(fallbackProcessor)
+      if (!second.ok) {
+        const message = `${firstFailure.record.message}; pdfjs fallback failed: ${second.failure.record.message}`
+        const combined: ProcessingErrorRecord = {
+          code: 'processing_failed', message,
+          ...(firstFailure.record.task_id ? { task_id: firstFailure.record.task_id } : {}),
+          ...(firstFailure.record.server_message ? { server_message: firstFailure.record.server_message } : {}),
+        }
+        const rejection = await this.recordRejection(
+          input, meta, hash, { code: 'processing_failed', message, failure: combined }, processor.name, true,
+        )
+        return { ok: false, error: { code: 'processing_failed', message, detail: combined, rejection }, status: 422 }
+      }
+      processed = second.processed
+      const fallbackParts = splitProcessedBy(processed.processedBy)
+      fallback = {
+        used: true,
+        reason: firstFailure.record.code,
+        parser: fallbackParts.parser,
+        formatter: fallbackParts.formatter ?? 'pdfjs-page-text',
+        docling_parser: processor.name,
+        ...(firstFailure.formatter ? { docling_formatter: firstFailure.formatter } : {}),
+        ...(firstFailure.record.task_id ? { docling_task_id: firstFailure.record.task_id } : {}),
+        docling_error: firstFailure.record,
+        attempts: attempts.map((attempt) => ({
+          ...attempt,
+          ...(attempt.error ? { error: { ...attempt.error } } : {}),
+        })),
+      }
+    }
+    const processingErrors = attempts
+      .filter((attempt) => !attempt.ok && attempt.error)
+      .map((attempt) => ({ ...attempt.error! }))
+    const processedParts = splitProcessedBy(processed.processedBy)
+    const processedFormatter = fallback?.formatter ?? processedParts.formatter
+    this.ctx.emit('document/processed', {
+      source: input.source, processed_by: processed.processedBy, ...(fallback ? { fallback } : {}),
+    })
 
     // The counter is per-process, so a restarted gateway would otherwise reuse today's earlier
     // ids and overwrite another document's index entry. Advance past every id already present.
@@ -809,6 +1023,14 @@ export class DataDocumentsService extends Service {
     const entry: DocIndexEntry = {
       id, source: input.source, source_type: input.source_type, hash, size_bytes: input.content.byteLength,
       processed_by: processed.processedBy, tags: input.tags, created_at: new Date().toISOString(),
+      parser: processedParts.parser,
+      ...(processedFormatter ? { formatter: processedFormatter } : {}),
+      processing_attempts: attempts,
+      ...(fallback ? {
+        fallback,
+        processing_errors: processingErrors,
+        processing_errors_key: `knowledge/${id}/processing-errors.json`,
+      } : processingErrors.length > 0 ? { processing_errors: processingErrors } : {}),
       ...(input.license ? { license: input.license } : {}),
       origin: input.origin,
       ...(input.revision ? { source_revision: input.revision } : {}),
@@ -830,6 +1052,12 @@ export class DataDocumentsService extends Service {
       this.cfg.storage.put(sourceKey, input.content),
       this.cfg.storage.put(processedKey, processed.intermediate),
     ]
+    if (fallback) {
+      writes.push(this.cfg.storage.put(
+        `knowledge/${id}/processing-errors.json`,
+        JSON.stringify({ errors: processingErrors, fallback, attempts }, null, 2),
+      ))
+    }
     const assets: NonNullable<DocIndexEntry['assets']> = []
     const usedAssetKeys = new Set<string>()
     for (const asset of processed.assets ?? []) {
@@ -878,6 +1106,96 @@ export class DataDocumentsService extends Service {
     await this.writeIndex(batch.index)
     await this.materializeLibraries()
     await this.writeCollectionManifest(collection, batch.index)
+  }
+
+  /**
+   * Run the currently selected processor for an existing document without writing live objects.
+   * Collection re-processing stages this preview, validates every document and only then applies;
+   * a failed or partial run therefore leaves the live collection untouched.
+   */
+  async previewReprocessDocument(
+    id: string,
+    options: { expectedProcessor?: string; max_bytes?: number } = {},
+  ): Promise<ReprocessPreview> {
+    const index = await this.readIndex()
+    const entry = index.documents[id]
+    if (!entry) throw new ReprocessPreviewError('document_not_found', `document not found: ${id}`)
+    if (!entry.source_key) {
+      throw new ReprocessPreviewError('source_missing', `document ${id} has no source_key; re-processing requires retained source bytes`)
+    }
+    const bytes = await this.cfg.storage.getBytes(entry.source_key)
+    if (!bytes) throw new ReprocessPreviewError('source_missing', `document ${id} source bytes are missing at ${entry.source_key}`)
+    if (options.max_bytes !== undefined && bytes.byteLength > options.max_bytes) {
+      throw new ReprocessPreviewError('too_large', `document ${id} source is ${bytes.byteLength} bytes, exceeding limit ${options.max_bytes}`)
+    }
+    const meta: ProcessMeta = {
+      sourceType: entry.source_type as ProcessMeta['sourceType'],
+      ext: entry.ext ?? this.extOf(entry.source),
+      source: entry.source,
+      ...(this.cfg.env ? { env: this.cfg.env } : {}),
+    }
+    const processor = processorFor(meta, this.processors)
+    if (!processor) throw new ReprocessPreviewError('no_processor', `no document processor accepts ${entry.source}`)
+    if (options.expectedProcessor && processor.name !== options.expectedProcessor) {
+      throw new ReprocessPreviewError(
+        'parser_not_selected',
+        `expected processor "${options.expectedProcessor}" but selected "${processor.name}" for ${id}`,
+      )
+    }
+    let processed: ProcessedDoc
+    try {
+      processed = await processor.process(new Uint8Array(bytes), meta)
+    } catch (error) {
+      const code = (error as any)?.code ?? 'parse_failed'
+      const message = (error as any)?.message ?? String(error)
+      throw new ReprocessPreviewError(String(code), message)
+    }
+    const assets = processed.assets ?? []
+    const structure = extractDocumentGraph(processed.intermediate, meta.ext, {
+      ...(processed.links ? { links: processed.links } : {}),
+      ...(assets.length > 0 ? { assets: assets.map((asset) => ({ key: asset.key, mime: asset.mime, alt: asset.alt })) } : {}),
+    })
+    const {
+      assets: _oldAssets, frontmatter: _oldFrontmatter, fallback: _oldFallback,
+      parser: _oldParser, formatter: _oldFormatter, processing_attempts: _oldAttempts,
+      processing_errors: _oldErrors, processing_errors_key: _oldErrorsKey, ...rest
+    } = entry
+    const previewParts = splitProcessedBy(processed.processedBy)
+    const manifest: Record<string, any> = {
+      ...rest,
+      processed_by: processed.processedBy,
+      parser: previewParts.parser,
+      ...(previewParts.formatter ? { formatter: previewParts.formatter } : {}),
+      ...(processed.frontmatter ? { frontmatter: processed.frontmatter } : {}),
+      ...(assets.length > 0
+        ? {
+            assets: assets.map((asset) => ({
+              key: asset.key,
+              mime: asset.mime,
+              size_bytes: asset.data.byteLength,
+              sha256: createHash('sha256').update(asset.data).digest('hex'),
+              ...(asset.alt ? { alt: asset.alt } : {}),
+              ...(asset.source ? { source: asset.source } : {}),
+            })),
+          }
+        : {}),
+    }
+    return {
+      entry,
+      processor: processor.name,
+      processedBy: processed.processedBy,
+      intermediate: processed.intermediate,
+      structure,
+      assets,
+      links: processed.links ?? [],
+      manifest,
+    }
+  }
+
+  /** Rebuild a knowledge collection's materialized graph after re-processing its documents. */
+  async rebuildCollectionGraph(name: string): Promise<void> {
+    if (!this.knowledgeCollections.has(name)) throw new Error(`unknown knowledge collection: ${name}`)
+    await this.rebuildGraph(name)
   }
 
   private async list(c: any) {

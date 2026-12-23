@@ -37,6 +37,12 @@ services:
       # Reach the engine by service name on the compose network.
       SAIP_VLLM_BASE_URL: http://vllm:8000/v1
       SAIP_EXTENSIONS_DIR: /app/.saip/extensions
+      # PDF parser selection: auto uses Docling only when SAIP_DOCLING_BASE_URL is set; pdfjs
+      # forces the local fallback; docling fails visibly if the service or URL is unavailable.
+      SAIP_PDF_PARSER: ${SAIP_PDF_PARSER:-auto}
+      SAIP_DOCLING_BASE_URL: ${SAIP_DOCLING_BASE_URL:-}
+      SAIP_DOCLING_VLM_PRESET: ${SAIP_DOCLING_VLM_PRESET:-granite_docling_v2_500m}
+      SAIP_DOCLING_TIMEOUT_MS: ${SAIP_DOCLING_TIMEOUT_MS:-900000}
       # Monitoring phase 1 (#403): Prometheus provider opt-in; noop remains the platform default.
       SAIP_MONITORING_PROVIDER: prometheus
     depends_on:
@@ -89,8 +95,55 @@ services:
               count: 1
               capabilities: [gpu]
 
+  # Optional layout-aware PDF service. It is isolated behind a profile so the serving engine's
+  # image and vLLM version stay untouched, and it never reserves a GPU by default.
+  # Enable with: docker compose --profile docling up -d docling
+  # Then set SAIP_DOCLING_BASE_URL=http://docling:5001 and start/restart inference-api.
+  # The image tag is pinned; v1.43.0's default VLM preset is granite_docling_v2_500m.
+  docling:
+    image: quay.io/docling-project/docling-serve-cpu:v1.43.0
+    profiles: ["docling"]
+    ports:
+      - "${SAIP_DOCLING_PORT:-5001}:5001"
+    environment:
+      DOCLING_SERVE_ENABLE_UI: "false"
+      DOCLING_SERVE_DEFAULT_VLM_PRESET: ${SAIP_DOCLING_VLM_PRESET:-granite_docling_v2_500m}
+      DOCLING_SERVE_DEBUG_ERROR_DETAILS: ${SAIP_DOCLING_DEBUG_ERROR_DETAILS:-false}
+      DOCLING_SERVE_LOG_LEVEL: ${SAIP_DOCLING_LOG_LEVEL:-info}
+      HF_HOME: /cache/huggingface
+      UVICORN_WORKERS: ${SAIP_DOCLING_UVICORN_WORKERS:-1}
+      DOCLING_SERVE_ENG_LOC_NUM_WORKERS: ${SAIP_DOCLING_LOCAL_WORKERS:-1}
+      DOCLING_SERVE_ENG_LOC_SHARE_MODELS: ${SAIP_DOCLING_SHARE_MODELS:-true}
+      DOCLING_NUM_THREADS: ${SAIP_DOCLING_NUM_THREADS:-4}
+      OMP_NUM_THREADS: ${SAIP_DOCLING_NUM_THREADS:-4}
+      MKL_NUM_THREADS: ${SAIP_DOCLING_NUM_THREADS:-4}
+      DOCLING_PERF_PAGE_BATCH_SIZE: ${SAIP_DOCLING_PAGE_BATCH_SIZE:-4}
+      DOCLING_PERF_ELEMENTS_BATCH_SIZE: ${SAIP_DOCLING_ELEMENT_BATCH_SIZE:-8}
+    volumes:
+      - docling-cache:/cache/huggingface
+      # Granite Docling V2 weights are not baked into the CPU image; the harness downloads the
+      # selected preset into its expected artifacts-path directory, persisted here across recreates.
+      - docling-granite-500m:/opt/app-root/src/.cache/docling/models/ibm-granite--granite-docling-v2-500m
+      - docling-granite-2b:/opt/app-root/src/.cache/docling/models/ibm-granite--granite-docling-v2-2b
+    mem_limit: ${SAIP_DOCLING_MEM_LIMIT:-8g}
+    memswap_limit: ${SAIP_DOCLING_MEMSWAP_LIMIT:-8g}
+    cpus: ${SAIP_DOCLING_CPUS:-4}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/ready')"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 300s
+    restart: ${SAIP_DOCLING_RESTART:-unless-stopped}
+
 volumes:
   model-cache:
     name: saip-model-cache
   adapter-cache:
     name: saip-adapter-cache
+  docling-cache:
+    name: saip-docling-cache
+  docling-granite-500m:
+    name: saip-docling-granite-500m
+  docling-granite-2b:
+    name: saip-docling-granite-2b

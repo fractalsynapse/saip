@@ -201,6 +201,7 @@ describe('first-party knowledge-parsers package (#487)', () => {
     })
     expect(result.valid, result.errors.map((e) => e.message).join('; ')).toBe(true)
     expect(result.inferenceContributions.map((c) => `${c.kind}:${c.name}`)).toEqual([
+      'document-processor:pdf-docling-processor',
       'document-processor:json-processor',
       'document-processor:yaml-toml-processor',
       'document-processor:markup-processor',

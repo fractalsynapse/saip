@@ -368,7 +368,7 @@ The inference gateway consumes `inference` contributions of kind:
 | Kind | Public contract | Runtime effect |
 |---|---|---|
 | `knowledge-source` | `KnowledgeSourceContribution` (`type`, `sync(context)`) | Registered by source `type`; a collection source with that type runs `sync` with a context carrying persisted state, storage, and an `ingest` callback through the processor/index pipeline. The inference gateway refuses startup with `unknown_source_type` if a configured custom type is not registered. |
-| `document-processor` | `DocumentProcessorContribution` (`name`, `accepts(meta)`, `process(bytes, meta)`) | Appended after the built-in processors; first `accepts` wins. Built-in processor names cannot be reused. |
+| `document-processor` | `DocumentProcessorContribution` (`name`, optional `priority`, `accepts(meta)`, `process(bytes, meta)`) | Appended after the built-in processors; the highest-priority accepting processor wins (equal priority preserves registration order). Built-in processor names cannot be reused. |
 | `chunker` | `ChunkerContribution` (`name`, `accepts(meta)`, `chunk(text, options, meta)`) | Registered with the gateway's chunker list (observable through `listChunkers()`); built-in `paragraph` and `structure-aware` names cannot be reused. Training-side chunking remains separate. |
 | `review-task` | `ReviewTaskContribution` (`name`, `kind`, optional `version`, `prompt(input)`, `responseSchema`, `parse(raw)`) | Matched to a `reviews` entry by name and kind; replaces that task's built-in prompt/schema/parser and records `version` in reviewer provenance. |
 
@@ -384,6 +384,51 @@ The first-party [`@saip/profile-engineer`](/saip/reference/engineer-profile) pac
 engineer profile, its three strategy legs, benchmark suites and review tasks; its required
 collections remain deployment declarations in this file. The shipped `saip.yaml` uses this package
 as its only model definition.
+
+## PDF parser
+
+PDF parsing is plugin-selected. The built-in `pdf-processor` uses PDF.js; the optional
+`pdf-docling-processor` (priority 50) sends PDFs to a Docling V2 sidecar and formats its structured
+response through the Docling Markdown formatter. Environment variables:
+
+| Variable | Default | Behavior |
+|---|---|---|
+| `SAIP_PDF_PARSER` | `auto` | `auto` uses Docling when `SAIP_DOCLING_BASE_URL` is set and PDF.js otherwise; `docling` requires the service and fails visibly if it is missing/unreachable; `pdfjs` forces the local fallback |
+| `SAIP_DOCLING_BASE_URL` | unset | Docling service URL, for example `http://docling:5001`; required for Docling in `docling` mode |
+| `SAIP_DOCLING_VLM_PRESET` | `granite_docling_v2_500m` | Docling VLM preset; use `granite_docling_v2_2b` for the larger open model |
+| `SAIP_DOCLING_TIMEOUT_MS` | `900000` | Total timeout for submit + poll + result |
+| `SAIP_DOCLING_POLL_MS` | `1000` | Status polling interval |
+| `SAIP_DOCLING_API_KEY` | unset | Optional `X-Api-Key` for a Docling service started with API-key auth |
+
+Enable the sidecar with `docker compose -f inference/docker-compose.yml --profile docling up -d docling`
+and set `SAIP_DOCLING_BASE_URL=http://docling:5001` before starting the gateway. The sidecar image is
+pinned and the serving vLLM image is unaffected.
+
+## documents
+
+Default configuration for the provider-neutral `saip docs` command (#489). It keeps repeated
+provider settings in one place instead of requiring them on every invocation; CLI flags override
+these values for that invocation only.
+
+```yaml
+documents:
+  provider: docling
+  defaults:
+    batchSize: 8
+    concurrency: 2
+    retries: 1
+  providers:
+    docling:
+      baseUrl: "http://127.0.0.1:5001"
+      preset: "granite_docling_v2_500m"
+      start: false
+```
+
+`provider` selects the default document-operation provider. `defaults` holds shared defaults such
+as batch size, concurrency and retries. A target collection is never defaulted: pass one or more
+collection names as positional arguments to `saip docs process`. `providers.<name>` holds adapter-specific
+options; each provider validates its own keys and declares the matching CLI flags. Run
+`saip docs providers` to see registered providers and their accepted flags.
 
 ## adapters
 

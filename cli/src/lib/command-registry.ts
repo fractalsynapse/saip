@@ -16,7 +16,12 @@ export interface CommandSpec {
    * Run the command with its parsed argv options, the CLI Cordis context, and any positional
    * arguments in declared order.
    */
-  action: (ctx: Context, options: Record<string, unknown>, positional?: string[]) => void | Promise<void>
+  action: (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => void | Promise<void>
+  /**
+   * Pass unknown `--flags` through in `rawArgs` instead of letting commander reject them. Used by
+   * commands that resolve provider-declared options at runtime (for example `saip docs`).
+   */
+  allowUnknownOptions?: boolean
   /** Optional `--bucket <name>` style option flags. */
   options?: Array<{ flag: string; description: string }>
   /**

@@ -272,5 +272,20 @@ security:
   # route exists and PasswordSessionAuth is never constructed, so configuring it protected nothing.
   # A file that still sets it loads with a deprecation warning rather than silently.
 
+# Document-operation providers (#489). Defaults live here instead of being repeated on every
+# `saip docs` invocation; per-provider options are namespaced. Flags on the command line override
+# these values, and `documents.provider` selects the default provider.
+documents:
+  provider: docling
+  defaults:
+    batchSize: 8
+    concurrency: 2
+    retries: 1
+  providers:
+    docling:
+      baseUrl: "http://127.0.0.1:5001"
+      preset: "granite_docling_v2_500m"
+      start: false
+
 # Cordis plugin loading
 plugins: []

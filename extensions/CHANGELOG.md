@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Optional processor priority (#489).** `DocumentProcessorContribution` accepts an optional numeric `priority`; dispatch chooses the highest-priority accepting processor while equal priority preserves registration order. This lets a configured Docling PDF plugin override the PDF.js fallback without changing extension registration order.
 - **Inference contribution contracts (#422).** Public `KnowledgeSourceContribution`/context/result types, `DocumentProcessorContribution`, `ChunkerContribution` and `ReviewTaskContribution` (prompt, response schema and parser) join the benchmark and strategy contracts so extension packages can add inference-side behavior without importing gateway internals.
 - **Benchmark identity evidence contract (#422).** `BenchmarkProviderIdentity` and optional `BenchmarkSample.identity` let providers record provider version, test-set digest and reviewer/instrument with their measurement; the fixture provider exercises it.
 - **Public training contracts and strategy-plugin scopes (#422).** `@saip/extensions` now exports the `TrainingStrategyPlugin`/`StrategyRow`/`StrategyInput` and `BenchmarkProvider`/`BenchmarkTarget`/`BenchmarkSample` contracts plus the `strategyPlugins` shared-definition section, so packages can declare plugin scopes and contribute executable strategy/benchmark implementations without importing training internals.

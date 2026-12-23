@@ -818,6 +818,24 @@ properties:
                 additionalProperties:
                   type: number
 
+  documents:
+    description: "Document-operation provider selection, shared defaults and per-provider option settings. Command flags override these values."
+    type: object
+    properties:
+      provider:
+        type: string
+        description: "Default document-operation provider (for example `docling`)."
+      defaults:
+        type: object
+        additionalProperties: true
+        description: "Shared defaults such as batchSize, concurrency and retries; target collections are always explicit."
+      providers:
+        type: object
+        additionalProperties:
+          type: object
+          additionalProperties: true
+        description: "Per-provider option maps; the provider adapter validates and consumes its own keys."
+
   plugins:
     description: "Cordis plugin enablement and per-plugin configuration."
     type: array

@@ -13,7 +13,7 @@ const bytes = (text: string) => new TextEncoder().encode(text)
 describe('@saip/knowledge-parsers processors (#487)', () => {
   it('registers specialized processors before the repository fallback', () => {
     expect(processors.map((p) => p.name)).toEqual([
-      'json-processor', 'yaml-toml-processor', 'markup-processor', 'extra-code-processor',
+      'pdf-docling-processor', 'json-processor', 'yaml-toml-processor', 'markup-processor', 'extra-code-processor',
       'plain-text-processor', 'image-processor', 'binary-text-fallback-processor',
     ])
     expect(byName('binary-text-fallback-processor').accepts({ sourceType: 'repository', source: 'x.unknown' })).toBe(true)

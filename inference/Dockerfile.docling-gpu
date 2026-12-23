@@ -1,0 +1,7 @@
+# Opt-in GPU Docling image (#489): same pinned v1.43.0 CUDA release with a C compiler so
+# torch.compile/Triton can build kernels at runtime. The base profile stays CPU-only.
+FROM quay.io/docling-project/docling-serve-cu13:v1.43.0
+
+USER 0
+RUN microdnf install -y gcc gcc-c++ python3.14-devel && microdnf clean all
+USER 1001
