@@ -142,6 +142,8 @@ export interface BatchedReprocessOptions extends ReprocessOptions {
   concurrency?: number
   /** Retries per document before a named failure is recorded. */
   retries?: number
+  /** Backoff between per-document staging retries, in milliseconds. */
+  retryDelayMs?: number
 }
 
 export interface BatchedReprocessResult extends ReprocessResult {
@@ -599,6 +601,7 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
   const batchSize = Math.max(1, Math.floor(options.batchSize ?? 8))
   const concurrency = Math.max(1, Math.floor(options.concurrency ?? 1))
   const retries = Math.max(0, Math.floor(options.retries ?? 1))
+  const retryDelayMs = Math.max(0, Math.floor(options.retryDelayMs ?? 0))
   const thresholds = normalizeThresholds(options.thresholds)
   const expectedProcessor = options.expectedProcessor ?? 'pdf-docling-processor'
   const parserVersion = options.parserVersion ?? process.env.SAIP_DOCLING_SERVICE_VERSION ?? 'docling-serve-cpu:v1.43.0'
@@ -794,7 +797,10 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
           delete state!.documents[id].failure
           return
         } catch (error) {
-          if (attempt < retries) continue
+          if (attempt < retries) {
+            if (retryDelayMs > 0) await new Promise((resolveDelay) => setTimeout(resolveDelay, retryDelayMs * (attempt + 1)))
+            continue
+          }
           const code = String((error as any)?.code ?? 'reprocess_failed')
           const message = (error as any)?.message ?? String(error)
           failures.push({ id, code, message, at: now().toISOString() })

@@ -59,6 +59,7 @@ async function reprocessWithDocling(
     SAIP_PDF_PARSER: 'docling',
     SAIP_DOCLING_BASE_URL: String(mergedOptions.baseUrl ?? cfg.env.SAIP_DOCLING_BASE_URL ?? 'http://127.0.0.1:5001'),
     SAIP_DOCLING_VLM_PRESET: String(mergedOptions.preset ?? cfg.env.SAIP_DOCLING_VLM_PRESET ?? 'granite_docling_v2_500m'),
+    ...(mergedOptions.timeoutMs !== undefined ? { SAIP_DOCLING_TIMEOUT_MS: String(mergedOptions.timeoutMs) } : {}),
   }
   const app = await createApp({ configPath: cfg.configPath, storage: cfg.storage, env })
   const dataDocuments = (app as any).dataDocuments
