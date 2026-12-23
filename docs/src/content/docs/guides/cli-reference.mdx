@@ -533,13 +533,13 @@ providers register themselves (the first is `docling`), and the command uses the
 
 ```bash
 saip docs providers                     # registered document-operation providers
-saip docs process --collection arxiv-ml-methods --dry-run         # guarded collection plan, no writes
-saip docs process --collection arxiv-ml-methods --comparison var/docling-comparison/comparison.json
-saip docs process --collection arxiv-ml-methods --comparison var/docling-comparison/comparison.json \
+saip docs process arxiv-ml-methods --dry-run         # guarded collection plan, no writes
+saip docs process arxiv-ml-methods --comparison var/docling-comparison/comparison.json
+saip docs process arxiv-ml-methods --comparison var/docling-comparison/comparison.json \
   --batch-size 8 --concurrency 4 --retries 1
 ```
 
-`process` requires `--collection` and uses `--run-id`, `--comparison`, `--thresholds`,
+`process` takes one or more collection names as positional arguments and uses `--run-id`, `--comparison`, `--thresholds`,
 `--batch-size`, `--concurrency`, `--retries` and the fidelity threshold flags. Defaults such as
 batch size, concurrency and retries are locked in `documents.defaults` in `saip.yaml`; command flags
 override them for one invocation. `--ids` limits the selected documents.

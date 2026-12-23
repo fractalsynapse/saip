@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { resolveConfigFile, mergedShellEnv } from '@saip/shared'
 import type { Context } from 'cordis'
 import type { CommandSpec } from '../lib/command-registry.js'
-import { parseProviderOptions } from '../lib/provider-options.js'
+import { parseProviderArgs, parseProviderOptions } from '../lib/provider-options.js'
 export { parseProviderOptions } from '../lib/provider-options.js'
 
 const thresholdFlags: Record<string, string> = {
@@ -45,8 +45,8 @@ function thresholdsFromOptions(options: Record<string, unknown>): { thresholds: 
 }
 
 
-function printReprocessResult(ui: any, result: any): void {
-  const body = JSON.stringify({
+function reprocessSummary(result: any): any {
+  return {
     ok: result.ok, status: result.status, collection: result.collection, runId: result.runId,
     dryRun: result.dryRun, stateKey: result.stateKey, preSnapshot: result.preSnapshot,
     postSnapshot: result.postSnapshot, comparison: result.comparison ? {
@@ -68,7 +68,13 @@ function printReprocessResult(ui: any, result: any): void {
       assets: doc.assets?.length ?? 0, processed_digest: doc.processed_digest,
       structure_digest: doc.structure_digest, failure: doc.failure,
     }])),
-  }, null, 2)
+  }
+}
+
+function printReprocessResults(ui: any, results: any[]): void {
+  const body = results.length === 1
+    ? JSON.stringify(reprocessSummary(results[0]), null, 2)
+    : JSON.stringify({ collections: results.map(reprocessSummary) }, null, 2)
   ui.show({ kind: 'raw', lines: body.split('\n') })
 }
 
@@ -85,12 +91,11 @@ const spec: CommandSpec = {
   name: 'docs',
   description: 'Process document collections through a registered provider',
   positional: '<action>',
-  positionalDescription: 'process or providers',
+  positionalDescription: 'process followed by one or more collection names, or providers',
   allowUnknownOptions: true,
   options: [
     { flag: '--provider <name>', description: 'Document-operation provider (default: the only registered provider)' },
     { flag: '--ids <ids>', description: 'Source revisions or document ids (comma-separated)' },
-    { flag: '--collection <name>', description: 'Knowledge collection to re-process (required)' },
     { flag: '--run-id <id>', description: 'Resumable re-processing run id' },
     { flag: '--dry-run', description: 'Plan re-processing without writing' },
     { flag: '--comparison <path>', description: 'Comparison summary required before collection apply' },
@@ -111,7 +116,7 @@ const spec: CommandSpec = {
   ],
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => {
     const ui = (ctx as any).ui
-    const action = positional?.[0]
+    const action = positional?.[0] ?? rawArgs?.[0]
     if (!action || !['process', 'providers'].includes(action)) {
       ui?.show({ kind: 'raw', lines: ['Usage: saip docs <process|providers> [options]'] })
       return
@@ -143,16 +148,18 @@ const spec: CommandSpec = {
     }
     const provider = operations.getProvider(providerName)
     if (!provider) throw new Error(`document-operation provider "${providerName}" is not registered`)
-    const providerOptions = parseProviderOptions(rawArgs ?? [], provider)
+    const tokens = rawArgs?.length ? rawArgs : [...(positional ?? [])]
+    const parsedProvider = parseProviderArgs(tokens, provider)
+    const collections = parsedProvider.positionals.slice(1)
+    const providerOptions = parsedProvider.options
     const defaults = operations.defaultsForOperations?.() ?? {}
     const comparisonPath = options.comparison ?? defaults.comparison
     const comparison = comparisonPath ? JSON.parse(readFileSync(String(comparisonPath), 'utf8')) : undefined
     const { thresholds } = thresholdsFromOptions(options)
     const mergedThresholds = { ...(defaults.thresholds && typeof defaults.thresholds === 'object' ? defaults.thresholds : {}), ...thresholds }
     const batchSize = options.batchSize !== undefined ? Number(options.batchSize) : (defaults.batchSize !== undefined ? Number(defaults.batchSize) : undefined)
-    if (!options.collection) throw new Error('--collection is required for process')
-    const request = {
-      collection: String(options.collection),
+    if (collections.length === 0) throw new Error('process requires one or more collection names: saip docs process <collection> [collection...]')
+    const requestTemplate = {
       runId: options.runId ? String(options.runId) : (defaults.runId ? String(defaults.runId) : undefined),
       dryRun: options.dryRun !== undefined ? Boolean(options.dryRun) : Boolean(defaults.dryRun),
       onlyIds: options.ids ? String(options.ids).split(',').map((id) => id.trim()).filter(Boolean) : undefined,
@@ -165,9 +172,12 @@ const spec: CommandSpec = {
       retries: options.retries !== undefined ? Number(options.retries) : (defaults.retries !== undefined ? Number(defaults.retries) : undefined),
       providerOptions,
     }
-    const result = await operations.reprocess(providerName, request)
-    printReprocessResult(ui, result)
-    process.exitCode = result.ok ? 0 : 2
+    const results = []
+    for (const collection of collections) {
+      results.push(await operations.reprocess(providerName, { ...requestTemplate, collection }))
+    }
+    printReprocessResults(ui, results)
+    process.exitCode = results.every((result) => result.ok) ? 0 : 2
   },
 }
 

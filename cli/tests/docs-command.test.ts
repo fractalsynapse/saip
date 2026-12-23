@@ -10,7 +10,7 @@ const BIN = fileURLToPath(new URL('../dist/bin.js', import.meta.url))
 const built = existsSync(BIN)
 
 describe('saip docs command', () => {
-  it('registers the integrated compare/reprocess actions', async () => {
+  it('registers the integrated process/providers actions', async () => {
     const ctx = new Context()
     await ctx.plugin(CommandRegistryService)
     await ctx.plugin(docsPlugin as any)
@@ -41,7 +41,7 @@ describe('saip docs command', () => {
     const result = spawnSync(process.execPath, [BIN, 'docs', '--help'], { encoding: 'utf8', timeout: 20_000 })
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).toContain('saip docs')
-    expect(result.stdout).toContain('process or providers')
+    expect(result.stdout).toContain('process followed by one or more collection names')
     expect(result.stdout).toContain('--batch-size')
   })
 })
