@@ -197,9 +197,17 @@ SAIP_DOCLING_BASE_URL=http://docling:5001 docker compose -f inference/docker-com
 
 Wait for the sidecar's `/ready` health check (the first run downloads the model into the
 `saip-docling-cache` volume). The gateway's `SAIP_PDF_PARSER=auto` mode switches PDFs to Docling when
-the URL is set; `SAIP_PDF_PARSER=pdfjs` forces the local PDF.js fallback. Setting the URL without
-starting the sidecar makes PDF ingestion fail visibly rather than silently falling back. For the 2B
-open model set `SAIP_DOCLING_VLM_PRESET=granite_docling_v2_2b` before starting both services.
+the URL is set; if the service is unavailable or a task fails/times out, auto mode falls back to the
+local PDF.js parser and records the named Docling error, fallback reason and attempt timings on the
+document. `SAIP_PDF_PARSER=pdfjs` forces the local PDF.js path, while `SAIP_PDF_PARSER=docling`
+requires Docling and fails visibly rather than falling back. For the 2B open model set
+`SAIP_DOCLING_VLM_PRESET=granite_docling_v2_2b` before starting both services.
+
+The compose service caps memory (`SAIP_DOCLING_MEM_LIMIT`), swap (`SAIP_DOCLING_MEMSWAP_LIMIT`) and
+CPUs (`SAIP_DOCLING_CPUS`), and defaults to one Docling worker (`SAIP_DOCLING_LOCAL_WORKERS=1`,
+`SAIP_DOCLING_UVICORN_WORKERS=1`). The opt-in GPU override
+(`docker compose -f inference/docker-compose.yml -f inference/docker-compose.gpu.yml --profile docling up -d docling`)
+builds the compile-enabled image from the same pinned Docling release and requests the GPU.
 
 ### R2 storage versus the harness-loop stand-in
 

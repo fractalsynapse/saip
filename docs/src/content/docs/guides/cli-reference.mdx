@@ -543,7 +543,10 @@ saip docs process arxiv-ml-methods --comparison var/docling-comparison/compariso
 ```
 
 `verify-collection <collection>` is read-only: it audits collection membership and each document’s persisted structure/manifest/assets against the Docling acceptance contract, accepting recorded named failures and listing PDF.js documents as incomplete. `--json` emits the report on stdout, `--out <path>` writes the JSON report, and `--enforce` is the only mode that exits nonzero when members remain unverified. `backfill-structure` is dry-run by default: it recomputes structure.json/manifest pages/structure_summary/asset captions for already-migrated Docling documents from retained processed Markdown, the prior structure sidecar and stored assets, without invoking Docling or touching the apply lock. `--apply` commits; it refuses while an apply lock is held. `process` takes one or more collection names as positional arguments and uses `--run-id`, `--comparison`, `--thresholds`,
-`--batch-size`, `--concurrency`, `--retries` and the fidelity threshold flags. Defaults such as
+`--batch-size`, `--concurrency`, `--retries`, `--retry-delay-ms`, `--until-complete`, `--max-attempts` and the fidelity
+threshold flags. `--until-complete` re-runs remaining/failed documents until they verify or no progress is made, and the
+Docling provider accepts `--timeout-ms` for the per-document submit/poll/result deadline (the gateway default is
+`SAIP_DOCLING_TIMEOUT_MS=1800000`; 200+ page papers may need an explicit longer value). Defaults such as
 batch size, concurrency and retries are locked in `documents.defaults` in `saip.yaml`; command flags
 override them for one invocation. `--ids` limits the selected documents.
 
@@ -561,8 +564,9 @@ saip arxiv trial                      # constrained single-paper diagnostic only
 ```
 
 `compare` accepts `--ids` and `--out` plus provider-declared options such as `--start`, `--base-url`,
-`--preset`, headroom and timeout flags. `trial` is the constrained diagnostic that must not be used
-as collection-apply evidence. Run `saip docs providers` to see the provider’s accepted options.
+`--preset` (for example `granite_docling_v2_2b`), `--timeout-ms`, headroom and memory limits. `trial`
+is the constrained diagnostic that must not be used as collection-apply evidence. Run `saip docs providers`
+to see the provider’s accepted options.
 
 ## `saip status`
 

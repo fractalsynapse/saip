@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Docling fallback coverage and documentation audit (#489).** Added a hermetic service-unavailable fallback test proving the named Docling failure, attempts/fallback provenance and a usable PDF.js document; documented fallback manifest fields, resource-isolation settings, timeout and retry flags.
 - **Granite Docling 2B validation harness (#489).** Added `inference/scripts/docling-2b-compare.mjs` with isolated stop-500M/start-2B/restore-500M lifecycle, VRAM sampling, per-page latency, structural diff against saved 500M evidence and a hermetic self-check; documented the runbook.
 - **Large-paper Docling timeout (#489).** The default Docling conversion timeout is now 30 minutes, covering 200+ page papers that exceeded the previous 15-minute deadline; `SAIP_DOCLING_TIMEOUT_MS` still overrides it.
 - **Read-only collection verification (#489).** `saip docs verify-collection <collection>` audits membership and persisted Docling structure/manifest/assets, reports total/verified/remaining and per-document node counts/missing fields, supports `--json`, `--out <path>` and `--enforce`; it never invokes Docling or touches the apply lock.

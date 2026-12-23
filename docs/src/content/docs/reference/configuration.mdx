@@ -400,9 +400,33 @@ response through the Docling Markdown formatter. Environment variables:
 | `SAIP_DOCLING_POLL_MS` | `1000` | Status polling interval |
 | `SAIP_DOCLING_API_KEY` | unset | Optional `X-Api-Key` for a Docling service started with API-key auth |
 
+In `auto` mode a Docling task failure, timeout, malformed result or unreachable service falls back to
+the local PDF.js parser on the same source bytes. The stored manifest keeps the named error, optional
+task id/server message, fallback reason and attempt timings, and the processed document is labelled
+`pdf-processor` / `pdfjs-page-text` rather than Docling; `SAIP_PDF_PARSER=docling` requires Docling
+and fails visibly without a fallback, while `pdfjs` forces the local parser.
+
 Enable the sidecar with `docker compose -f inference/docker-compose.yml --profile docling up -d docling`
 and set `SAIP_DOCLING_BASE_URL=http://docling:5001` before starting the gateway. The sidecar image is
-pinned and the serving vLLM image is unaffected.
+pinned and the serving vLLM image is unaffected. The GPU override
+`inference/docker-compose.gpu.yml` uses the same pinned release and requests the host GPU.
+
+Resource-isolation and batching settings come from the compose service (overridable in the shell):
+
+| Variable | Default | Behavior |
+|---|---|---|
+| `SAIP_DOCLING_PORT` | `5001` | Host port mapped to the sidecar `/ready` and conversion API |
+| `SAIP_DOCLING_MEM_LIMIT` / `SAIP_DOCLING_MEMSWAP_LIMIT` | `8g` / `8g` | Container memory and swap cap; keeps Docling isolated from the serving stack |
+| `SAIP_DOCLING_CPUS` | `4` | CPU quota for the container |
+| `SAIP_DOCLING_RESTART` | `unless-stopped` | Container restart policy |
+| `SAIP_DOCLING_LOCAL_WORKERS` | `1` | Docling local engine workers; single worker is the default resource-isolated mode |
+| `SAIP_DOCLING_UVICORN_WORKERS` | `1` | Uvicorn worker count |
+| `SAIP_DOCLING_NUM_THREADS` | `4` | Intra-op threads (also sets OMP/MKL) |
+| `SAIP_DOCLING_PAGE_BATCH_SIZE` | `4` | Pages per VLM batch |
+| `SAIP_DOCLING_ELEMENT_BATCH_SIZE` | `8` | Elements per batch |
+| `SAIP_DOCLING_SHARE_MODELS` | `true` | Share the local model instance across requests |
+| `SAIP_DOCLING_VLM_PRESET` | `granite_docling_v2_500m` | Model preset; set `granite_docling_v2_2b` for 2B |
+| `SAIP_DOCLING_TIMEOUT_MS` | `1800000` | Gateway total submit/poll/result deadline; override per run with `--timeout-ms` |
 
 ## documents
 
