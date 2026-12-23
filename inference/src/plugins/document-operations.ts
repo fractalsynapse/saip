@@ -10,6 +10,7 @@ import type {
   DocumentCompareRequest,
   DocumentOperationsProvider,
   DocumentReprocessRequest,
+  DocumentStatusRequest,
 } from '../lib/document-operations-contracts.js'
 
 declare module 'cordis' {
@@ -59,6 +60,7 @@ export class DocumentOperationsService extends Service {
       capabilities: [
         ...(provider.compare ? ['compare'] : []),
         ...(provider.reprocess ? ['reprocess'] : []),
+        ...(provider.status ? ['status'] : []),
       ],
     }))
   }
@@ -81,5 +83,11 @@ export class DocumentOperationsService extends Service {
     const provider = this.providers.get(name)
     if (!provider?.reprocess) throw new Error(`document operation provider "${name}" cannot reprocess`)
     return provider.reprocess(request)
+  }
+
+  async status(name: string, request: DocumentStatusRequest) {
+    const provider = this.providers.get(name)
+    if (!provider?.status) throw new Error(`document operation provider "${name}" cannot report status`)
+    return provider.status(request)
   }
 }

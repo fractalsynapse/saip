@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MemoryStorage, dirtyCollectionKey, knowledgeCollectionInputDigest, readCollectionInputSnapshot } from '@saip/shared'
 import { createApp } from '../src/index.js'
-import { evaluateComparisonSummary, reprocessCollection, reprocessCollectionBatched, type FidelityThresholds } from '../src/lib/collection-reprocess.js'
+import { evaluateComparisonSummary, readReprocessStatus, reprocessCollection, reprocessCollectionBatched, type FidelityThresholds } from '../src/lib/collection-reprocess.js'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const configPath = join(repoRoot, 'saip.yaml')
@@ -383,6 +383,86 @@ describe('bounded arXiv collection re-processing (#489)', () => {
     expect(finalIndex.documents['doc-test-2'].processed_by).toBe('pdf-docling-processor+docling-markdown-formatter')
     expect(mock.calls.submit).toBe(2)
     expect(await batchStorage.get('reprocess/arxiv-ml-methods/apply.lock.json')).toBeUndefined()
+  })
+
+  it('persists per-document checkpoints mid-batch and resumes without re-converting a completed document', async () => {
+    installDoclingMock()
+    const controller = new AbortController()
+    const previewCalls: Record<string, number> = {}
+    let interruptNext = true
+    const original = dataDocuments.previewReprocessDocument.bind(dataDocuments)
+    dataDocuments.previewReprocessDocument = async (id: string, options: any) => {
+      previewCalls[id] = (previewCalls[id] ?? 0) + 1
+      if (interruptNext && id === 'doc-test-2') {
+        interruptNext = false
+        controller.abort()
+        throw new Error('simulated mid-batch interruption')
+      }
+      return original(id, options)
+    }
+    const interrupted = await reprocessCollectionBatched({
+      storage, dataDocuments, collection: 'arxiv-ml-methods', runId: 'mid-batch',
+      comparison: passingSummary(), thresholds: THRESHOLDS,
+      batchSize: 2, concurrency: 1, retries: 0, signal: controller.signal,
+    })
+    expect(interrupted).toMatchObject({ ok: false, status: 'partial', appliedCount: 0 })
+    expect(previewCalls['doc-test-1']).toBe(1)
+    expect(previewCalls['doc-test-2']).toBe(1)
+    const midState = JSON.parse((await storage.get('reprocess/arxiv-ml-methods/runs/mid-batch/state.json'))!)
+    expect(midState.documents['doc-test-1']).toMatchObject({ status: 'staged', outcome: 'docling' })
+    expect(midState.documents['doc-test-2']).toBeUndefined()
+    expect(midState.active).toEqual([])
+    expect(midState.last_completed).toMatchObject({ id: 'doc-test-1', outcome: 'docling', status: 'staged' })
+    expect(await storage.get('knowledge/doc-test-1/processed.md')).toContain('old pdfjs text for doc-test-1')
+    expect(await storage.get('reprocess/arxiv-ml-methods/apply.lock.json')).toBeUndefined()
+
+    const resumed = await reprocessCollectionBatched({
+      storage, dataDocuments, collection: 'arxiv-ml-methods', runId: 'mid-batch',
+      comparison: passingSummary(), thresholds: THRESHOLDS,
+      batchSize: 2, concurrency: 1, retries: 0,
+    })
+    expect(resumed).toMatchObject({ ok: true, status: 'applied', appliedCount: 2, resumedCount: 1 })
+    expect(previewCalls['doc-test-1']).toBe(1)
+    expect(previewCalls['doc-test-2']).toBe(2)
+    const finalState = JSON.parse((await storage.get('reprocess/arxiv-ml-methods/runs/mid-batch/state.json'))!)
+    expect(finalState.documents['doc-test-1']).toMatchObject({ status: 'applied', outcome: 'docling' })
+    expect(finalState.documents['doc-test-2']).toMatchObject({ status: 'applied', outcome: 'docling' })
+  })
+
+  it('reports the in-flight document and live migrated/PDF.js/failed counts through the status readout', async () => {
+    installDoclingMock()
+    let release!: () => void
+    const gate = new Promise<void>((resolveGate) => { release = resolveGate })
+    let started!: () => void
+    const startedPromise = new Promise<void>((resolveStarted) => { started = resolveStarted })
+    const original = dataDocuments.previewReprocessDocument.bind(dataDocuments)
+    dataDocuments.previewReprocessDocument = async (id: string, options: any) => {
+      if (id === 'doc-test-1') {
+        started()
+        await gate
+      }
+      return original(id, options)
+    }
+    const running = reprocessCollectionBatched({
+      storage, dataDocuments, collection: 'arxiv-ml-methods', runId: 'status-view',
+      comparison: passingSummary(), thresholds: THRESHOLDS, batchSize: 2, concurrency: 1, retries: 0,
+    })
+    await startedPromise
+    const inFlight = await readReprocessStatus(storage, 'arxiv-ml-methods', 'status-view')
+    expect(inFlight).toMatchObject({
+      collection: 'arxiv-ml-methods', run_id: 'status-view', total: 2,
+      migrated: 0, pdfjs: 2, failed: 0, staged: 0, applied: 0, skipped: 0, pending: 2, lock_held: true,
+      current: { id: 'doc-test-1', phase: 'staging' },
+    })
+    release()
+    await running
+    const after = await readReprocessStatus(storage, 'arxiv-ml-methods', 'status-view')
+    expect(after).toMatchObject({
+      total: 2, migrated: 2, pdfjs: 0, failed: 0, staged: 0, applied: 2, skipped: 0, pending: 0,
+      lock_held: false, active: [],
+    })
+    expect(after.current).toBeNull()
+    expect(after.last_completed).toMatchObject({ outcome: 'docling', status: 'applied' })
   })
 
   it('commits one batch with exactly one index/graph rebuild and records the final snapshot digest', async () => {

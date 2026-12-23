@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Per-document reprocess checkpoints and status (#489).** Batched reprocessing persists `active`/`last_completed` and per-document `outcome` as each document finishes, supports cooperative abort/resume without reconverting completed staged documents, and exposes `readReprocessStatus` through the Docling provider and CLI status readout.
 - **2B harness command fix (#489).** `docling:2b-compare` accepts the documented `--` separator; self-check works via the package script.
 - **Docling fallback and docs coverage (#489).** Added a hermetic test for service-unavailable submit fallback with named error, attempts, manifest and usable PDF.js output; aligned schema/configuration/deploy/CLI docs with fallback provenance and resource isolation settings.
 - **Docling 2B comparison harness (#489).** `docling:2b-compare` script runs the isolated 2B comparison, samples VRAM, records per-page latency, diffs structural fidelity against saved 500M results and restores 500M; self-check is hermetic.

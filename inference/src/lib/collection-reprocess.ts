@@ -55,6 +55,8 @@ export interface ReprocessOptions {
   parserVersion?: string
   preset?: string
   onlyIds?: string[]
+  /** Cooperative interruption signal for a running batched writer (used by tests and graceful shutdown). */
+  signal?: AbortSignal
   now?: () => Date
 }
 
@@ -64,6 +66,8 @@ export interface ReprocessDocumentState {
   source_revision?: string
   source_hash?: string
   status: 'staged' | 'skipped' | 'failed' | 'applied'
+  /** The parser outcome reached by this document: Docling output or a retained PDF.js fallback/failure. */
+  outcome?: 'docling' | 'pdfjs'
   parser?: string
   formatter?: string
   parser_version?: string
@@ -95,6 +99,20 @@ export interface ReprocessFallbackSummary {
   docling_error_code?: string
 }
 
+export interface ReprocessActiveDocument {
+  id: string
+  source?: string
+  started_at: string
+  phase: 'staging' | 'applying'
+}
+
+export interface ReprocessLastCompleted {
+  id: string
+  outcome: 'docling' | 'pdfjs'
+  status: 'staged' | 'failed' | 'skipped' | 'applied'
+  at: string
+}
+
 export interface ReprocessRunState {
   run_id: string
   collection: string
@@ -111,6 +129,10 @@ export interface ReprocessRunState {
   documents: Record<string, ReprocessDocumentState>
   fallbacks?: ReprocessFallbackSummary[]
   failures: Array<{ id?: string; code: string; message: string; at: string }>
+  /** Documents currently being converted/applied; persisted so a status readout shows live work. */
+  active?: ReprocessActiveDocument[]
+  /** Last document that reached a terminal per-document outcome in this run. */
+  last_completed?: ReprocessLastCompleted
   applied_at?: string
 }
 
@@ -339,6 +361,99 @@ async function stagedFilesPresent(storage: StorageProvider, doc: ReprocessDocume
   return await storage.exists(doc.staged.processed_key)
     && await storage.exists(doc.staged.structure_key)
     && await storage.exists(doc.staged.manifest_key)
+}
+
+export interface ReprocessStatus {
+  collection: string
+  run_id: string | null
+  status: ReprocessRunState['status'] | 'no_run'
+  started_at: string | null
+  updated_at: string | null
+  lock_held: boolean
+  total: number
+  /** Live collection members whose processed_by is a pdf-docling parser pipeline. */
+  migrated: number
+  /** Live collection members still on PDF.js. */
+  pdfjs: number
+  /** Distinct members with a recorded named failure in the run state. */
+  failed: number
+  staged: number
+  applied: number
+  skipped: number
+  pending: number
+  current: ReprocessActiveDocument | null
+  active: ReprocessActiveDocument[]
+  last_completed: ReprocessLastCompleted | null
+  failures: ReprocessRunState['failures']
+}
+
+/** Read-only progress/status projection over the live collection and the latest/labelled run state. */
+export async function readReprocessStatus(
+  storage: StorageProvider,
+  collection: string,
+  runId?: string,
+): Promise<ReprocessStatus> {
+  const collectionManifestRaw = await storage.get(`collections/${collection}/manifest.json`)
+  const collectionManifest = collectionManifestRaw ? JSON.parse(collectionManifestRaw) : {}
+  const members: string[] = Array.isArray(collectionManifest.members) ? collectionManifest.members : []
+  const index = await readIndex(storage)
+  let state: ReprocessRunState | undefined
+  if (runId) {
+    state = await loadState(storage, collection, runId)
+  } else {
+    const keys = (await storage.list(`reprocess/${collection}/runs/`)).filter((key) => key.endsWith('/state.json'))
+    let newest = ''
+    for (const key of keys) {
+      try {
+        const raw = await storage.get(key)
+        if (!raw) continue
+        const candidate = JSON.parse(raw) as ReprocessRunState
+        if (!candidate?.documents || candidate.collection !== collection) continue
+        if (!state || String(candidate.updated_at ?? '') > newest) {
+          state = candidate
+          newest = String(candidate.updated_at ?? '')
+        }
+      } catch {
+        // A corrupt historical run must not hide the live collection counts.
+      }
+    }
+  }
+  const states = Object.values(state?.documents ?? {})
+  const migrated = members.filter((id) => String(index.documents[id]?.processed_by ?? '').startsWith('pdf-docling-processor')).length
+  const pdfjs = members.filter((id) => {
+    const processor = String(index.documents[id]?.processed_by ?? '')
+    return !processor.startsWith('pdf-docling-processor') && /pdf-processor|pdfjs/i.test(processor)
+  }).length
+  const failedIds = new Set<string>()
+  for (const failure of state?.failures ?? []) if (failure.id) failedIds.add(failure.id)
+  for (const [id, doc] of Object.entries(state?.documents ?? {})) {
+    if (doc.status === 'failed' && doc.failure) failedIds.add(id)
+  }
+  const staged = states.filter((doc) => doc.status === 'staged').length
+  const applied = states.filter((doc) => doc.status === 'applied').length
+  const skipped = states.filter((doc) => doc.status === 'skipped').length
+  const failedDocuments = states.filter((doc) => doc.status === 'failed').length
+  const pending = Math.max(0, members.length - (staged + applied + skipped + failedDocuments))
+  return {
+    collection,
+    run_id: state?.run_id ?? runId ?? null,
+    status: state?.status ?? 'no_run',
+    started_at: state?.started_at ?? null,
+    updated_at: state?.updated_at ?? null,
+    lock_held: await storage.exists(`reprocess/${collection}/apply.lock.json`),
+    total: members.length,
+    migrated,
+    pdfjs,
+    failed: failedIds.size,
+    staged,
+    applied,
+    skipped,
+    pending,
+    current: state?.active?.[0] ?? null,
+    active: state?.active ?? [],
+    last_completed: state?.last_completed ?? null,
+    failures: state?.failures ?? [],
+  }
 }
 
 /**
@@ -660,7 +775,7 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
         run_id: runId, collection, parser: expectedProcessor, parser_version: parserVersion, preset,
         status: 'staging', started_at: now().toISOString(), updated_at: now().toISOString(),
         thresholds, ...(comparison ? { comparison } : {}), pre_snapshot: preSnapshot,
-        documents: {}, fallbacks: selectionFallbacks, failures: [...selection.failures],
+        documents: {}, fallbacks: selectionFallbacks, failures: [...selection.failures], active: [],
       }
     } else {
       state.parser = expectedProcessor
@@ -670,6 +785,7 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
       if (comparison) state.comparison = comparison
       state.pre_snapshot = state.pre_snapshot ?? preSnapshot
       state.fallbacks = selectionFallbacks
+      state.active = []
     }
     const persist = () => {
       stateWriteChain = stateWriteChain.then(() => writeState(storage, collection, state!))
@@ -701,6 +817,7 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
         state.documents[id] = {
           ...(state.documents[id] ?? { id, source: entry.source, updated_at: now().toISOString() }),
           status: 'skipped',
+          outcome: 'docling',
           ...(entry.source_revision ? { source_revision: entry.source_revision } : {}),
           ...(entry.hash ? { source_hash: entry.hash } : {}),
           previous_processed_by: entry.processed_by,
@@ -708,6 +825,7 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
         }
       }
     }
+    await persist()
     const pending = selection.selected.filter(({ id, entry }) => {
       const fallback = entryFallback(entry, id)
       const alreadyDocling = String(entry.processed_by ?? '').startsWith(expectedProcessor) && !fallback
@@ -728,20 +846,34 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
         state!.documents[id] = {
           ...priorRest,
           status: 'skipped',
+          outcome: 'docling',
           ...(entry.source_revision ? { source_revision: entry.source_revision } : {}),
           ...(entry.hash ? { source_hash: entry.hash } : {}),
           previous_processed_by: entry.processed_by,
           updated_at: now().toISOString(),
         }
+        await persist()
         return
       }
       if (prior?.status === 'staged' && prior.verified === true && prior.source_hash === entry.hash
         && prior.parser_version === parserVersion && prior.preset === preset && await stagedFilesPresent(storage, prior)) {
         if (existingFallback) prior.fallback = existingFallback
+        prior.outcome = prior.outcome ?? 'docling'
         resumedCount += 1
+        await persist()
         return
       }
+      if (options.signal?.aborted) return
+      state!.active = [...(state!.active ?? []).filter((active) => active.id !== id), {
+        id, source: entry.source, started_at: now().toISOString(), phase: 'staging',
+      }]
+      await persist()
       for (let attempt = 0; attempt <= retries; attempt += 1) {
+        if (options.signal?.aborted) {
+          state!.active = (state!.active ?? []).filter((active) => active.id !== id)
+          await persist()
+          return
+        }
         try {
           const preview = await options.dataDocuments.previewReprocessDocument(id, {
             expectedProcessor, max_bytes: options.max_bytes ?? 100 * 1024 * 1024,
@@ -779,6 +911,7 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
             ...(entry.source_revision ? { source_revision: entry.source_revision } : {}),
             ...(entry.hash ? { source_hash: entry.hash } : {}),
             status: 'staged',
+            outcome: 'docling',
             verified: true,
             ...(existingFallback ? { fallback: existingFallback } : {}),
             parser: preview.processor,
@@ -795,8 +928,16 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
             updated_at: now().toISOString(),
           }
           delete state!.documents[id].failure
+          state!.active = (state!.active ?? []).filter((active) => active.id !== id)
+          state!.last_completed = { id, outcome: 'docling', status: 'staged', at: now().toISOString() }
+          await persist()
           return
         } catch (error) {
+          if (options.signal?.aborted) {
+            state!.active = (state!.active ?? []).filter((active) => active.id !== id)
+            await persist()
+            return
+          }
           if (attempt < retries) {
             if (retryDelayMs > 0) await new Promise((resolveDelay) => setTimeout(resolveDelay, retryDelayMs * (attempt + 1)))
             continue
@@ -808,8 +949,11 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
             ...(prior ?? { id, source: entry.source, updated_at: now().toISOString() }),
             ...(entry.source_revision ? { source_revision: entry.source_revision } : {}),
             ...(entry.hash ? { source_hash: entry.hash } : {}),
-            status: 'failed', verified: false, failure: { code, message }, updated_at: now().toISOString(),
+            status: 'failed', outcome: 'pdfjs', verified: false, failure: { code, message }, updated_at: now().toISOString(),
           }
+          state!.active = (state!.active ?? []).filter((active) => active.id !== id)
+          state!.last_completed = { id, outcome: 'pdfjs', status: 'failed', at: now().toISOString() }
+          await persist()
           return
         }
       }
@@ -823,9 +967,14 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
           const next = batch[cursor]
           cursor += 1
           await stageOne(next.id, next.entry)
-          await persist()
         }
       }))
+      if (options.signal?.aborted) {
+        state.status = 'partial'
+        state.active = []
+        await persist()
+        break
+      }
       const verified = batch
         .map(({ id }) => state!.documents[id])
         .filter((doc): doc is ReprocessDocumentState => Boolean(doc && doc.status === 'staged' && doc.verified === true
@@ -872,8 +1021,9 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
       if (state.status === 'applied') state.applied_at = now().toISOString()
     }
     await persist()
+    const appliedDocumentCount = Object.values(state.documents).filter((doc) => doc.status === 'applied').length
     return {
-      ...resultFromState(state, state.failures, 0, 0, 0),
+      ...resultFromState(state, state.failures, 0, appliedDocumentCount, resumedCount),
       ok: state.status === 'applied',
       status: state.status,
       batches,
@@ -1001,9 +1151,11 @@ async function applyStagedRun(
     if (final) state.failures = []
     for (const doc of stagedDocs) {
       doc.status = 'applied'
+      doc.outcome = 'docling'
       doc.applied_at = appliedAt
       doc.updated_at = appliedAt
       delete doc.fallback
+      state.last_completed = { id: doc.id, outcome: 'docling', status: 'applied', at: appliedAt }
     }
     await writeState(storage, collection, state)
     return { postSnapshot: state.post_snapshot, appliedAt }
