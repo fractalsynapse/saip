@@ -109,9 +109,18 @@ services:
       DOCLING_SERVE_ENABLE_UI: "false"
       DOCLING_SERVE_DEFAULT_VLM_PRESET: ${SAIP_DOCLING_VLM_PRESET:-granite_docling_v2_500m}
       HF_HOME: /cache/huggingface
+      UVICORN_WORKERS: ${SAIP_DOCLING_UVICORN_WORKERS:-1}
+      DOCLING_SERVE_ENG_LOC_NUM_WORKERS: ${SAIP_DOCLING_LOCAL_WORKERS:-1}
+      DOCLING_SERVE_ENG_LOC_SHARE_MODELS: ${SAIP_DOCLING_SHARE_MODELS:-true}
+      DOCLING_NUM_THREADS: ${SAIP_DOCLING_NUM_THREADS:-4}
+      OMP_NUM_THREADS: ${SAIP_DOCLING_NUM_THREADS:-4}
+      MKL_NUM_THREADS: ${SAIP_DOCLING_NUM_THREADS:-4}
+      DOCLING_PERF_PAGE_BATCH_SIZE: ${SAIP_DOCLING_PAGE_BATCH_SIZE:-4}
+      DOCLING_PERF_ELEMENTS_BATCH_SIZE: ${SAIP_DOCLING_ELEMENT_BATCH_SIZE:-8}
     volumes:
       - docling-cache:/cache/huggingface
     mem_limit: ${SAIP_DOCLING_MEM_LIMIT:-8g}
+    memswap_limit: ${SAIP_DOCLING_MEMSWAP_LIMIT:-8g}
     cpus: ${SAIP_DOCLING_CPUS:-4}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/ready')"]
@@ -119,7 +128,7 @@ services:
       timeout: 10s
       retries: 20
       start_period: 300s
-    restart: unless-stopped
+    restart: ${SAIP_DOCLING_RESTART:-unless-stopped}
 
 volumes:
   model-cache:

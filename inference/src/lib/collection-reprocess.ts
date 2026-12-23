@@ -168,6 +168,9 @@ export function evaluateComparisonSummary(
   const digest = sha256(canonicalJson(summary))
   const checks: Array<{ paper: string; check: string; expected: string; actual: string; ok: boolean }> = []
   const reasons: string[] = []
+  if ((summary as any)?.bounded === true || (summary as any)?.fullComparison === false) {
+    return { digest, ok: false, reasons: ['bounded_trial_not_full_comparison'], checks }
+  }
   const papers = (summary as any)?.papers
   if (!Array.isArray(papers) || papers.length === 0) {
     return { digest, ok: false, reasons: ['comparison_summary_has_no_papers'], checks }

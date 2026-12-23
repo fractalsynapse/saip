@@ -185,6 +185,11 @@ and the comparison summary passes the fidelity thresholds. Runs are resumable; n
 pre/post collection snapshot digests and per-document parser/version/page/asset provenance are
 recorded in the run state. `--dry-run` writes nothing.
 
+On a constrained host, `docling-compare.mjs --bounded` runs a single-paper diagnostic trial in a
+hard-capped, single-worker container (with the default two-paper headroom gate left intact) and
+records the cap/oom/timeout verification. Its output is marked as bounded evidence and cannot be
+used for the collection apply.
+
 #### Response
 
 ```json

@@ -18,6 +18,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { freemem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { computeBoundedCapMB, parseCgroupMemoryStats, verifyBoundedContainer } from './docling-bounded.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(scriptDir, '../..')
@@ -27,6 +28,9 @@ const extensionsDir = join(repoRoot, '.saip/extensions')
 
 const DEFAULT_IDS = '2602.07590v1,2603.11249v4'
 const DEFAULT_OUT = 'var/docling-comparison'
+const DEFAULT_BOUNDED_IDS = '2602.07590v1'
+const DEFAULT_BOUNDED_OUT = 'var/docling-bounded-trial'
+const DEFAULT_BOUNDED_TIMEOUT_MS = 600_000
 const DEFAULT_MIN_AVAILABLE_MB = 12 * 1024
 const DEFAULT_MIN_FREE_VRAM_MB = 4 * 1024
 
@@ -42,11 +46,20 @@ Options:
   --min-free-vram-mb <mb>    Required free VRAM if nvidia-smi is available (default: ${DEFAULT_MIN_FREE_VRAM_MB})
   --check                    Print preflight headroom and exit; never starts anything
   --start                    Start the pinned docling Compose profile after preflight grants headroom
+  --bounded                  Constrained-host trial: one paper, hard-capped CPU container, timeout;
+                             starts and removes its own container, and is NOT full comparison evidence
+  --bounded-mem-limit-mb <mb>  Override the bounded memory cap (default: 65% of MemAvailable+SwapFree,
+                             max 6144 MiB, at least 1024 MiB, with 512 MiB host reserve)
+  --timeout-ms <ms>          Bounded parser timeout (default: SAIP_DOCLING_BOUNDED_TIMEOUT_MS or 600000)
   --help                     Show this help
 
 Low headroom refuses both --start and the comparison; it never silently runs the model under
 memory pressure. The comparison reads source PDFs from R2 and writes processed Markdown, structure,
 assets and metrics under --out for each parser.
+
+Bounded mode is deliberately separate: it uses MemAvailable+SwapFree instead of the full 12 GiB/4 GiB
+gates, sets a hard cgroup memory cap and one worker/thread, converts only 2602.07590v1, and stops on a
+timeout or OOM. Its single-paper output is never accepted for the collection apply.
 `
 
 function parseArgs(argv) {
@@ -56,6 +69,8 @@ function parseArgs(argv) {
     preset: process.env.SAIP_DOCLING_VLM_PRESET || 'granite_docling_v2_500m',
     minAvailableMB: Number(process.env.SAIP_DOCLING_MIN_AVAILABLE_MB || DEFAULT_MIN_AVAILABLE_MB),
     minFreeVramMB: Number(process.env.SAIP_DOCLING_MIN_FREE_VRAM_MB || DEFAULT_MIN_FREE_VRAM_MB),
+    bounded: false, boundedMemLimitMB: process.env.SAIP_DOCLING_BOUNDED_MEM_LIMIT_MB,
+    timeoutMs: undefined, outExplicit: false, idsExplicit: false,
     check: false, start: false,
   }
   for (let i = 0; i < argv.length; i++) {
@@ -67,8 +82,11 @@ function parseArgs(argv) {
     if (arg === '--help' || arg === '-h') { console.log(help); process.exit(0) }
     else if (arg === '--check') args.check = true
     else if (arg === '--start') args.start = true
-    else if (arg === '--ids') args.ids = next()
-    else if (arg === '--out') args.out = next()
+    else if (arg === '--bounded') args.bounded = true
+    else if (arg === '--bounded-mem-limit-mb') args.boundedMemLimitMB = Number(next())
+    else if (arg === '--timeout-ms') args.timeoutMs = Number(next())
+    else if (arg === '--ids') { args.ids = next(); args.idsExplicit = true }
+    else if (arg === '--out') { args.out = next(); args.outExplicit = true }
     else if (arg === '--gateway') args.gateway = next()
     else if (arg === '--base-url') args.baseUrl = next()
     else if (arg === '--preset') args.preset = next()
@@ -79,18 +97,35 @@ function parseArgs(argv) {
   args.gateway = args.gateway.replace(/\/+$/, '')
   args.baseUrl = args.baseUrl.replace(/\/+$/, '')
   args.ids = args.ids.split(',').map((id) => id.trim()).filter(Boolean)
+  if (args.bounded) {
+    if (!args.idsExplicit) args.ids = DEFAULT_BOUNDED_IDS.split(',')
+    if (args.ids.length !== 1) throw new Error('--bounded accepts exactly one arXiv source revision')
+    if (!args.outExplicit) args.out = DEFAULT_BOUNDED_OUT
+    args.timeoutMs = args.timeoutMs ?? Number(process.env.SAIP_DOCLING_BOUNDED_TIMEOUT_MS || DEFAULT_BOUNDED_TIMEOUT_MS)
+    if (!Number.isFinite(args.timeoutMs) || args.timeoutMs <= 0) throw new Error('invalid --timeout-ms')
+    if (args.boundedMemLimitMB !== undefined && args.boundedMemLimitMB !== null && args.boundedMemLimitMB !== ''
+      && (!Number.isFinite(Number(args.boundedMemLimitMB)) || Number(args.boundedMemLimitMB) <= 0)) {
+      throw new Error('invalid --bounded-mem-limit-mb')
+    }
+  }
   if (!args.ids.length) throw new Error('at least one arXiv source revision is required')
   if (!Number.isFinite(args.minAvailableMB) || args.minAvailableMB < 0) throw new Error('invalid --min-available-mb')
   if (!Number.isFinite(args.minFreeVramMB) || args.minFreeVramMB < 0) throw new Error('invalid --min-free-vram-mb')
   return args
 }
 
-function availableMemoryMB() {
+function memoryInfo() {
+  let availableMB = null
+  let swapFreeMB = 0
   try {
-    const match = readFileSync('/proc/meminfo', 'utf8').match(/^MemAvailable:\s+(\d+)\s+kB$/m)
-    if (match) return Math.round(Number(match[1]) / 1024)
+    const meminfo = readFileSync('/proc/meminfo', 'utf8')
+    const available = meminfo.match(/^MemAvailable:\s+(\d+)\s+kB$/m)
+    const swap = meminfo.match(/^SwapFree:\s+(\d+)\s+kB$/m)
+    if (available) availableMB = Math.round(Number(available[1]) / 1024)
+    if (swap) swapFreeMB = Math.round(Number(swap[1]) / 1024)
   } catch { /* fall back below */ }
-  return Math.round(freemem() / 1024 / 1024)
+  if (availableMB === null) availableMB = Math.round(freemem() / 1024 / 1024)
+  return { availableMB, swapFreeMB }
 }
 
 function vramFreeMB() {
@@ -107,13 +142,40 @@ function qemuCount() {
 }
 
 function preflight(args) {
-  const availableMB = availableMemoryMB()
+  const memory = memoryInfo()
+  const availableMB = memory.availableMB
   const vramMB = vramFreeMB()
+  if (args.bounded) {
+    const cap = computeBoundedCapMB({
+      availableMB,
+      swapFreeMB: memory.swapFreeMB,
+      overrideMB: args.boundedMemLimitMB === undefined || args.boundedMemLimitMB === null || args.boundedMemLimitMB === ''
+        ? undefined : Number(args.boundedMemLimitMB),
+    })
+    return {
+      mode: 'bounded',
+      ok: cap.ok,
+      availableMB,
+      swapFreeMB: memory.swapFreeMB,
+      capMB: cap.capMB,
+      defaultCapMB: cap.defaultCapMB,
+      budgetMB: cap.budgetMB,
+      reserveMB: cap.reserveMB,
+      fraction: cap.fraction,
+      minCapMB: 1024,
+      maxCapMB: 6144,
+      capReasons: cap.reasons,
+      vramFreeMB: vramMB,
+      qemuGuests: qemuCount(),
+    }
+  }
   const ok = availableMB !== null && availableMB >= args.minAvailableMB
     && (vramMB === null || vramMB >= args.minFreeVramMB)
   return {
+    mode: 'full',
     ok,
     availableMB,
+    swapFreeMB: memory.swapFreeMB,
     minAvailableMB: args.minAvailableMB,
     vramFreeMB: vramMB,
     minFreeVramMB: args.minFreeVramMB,
@@ -124,15 +186,25 @@ function preflight(args) {
 function printPreflight(report) {
   console.log(JSON.stringify({ preflight: report }, null, 2))
   if (!report.ok) {
-    console.error('Docling trial refused: not enough RAM/VRAM headroom; the Docling service was not started and no conversion ran.')
+    console.error(report.mode === 'bounded'
+      ? `Bounded Docling trial refused: ${report.capReasons?.join(', ') || 'insufficient memory budget'}; the Docling container was not started and no conversion ran.`
+      : 'Docling trial refused: not enough RAM/VRAM headroom; the Docling service was not started and no conversion ran.')
   }
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function serviceReady(baseUrl, timeoutMs = 30_000) {
+async function serviceReady(baseUrl, timeoutMs = 30_000, abortCheck) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
+    if (abortCheck) {
+      const reason = abortCheck()
+      if (reason) {
+        const error = new Error(reason)
+        error.code = 'bounded_container_aborted'
+        throw error
+      }
+    }
     try {
       const res = await fetch(`${baseUrl}/ready`, { signal: AbortSignal.timeout(5_000) })
       if (res.ok) return true
@@ -143,17 +215,137 @@ async function serviceReady(baseUrl, timeoutMs = 30_000) {
   return false
 }
 
-async function startService(args) {
-  if (await serviceReady(args.baseUrl, 2_000)) return true
+async function startService(args, envOverrides = {}, options = {}) {
+  if (!options.forceRecreate && await serviceReady(args.baseUrl, 2_000)) return true
   let port = '5001'
   try { port = new URL(args.baseUrl).port || port } catch { /* use default */ }
   console.error(`Starting pinned docling Compose profile on host port ${port} ...`)
-  const result = spawnSync('docker', ['compose', '-f', composePath, '--profile', 'docling', 'up', '-d', 'docling'], {
+  const upArgs = ['compose', '-f', composePath, '--profile', 'docling', 'up', '-d']
+  if (options.forceRecreate) upArgs.push('--force-recreate')
+  upArgs.push('docling')
+  const result = spawnSync('docker', upArgs, {
     stdio: 'inherit',
-    env: { ...process.env, SAIP_DOCLING_PORT: process.env.SAIP_DOCLING_PORT || port },
+    env: { ...process.env, SAIP_DOCLING_PORT: process.env.SAIP_DOCLING_PORT || port, ...envOverrides },
   })
   if (result.status !== 0) throw new Error(`docker compose failed with exit ${result.status}`)
-  return serviceReady(args.baseUrl, Number(process.env.SAIP_DOCLING_READY_TIMEOUT_MS || 900_000))
+  return serviceReady(args.baseUrl, Number(process.env.SAIP_DOCLING_READY_TIMEOUT_MS || 900_000), options.abortCheck)
+}
+
+function composeContainerId() {
+  const result = spawnSync('docker', ['compose', '-f', composePath, '--profile', 'docling', 'ps', '-a', '-q', 'docling'], { encoding: 'utf8' })
+  if (result.status !== 0) return null
+  return result.stdout.trim().split(/\s+/).filter(Boolean)[0] || null
+}
+
+function inspectDockerContainer(id) {
+  const result = spawnSync('docker', ['inspect', id], { encoding: 'utf8' })
+  if (result.status !== 0) return null
+  try {
+    const parsed = JSON.parse(result.stdout)
+    return Array.isArray(parsed) ? parsed[0] : parsed
+  } catch { return null }
+}
+
+function cgroupMemoryStats(pid) {
+  if (!pid) return { memoryMaxBytes: null, memoryPeakBytes: null, oomKillEvents: 0, oomEvents: 0, cgroup: null }
+  try {
+    const line = readFileSync(`/proc/${pid}/cgroup`, 'utf8').split('\n').find((entry) => entry.startsWith('0::'))
+    if (!line) return { memoryMaxBytes: null, memoryPeakBytes: null, oomKillEvents: 0, oomEvents: 0, cgroup: null }
+    const cgroup = line.slice(3).trim()
+    const base = `/sys/fs/cgroup${cgroup}`
+    const read = (name) => {
+      try { return readFileSync(`${base}/${name}`, 'utf8') } catch { return null }
+    }
+    return { ...parseCgroupMemoryStats(read('memory.max'), read('memory.peak'), read('memory.events')), cgroup }
+  } catch {
+    return { memoryMaxBytes: null, memoryPeakBytes: null, oomKillEvents: 0, oomEvents: 0, cgroup: null }
+  }
+}
+
+function inspectContainerResource(capMB) {
+  const id = composeContainerId()
+  if (!id) {
+    return {
+      found: false,
+      verification: {
+        ok: false,
+        failures: [{ code: 'bounded_container_missing', message: 'the bounded docling container does not exist' }],
+      },
+    }
+  }
+  const inspect = inspectDockerContainer(id)
+  if (!inspect?.State) {
+    return {
+      found: false, id,
+      verification: {
+        ok: false,
+        failures: [{ code: 'bounded_container_uninspectable', message: 'docker inspect did not return container state' }],
+      },
+    }
+  }
+  const state = inspect.State
+  const host = inspect.HostConfig ?? {}
+  const cgroup = cgroupMemoryStats(state.Pid)
+  const verification = verifyBoundedContainer({
+    capMB,
+    hostMemoryBytes: host.Memory,
+    hostMemorySwapBytes: host.MemorySwap,
+    cgroupMemoryMaxBytes: cgroup.memoryMaxBytes,
+    cgroupMemoryPeakBytes: cgroup.memoryPeakBytes,
+    cgroupOomKillEvents: cgroup.oomKillEvents,
+    oomKilled: state.OOMKilled,
+    exitCode: state.ExitCode,
+    running: state.Running,
+  })
+  const threadEnv = {}
+  for (const entry of inspect.Config?.Env ?? []) {
+    if (/^(UVICORN_WORKERS|DOCLING_SERVE_ENG_LOC_NUM_WORKERS|DOCLING_SERVE_ENG_LOC_SHARE_MODELS|DOCLING_NUM_THREADS|OMP_NUM_THREADS|MKL_NUM_THREADS|DOCLING_PERF_)/.test(entry)) {
+      const index = entry.indexOf('=')
+      if (index > 0) threadEnv[entry.slice(0, index)] = entry.slice(index + 1)
+    }
+  }
+  return {
+    found: true,
+    id,
+    verification,
+    state: {
+      running: Boolean(state.Running),
+      oomKilled: Boolean(state.OOMKilled),
+      exitCode: state.ExitCode,
+      restartCount: inspect.RestartCount ?? 0,
+    },
+    limits: { hostMemoryBytes: host.Memory, hostMemorySwapBytes: host.MemorySwap, nanoCpus: host.NanoCpus },
+    cgroup,
+    threadEnv,
+  }
+}
+
+function containerAbortCheck() {
+  const id = composeContainerId()
+  if (!id) return 'bounded docling container is missing'
+  const inspect = inspectDockerContainer(id)
+  if (!inspect?.State) return 'cannot inspect bounded docling container'
+  if (inspect.State.OOMKilled) return 'bounded docling container was OOM-killed'
+  if (!inspect.State.Running) return `bounded docling container exited with code ${inspect.State.ExitCode}`
+  return null
+}
+
+function stopBoundedContainer() {
+  const stop = spawnSync('docker', ['compose', '-f', composePath, '--profile', 'docling', 'stop', 'docling'], { encoding: 'utf8' })
+  const rm = spawnSync('docker', ['compose', '-f', composePath, '--profile', 'docling', 'rm', '-f', 'docling'], { encoding: 'utf8' })
+  return {
+    stopStatus: stop.status,
+    stopError: stop.stderr.trim() || undefined,
+    removeStatus: rm.status,
+    removeError: rm.stderr.trim() || undefined,
+  }
+}
+
+function containerLogTail(id, lines = 100) {
+  if (!id) return undefined
+  const result = spawnSync('docker', ['logs', '--tail', String(lines), id], { encoding: 'utf8' })
+  const text = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim()
+  return text ? text.slice(-12_000) : undefined
 }
 
 async function gatewayJson(args, path) {
@@ -235,7 +427,7 @@ async function runParser(mode, rev, bytes, args) {
     SAIP_PDF_PARSER: mode,
     SAIP_DOCLING_BASE_URL: args.baseUrl,
     SAIP_DOCLING_VLM_PRESET: args.preset,
-    SAIP_DOCLING_TIMEOUT_MS: process.env.SAIP_DOCLING_TIMEOUT_MS || '900000',
+    SAIP_DOCLING_TIMEOUT_MS: args.timeoutMs ? String(args.timeoutMs) : (process.env.SAIP_DOCLING_TIMEOUT_MS || '900000'),
     SAIP_DOCLING_POLL_MS: process.env.SAIP_DOCLING_POLL_MS || '1000',
   }
   const ctx = await createApp({ configPath, storage, env })
@@ -274,12 +466,148 @@ function summaryRow(rev, mode, metric, elapsedMs, processedBy) {
   return `| ${rev} | ${mode} | ${processedBy ?? ''} | ${metric.semanticHeadings} | ${metric.pageHeadings} | ${metric.pageMarkers} | ${metric.tableBlocks} | ${metric.tableRows} | ${metric.formulaBlocks} | ${metric.latexCommands} | ${metric.assets} | ${metric.imageLinks} | ${elapsedMs} |`
 }
 
+async function runBoundedTrial(args, report) {
+  const rev = args.ids[0]
+  const outDir = resolve(repoRoot, args.out)
+  mkdirSync(outDir, { recursive: true })
+  let port = '5001'
+  try { port = new URL(args.baseUrl).port || port } catch { /* use default */ }
+  const boundedEnv = {
+    SAIP_DOCLING_PORT: process.env.SAIP_DOCLING_PORT || port,
+    SAIP_DOCLING_MEM_LIMIT: `${report.capMB}m`,
+    SAIP_DOCLING_MEMSWAP_LIMIT: `${report.capMB}m`,
+    SAIP_DOCLING_CPUS: '1',
+    SAIP_DOCLING_RESTART: 'no',
+    SAIP_DOCLING_UVICORN_WORKERS: '1',
+    SAIP_DOCLING_LOCAL_WORKERS: '1',
+    SAIP_DOCLING_SHARE_MODELS: 'true',
+    SAIP_DOCLING_NUM_THREADS: '1',
+    SAIP_DOCLING_PAGE_BATCH_SIZE: '1',
+    SAIP_DOCLING_ELEMENT_BATCH_SIZE: '1',
+  }
+  const rows = ['| Paper | Parser | processedBy | semantic headings | page headings | page markers | table blocks | pipe rows | formula blocks | LaTeX commands | assets | image links | ms |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
+  let entryInfo = null
+  let bytes = null
+  let pdfSha256 = null
+  let pdfjs = null
+  let docling = null
+  let before = null
+  let after = null
+  let cleanup = null
+  let logs = null
+  let failure = null
+  let containerAttempted = false
+  const timeout = (error) => /timeout|timed out|aborted|aborterror/i.test(String(error?.message ?? error))
+  try {
+    const entries = await fetchAllDocuments(args)
+    const source = await sourcePdf(rev, entries)
+    entryInfo = source.entry
+    bytes = source.bytes
+    pdfSha256 = createHash('sha256').update(bytes).digest('hex')
+
+    // PDF.js is local and cheap; capture it before the capped service starts.
+    try {
+      const capture = await runParser('pdfjs', rev, bytes, args)
+      const { assetKeys } = await writeCaptured(outDir, rev, 'pdfjs', capture)
+      const metric = metrics(capture.processed, capture.manifest, capture.structure)
+      pdfjs = { metric, elapsedMs: capture.elapsedMs, processedBy: capture.manifest.processed_by, id: capture.id, assetKeys }
+      rows.push(summaryRow(rev, 'pdfjs', metric, capture.elapsedMs, capture.manifest.processed_by))
+    } catch (error) {
+      failure = { code: 'pdfjs_baseline_failed', message: String(error?.message ?? error) }
+    }
+
+    containerAttempted = true
+    const ready = await startService(args, boundedEnv, { forceRecreate: true, abortCheck: containerAbortCheck })
+    if (!ready) throw Object.assign(new Error(`bounded Docling service did not become ready at ${args.baseUrl}/ready`), { code: 'bounded_service_not_ready' })
+    before = inspectContainerResource(report.capMB)
+    if (!before.verification.ok) {
+      throw Object.assign(
+        new Error(`bounded cap verification failed before conversion: ${before.verification.failures.map((item) => `${item.code}: ${item.message}`).join('; ')}`),
+        { code: before.verification.failures[0]?.code ?? 'bounded_cap_verification_failed' },
+      )
+    }
+    const capture = await runParser('docling', rev, bytes, args)
+    const { assetKeys } = await writeCaptured(outDir, rev, 'docling', capture)
+    const metric = metrics(capture.processed, capture.manifest, capture.structure)
+    docling = { metric, elapsedMs: capture.elapsedMs, processedBy: capture.manifest.processed_by, id: capture.id, assetKeys }
+    rows.push(summaryRow(rev, 'docling', metric, capture.elapsedMs, capture.manifest.processed_by))
+  } catch (error) {
+    const code = error?.code && error.code !== 'bounded_container_aborted'
+      ? String(error.code)
+      : (timeout(error) ? 'bounded_timeout' : 'bounded_conversion_failed')
+    if (!failure) failure = { code, message: String(error?.message ?? error) }
+    else failure = { ...failure, code: failure.code === 'pdfjs_baseline_failed' ? code : failure.code, message: `${failure.message}; ${String(error?.message ?? error)}` }
+  } finally {
+    if (containerAttempted && composeContainerId()) {
+      after = inspectContainerResource(report.capMB)
+      logs = containerLogTail(after.id)
+      cleanup = stopBoundedContainer()
+    }
+  }
+
+  let outcome = failure ? 'conversion_failure' : 'success'
+  if (after && !after.verification.ok) {
+    outcome = 'resource_failure'
+    const failures = after.verification.failures
+    const resourceCode = failures.find((item) => /oom|exceeded|cap/.test(item.code))?.code ?? failures[0]?.code ?? 'bounded_resource_failure'
+    failure = {
+      ...(failure ?? {}),
+      code: resourceCode,
+      message: failures.map((item) => `${item.code}: ${item.message}`).join('; '),
+      conversionFailure: failure ?? undefined,
+    }
+  }
+  const stamp = new Date().toISOString()
+  const paper = {
+    sourceRevision: rev,
+    ...(entryInfo ? { docId: entryInfo.id, sourceKey: entryInfo.source_key } : {}),
+    ...(bytes ? { pdfBytes: bytes.byteLength } : {}),
+    ...(pdfSha256 ? { pdfSha256 } : {}),
+    preset: args.preset, doclingBaseUrl: args.baseUrl, bounded: true,
+    captures: { ...(pdfjs ? { pdfjs } : {}), ...(docling ? { docling } : {}) },
+  }
+  const evidence = {
+    generatedAt: stamp,
+    mode: 'bounded',
+    bounded: true,
+    fullComparison: false,
+    acceptsComparison: false,
+    preflight: report,
+    capMB: report.capMB,
+    timeoutMs: args.timeoutMs,
+    containerEnv: boundedEnv,
+    container: { before, after, cleanup, logs },
+    outcome,
+    failure: failure ?? undefined,
+    paper,
+  }
+  writeFileSync(join(outDir, 'bounded-trial.json'), JSON.stringify(evidence, null, 2))
+  writeFileSync(join(outDir, 'comparison.json'), JSON.stringify({
+    generatedAt: stamp, preset: args.preset, bounded: true, fullComparison: false, papers: [paper],
+  }, null, 2))
+  const summary = [
+    '# Bounded Docling trial (single paper, constrained host)', '',
+    `Generated ${stamp}; preset \`${args.preset}\`; service \`${args.baseUrl}\`; cap **${report.capMB} MiB**; timeout **${args.timeoutMs} ms**.`, '',
+    `Preflight: MemAvailable ${report.availableMB} MiB + SwapFree ${report.swapFreeMB} MiB; budget ${report.budgetMB} MiB; mode **bounded**; outcome **${outcome}**.`, '',
+    ...rows, '',
+    failure ? `Failure: \`${failure.code}\` — ${failure.message}` : 'No conversion or resource failure was recorded.',
+    '',
+    'This single-paper, hard-capped, single-worker trial is diagnostic evidence only. It does **not** satisfy the default two-paper full-headroom comparison gate and must not be passed to the collection re-processing apply.',
+    '',
+  ].join('\n')
+  writeFileSync(join(outDir, 'SUMMARY.md'), summary)
+  console.log(summary)
+  console.log(`Bounded trial evidence written to ${outDir}`)
+  return outcome === 'success' ? 0 : 3
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   const report = preflight(args)
   printPreflight(report)
   if (args.check) { process.exit(report.ok ? 0 : 2) }
   if (!report.ok) process.exit(2)
+  if (args.bounded) process.exit(await runBoundedTrial(args, report))
   if (args.start) {
     const ready = await startService(args)
     if (!ready) throw new Error(`Docling service did not become ready at ${args.baseUrl}/ready`)

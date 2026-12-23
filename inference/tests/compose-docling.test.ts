@@ -21,7 +21,10 @@ describe('inference compose Docling V2 sidecar (#489)', () => {
 
   it('bounds CPU and memory and never reserves the serving GPU by default', () => {
     expect(docling.mem_limit).toBeTruthy()
+    expect(docling.memswap_limit).toBeTruthy()
     expect(docling.cpus).toBeTruthy()
+    expect(docling.environment.DOCLING_SERVE_ENG_LOC_NUM_WORKERS).toBe('${SAIP_DOCLING_LOCAL_WORKERS:-1}')
+    expect(docling.environment.DOCLING_NUM_THREADS).toBe('${SAIP_DOCLING_NUM_THREADS:-4}')
     expect(docling.deploy?.resources?.reservations?.devices).toBeUndefined()
     expect(docling.devices).toBeUndefined()
     expect(docling.ports).toContain('${SAIP_DOCLING_PORT:-5001}:5001')

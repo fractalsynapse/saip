@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MemoryStorage, dirtyCollectionKey, knowledgeCollectionInputDigest, readCollectionInputSnapshot } from '@saip/shared'
 import { createApp } from '../src/index.js'
-import { reprocessCollection, type FidelityThresholds } from '../src/lib/collection-reprocess.js'
+import { evaluateComparisonSummary, reprocessCollection, type FidelityThresholds } from '../src/lib/collection-reprocess.js'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const configPath = join(repoRoot, 'saip.yaml')
@@ -176,6 +176,12 @@ describe('bounded arXiv collection re-processing (#489)', () => {
     expect(result.documents['doc-test-1'].status).toBe('staged')
     expect(await storage.get('reprocess/arxiv-ml-methods/runs/dry/state.json')).toBeUndefined()
     expect(await liveState(storage)).toEqual(before)
+  })
+
+  it('rejects a bounded single-paper summary as collection-apply evidence', () => {
+    const evaluation = evaluateComparisonSummary({ ...passingSummary(), bounded: true, fullComparison: false }, THRESHOLDS)
+    expect(evaluation.ok).toBe(false)
+    expect(evaluation.reasons).toContain('bounded_trial_not_full_comparison')
   })
 
   it('refuses apply below thresholds, keeps staging resumable, and records pre/post digests after a later apply', async () => {

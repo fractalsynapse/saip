@@ -100,6 +100,33 @@ Run `node --env-file=.env inference/scripts/docling-compare.mjs --check` first; 
 available use `--start` (or start the profile manually), then run without `--check` to capture the two
 default papers (`2602.07590v1` and `2603.11249v4`).
 
+### Constrained-host bounded trial
+
+`--bounded` is a separate diagnostic mode for hosts that cannot pass the full 12 GiB RAM / 4 GiB VRAM
+gate. It does not lower that default gate: the two-paper comparison and the collection re-processing
+apply still require it. Bounded mode instead:
+
+- computes a hard cap of 65% of `MemAvailable + SwapFree`, clamped to 1024–6144 MiB and leaving a
+  512 MiB host reserve; an explicit `--bounded-mem-limit-mb` override is refused if it exceeds that
+  budget or falls below 1024 MiB;
+- starts the pinned CPU-only `docling` profile with `mem_limit` and `memswap_limit` both set to the
+  cap, one CPU, one Uvicorn worker, one Docling worker, one torch/OpenMP/MKL thread, single-item
+  page/element batches and `restart: no`, and removes its container after the trial;
+- converts only `2602.07590v1` with a timeout (`--timeout-ms` or
+  `SAIP_DOCLING_BOUNDED_TIMEOUT_MS`, default 600000 ms);
+- verifies `HostConfig.Memory`/`MemorySwap` and the cgroup `memory.max`, `memory.peak` and
+  `memory.events` (plus Docker's `OOMKilled`/exit status), reporting named failures such as
+  `container_memory_limit_not_applied`, `cgroup_memory_limit_unverified`,
+  `memory_usage_exceeded_cap`, `memory_cap_oom_killed` or `bounded_timeout`;
+- writes `var/docling-bounded-trial/bounded-trial.json`, `comparison.json` and `SUMMARY.md`.
+  The comparison is marked `bounded: true` / `fullComparison: false`; collection re-processing
+  rejects such a summary (a single capped single-worker run is not acceptable quality evidence).
+
+Run `--bounded --check` for the cap/free-memory report; `--bounded` starts the capped container,
+converts the single paper and always cleans it up. A bounded run may therefore produce useful
+fidelity observations, but it never unlocks the collection apply and does not replace the full
+two-paper comparison.
+
 ## Collection re-processing
 
 `inference/scripts/reprocess-arxiv-docling.mjs` drives the bounded re-processing path in
