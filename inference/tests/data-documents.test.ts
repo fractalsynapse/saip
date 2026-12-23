@@ -57,6 +57,44 @@ describe('Data API documents', () => {
     expect(manifest.structure_summary).toMatchObject({ headings: 1, tables: 1, formulas: 1, page_markers: 1, pages: 2 })
   })
 
+  it('backfills migrated Docling structure in dry-run without writes and applies without touching a lock', async () => {
+    const { ctx, app, storage } = await bootAuthed()
+    const content = ['# Structured', '', 'Paragraph.', '', '| a | b |', '| --- | --- |', '| 1 | 2 |', '', '$$', 'E = mc^2', '$$', '', '<!-- page: 2 -->'].join('\n')
+    const res = await app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'docling.md', source_type: 'document', content }),
+    })
+    expect(res.status).toBe(201)
+    const { id } = await res.json()
+    const index = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    const manifest = JSON.parse((await storage.get(`knowledge/${id}/manifest.json`))!)
+    manifest.processed_by = 'pdf-docling-processor+docling-markdown-formatter'
+    manifest.parser = 'pdf-docling-processor'
+    index.documents[id].processed_by = manifest.processed_by
+    index.documents[id].parser = manifest.parser
+    await storage.put(`knowledge/${id}/manifest.json`, JSON.stringify(manifest, null, 2))
+    await storage.put('knowledge/_index.json', JSON.stringify(index, null, 2))
+    const oldStructure = JSON.stringify({ version: '2.0', structured_by: 'old', nodes: [{ id: 'doc-root', type: 'document', char_range: [0, 1], parent: null, children: [] }], edges: [], links: [] }, null, 2)
+    await storage.put(`knowledge/${id}/structure.json`, oldStructure)
+    const lockKey = 'reprocess/engineer-knowledge/apply.lock.json'
+    await storage.put(lockKey, JSON.stringify({ token: 'someone-else' }))
+    const dry = await ctx.dataDocuments.backfillDoclingStructures('engineer-knowledge', { dryRun: true })
+    expect(dry).toMatchObject({ dryRun: true, selected: 1, updated: 0 })
+    expect(dry.documents[0].changed).toBe(true)
+    expect(await storage.get(`knowledge/${id}/structure.json`)).toBe(oldStructure)
+    expect(await storage.get(lockKey)).toContain('someone-else')
+    await storage.delete(lockKey)
+    const applied = await ctx.dataDocuments.backfillDoclingStructures('engineer-knowledge', { dryRun: false })
+    expect(applied).toMatchObject({ dryRun: false, selected: 1, updated: 1 })
+    const structure = JSON.parse((await storage.get(`knowledge/${id}/structure.json`))!)
+    const updatedManifest = JSON.parse((await storage.get(`knowledge/${id}/manifest.json`))!)
+    expect(structure.nodes.some((n: any) => n.type === 'table' && n.rows === 1)).toBe(true)
+    expect(structure.nodes.some((n: any) => n.type === 'formula' && n.formula === 'E = mc^2')).toBe(true)
+    expect(structure.nodes.some((n: any) => n.type === 'page' && n.page === 2)).toBe(true)
+    expect(updatedManifest.pages).toBe(2)
+    expect(updatedManifest.structure_summary).toMatchObject({ tables: 1, formulas: 1, page_markers: 1 })
+  })
+
   it('dedups identical content by hash — flagged, no duplicate stored', async () => {
     const { app, storage } = await boot()
     const payload = { collection: 'engineer-knowledge', source: 'a.md', source_type: 'document', content: '# Same\ncontent' }

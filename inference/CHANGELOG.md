@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Docling structure backfill (#489).** `DataDocumentsService.backfillDoclingStructures` dry-runs/apply-regenerates derived structure and manifest metadata from processed Markdown, prior structure and stored assets; tests cover dry-run lock safety and block/caption persistence.
 - **Structured document persistence (#489).** Markdown/PDF structure extraction now emits page, table, formula and paragraph nodes and associates explicit figure captions with asset nodes; manifest writes `pages`, `structure_summary` and asset captions. Added structure/manifest persistence tests.
 - **Import provider registry and collection imports (#489).** `ImportOperationsService` registers `github`/`arxiv` providers; `DataDocumentsService.importCollectionSources` runs the source poll/ingest path with original-byte retention, processor routing, graph rebuild and snapshot/dirty updates.
 - **Document operations provider registry (#489).** The generic `DocumentOperationsService` registers document-operation providers; `DoclingOperationsProvider` is the first provider and owns the comparison/reprocess adapter plus Docling-specific options, consumed by the `saip docs` command.
