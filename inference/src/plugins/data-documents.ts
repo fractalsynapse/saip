@@ -44,7 +44,7 @@ import {
   BUILTIN_PROCESSORS, processorFor, type DocProcessor, type FallbackProvenance, type ProcessMeta,
   type ProcessedDoc, type ProcessingAttempt, type ProcessingErrorRecord,
 } from '../lib/doc-processors.js'
-import { extractDocumentGraph, summarizeDocumentStructure } from '../lib/structure-extractor.js'
+import { extractDocumentGraph, rebuildDocumentStructure, summarizeDocumentStructure } from '../lib/structure-extractor.js'
 import { collectionGraphKey, rebuildCollectionGraph, type GraphDocumentEntry } from '../lib/collection-graph.js'
 import { ReprocessPreviewError, type ReprocessPreview } from '../lib/reprocess-types.js'
 
@@ -1215,6 +1215,113 @@ export class DataDocumentsService extends Service {
   async rebuildCollectionGraph(name: string): Promise<void> {
     if (!this.knowledgeCollections.has(name)) throw new Error(`unknown knowledge collection: ${name}`)
     await this.rebuildGraph(name)
+  }
+
+  /**
+   * Dry-run-by-default backfill for already-migrated Docling documents (#489). Recomputes the
+   * derived structure/manifest metadata from retained processed.md, the existing structure sidecar
+   * and stored asset objects without invoking Docling. Dry-run never writes and never reads the
+   * live single-writer lock; only explicit apply checks the lock and commits.
+   */
+  async backfillDoclingStructures(
+    collectionName: string,
+    options: { dryRun?: boolean } = {},
+  ): Promise<{
+    collection: string
+    dryRun: boolean
+    selected: number
+    changed: number
+    updated: number
+    failures: Array<{ id: string; code: string; message: string }>
+    documents: Array<{ id: string; changed: boolean; summary: ReturnType<typeof summarizeDocumentStructure>; assets: number }>
+  }> {
+    const dryRun = options.dryRun !== false
+    const collection = this.knowledgeCollections.get(collectionName)
+    if (!collection) throw new Error(`unknown collection: ${collectionName}`)
+    if (!dryRun && await this.cfg.storage.exists(`reprocess/${collectionName}/apply.lock.json`)) {
+      throw new Error(`collection ${collectionName} has an active apply lock; wait for it to be released`)
+    }
+    const collectionManifestRaw = await this.cfg.storage.get(`collections/${collectionName}/manifest.json`)
+    if (!collectionManifestRaw) throw new Error(`collection ${collectionName} has no materialized manifest`)
+    const members = (JSON.parse(collectionManifestRaw)?.members ?? []) as string[]
+    const before = await readCollectionInputSnapshot(this.cfg.storage, collectionName)
+    const index = await this.readIndex()
+    const failures: Array<{ id: string; code: string; message: string }> = []
+    const documents: Array<{ id: string; changed: boolean; summary: ReturnType<typeof summarizeDocumentStructure>; assets: number }> = []
+    let selected = 0
+    let changed = 0
+    let updated = 0
+    for (const id of members) {
+      const entry = index.documents[id]
+      if (!entry || !String(entry.processed_by ?? '').startsWith('pdf-docling-processor')) continue
+      selected += 1
+      try {
+        const processed = await this.cfg.storage.get(`knowledge/${id}/processed.md`)
+        if (processed === undefined) throw new Error('processed.md is missing')
+        const manifestRaw = await this.cfg.storage.get(`knowledge/${id}/manifest.json`)
+        if (!manifestRaw) throw new Error('manifest.json is missing')
+        const manifest = JSON.parse(manifestRaw) as Record<string, any>
+        const oldStructureRaw = await this.cfg.storage.get(`knowledge/${id}/structure.json`)
+        const oldStructure = oldStructureRaw ? JSON.parse(oldStructureRaw) : undefined
+        const existingAssets = Array.isArray(manifest.assets) ? manifest.assets : []
+        const storedKeys = await this.cfg.storage.list(`knowledge/${id}/assets/`)
+        const storedAssets = []
+        for (const objectKey of storedKeys) {
+          const key = objectKey.split('/').pop()!
+          const bytes = await this.cfg.storage.getBytes(objectKey)
+          if (!bytes) continue
+          const existing = existingAssets.find((asset: any) => asset.key === key)
+          const oldNode = oldStructure?.nodes?.find((node: any) => node.type === 'asset' && node.asset_key === key)
+          storedAssets.push({
+            key,
+            mime: existing?.mime ?? oldNode?.mime ?? 'application/octet-stream',
+            ...(existing?.alt ?? oldNode?.alt ? { alt: existing?.alt ?? oldNode?.alt } : {}),
+            ...(existing?.source ? { source: existing.source } : {}),
+            size_bytes: bytes.byteLength,
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+          })
+        }
+        const rebuilt = rebuildDocumentStructure({
+          processed, ext: manifest.ext ?? entry.ext, manifest, oldStructure, storedAssets,
+        })
+        const beforeSignature = JSON.stringify({
+          structure: oldStructure, pages: manifest.pages, summary: manifest.structure_summary, assets: manifest.assets,
+        })
+        const afterSignature = JSON.stringify({
+          structure: rebuilt.structure, pages: rebuilt.manifest.pages,
+          summary: rebuilt.manifest.structure_summary, assets: rebuilt.manifest.assets,
+        })
+        const documentChanged = beforeSignature !== afterSignature
+        if (documentChanged) changed += 1
+        if (!dryRun) {
+          await this.cfg.storage.put(`knowledge/${id}/structure.json`, JSON.stringify(rebuilt.structure, null, 2))
+          await this.cfg.storage.put(`knowledge/${id}/manifest.json`, JSON.stringify(rebuilt.manifest, null, 2))
+          index.documents[id] = rebuilt.manifest as DocIndexEntry
+          updated += 1
+        }
+        documents.push({ id, changed: documentChanged, summary: rebuilt.summary, assets: rebuilt.manifest.assets?.length ?? 0 })
+      } catch (error) {
+        failures.push({ id, code: 'backfill_failed', message: (error as Error).message })
+      }
+    }
+    if (!dryRun) {
+      await this.writeIndex(index)
+      await this.rebuildGraph(collectionName, index)
+      try {
+        const digest = await knowledgeCollectionInputDigest(this.cfg.storage, collectionName)
+        const snapshot = await updateCollectionInputSnapshot(this.cfg.storage, {
+          collection: collectionName, kind: collection.kind, reason: 'structure_backfill', digest,
+        })
+        if (!before || before.digest !== snapshot.snapshot.digest) {
+          await markCollectionDirty(this.cfg.storage, {
+            collection: collectionName, kind: collection.kind, reason: 'structure_backfill', snapshot_id: snapshot.snapshot.id,
+          })
+        }
+      } catch (error) {
+        process.stderr.write(`[saip-inference] WARNING: could not record ${collectionName} structure backfill snapshot: ${(error as Error).message}\n`)
+      }
+    }
+    return { collection: collectionName, dryRun, selected, changed, updated, failures, documents }
   }
 
   private async list(c: any) {

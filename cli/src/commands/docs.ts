@@ -84,14 +84,14 @@ async function inferenceOperations(env: Record<string, string | undefined>) {
   const ctx = await createApp({ configPath, env })
   const operations = (ctx as any).documentOperations
   if (!operations) throw new Error('inference app did not expose the documentOperations service')
-  return { operations }
+  return { operations, dataDocuments: (ctx as any).dataDocuments }
 }
 
 const spec: CommandSpec = {
   name: 'docs',
   description: 'Process document collections through a registered provider',
   positional: '<action>',
-  positionalDescription: 'process followed by one or more collection names, or providers',
+  positionalDescription: 'process or backfill-structure followed by collection names, or providers',
   allowUnknownOptions: true,
   options: [
     { flag: '--provider <name>', description: 'Document-operation provider (default: the only registered provider)' },
@@ -120,15 +120,15 @@ const spec: CommandSpec = {
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => {
     const ui = (ctx as any).ui
     const action = positional?.[0] ?? rawArgs?.[0]
-    if (!action || !['process', 'providers'].includes(action)) {
-      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <process|providers> [options]'] })
+    if (!action || !['process', 'backfill-structure', 'providers'].includes(action)) {
+      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <process|backfill-structure|providers> [options]'] })
       return
     }
     const env: Record<string, string | undefined> = mergedShellEnv()
     for (const [key, value] of Object.entries(env)) {
       if (value !== undefined && process.env[key] === undefined) process.env[key] = value
     }
-    const { operations } = await inferenceOperations(env)
+    const { operations, dataDocuments } = await inferenceOperations(env)
     if (action === 'providers') {
       const providers = operations.listProviders()
       ui?.show({ kind: 'raw', lines: providers.length
@@ -137,6 +137,19 @@ const spec: CommandSpec = {
             ...(provider.options?.length ? [`  options: ${provider.options.map((option: any) => `--${option.flag ?? String(option.name).replace(/[A-Z]/g, (c: string) => `-${c.toLowerCase()}`)} <${option.type}>`).join(', ')}`] : []),
           ])
         : ['no document-operation providers registered'] })
+      return
+    }
+    if (action === 'backfill-structure') {
+      const raw = rawArgs?.length ? rawArgs : [...(positional ?? [])]
+      const parsed = parseProviderArgs(raw, { name: 'backfill-structure', options: [{ name: 'apply', type: 'boolean' }] })
+      const collections = parsed.positionals.slice(1)
+      if (collections.length === 0) throw new Error('backfill-structure requires one or more collection names')
+      const results = []
+      for (const collection of collections) {
+        results.push(await dataDocuments.backfillDoclingStructures(collection, { dryRun: parsed.options.apply !== true }))
+      }
+      ui?.show({ kind: 'raw', lines: JSON.stringify({ backfill: results }, null, 2).split('\n') })
+      process.exitCode = results.some((result) => result.failures?.length) ? 2 : 0
       return
     }
     const providers = operations.listProviders()

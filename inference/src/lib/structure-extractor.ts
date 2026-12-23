@@ -342,6 +342,77 @@ export function summarizeDocumentStructure(graph: StructureGraph): {
   }
 }
 
+export interface StructureAssetInput {
+  key: string
+  mime?: string
+  alt?: string
+  source?: string
+  size_bytes?: number
+  sha256?: string
+  caption?: string
+}
+
+/**
+ * Recompute the derived structure graph and manifest metadata from persisted processed Markdown,
+ * the previous structure sidecar and stored asset metadata. Pure: no parser/GPU/storage access, so
+ * a dry-run backfill can report exactly what would change.
+ */
+export function rebuildDocumentStructure(input: {
+  processed: string
+  ext?: string
+  manifest: Record<string, any>
+  oldStructure?: StructureGraph | Record<string, any>
+  storedAssets?: StructureAssetInput[]
+}): {
+  structure: StructureGraph
+  manifest: Record<string, any>
+  summary: ReturnType<typeof summarizeDocumentStructure>
+} {
+  const manifest = JSON.parse(JSON.stringify(input.manifest))
+  const old = input.oldStructure as any
+  const byKey = new Map<string, StructureAssetInput>()
+  for (const asset of Array.isArray(manifest.assets) ? manifest.assets : []) {
+    if (asset?.key) byKey.set(String(asset.key), { ...asset, key: String(asset.key) })
+  }
+  for (const node of Array.isArray(old?.nodes) ? old.nodes : []) {
+    if (node?.type !== 'asset' || !node.asset_key) continue
+    const key = String(node.asset_key)
+    byKey.set(key, {
+      ...(byKey.get(key) ?? { key }),
+      ...(node.mime ? { mime: String(node.mime) } : {}),
+      ...(node.alt ? { alt: String(node.alt) } : {}),
+      ...(node.caption ? { caption: String(node.caption) } : {}),
+    })
+  }
+  for (const asset of input.storedAssets ?? []) {
+    const key = String(asset.key)
+    byKey.set(key, { ...(byKey.get(key) ?? { key }), ...asset, key })
+  }
+  const assets = [...byKey.values()]
+  const structure = extractDocumentGraph(input.processed, input.ext, {
+    ...(Array.isArray(old?.links) && old.links.length ? { links: old.links } : {}),
+    ...(assets.length ? { assets: assets.map((asset) => ({ key: asset.key, ...(asset.mime ? { mime: asset.mime } : {}), ...(asset.alt ? { alt: asset.alt } : {}) })) } : {}),
+  })
+  const summary = summarizeDocumentStructure(structure)
+  for (const asset of assets) {
+    const node = structure.nodes.find((candidate) => candidate.type === 'asset' && candidate.asset_key === asset.key)
+    if (node?.caption) asset.caption = node.caption
+  }
+  manifest.assets = assets.map((asset) => ({
+    key: asset.key,
+    mime: asset.mime ?? 'application/octet-stream',
+    ...(asset.size_bytes !== undefined ? { size_bytes: asset.size_bytes } : {}),
+    ...(asset.sha256 ? { sha256: asset.sha256 } : {}),
+    ...(asset.alt ? { alt: asset.alt } : {}),
+    ...(asset.source ? { source: asset.source } : {}),
+    ...(asset.caption ? { caption: asset.caption } : {}),
+  }))
+  manifest.structure_summary = summary
+  if (summary.pages > 0) manifest.pages = summary.pages
+  else delete manifest.pages
+  return { structure, manifest, summary }
+}
+
 /** Attach asset nodes and parsed links to any base graph. */
 function attachLinksAndAssets(
   graph: StructureGraph,

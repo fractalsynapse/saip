@@ -5,7 +5,7 @@
  * handle edge cases, and produce explicit edges in the structure graph.
  */
 import { describe, it, expect } from 'vitest'
-import { extractDocumentGraph, extractMarkdownStructure, extractStructure, summarizeDocumentStructure } from '../src/lib/structure-extractor.js'
+import { extractDocumentGraph, extractMarkdownStructure, extractStructure, rebuildDocumentStructure, summarizeDocumentStructure } from '../src/lib/structure-extractor.js'
 
 describe('extractMarkdownStructure — heading hierarchy', () => {
   it('produces correct depth-ordered hierarchy for nested headings', () => {
@@ -194,5 +194,28 @@ describe('structured document blocks and figure captions (#489)', () => {
     expect(graph.nodes.filter((n) => n.type === 'paragraph').some((n) => n.text?.includes('A real paragraph.'))).toBe(true)
     expect(graph.nodes.find((n) => n.type === 'asset')).toMatchObject({ asset_key: 'figure-1.png', caption: 'Figure 1: Accuracy overview.' })
     expect(summarizeDocumentStructure(graph)).toMatchObject({ headings: 1, paragraphs: 2, tables: 1, formulas: 1, page_markers: 1, pages: 2, assets: 1 })
+  })
+})
+
+
+describe('structure backfill helper (#489)', () => {
+  it('rebuilds nodes, captions, pages and summary from processed Markdown plus stored asset metadata', () => {
+    const processed = [
+      '# Title', '', 'Paragraph one.', '', '| a | b |', '| --- | --- |', '| 1 | 2 |', '',
+      '$$', 'x^2', '$$', '', '<!-- page: 2 -->', '', 'Figure 1: Caption.', '',
+      '![Image](assets/figure-1.png)', '',
+    ].join('\n')
+    const oldStructure = { nodes: [{ type: 'heading', id: 'h1', title: 'Title', char_range: [0, 7], parent: 'doc-root', children: [] }, { type: 'asset', id: 'asset-1', asset_key: 'figure-1.png', mime: 'image/png', alt: 'Image', char_range: [0, 1], parent: 'doc-root', children: [] }], links: [{ kind: 'image', target: 'assets/figure-1.png' }] }
+    const { structure, manifest, summary } = rebuildDocumentStructure({
+      processed, ext: '.pdf', manifest: { assets: [{ key: 'figure-1.png', mime: 'image/png', alt: 'Image', size_bytes: 4, sha256: 'abc' }] }, oldStructure,
+      storedAssets: [{ key: 'figure-1.png', mime: 'image/png', size_bytes: 4, sha256: 'abc' }],
+    })
+    expect(structure.nodes.some((n) => n.type === 'page' && n.page === 2)).toBe(true)
+    expect(structure.nodes.find((n) => n.type === 'table')).toMatchObject({ rows: 1, columns: 2 })
+    expect(structure.nodes.find((n) => n.type === 'formula')?.formula).toBe('x^2')
+    expect(structure.nodes.find((n) => n.type === 'asset')?.caption).toBe('Figure 1: Caption.')
+    expect(summary).toMatchObject({ pages: 2, page_markers: 1, tables: 1, formulas: 1, assets: 1 })
+    expect(manifest.pages).toBe(2)
+    expect(manifest.assets[0].caption).toBe('Figure 1: Caption.')
   })
 })

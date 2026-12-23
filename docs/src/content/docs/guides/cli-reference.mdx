@@ -533,13 +533,15 @@ providers register themselves (the first is `docling`), and the command uses the
 
 ```bash
 saip docs providers                     # registered document-operation providers
+saip docs backfill-structure arxiv-ml-methods     # dry-run; reports structure/manifest changes
+saip docs backfill-structure arxiv-ml-methods --apply  # rewrite derived structure/manifest metadata
 saip docs process arxiv-ml-methods --dry-run         # guarded collection plan, no writes
 saip docs process arxiv-ml-methods --comparison var/docling-comparison/comparison.json
 saip docs process arxiv-ml-methods --comparison var/docling-comparison/comparison.json \
   --batch-size 8 --concurrency 4 --retries 1
 ```
 
-`process` takes one or more collection names as positional arguments and uses `--run-id`, `--comparison`, `--thresholds`,
+`backfill-structure` is dry-run by default: it recomputes structure.json/manifest pages/structure_summary/asset captions for already-migrated Docling documents from retained processed Markdown, the prior structure sidecar and stored assets, without invoking Docling or touching the apply lock. `--apply` commits; it refuses while an apply lock is held. `process` takes one or more collection names as positional arguments and uses `--run-id`, `--comparison`, `--thresholds`,
 `--batch-size`, `--concurrency`, `--retries` and the fidelity threshold flags. Defaults such as
 batch size, concurrency and retries are locked in `documents.defaults` in `saip.yaml`; command flags
 override them for one invocation. `--ids` limits the selected documents.
