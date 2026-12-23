@@ -92,6 +92,7 @@ export async function knowledgeCollectionInputDigest(storage: StorageProvider, n
       return {
         id,
         hash: typeof doc?.hash === 'string' ? doc.hash : null,
+        processed_by: typeof doc?.processed_by === 'string' ? doc.processed_by : null,
         processed_key: typeof doc?.processed_key === 'string' ? doc.processed_key : null,
         source_revision: typeof doc?.source_revision === 'string' ? doc.source_revision : null,
       }

@@ -27,6 +27,11 @@ describe('durable collection input snapshots (#483)', () => {
       d2: { id: 'd2', hash: 'h2', processed_key: 'knowledge/d2/processed.md' },
     })
     expect(await knowledgeCollectionInputDigest(storage, 'knowledge')).not.toBe(first)
+
+    await write({ name: 'knowledge', kind: 'knowledge', members: ['d1'], count: 1, updated_at: '2026-03-01T00:00:00Z' }, {
+      d1: { id: 'd1', hash: 'h1', processed_by: 'pdf-docling-processor+docling-markdown-formatter', processed_key: 'knowledge/d1/processed.md' },
+    })
+    expect(await knowledgeCollectionInputDigest(storage, 'knowledge')).not.toBe(first)
   })
 
   it('writes a new snapshot only when a content digest changes and persists batch metadata', async () => {

@@ -171,6 +171,20 @@ layout-aware Docling pipeline instead of PDF.js: real section headings, paragrap
 formulas and figures survive into the processed Markdown. Without Docling configured, PDF.js remains
 the fallback and emits page-oriented text.
 
+Existing PDF collections can be re-processed with the bounded command:
+
+```bash
+node --env-file=.env inference/scripts/reprocess-arxiv-docling.mjs --dry-run
+node --env-file=.env inference/scripts/reprocess-arxiv-docling.mjs \
+  --comparison var/docling-comparison/comparison.json
+```
+
+The command uses the loaded `pdf-docling` parser through the ingestion service. It stages every
+document under `reprocess/<collection>/runs/<runId>/` and applies nothing unless all documents stage
+and the comparison summary passes the fidelity thresholds. Runs are resumable; named failures,
+pre/post collection snapshot digests and per-document parser/version/page/asset provenance are
+recorded in the run state. `--dry-run` writes nothing.
+
 #### Response
 
 ```json

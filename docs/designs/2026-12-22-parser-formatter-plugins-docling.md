@@ -100,6 +100,32 @@ Run `node --env-file=.env inference/scripts/docling-compare.mjs --check` first; 
 available use `--start` (or start the profile manually), then run without `--check` to capture the two
 default papers (`2602.07590v1` and `2603.11249v4`).
 
+## Collection re-processing
+
+`inference/scripts/reprocess-arxiv-docling.mjs` drives the bounded re-processing path in
+`inference/src/lib/collection-reprocess.ts`:
+
+- `--dry-run` selects the collection's PDF documents and reports the plan without writes or model
+  calls.
+- Non-dry-run invocation stages each document through the existing ingestion service's selected
+  `pdf-docling-processor` under `reprocess/<collection>/runs/<runId>/staged/<doc-id>/`. The live
+  index, processed Markdown, structure and assets are untouched during staging.
+- A run is resumable per document: staged documents whose source hash, parser version and preset
+  still match are reused; documents already processed by Docling are skipped unless `--force` is
+  supplied; named per-document failures are recorded and prevent apply.
+- Apply is refused unless `--comparison <path>` passes the configurable fidelity thresholds
+  (`--min-compared-papers`, `--min-semantic-headings`, `--min-heading-gain`, `--max-page-headings`,
+  `--min-table-blocks`, `--min-formula-blocks`, `--min-assets`, `--min-page-markers`; thresholds may
+  also be supplied as JSON via `--thresholds`). The comparison summary is the `comparison.json`
+  emitted by the trial harness.
+- An accepted run applies processed Markdown, structure, manifest and assets, updates the index,
+  rebuilds the collection graph and writes a `collection_reprocess` input snapshot + dirty marker.
+  State records pre/post snapshot digests, per-document parser/formatter/version/preset, page count
+  and markers, asset digests, processed/structure digests and named failures. Apply failures roll
+  back live objects and leave the collection unchanged.
+
+The durable run record is at `reprocess/<collection>/runs/<runId>/state.json`.
+
 ## Non-goals
 
 No serving-vLLM upgrade, no silent deletion/rewrite of source PDFs, no mandatory Docling dependency for

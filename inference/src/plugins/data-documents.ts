@@ -43,6 +43,7 @@ import type {
 import { BUILTIN_PROCESSORS, processorFor, type DocProcessor, type ProcessMeta, type ProcessedDoc } from '../lib/doc-processors.js'
 import { extractDocumentGraph } from '../lib/structure-extractor.js'
 import { collectionGraphKey, rebuildCollectionGraph, type GraphDocumentEntry } from '../lib/collection-graph.js'
+import { ReprocessPreviewError, type ReprocessPreview } from '../lib/reprocess-types.js'
 
 /** Filters a document's index entry against a library's selector clause. */
 function inLibrary(entry: DocIndexEntry, filter?: LibraryDefinition['filter']): boolean {
@@ -885,6 +886,89 @@ export class DataDocumentsService extends Service {
     await this.writeIndex(batch.index)
     await this.materializeLibraries()
     await this.writeCollectionManifest(collection, batch.index)
+  }
+
+  /**
+   * Run the currently selected processor for an existing document without writing live objects.
+   * Collection re-processing stages this preview, validates every document and only then applies;
+   * a failed or partial run therefore leaves the live collection untouched.
+   */
+  async previewReprocessDocument(
+    id: string,
+    options: { expectedProcessor?: string; max_bytes?: number } = {},
+  ): Promise<ReprocessPreview> {
+    const index = await this.readIndex()
+    const entry = index.documents[id]
+    if (!entry) throw new ReprocessPreviewError('document_not_found', `document not found: ${id}`)
+    if (!entry.source_key) {
+      throw new ReprocessPreviewError('source_missing', `document ${id} has no source_key; re-processing requires retained source bytes`)
+    }
+    const bytes = await this.cfg.storage.getBytes(entry.source_key)
+    if (!bytes) throw new ReprocessPreviewError('source_missing', `document ${id} source bytes are missing at ${entry.source_key}`)
+    if (options.max_bytes !== undefined && bytes.byteLength > options.max_bytes) {
+      throw new ReprocessPreviewError('too_large', `document ${id} source is ${bytes.byteLength} bytes, exceeding limit ${options.max_bytes}`)
+    }
+    const meta: ProcessMeta = {
+      sourceType: entry.source_type as ProcessMeta['sourceType'],
+      ext: entry.ext ?? this.extOf(entry.source),
+      source: entry.source,
+      ...(this.cfg.env ? { env: this.cfg.env } : {}),
+    }
+    const processor = processorFor(meta, this.processors)
+    if (!processor) throw new ReprocessPreviewError('no_processor', `no document processor accepts ${entry.source}`)
+    if (options.expectedProcessor && processor.name !== options.expectedProcessor) {
+      throw new ReprocessPreviewError(
+        'parser_not_selected',
+        `expected processor "${options.expectedProcessor}" but selected "${processor.name}" for ${id}`,
+      )
+    }
+    let processed: ProcessedDoc
+    try {
+      processed = await processor.process(new Uint8Array(bytes), meta)
+    } catch (error) {
+      const code = (error as any)?.code ?? 'parse_failed'
+      const message = (error as any)?.message ?? String(error)
+      throw new ReprocessPreviewError(String(code), message)
+    }
+    const assets = processed.assets ?? []
+    const structure = extractDocumentGraph(processed.intermediate, meta.ext, {
+      ...(processed.links ? { links: processed.links } : {}),
+      ...(assets.length > 0 ? { assets: assets.map((asset) => ({ key: asset.key, mime: asset.mime, alt: asset.alt })) } : {}),
+    })
+    const { assets: _oldAssets, frontmatter: _oldFrontmatter, ...rest } = entry
+    const manifest: Record<string, any> = {
+      ...rest,
+      processed_by: processed.processedBy,
+      ...(processed.frontmatter ? { frontmatter: processed.frontmatter } : {}),
+      ...(assets.length > 0
+        ? {
+            assets: assets.map((asset) => ({
+              key: asset.key,
+              mime: asset.mime,
+              size_bytes: asset.data.byteLength,
+              sha256: createHash('sha256').update(asset.data).digest('hex'),
+              ...(asset.alt ? { alt: asset.alt } : {}),
+              ...(asset.source ? { source: asset.source } : {}),
+            })),
+          }
+        : {}),
+    }
+    return {
+      entry,
+      processor: processor.name,
+      processedBy: processed.processedBy,
+      intermediate: processed.intermediate,
+      structure,
+      assets,
+      links: processed.links ?? [],
+      manifest,
+    }
+  }
+
+  /** Rebuild a knowledge collection's materialized graph after re-processing its documents. */
+  async rebuildCollectionGraph(name: string): Promise<void> {
+    if (!this.knowledgeCollections.has(name)) throw new Error(`unknown knowledge collection: ${name}`)
+    await this.rebuildGraph(name)
   }
 
   private async list(c: any) {
