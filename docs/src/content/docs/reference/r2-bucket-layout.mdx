@@ -118,7 +118,7 @@ Stores ingested knowledge documents used for knowledge_embedding training.
 
 | Field      | Type                                 | Description                         |
 |------------|--------------------------------------|-------------------------------------|
-| `entries`  | `Record<string, KnowledgeManifest>` | Map of knowledge ID → manifest.     |
+| `documents` | `Record<string, KnowledgeManifest>` | Map of knowledge ID → index entry/manifest. |
 | `updated_at` | `string` (ISO 8601)               | Last modification timestamp.        |
 
 ### knowledge/\<id\>/source.*
@@ -161,10 +161,25 @@ fall back to it, and no re-ingestion migration is required. New writes use `sour
 | `collections` | `string[]?`                  | Knowledge collections this document belongs to.  |
 | `origin`     | `'upload' \| 'source'?`       | Whether the bytes arrived through the Data API or a collection source. |
 | `source_revision` | `string?`                | Source revision for provenance: Git commit or versioned arxiv id. |
-| `parser` / `formatter` | `string?`             | Parser and formatter identity that produced `processed.md` (for example `pdf-docling-processor` / `docling-markdown-formatter`). |
+| `processed_by` | `string`                    | Processor identity (parser, or `parser+formatter` for a formatter pipeline) that actually produced `processed.md`; PDF.js fallback names `pdf-processor`. |
+| `parser` / `formatter` | `string?`             | Parser and formatter identity that produced `processed.md` (for example `pdf-docling-processor` / `docling-markdown-formatter`; PDF.js fallback uses `pdf-processor` / `pdfjs-page-text`). |
 | `pages`      | `number?`                     | Physical page count derived from persisted page-provenance markers. |
 | `structure_summary` | `object?`             | Counts of persisted structure elements: `headings`, `paragraphs`, `tables`, `formulas`, `figures`, `assets`, `page_markers`, `pages`. |
 | `assets`     | `object[]?`                   | Preserved image assets with `key`, `mime`, `size_bytes`, `sha256`, optional `alt`, `source` and figure `caption`. |
+| `fallback`   | `object?`                     | Present when `SAIP_PDF_PARSER=auto` fell back from pdf-docling to PDF.js: `used: true`, `reason` (named error code), `parser`, `formatter`, `docling_parser`, `docling_formatter`, optional `docling_task_id`, `docling_error` (named error with phase/task/message) and `attempts` (timings/outcomes). |
+| `processing_attempts` | `object[]?`            | Ordered parser attempts with `parser`, optional `formatter`, `started_at`, `finished_at`, `elapsed_ms`, `ok` and optional `error`. A Docling fallback has a failed `pdf-docling-processor` attempt followed by a successful `pdf-processor` attempt. |
+| `processing_errors` | `object[]?`              | Named failures retained on the document, including `code`, `message`, and when available `task_id`, `server_message`, `phase`. |
+| `processing_errors_key` | `string?`              | Storage key of the full processing-errors/fallback record (`knowledge/<id>/processing-errors.json`) when a fallback occurred. |
+
+### knowledge/\<id\>/processing-errors.json
+
+Written when a pdf-docling attempt failed and `SAIP_PDF_PARSER=auto` fell back to PDF.js. It
+contains `errors` (the named Docling failures with code/message/task/phase when available),
+`fallback` (reason, parser/formatter identities, `docling_parser`, `docling_formatter`, optional
+`docling_task_id` and `docling_error`) and `attempts` (the failed Docling attempt plus the successful
+PDF.js attempt, with timings). The same provenance is mirrored in the index entry's `fallback`,
+`processing_attempts`, `processing_errors` and `processing_errors_key` fields; the stored document
+itself is a usable PDF.js parse (`processed.md` plus `structure.json` and assets).
 
 ### knowledge/\<id\>/structure.json
 

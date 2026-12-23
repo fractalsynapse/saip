@@ -195,7 +195,11 @@ saip docs process arxiv-ml-methods \
 Each batch commits only documents verified as non-fallback Docling output, checkpoints progress per
 document and leaves PDF.js data in place for failed or unverified documents. A lock at
 `reprocess/<collection>/apply.lock.json` refuses concurrent writers; resume the same run id after
-an interruption. The GPU override may be started with multiple workers when `--concurrency` is used.
+an interruption. `--until-complete` retries remaining and failed documents until they verify or the
+run makes no further progress. The default per-document Docling deadline is 30 minutes
+(`SAIP_DOCLING_TIMEOUT_MS`); pass the provider option `--timeout-ms` for 200+ page papers that need
+longer. Resource limits and single-worker defaults are documented in
+[configuration](/saip/reference/configuration/#pdf-parser).
 
 On a constrained host, `saip arxiv trial` runs a single-paper diagnostic trial in a
 hard-capped, single-worker container (with the default two-paper headroom gate left intact) and

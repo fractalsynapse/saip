@@ -130,6 +130,55 @@ describe('runtime PDF.js fallback in auto mode (#489)', () => {
     })
   })
 
+  it('falls back when the Docling service is unavailable on submit and still stores a usable PDF.js document', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError('fetch failed')) as any
+    const { app, storage, res } = await upload({})
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    expect(body.processed_by).toBe('pdf-processor')
+    expect(body.parser).toBe('pdf-processor')
+    expect(body.formatter).toBe('pdfjs-page-text')
+    expect(body.fallback).toMatchObject({
+      used: true,
+      reason: 'docling_unreachable',
+      parser: 'pdf-processor',
+      formatter: 'pdfjs-page-text',
+      docling_parser: 'pdf-docling-processor',
+      docling_formatter: 'docling-markdown-formatter',
+      docling_error: { code: 'docling_unreachable', message: 'docling request failed: fetch failed', phase: 'submit' },
+    })
+    expect(body.fallback.docling_task_id).toBeUndefined()
+    expect(body.processing_attempts).toHaveLength(2)
+    expect(body.processing_attempts[0]).toMatchObject({
+      parser: 'pdf-docling-processor', formatter: 'docling-markdown-formatter', ok: false,
+      error: { code: 'docling_unreachable', phase: 'submit' },
+    })
+    expect(body.processing_attempts[1]).toMatchObject({ parser: 'pdf-processor', formatter: 'pdfjs-page-text', ok: true })
+    expect(body.processing_errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'docling_unreachable', message: 'docling request failed: fetch failed' }),
+    ]))
+    expect(body.error).toBeUndefined()
+
+    // The fallback is a complete document, not a rejection or an empty shell.
+    const processed = await storage.get(body.processed_key)
+    expect(processed).toContain('Hello SAIP PDF')
+    const source = await storage.getBytes(body.source_key)
+    expect(source && Buffer.from(source).equals(pdf)).toBe(true)
+    const structure = JSON.parse((await storage.get(`knowledge/${body.id}/structure.json`))!)
+    expect(structure.nodes.some((node: any) => node.type === 'heading')).toBe(true)
+    const manifest = JSON.parse((await storage.get(`knowledge/${body.id}/manifest.json`))!)
+    expect(manifest).toMatchObject({
+      processed_by: 'pdf-processor', parser: 'pdf-processor', formatter: 'pdfjs-page-text',
+      fallback: { used: true, reason: 'docling_unreachable', docling_parser: 'pdf-docling-processor' },
+    })
+    expect(await storage.get(body.processing_errors_key)).toContain('docling_unreachable')
+    expect(await storage.list('knowledge/_rejected/')).toEqual([])
+    const listed = await (await app.request('/v1/data/documents?limit=100')).json()
+    expect(listed.entries.find((entry: any) => entry.id === body.id)).toMatchObject({
+      processed_by: 'pdf-processor', fallback: { reason: 'docling_unreachable' },
+    })
+  })
+
   it('keeps docling-required mode failing visibly without a fallback', async () => {
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce(json({ task_id: 'task-required', task_status: 'pending' }))
