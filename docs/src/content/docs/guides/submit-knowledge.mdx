@@ -190,7 +190,9 @@ hard-capped, single-worker container (with the default two-paper headroom gate l
 records the cap/oom/timeout verification. Its output is marked as bounded evidence and cannot be
 used for the collection apply. It also downloads the selected Granite Docling V2 weights into the
 image's artifacts path and records the service capabilities, model-cache state, container logs and
-task failure detail in the run output.
+task failure detail in the run output. A separate warm-up probe waits for readiness/capabilities and
+loads the configured VLM preset with a tiny synthetic page before the real paper conversion, with
+its own timeout and retained warm-up logs/peak/OOM evidence.
 
 With `SAIP_PDF_PARSER=auto`, a Docling task failure, timeout, malformed result or mid-run service
 outage falls back to the local PDF.js parser on the same source bytes. The document manifest keeps

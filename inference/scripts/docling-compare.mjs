@@ -33,6 +33,12 @@ const DEFAULT_BOUNDED_OUT = 'var/docling-bounded-trial'
 const DEFAULT_BOUNDED_TIMEOUT_MS = 1_800_000
 const DEFAULT_BOUNDED_THREADS = 1
 const DEFAULT_BOUNDED_CPUS = 1
+const DEFAULT_WARMUP_TIMEOUT_MS = 600_000
+const DOCLING_IMAGE = 'quay.io/docling-project/docling-serve-cpu:v1.43.0'
+const DOCLING_MODEL_VOLUMES = {
+  'ibm-granite/granite-docling-v2-500m': 'saip-docling-granite-500m',
+  'ibm-granite/granite-docling-v2-2b': 'saip-docling-granite-2b',
+}
 const DEFAULT_MIN_AVAILABLE_MB = 12 * 1024
 const DEFAULT_MIN_FREE_VRAM_MB = 4 * 1024
 
@@ -53,6 +59,7 @@ Options:
   --bounded-mem-limit-mb <mb>  Override the bounded memory cap (default: 65% of MemAvailable+SwapFree,
                              max 6144 MiB, at least 1024 MiB, with 512 MiB host reserve)
   --timeout-ms <ms>          Bounded parser timeout (default: SAIP_DOCLING_BOUNDED_TIMEOUT_MS or 1800000)
+  --warmup-timeout-ms <ms>   Model warm-up/readiness timeout (default: SAIP_DOCLING_WARMUP_TIMEOUT_MS or 600000)
   --bounded-threads <n>      Bounded torch/OpenMP/MKL intra-op threads (default: 1; one worker stays fixed)
   --bounded-cpus <n>         Bounded CPU quota in CPUs (default: 1; memory cap stays unchanged)
   --help                     Show this help
@@ -77,6 +84,7 @@ function parseArgs(argv) {
     boundedThreads: Number(process.env.SAIP_DOCLING_BOUNDED_THREADS || DEFAULT_BOUNDED_THREADS),
     boundedCpus: Number(process.env.SAIP_DOCLING_BOUNDED_CPUS || DEFAULT_BOUNDED_CPUS),
     timeoutMs: undefined, outExplicit: false, idsExplicit: false,
+    warmupTimeoutMs: Number(process.env.SAIP_DOCLING_WARMUP_TIMEOUT_MS || DEFAULT_WARMUP_TIMEOUT_MS),
     check: false, start: false,
   }
   for (let i = 0; i < argv.length; i++) {
@@ -91,6 +99,7 @@ function parseArgs(argv) {
     else if (arg === '--bounded') args.bounded = true
     else if (arg === '--bounded-mem-limit-mb') args.boundedMemLimitMB = Number(next())
     else if (arg === '--timeout-ms') args.timeoutMs = Number(next())
+    else if (arg === '--warmup-timeout-ms') args.warmupTimeoutMs = Number(next())
     else if (arg === '--bounded-threads') args.boundedThreads = Number(next())
     else if (arg === '--bounded-cpus') args.boundedCpus = Number(next())
     else if (arg === '--ids') { args.ids = next(); args.idsExplicit = true }
@@ -125,6 +134,7 @@ function parseArgs(argv) {
   if (!args.ids.length) throw new Error('at least one arXiv source revision is required')
   if (!Number.isFinite(args.minAvailableMB) || args.minAvailableMB < 0) throw new Error('invalid --min-available-mb')
   if (!Number.isFinite(args.minFreeVramMB) || args.minFreeVramMB < 0) throw new Error('invalid --min-free-vram-mb')
+  if (!Number.isFinite(args.warmupTimeoutMs) || args.warmupTimeoutMs <= 0) throw new Error('invalid --warmup-timeout-ms')
   return args
 }
 
@@ -242,6 +252,7 @@ async function startService(args, envOverrides = {}, options = {}) {
     env: { ...process.env, SAIP_DOCLING_PORT: process.env.SAIP_DOCLING_PORT || port, ...envOverrides },
   })
   if (result.status !== 0) throw new Error(`docker compose failed with exit ${result.status}`)
+  if (options.waitReady === false) return true
   return serviceReady(args.baseUrl, Number(process.env.SAIP_DOCLING_READY_TIMEOUT_MS || 900_000), options.abortCheck)
 }
 
@@ -463,6 +474,73 @@ function ensureModelWeights(id, args) {
   return record
 }
 
+/**
+ * Prepare the Granite model in its persistent artifacts-path volume before the Docling container
+ * starts. With DOCLING_SERVE_DEFAULT_PIPELINE=vlm the server warms the preset at boot, so the
+ * weights must already exist before startup; a one-off capped container performs only the download.
+ */
+function ensureModelWeightsBeforeStart(args, capMB) {
+  const repo = MODEL_REPOS_BY_PRESET[args.preset]
+  if (!repo) return { skipped: true, reason: `preset ${args.preset} has no known HF repo mapping` }
+  const volume = DOCLING_MODEL_VOLUMES[repo]
+  if (!volume) return { skipped: true, reason: `no persistent model volume mapped for ${repo}`, repo }
+  const cap = Number.isFinite(capMB) && capMB > 0
+    ? capMB
+    : Number(process.env.SAIP_DOCLING_BOOTSTRAP_MEM_LIMIT_MB || 8192)
+  const modelDir = `/opt/app-root/src/.cache/docling/models/${repo.replace('/', '--')}`
+  const runArgs = [
+    'run', '--rm', '--user', '0',
+    '--memory', `${cap}m`, '--memory-swap', `${cap}m`, '--cpus', '1',
+    '--entrypoint', 'sh',
+    '-e', 'HF_HOME=/cache/huggingface',
+    '-v', 'saip-docling-cache:/cache/huggingface',
+    '-v', `${volume}:${modelDir}`,
+    DOCLING_IMAGE,
+  ]
+  const started = Date.now()
+  const checkScript = `test -f '${modelDir}/config.json' && test -f '${modelDir}/model.safetensors' && test -f '${modelDir}/tokenizer.json'`
+  const check = spawnSync('docker', [...runArgs, '-c', checkScript], { encoding: 'utf8', timeout: 120_000 })
+  if (check.status === 0) {
+    return { repo, volume, modelDir, presentBefore: true, downloaded: false, elapsed_ms: Date.now() - started }
+  }
+  console.error(`Preparing ${repo} in volume ${volume} before Docling startup ...`)
+  const script = [
+    `mkdir -p '${modelDir}' /cache/huggingface`,
+    `chown -R 1001:0 '${modelDir}' /cache/huggingface`,
+    `/opt/app-root/bin/docling-tools models download-hf-repo '${repo}' -o '/opt/app-root/src/.cache/docling/models'`,
+    'status=$?',
+    `chown -R 1001:0 '${modelDir}' /cache/huggingface`,
+    'exit $status',
+  ].join('; ')
+  const result = spawnSync('docker', [...runArgs, '-c', script], {
+    encoding: 'utf8',
+    timeout: Number(process.env.SAIP_DOCLING_MODEL_DOWNLOAD_TIMEOUT_MS || 900_000),
+    maxBuffer: 16 * 1024 * 1024,
+  })
+  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim().slice(-8_000)
+  const timedOut = result.error?.code === 'ETIMEDOUT'
+  const verify = spawnSync('docker', [...runArgs, '-c', checkScript], { encoding: 'utf8', timeout: 120_000 })
+  const presentAfter = verify.status === 0
+  const record = {
+    repo, volume, modelDir, presentBefore: false, downloaded: true,
+    downloadStatus: result.status,
+    timedOut,
+    output: output || undefined,
+    presentAfter,
+    elapsed_ms: Date.now() - started,
+  }
+  if (timedOut) {
+    throw Object.assign(new Error(`model download for ${repo} timed out`), { code: 'model_download_timeout', modelBootstrap: record })
+  }
+  if (result.status !== 0 || !presentAfter) {
+    throw Object.assign(
+      new Error(`could not prepare model weights ${repo} in ${volume}: ${output.slice(-1_500) || `exit ${result.status}`}`),
+      { code: 'model_weights_unavailable', modelBootstrap: record },
+    )
+  }
+  return record
+}
+
 function summarizeDiagnostics(info, args, pdfjsMetric) {
   const capabilities = info?.capabilities ?? {}
   const stages = capabilities.stages ?? {}
@@ -508,6 +586,28 @@ async function fetchAllDocuments(args) {
     if ((page.entries ?? []).length < 1000) break
   }
   return all
+}
+
+async function loadDocumentEntries(args) {
+  try {
+    return await fetchAllDocuments(args)
+  } catch (gatewayError) {
+    // The live gateway may be down/restarting while the R2 bucket is reachable. The bounded trial
+    // only needs source metadata and bytes, so read the same knowledge index directly from R2.
+    console.error(`gateway index unavailable (${gatewayError?.message ?? gatewayError}); reading knowledge/_index.json from R2`)
+    const { R2StorageProvider } = await import('../../shared/dist/index.js')
+    const storage = new R2StorageProvider({
+      endpoint: process.env.SAIP_R2_ENDPOINT,
+      bucket: process.env.SAIP_R2_BUCKET,
+      accessKeyId: process.env.SAIP_R2_ACCESS_KEY_ID,
+      secretAccessKey: process.env.SAIP_R2_SECRET_ACCESS_KEY,
+    })
+    const raw = await storage.get('knowledge/_index.json')
+    if (!raw) throw new Error('knowledge/_index.json is missing from R2')
+    const documents = JSON.parse(raw)?.documents
+    if (!documents || typeof documents !== 'object') throw new Error('knowledge/_index.json has no documents map')
+    return Object.values(documents)
+  }
 }
 
 async function sourcePdf(rev, entries) {
@@ -637,6 +737,145 @@ function captureRecord(capture, metric, assetKeys) {
   }
 }
 
+function warmupPdfBytes() {
+  const content = 'BT /F1 12 Tf 20 100 Td (SAIP Docling model warm-up.) Tj ET\n'
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}endstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]
+  const parts = ['%PDF-1.4\n']
+  const offsets = []
+  let offset = Buffer.byteLength(parts[0])
+  for (let i = 0; i < objects.length; i++) {
+    offsets.push(offset)
+    const body = `${i + 1} 0 obj\n${objects[i]}\nendobj\n`
+    parts.push(body)
+    offset += Buffer.byteLength(body)
+  }
+  const xrefOffset = offset
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  for (const value of offsets) xref += `${String(value).padStart(10, '0')} 00000 n \n`
+  xref += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`
+  parts.push(xref)
+  return new TextEncoder().encode(parts.join(''))
+}
+
+/**
+ * Wait for docling-serve readiness/capabilities, then force the configured VLM preset to initialize
+ * with a tiny synthetic PDF before the real paper conversion. docling-serve v1.43.0 exposes
+ * /ready and /v1/capabilities but no per-preset loaded-state endpoint; the synthetic warm-up task
+ * and its logs/task id are the observable model-load signal. Peak memory/OOM and logs are retained.
+ */
+async function warmupDocling(args, capMB, timeoutMs, abortCheck) {
+  const started = Date.now()
+  const deadline = started + timeoutMs
+  let ready = false
+  let readyStatus = null
+  let info = null
+  let lastError = null
+  let aborted = null
+  let warmupTask = null
+  let warmupFailure = null
+  while (Date.now() < deadline) {
+    if (abortCheck) {
+      const reason = abortCheck()
+      if (reason) { aborted = reason; break }
+    }
+    try {
+      if (!info) {
+        try { info = await serviceDiagnosticInfo(args) } catch (error) { lastError = error?.message ?? String(error) }
+      }
+      const response = await fetch(`${args.baseUrl}/ready`, { signal: AbortSignal.timeout(5_000) })
+      readyStatus = response.status
+      if (response.ok) { ready = true; break }
+      if (response.status !== 503) lastError = `/ready returned ${response.status}`
+    } catch (error) {
+      lastError = error?.message ?? String(error)
+    }
+    await sleep(5_000)
+  }
+  if (!aborted && ready) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) {
+      warmupFailure = { code: 'docling_warmup_timeout', message: `model warm-up did not finish within ${timeoutMs} ms` }
+    } else {
+      try {
+        const { convertPdfWithDocling } = await import('../../knowledge-parsers/lib/docling-client.js')
+        const env = {
+          ...process.env,
+          SAIP_PDF_PARSER: 'docling',
+          SAIP_DOCLING_BASE_URL: args.baseUrl,
+          SAIP_DOCLING_VLM_PRESET: args.preset,
+          SAIP_DOCLING_TIMEOUT_MS: String(Math.max(1_000, remaining)),
+          SAIP_DOCLING_POLL_MS: process.env.SAIP_DOCLING_POLL_MS || '1000',
+        }
+        const response = await convertPdfWithDocling(warmupPdfBytes(), {
+          sourceType: 'document', source: 'saip-docling-warmup.pdf', ext: '.pdf',
+        }, env)
+        const taskId = response?.__saipTaskId ?? response?.task_id ?? null
+        warmupTask = { task_id: taskId, model_loaded: Boolean(response?.document), bytes: response?.document?.md_content?.length ?? 0 }
+      } catch (error) {
+        const taskId = typeof error?.taskId === 'string'
+          ? error.taskId
+          : (typeof error?.task_id === 'string' ? error.task_id : null)
+        warmupTask = {
+          task_id: taskId,
+          model_loaded: false,
+          error: {
+            code: error?.code ?? 'docling_warmup_failed',
+            message: error?.message ?? String(error),
+            ...(taskId ? { task_id: taskId } : {}),
+            ...(error?.serverMessage ? { server_message: error.serverMessage } : {}),
+            ...(error?.phase ? { phase: error.phase } : {}),
+          },
+        }
+        warmupFailure = warmupTask.error
+      }
+    }
+  }
+  const durationMs = Date.now() - started
+  const container = inspectContainerResource(capMB)
+  const logs = containerLogTail(container.id ?? composeContainerId())
+  let failure = aborted
+    ? { code: 'docling_warmup_aborted', message: aborted }
+    : (ready ? null : {
+        code: 'docling_warmup_timeout',
+        message: `model warm-up did not report ready within ${timeoutMs} ms at ${args.baseUrl}/ready${lastError ? ` (${lastError})` : ''}`,
+      })
+  if (!failure && warmupFailure) failure = warmupFailure
+  if (container.found && !container.verification.ok) {
+    const failures = container.verification.failures
+    const resource = failures.find((item) => /oom|exceeded|cap/.test(item.code))
+    if (!failure || resource) {
+      failure = {
+        code: resource?.code ?? failures[0]?.code ?? 'docling_warmup_cap_verification_failed',
+        message: failures.map((item) => `${item.code}: ${item.message}`).join('; '),
+      }
+    }
+  }
+  return {
+    ok: !failure,
+    timeout_ms: timeoutMs,
+    duration_ms: durationMs,
+    ready,
+    ready_status: readyStatus,
+    last_error: lastError ?? undefined,
+    info,
+    capabilities: info?.capabilities,
+    version: info?.version ?? null,
+    warmup_task: warmupTask,
+    peak_mb: container.found ? container.verification.peakMB ?? container.cgroup.memoryPeakBytes / (1024 * 1024) : null,
+    oom_killed: container.found ? container.verification.oomKilled : null,
+    oom_kill_events: container.found ? container.cgroup.oomKillEvents : null,
+    container,
+    logs,
+    failure: failure ?? undefined,
+  }
+}
+
 async function runBoundedTrial(args, report) {
   const rev = args.ids[0]
   const outDir = resolve(repoRoot, args.out)
@@ -671,11 +910,12 @@ async function runBoundedTrial(args, report) {
   let diagnostics = null
   let capabilitiesError = null
   let modelBootstrap = null
+  let warmup = null
   let failure = null
   let containerAttempted = false
   const timeout = (error) => /timeout|timed out|aborted|aborterror/i.test(String(error?.message ?? error))
   try {
-    const entries = await fetchAllDocuments(args)
+    const entries = await loadDocumentEntries(args)
     const source = await sourcePdf(rev, entries)
     entryInfo = source.entry
     bytes = source.bytes
@@ -692,10 +932,16 @@ async function runBoundedTrial(args, report) {
       failure = { code: 'pdfjs_baseline_failed', message: String(error?.message ?? error) }
     }
 
+    modelBootstrap = ensureModelWeightsBeforeStart(args, report.capMB)
     containerAttempted = true
-    const ready = await startService(args, boundedEnv, { forceRecreate: true, abortCheck: containerAbortCheck })
-    if (!ready) throw Object.assign(new Error(`bounded Docling service did not become ready at ${args.baseUrl}/ready`), { code: 'bounded_service_not_ready' })
-    before = inspectContainerResource(report.capMB)
+    const started = await startService(args, boundedEnv, { forceRecreate: true, waitReady: false })
+    if (!started) throw Object.assign(new Error('bounded Docling container did not start'), { code: 'bounded_service_not_ready' })
+    warmup = await warmupDocling(args, report.capMB, args.warmupTimeoutMs, containerAbortCheck)
+    if (!warmup.ok) {
+      const warmupFailure = warmup.failure ?? { code: 'docling_warmup_failed', message: 'model warm-up failed' }
+      throw Object.assign(new Error(warmupFailure.message), { code: warmupFailure.code })
+    }
+    before = warmup.container ?? inspectContainerResource(report.capMB)
     if (!before.verification.ok) {
       throw Object.assign(
         new Error(`bounded cap verification failed before conversion: ${before.verification.failures.map((item) => `${item.code}: ${item.message}`).join('; ')}`),
@@ -703,9 +949,9 @@ async function runBoundedTrial(args, report) {
       )
     }
     try {
-      const info = await serviceDiagnosticInfo(args)
+      const info = warmup.info ?? await serviceDiagnosticInfo(args)
       const modelCache = containerModelCache(before.id)
-      diagnostics = { ...summarizeDiagnostics(info, args, pdfjs?.metric), modelCache }
+      diagnostics = { ...summarizeDiagnostics(info, args, pdfjs?.metric), modelCache, modelBootstrap }
       if (diagnostics.presetSupported === false) {
         throw Object.assign(
           new Error(`VLM preset ${args.preset} is not advertised by the service; supported: ${diagnostics.vlmPresets.join(', ') || 'none'}`),
@@ -730,8 +976,6 @@ async function runBoundedTrial(args, report) {
           { code: 'document_size_limit_exceeded' },
         )
       }
-      modelBootstrap = ensureModelWeights(before.id, args)
-      diagnostics = { ...diagnostics, modelBootstrap, modelCache: containerModelCache(before.id) }
     } catch (error) {
       if (error?.modelBootstrap) modelBootstrap = error.modelBootstrap
       if (error?.code) throw error
@@ -743,6 +987,7 @@ async function runBoundedTrial(args, report) {
     docling = captureRecord(capture, metric, assetKeys)
     rows.push(summaryRow(rev, 'docling', metric, capture.elapsedMs, capture.manifest.processed_by))
   } catch (error) {
+    if (error?.modelBootstrap) modelBootstrap = error.modelBootstrap
     const code = error?.code && error.code !== 'bounded_container_aborted'
       ? String(error.code)
       : (timeout(error) ? 'bounded_timeout' : 'bounded_conversion_failed')
@@ -756,7 +1001,11 @@ async function runBoundedTrial(args, report) {
     }
   }
 
-  let outcome = failure ? 'conversion_failure' : 'success'
+  const warmupFailed = Boolean(failure) && (
+    (warmup && !warmup.ok) || /^(model_|docling_warmup)/.test(String(failure.code))
+  )
+  if (failure) failure = { ...failure, stage: warmupFailed ? 'warmup' : 'conversion' }
+  let outcome = failure ? (warmupFailed ? 'warmup_failure' : 'conversion_failure') : 'success'
   if (after && !after.verification.ok) {
     outcome = 'resource_failure'
     const failures = after.verification.failures
@@ -790,6 +1039,7 @@ async function runBoundedTrial(args, report) {
     diagnostics,
     diagnosticsError: capabilitiesError ?? undefined,
     modelBootstrap,
+    warmup,
     container: { before, after, cleanup, logs },
     outcome,
     failure: failure ?? undefined,
@@ -800,6 +1050,7 @@ async function runBoundedTrial(args, report) {
     capabilities: diagnostics.capabilities, version: diagnostics.version,
   }, null, 2))
   if (logs) writeFileSync(join(outDir, 'container.log'), logs)
+  if (warmup?.logs) writeFileSync(join(outDir, 'warmup.log'), warmup.logs)
   writeFileSync(join(outDir, 'comparison.json'), JSON.stringify({
     generatedAt: stamp, preset: args.preset, bounded: true, fullComparison: false, papers: [paper],
   }, null, 2))
@@ -809,9 +1060,11 @@ async function runBoundedTrial(args, report) {
     `Preflight: MemAvailable ${report.availableMB} MiB + SwapFree ${report.swapFreeMB} MiB; budget ${report.budgetMB} MiB; mode **bounded**; timeout **${args.timeoutMs} ms**; CPUs **${args.boundedCpus}**; intra-op threads **${args.boundedThreads}** (one worker); outcome **${outcome}**.`, '',
     `Diagnostics: VLM presets [${(diagnostics?.vlmPresets ?? []).join(', ')}]; requested \`${args.preset}\` supported=${String(diagnostics?.presetSupported)}; pipeline vlm allowed=${String(diagnostics?.pipelineAllowed)}; model-cache matches ${JSON.stringify(diagnostics?.modelCache?.matches ?? diagnostics?.modelCache?.error ?? [])}; capabilitiesError=${capabilitiesError ?? 'none'}.`, '',
     `Model bootstrap: repo=${modelBootstrap?.repo ?? 'n/a'} downloaded=${String(modelBootstrap?.downloaded ?? false)} status=${String(modelBootstrap?.downloadStatus ?? 'n/a')} presentAfter=${String(modelBootstrap?.presentAfter ?? modelBootstrap?.presentBefore ?? false)} outputTail=${JSON.stringify((modelBootstrap?.output ?? '').slice(-300))}`, '',
+    `Warm-up: timeout=${warmup?.timeout_ms ?? 'n/a'} ms duration=${warmup?.duration_ms ?? 'n/a'} ms ready=${String(warmup?.ready ?? false)} status=${String(warmup?.ready_status ?? 'n/a')} model_loaded=${String(warmup?.warmup_task?.model_loaded ?? false)} task_id=${warmup?.warmup_task?.task_id ?? 'n/a'} peak=${warmup?.peak_mb ?? 'n/a'} MiB OOMKilled=${String(warmup?.oom_killed ?? 'n/a')} oom_kill_events=${String(warmup?.oom_kill_events ?? 'n/a')} failure=${warmup?.failure?.code ?? 'none'}`, '',
     ...rows, '',
     failure ? `Failure: \`${failure.code}\` — ${failure.message}` : 'No conversion or resource failure was recorded.',
     '',
+    ...(warmup?.logs ? ['Warm-up log excerpt:', '', '```', ...warmup.logs.split('\n').slice(-60), '```', ''] : []),
     ...(logs ? ['Container log excerpt:', '', '```', ...logs.split('\n').slice(-60), '```', ''] : []),
     'This single-paper, hard-capped, single-worker trial is diagnostic evidence only. It does **not** satisfy the default two-paper full-headroom comparison gate and must not be passed to the collection re-processing apply.',
     '',
@@ -830,6 +1083,8 @@ async function main() {
   if (!report.ok) process.exit(2)
   if (args.bounded) process.exit(await runBoundedTrial(args, report))
   if (args.start) {
+    const bootstrap = ensureModelWeightsBeforeStart(args, undefined)
+    if (bootstrap.downloaded) console.error(`Prepared ${bootstrap.repo} in ${bootstrap.volume} before Docling startup.`)
     const ready = await startService(args)
     if (!ready) throw new Error(`Docling service did not become ready at ${args.baseUrl}/ready`)
   }
@@ -844,7 +1099,7 @@ async function main() {
 
   const outDir = resolve(repoRoot, args.out)
   mkdirSync(outDir, { recursive: true })
-  const entries = await fetchAllDocuments(args)
+  const entries = await loadDocumentEntries(args)
   const rows = ['| Paper | Parser | processedBy | semantic headings | page headings | page markers | table blocks | pipe rows | formula blocks | LaTeX commands | assets | image links | fallback | ms |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|']
   const evidence = []
   for (const rev of args.ids) {

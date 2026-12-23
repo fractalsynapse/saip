@@ -126,6 +126,15 @@ apply still require it. Bounded mode instead:
   `restart: no`, and removes its container after the trial; torch/OpenMP/MKL intra-op threads
   and the CPU quota default to one and can be raised with `--bounded-threads`/`--bounded-cpus`
   while the memory cap stays unchanged;
+- prepares the selected Granite Docling V2 weights in the persistent artifacts-path volume before
+  startup (a one-off capped `docling-tools` container; the running service is not started while the
+  weights are missing). After startup it polls `/ready` and `/v1/capabilities`; because
+  docling-serve v1.43.0 exposes no per-preset loaded-state endpoint, it then runs a one-page
+  synthetic-PDF warm-up task with the configured VLM preset and treats task success plus the
+  `VlmConvertModel initialized` log line as the model-loaded signal. Warm-up has its own
+  `--warmup-timeout-ms`/`SAIP_DOCLING_WARMUP_TIMEOUT_MS` budget and records duration, cgroup peak,
+  `OOMKilled`, `oom_kill` events, task id and retained log excerpt; conversion starts only after it
+  succeeds;
 - converts only `2602.07590v1` with a timeout (`--timeout-ms` or
   `SAIP_DOCLING_BOUNDED_TIMEOUT_MS`, default 1800000 ms);
 - queries `/v1/capabilities` and `/version` for the allowed VLM presets, pipelines and page/size
@@ -142,7 +151,10 @@ apply still require it. Bounded mode instead:
   `container_memory_limit_not_applied`, `cgroup_memory_limit_unverified`,
   `memory_usage_exceeded_cap`, `memory_cap_oom_killed` or `bounded_timeout` (one 4 KiB kernel
   page of cgroup peak accounting is tolerated, and reported in the evidence);
-- writes `var/docling-bounded-trial/bounded-trial.json`, `comparison.json` and `SUMMARY.md`.
+- writes `var/docling-bounded-trial/bounded-trial.json`, `comparison.json`, `SUMMARY.md`,
+  `capabilities.json`, `warmup.log` and `container.log`; model-load failures are reported as
+  `warmup_failure`, conversion failures as `conversion_failure`, and cap/OOM failures as
+  `resource_failure`.
   The comparison is marked `bounded: true` / `fullComparison: false`; collection re-processing
   rejects such a summary (a single capped single-worker run is not acceptable quality evidence).
 
