@@ -17,7 +17,7 @@ describe('document operations provider registry (#489)', () => {
       },
     })
     expect(ctx.documentOperations!.listProviders()).toEqual([{
-      name: 'alternative', description: 'fake backend', capabilities: ['compare', 'reprocess'],
+      name: 'alternative', description: 'fake backend', capabilities: ['compare', 'reprocess'], options: [],
     }])
     expect(ctx.documentOperations!.resolveProvider()?.name).toBe('alternative')
     expect(await ctx.documentOperations!.compare('alternative', { ids: ['rev'] })).toBe(0)
@@ -34,5 +34,15 @@ describe('document operations provider registry (#489)', () => {
     ctx.documentOperations!.register({ name: 'two', compare: async () => 0 })
     expect(ctx.documentOperations!.resolveProvider()).toBeUndefined()
     expect(ctx.documentOperations!.listProviders().map((p) => p.name)).toEqual(['one', 'two'])
+  })
+
+  it('resolves configured defaults and provider selection from the service config', async () => {
+    const ctx = new Context()
+    await ctx.plugin(DocumentOperationsService, { defaultProvider: 'one', defaults: { batchSize: 4 } })
+    ctx.documentOperations!.register({ name: 'one', compare: async () => 0 })
+    ctx.documentOperations!.register({ name: 'two', compare: async () => 0 })
+    expect(ctx.documentOperations!.resolveProvider()?.name).toBe('one')
+    expect(ctx.documentOperations!.defaultProvider()).toBe('one')
+    expect(ctx.documentOperations!.defaultsForOperations()).toEqual({ batchSize: 4 })
   })
 })

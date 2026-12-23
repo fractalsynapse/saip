@@ -42,6 +42,57 @@ function thresholdsFromOptions(options: Record<string, unknown>): { thresholds: 
   return { thresholds, raw }
 }
 
+
+const toCamel = (value: string) => value.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
+
+/** Parse arbitrary provider flags from commander's unparsed args using the provider's descriptors. */
+export function parseProviderOptions(rawArgs: string[], provider: any): Record<string, unknown> {
+  const descriptors = provider.options ?? []
+  const byName = new Map<string, any>()
+  const byFlag = new Map<string, any>()
+  for (const descriptor of descriptors) {
+    byName.set(descriptor.name, descriptor)
+    byFlag.set(descriptor.flag ?? String(descriptor.name).replace(/[A-Z]/g, (c: string) => `-${c.toLowerCase()}`), descriptor)
+  }
+  const out: Record<string, unknown> = {}
+  const tokens = rawArgs.slice(1)
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]
+    if (!token.startsWith('--')) throw new Error(`unexpected argument: ${token}`)
+    let name = token.slice(2)
+    let inline: string | undefined
+    const eq = name.indexOf('=')
+    if (eq >= 0) { inline = name.slice(eq + 1); name = name.slice(0, eq) }
+    let negated = false
+    if (name.startsWith('no-')) { negated = true; name = name.slice(3) }
+    const descriptor = byFlag.get(name) ?? byName.get(toCamel(name))
+    if (!descriptor) {
+      const supported = descriptors.map((d: any) => `--${d.flag ?? String(d.name).replace(/[A-Z]/g, (c: string) => `-${c.toLowerCase()}`)}`).join(', ')
+      throw new Error(`unknown option --${name} for provider "${provider.name}"${supported ? `; supported: ${supported}` : ''}`)
+    }
+    let value: unknown
+    if (negated) value = false
+    else if (inline !== undefined) value = inline
+    else if (tokens[i + 1] !== undefined && !tokens[i + 1].startsWith('--')) { value = tokens[i + 1]; i += 1 }
+    else value = true
+    if (descriptor.type === 'boolean') {
+      if (typeof value === 'string') {
+        if (value !== 'true' && value !== 'false') throw new Error(`--${name} expects true or false`)
+        value = value === 'true'
+      }
+      value = Boolean(value)
+    } else if (descriptor.type === 'number') {
+      const n = Number(value)
+      if (!Number.isFinite(n)) throw new Error(`--${name} expects a number`)
+      value = n
+    } else {
+      if (typeof value !== 'string') throw new Error(`--${name} expects a value`)
+    }
+    out[descriptor.name] = value
+  }
+  return out
+}
+
 function printReprocessResult(ui: any, result: any): void {
   const body = JSON.stringify({
     ok: result.ok, status: result.status, collection: result.collection, runId: result.runId,
@@ -83,9 +134,9 @@ const spec: CommandSpec = {
   description: 'Compare document providers and re-process knowledge collections',
   positional: '<action>',
   positionalDescription: 'compare, bounded, check, reprocess, or providers',
+  allowUnknownOptions: true,
   options: [
     { flag: '--provider <name>', description: 'Document-operation provider (default: the only registered provider)' },
-    { flag: '--provider-options <json>', description: 'Provider-specific settings as JSON' },
     { flag: '--ids <ids>', description: 'Source revisions or document ids (comma-separated)' },
     { flag: '--out <dir>', description: 'Comparison evidence output directory' },
     { flag: '--collection <name>', description: 'Knowledge collection for reprocess (default: arxiv-ml-methods)' },
@@ -107,7 +158,7 @@ const spec: CommandSpec = {
     { flag: '--concurrency <n>', description: 'Concurrent staging requests inside a batch' },
     { flag: '--retries <n>', description: 'Per-document staging retries' },
   ],
-  action: async (ctx: Context, options: Record<string, unknown>, positional?: string[]) => {
+  action: async (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => {
     const ui = (ctx as any).ui
     const action = positional?.[0]
     if (!action || !['compare', 'bounded', 'check', 'reprocess', 'providers'].includes(action)) {
@@ -122,21 +173,26 @@ const spec: CommandSpec = {
     if (action === 'providers') {
       const providers = operations.listProviders()
       ui?.show({ kind: 'raw', lines: providers.length
-        ? providers.map((provider: any) => `${provider.name}${provider.description ? ` — ${provider.description}` : ''} (${provider.capabilities.join(', ')})`)
+        ? providers.flatMap((provider: any) => [
+            `${provider.name}${provider.description ? ` — ${provider.description}` : ''} (${provider.capabilities.join(', ')})`,
+            ...(provider.options?.length ? [`  options: ${provider.options.map((option: any) => `--${option.flag ?? String(option.name).replace(/[A-Z]/g, (c: string) => `-${c.toLowerCase()}`)} <${option.type}>`).join(', ')}`] : []),
+          ])
         : ['no document-operation providers registered'] })
       return
     }
     const providers = operations.listProviders()
+    const configuredProvider = operations.defaultProvider?.()
     const providerName = options.provider
       ? String(options.provider)
-      : (providers.length === 1 ? providers[0].name : undefined)
+      : (configuredProvider ?? (providers.length === 1 ? providers[0].name : undefined))
     if (!providerName) {
       throw new Error(providers.length === 0
         ? 'no document-operation providers registered'
         : `multiple document-operation providers registered (${providers.map((provider: any) => provider.name).join(', ')}); pass --provider`)
     }
-    const extraProviderOptions = options.providerOptions ? JSON.parse(String(options.providerOptions)) : {}
-    const providerOptions = { ...extraProviderOptions }
+    const provider = operations.getProvider(providerName)
+    if (!provider) throw new Error(`document-operation provider "${providerName}" is not registered`)
+    const providerOptions = parseProviderOptions(rawArgs ?? [], provider)
     if (action === 'compare' || action === 'bounded' || action === 'check') {
       const code = await operations.compare(providerName, {
         ids: options.ids ? String(options.ids).split(',').map((id) => id.trim()).filter(Boolean) : undefined,
@@ -150,21 +206,24 @@ const spec: CommandSpec = {
     }
 
 
-    const comparison = options.comparison ? JSON.parse(readFileSync(String(options.comparison), 'utf8')) : undefined
+    const defaults = operations.defaultsForOperations?.() ?? {}
+    const comparisonPath = options.comparison ?? defaults.comparison
+    const comparison = comparisonPath ? JSON.parse(readFileSync(String(comparisonPath), 'utf8')) : undefined
     const { thresholds } = thresholdsFromOptions(options)
-    const batchSize = options.batchSize === undefined ? undefined : Number(options.batchSize)
+    const mergedThresholds = { ...(defaults.thresholds && typeof defaults.thresholds === 'object' ? defaults.thresholds : {}), ...thresholds }
+    const batchSize = options.batchSize !== undefined ? Number(options.batchSize) : (defaults.batchSize !== undefined ? Number(defaults.batchSize) : undefined)
     const request = {
-      collection: String(options.collection ?? 'arxiv-ml-methods'),
-      runId: options.runId ? String(options.runId) : undefined,
-      dryRun: Boolean(options.dryRun),
+      collection: String(options.collection ?? defaults.collection ?? 'arxiv-ml-methods'),
+      runId: options.runId ? String(options.runId) : (defaults.runId ? String(defaults.runId) : undefined),
+      dryRun: options.dryRun !== undefined ? Boolean(options.dryRun) : Boolean(defaults.dryRun),
       onlyIds: options.ids ? String(options.ids).split(',').map((id) => id.trim()).filter(Boolean) : undefined,
       comparison,
-      thresholds,
-      force: Boolean(options.force),
-      max_bytes: options.maxBytes === undefined ? undefined : Number(options.maxBytes),
+      thresholds: mergedThresholds,
+      force: options.force !== undefined ? Boolean(options.force) : Boolean(defaults.force),
+      max_bytes: options.maxBytes !== undefined ? Number(options.maxBytes) : (defaults.maxBytes !== undefined ? Number(defaults.maxBytes) : undefined),
       batchSize,
-      concurrency: options.concurrency === undefined ? undefined : Number(options.concurrency),
-      retries: options.retries === undefined ? undefined : Number(options.retries),
+      concurrency: options.concurrency !== undefined ? Number(options.concurrency) : (defaults.concurrency !== undefined ? Number(defaults.concurrency) : undefined),
+      retries: options.retries !== undefined ? Number(options.retries) : (defaults.retries !== undefined ? Number(defaults.retries) : undefined),
       providerOptions,
     }
     const result = await operations.reprocess(providerName, request)

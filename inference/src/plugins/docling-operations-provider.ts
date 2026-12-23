@@ -18,6 +18,7 @@ export interface DoclingOperationsProviderConfig {
   storage: StorageProvider
   configPath: string
   env: Record<string, string | undefined>
+  options?: Record<string, unknown>
 }
 
 /** Translate the generic compare request plus provider options into Docling harness arguments. */
@@ -50,13 +51,14 @@ async function reprocessWithDocling(
   request: DocumentReprocessRequest,
 ) {
   const { providerOptions = {}, ...rest } = request
+  const mergedOptions = { ...(cfg.options ?? {}), ...providerOptions }
   const { createApp } = await import('../index.js')
   const env = {
     ...cfg.env,
     ...process.env,
     SAIP_PDF_PARSER: 'docling',
-    SAIP_DOCLING_BASE_URL: String(providerOptions.baseUrl ?? cfg.env.SAIP_DOCLING_BASE_URL ?? 'http://127.0.0.1:5001'),
-    SAIP_DOCLING_VLM_PRESET: String(providerOptions.preset ?? cfg.env.SAIP_DOCLING_VLM_PRESET ?? 'granite_docling_v2_500m'),
+    SAIP_DOCLING_BASE_URL: String(mergedOptions.baseUrl ?? cfg.env.SAIP_DOCLING_BASE_URL ?? 'http://127.0.0.1:5001'),
+    SAIP_DOCLING_VLM_PRESET: String(mergedOptions.preset ?? cfg.env.SAIP_DOCLING_VLM_PRESET ?? 'granite_docling_v2_500m'),
   }
   const app = await createApp({ configPath: cfg.configPath, storage: cfg.storage, env })
   const dataDocuments = (app as any).dataDocuments
@@ -74,7 +76,23 @@ export const doclingOperationsProvider = {
     const registered: DocumentOperationsProvider = {
       name: 'docling',
       description: 'Granite Docling V2 via the resource-isolated Docling service (PDF.js remains the fallback)',
-      compare: (request) => runDoclingCompare(compareArgv(request)),
+      options: [
+        { name: 'baseUrl', flag: 'base-url', type: 'string', description: 'Docling service base URL' },
+        { name: 'preset', type: 'string', description: 'Docling VLM preset' },
+        { name: 'start', type: 'boolean', description: 'Start the pinned provider service after preflight' },
+        { name: 'gateway', type: 'string', description: 'Live inference gateway URL for source metadata' },
+        { name: 'minAvailableMb', type: 'number', description: 'Required free RAM before live work' },
+        { name: 'minFreeVramMb', type: 'number', description: 'Required free VRAM before live work' },
+        { name: 'boundedMemLimitMb', type: 'number', description: 'Bounded-mode memory cap' },
+        { name: 'timeoutMs', type: 'number', description: 'Comparison/parser timeout in milliseconds' },
+        { name: 'warmupTimeoutMs', type: 'number', description: 'Model warm-up timeout in milliseconds' },
+        { name: 'boundedThreads', type: 'number', description: 'Bounded-mode intra-op threads' },
+        { name: 'boundedCpus', type: 'number', description: 'Bounded-mode CPU quota' },
+      ],
+      compare: (request) => runDoclingCompare(compareArgv({
+        ...request,
+        providerOptions: { ...(config.options ?? {}), ...(request.providerOptions ?? {}) },
+      })),
       reprocess: (request) => reprocessWithDocling(config, request),
     }
     ctx.documentOperations!.register(registered)

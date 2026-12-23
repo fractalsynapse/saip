@@ -404,6 +404,32 @@ Enable the sidecar with `docker compose -f inference/docker-compose.yml --profil
 and set `SAIP_DOCLING_BASE_URL=http://docling:5001` before starting the gateway. The sidecar image is
 pinned and the serving vLLM image is unaffected.
 
+## documents
+
+Default configuration for the provider-neutral `saip docs` command (#489). It keeps repeated
+provider settings in one place instead of requiring them on every invocation; CLI flags override
+these values for that invocation only.
+
+```yaml
+documents:
+  provider: docling
+  defaults:
+    collection: arxiv-ml-methods
+    batchSize: 8
+    concurrency: 2
+    retries: 1
+  providers:
+    docling:
+      baseUrl: "http://127.0.0.1:5001"
+      preset: "granite_docling_v2_500m"
+      start: false
+```
+
+`provider` selects the default document-operation provider. `defaults` holds shared defaults such
+as collection, batch size, concurrency and retries. `providers.<name>` holds adapter-specific
+options; each provider validates its own keys and declares the matching CLI flags. Run
+`saip docs providers` to see registered providers and their accepted flags.
+
 ## adapters
 
 Array of first-class adapter definitions — the **adapter registry**. Entries are independent of users and scoped (`global` / `domain` / `project` / `user`). Each entry is a leaf (declares `training:` linkage) or a composite (declares `composite:` weights). Full contract: [Adapter Definitions](/saip/reference/adapter-definitions/).

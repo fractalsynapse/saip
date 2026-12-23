@@ -304,11 +304,15 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // Library manifests are materialized during construction; serving a chat before they exist would
   // let a job queue against stale membership (#196).
   await (ctx as any).dataDocuments.ready
-  await ctx.plugin(DocumentOperationsService)
+  await ctx.plugin(DocumentOperationsService, {
+    ...(config.documents?.provider ? { defaultProvider: config.documents.provider } : {}),
+    ...(config.documents?.defaults ? { defaults: config.documents.defaults } : {}),
+  })
   await ctx.plugin(doclingOperationsProvider, {
     storage,
     configPath: opts.configPath ?? extensionEnv.SAIP_CONFIG ?? 'saip.yaml',
     env: opts.env ?? process.env,
+    options: config.documents?.providers?.docling ?? {},
   })
   await ctx.plugin(DataSessionsService, { storage, authMiddleware })
   await ctx.plugin(DataFeedbackService, { storage, rewardRange: config.training?.methods?.weighted_kto?.reward_range, authMiddleware })

@@ -84,6 +84,12 @@ export interface SaipRuntimeConfig {
   suites?: Array<{ id: string }>
   /** Installed extension package names loaded at boot (#422). */
   extensions?: string[]
+  /** Provider-neutral document-operation defaults and per-provider settings (#489). */
+  documents?: {
+    provider?: string
+    defaults?: Record<string, unknown>
+    providers?: Record<string, Record<string, unknown>>
+  }
   inference: {
     port: number
     maxLoras: number
@@ -213,6 +219,13 @@ export function loadConfig(path = process.env.SAIP_CONFIG ?? 'saip.yaml'): SaipR
     profiles: Array.isArray(raw.profiles) ? (raw.profiles as ProfileDefinition[]) : [],
     suites: Array.isArray(raw.suites) ? (raw.suites as Array<{ id: string }>) : [],
     extensions: Array.isArray(raw.extensions) ? (raw.extensions as string[]) : [],
+    documents: raw.documents && typeof raw.documents === 'object'
+      ? {
+          ...(typeof raw.documents.provider === 'string' && raw.documents.provider ? { provider: raw.documents.provider } : {}),
+          ...(raw.documents.defaults && typeof raw.documents.defaults === 'object' ? { defaults: raw.documents.defaults } : {}),
+          ...(raw.documents.providers && typeof raw.documents.providers === 'object' ? { providers: raw.documents.providers } : {}),
+        }
+      : undefined,
     inference: {
       port: Number(inf.port ?? 8000),
       maxLoras: Number(inf.max_loras ?? 4),

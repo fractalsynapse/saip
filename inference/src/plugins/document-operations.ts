@@ -22,9 +22,13 @@ export class DocumentOperationsService extends Service {
   static readonly provide = 'documentOperations'
 
   private readonly providers = new Map<string, DocumentOperationsProvider>()
+  private readonly defaultProviderName?: string
+  private readonly defaults: Record<string, unknown>
 
-  constructor(ctx: any) {
+  constructor(ctx: any, config: { defaultProvider?: string; defaults?: Record<string, unknown> } = {}) {
     super(ctx, 'documentOperations')
+    this.defaultProviderName = config.defaultProvider
+    this.defaults = config.defaults ?? {}
   }
 
   register(provider: DocumentOperationsProvider): void {
@@ -35,10 +39,23 @@ export class DocumentOperationsService extends Service {
     this.providers.set(provider.name, provider)
   }
 
-  listProviders(): Array<{ name: string; description?: string; capabilities: string[] }> {
+  defaultProvider(): string | undefined {
+    return this.defaultProviderName
+  }
+
+  getProvider(name: string): DocumentOperationsProvider | undefined {
+    return this.providers.get(name)
+  }
+
+  defaultsForOperations(): Record<string, unknown> {
+    return { ...this.defaults }
+  }
+
+  listProviders(): Array<{ name: string; description?: string; capabilities: string[]; options: NonNullable<DocumentOperationsProvider['options']> }> {
     return [...this.providers.values()].map((provider) => ({
       name: provider.name,
       description: provider.description,
+      options: provider.options ?? [],
       capabilities: [
         ...(provider.compare ? ['compare'] : []),
         ...(provider.reprocess ? ['reprocess'] : []),
@@ -49,6 +66,7 @@ export class DocumentOperationsService extends Service {
   /** Resolve a provider by name, or the only registered provider when none is named. */
   resolveProvider(name?: string): DocumentOperationsProvider | undefined {
     if (name) return this.providers.get(name)
+    if (this.defaultProviderName) return this.providers.get(this.defaultProviderName)
     if (this.providers.size === 1) return [...this.providers.values()][0]
     return undefined
   }

@@ -118,7 +118,7 @@ knowledge-parsers/
   came from PDF.js fallback.
 
 Run `saip docs check` first; when headroom is available use
-`saip docs compare --provider-options '{"start":true}'` (or start the profile manually), then run
+`saip docs compare --start` (or start the profile manually), then run
 `saip docs compare` to capture the two default papers
 (`2602.07590v1` and `2603.11249v4`).
 
@@ -177,7 +177,7 @@ two-paper comparison.
 
 `saip docs reprocess` drives the guarded re-processing path in
 `inference/src/lib/collection-reprocess.ts` through the same provider registry, with Docling-specific
-settings passed through `--provider-options`:
+settings passed as provider-declared CLI flags and defaulted from `documents:` in `saip.yaml`:
 
 - `--dry-run` selects the collection's PDF documents and reports the plan without writes or model
   calls.

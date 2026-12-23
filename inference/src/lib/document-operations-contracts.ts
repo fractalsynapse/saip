@@ -30,9 +30,20 @@ export interface DocumentCompareRequest {
   providerOptions?: Record<string, unknown>
 }
 
+export interface DocumentProviderOption {
+  /** Stable camelCase key passed to the provider. */
+  name: string
+  /** CLI spelling without the leading `--`; defaults to the kebab-case form of `name`. */
+  flag?: string
+  type: 'string' | 'number' | 'boolean'
+  description?: string
+}
+
 export interface DocumentOperationsProvider {
   name: string
   description?: string
+  /** Options the CLI accepts for this provider; unknown provider flags are refused. */
+  options?: DocumentProviderOption[]
   /** Run the provider's preflight/comparison/bounded flow; returns a process-style exit code. */
   compare?(request: DocumentCompareRequest): Promise<number>
   /** Run a guarded collection re-processing flow; implementations choose batched vs all-at-once. */

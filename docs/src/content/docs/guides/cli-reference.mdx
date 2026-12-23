@@ -514,7 +514,7 @@ providers register themselves (the first is `docling`), and the command uses the
 ```bash
 saip docs providers                     # registered document-operation providers
 saip docs check                       # headroom preflight only; starts nothing
-saip docs compare --provider-options '{"start":true}'  # full comparison, starting the provider
+saip docs compare --start               # full comparison, starting the provider
 saip docs bounded                     # constrained single-paper diagnostic only
 saip docs reprocess --dry-run         # guarded collection plan, no writes
 saip docs reprocess --comparison var/docling-comparison/comparison.json
@@ -522,11 +522,12 @@ saip docs reprocess --comparison var/docling-comparison/comparison.json \
   --batch-size 8 --concurrency 4 --retries 1
 ```
 
-`compare` uses `--ids`, `--out`, `--check`/`bounded` actions and `--provider-options` JSON for
-provider-specific settings (for Docling: `baseUrl`, `preset`, `start`, headroom, bounded and timeout
-options). `reprocess` uses `--collection`, `--run-id`, `--comparison`, `--thresholds`, `--batch-size`,
-`--concurrency`, `--retries` and the fidelity threshold flags. External shell harnesses are no longer
-required for these core workflows.
+`compare` uses `--ids`, `--out`, `--check`/`bounded` actions, and accepts arbitrary
+provider-declared options such as `--start`, `--base-url` and `--preset` (run `saip docs providers`
+to see the registered options). `reprocess` uses `--collection`, `--run-id`, `--comparison`,
+`--thresholds`, `--batch-size`, `--concurrency`, `--retries` and the fidelity threshold flags.
+Defaults are locked in `documents:` in `saip.yaml`; command flags override them for one invocation.
+External shell harnesses are no longer required for these core workflows.
 
 ## `saip status`
 

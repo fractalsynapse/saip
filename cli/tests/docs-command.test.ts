@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { Context } from 'cordis'
 import { CommandRegistryService } from '../src/lib/command-registry.js'
-import docsPlugin from '../src/commands/docs.js'
+import docsPlugin, { parseProviderOptions } from '../src/commands/docs.js'
 
 const BIN = fileURLToPath(new URL('../dist/bin.js', import.meta.url))
 const built = existsSync(BIN)
@@ -18,8 +18,23 @@ describe('saip docs command', () => {
     expect(spec).toMatchObject({ name: 'docs', positional: '<action>' })
     const flags = (spec?.options ?? []).map((option) => option.flag)
     expect(flags).toEqual(expect.arrayContaining([
-      '--comparison <path>', '--batch-size <n>', '--dry-run', '--provider <name>', '--provider-options <json>',
+      '--comparison <path>', '--batch-size <n>', '--dry-run', '--provider <name>',
     ]))
+    expect(spec?.allowUnknownOptions).toBe(true)
+  })
+
+  it('maps arbitrary CLI flags onto provider-declared options', () => {
+    const provider = {
+      name: 'fake',
+      options: [
+        { name: 'baseUrl', flag: 'base-url', type: 'string' },
+        { name: 'start', type: 'boolean' },
+        { name: 'boundedCpus', type: 'number' },
+      ],
+    }
+    expect(parseProviderOptions(['compare', '--base-url', 'http://x', '--start', '--bounded-cpus=4'], provider))
+      .toEqual({ baseUrl: 'http://x', start: true, boundedCpus: 4 })
+    expect(() => parseProviderOptions(['compare', '--unknown'], provider)).toThrow(/unknown option --unknown/)
   })
 
   it.skipIf(!built)('is visible through the built saip program', () => {
