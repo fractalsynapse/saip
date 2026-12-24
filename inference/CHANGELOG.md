@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Docling-only PDF ingestion (#489).** Removed the PDF.js processor and fallback path; `verify-collection` reports non-Docling documents as incomplete, reprocess status reports migrated/failed only, and comparison captures/evidence use Docling alone. Missing Docling or conversion failures return named `processing_failed` errors with bytes retained under `knowledge/_rejected/`.
 - **Docling structure/backfill edge fixes (#489).** `structure.json` recognizes post-image and standalone figure captions and excludes orphan stored assets from backfill; `verify-collection` handles table-cell `$$` and caption-only figures. Tests cover orphan assets, post-image captions and standalone figure nodes.
 - **Per-document reprocess checkpoints and status (#489).** Batched reprocessing persists `active`/`last_completed` and per-document `outcome` as each document finishes, supports cooperative abort/resume without reconverting completed staged documents, and exposes `readReprocessStatus` through the Docling provider and CLI status readout.
 - **2B harness command fix (#489).** `docling:2b-compare` accepts the documented `--` separator; self-check works via the package script.

@@ -196,11 +196,9 @@ SAIP_DOCLING_BASE_URL=http://docling:5001 docker compose -f inference/docker-com
 ```
 
 Wait for the sidecar's `/ready` health check (the first run downloads the model into the
-`saip-docling-cache` volume). The gateway's `SAIP_PDF_PARSER=auto` mode switches PDFs to Docling when
-the URL is set; if the service is unavailable or a task fails/times out, auto mode falls back to the
-local PDF.js parser and records the named Docling error, fallback reason and attempt timings on the
-document. `SAIP_PDF_PARSER=pdfjs` forces the local PDF.js path, while `SAIP_PDF_PARSER=docling`
-requires Docling and fails visibly rather than falling back. For the 2B open model set
+`saip-docling-cache` volume). Docling is the only PDF parser: connect the gateway with
+`SAIP_DOCLING_BASE_URL`; if the service is unavailable or a task fails/times out, PDF ingestion fails
+visibly and records the named Docling error and attempt timings. For the 2B open model set
 `SAIP_DOCLING_VLM_PRESET=granite_docling_v2_2b` before starting both services.
 
 The compose service caps memory (`SAIP_DOCLING_MEM_LIMIT`), swap (`SAIP_DOCLING_MEMSWAP_LIMIT`) and

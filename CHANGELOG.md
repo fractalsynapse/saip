@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Docling-only PDF ingestion (#489).** Removed the PDF.js processor, `unpdf` dependency, automatic fallback and parser-mode selection. Docling is now the required PDF parser: missing service/URL or conversion failures reject the upload visibly, and comparison/reprocessing tooling no longer captures or scores against a PDF.js baseline.
 - **Docling backfill/verifier correctness (#489).** Backfill imports only images referenced by processed Markdown, prior structure or the manifest (never orphan legacy PDF.js assets), associates captions after images, records standalone figure captions, and treats table-cell `$$` as table content for verification. Post-migration backfill now verifies 285/285.
 - **Per-document Docling reprocess checkpoints (#489).** Batched collection re-processing persists active/current, last-completed and per-document Docling/PDF.js outcome checkpoints immediately; interrupted batches resume without re-converting completed documents. Added `saip docs status <collection>` (`process --status`) read-only progress readout and interruption/status tests.
 - **2B harness command fix (#489).** `docling:2b-compare` accepts the documented `--` argument separator, and the submission docs now describe the single-worker resource-isolation default without implying multi-worker GPU override by default.

@@ -1,11 +1,15 @@
 # Parser/formatter plugins and Docling V2 PDF pipeline
 
+> **Superseded (2026-12-24):** PDF.js and the parser-mode/fallback behavior described in the
+> historical sections below were removed. Docling is the sole PDF parser; see the current
+> configuration and API documentation for the active contract.
+
 ## Goal
 
 Document ingestion must be composed of small, independently replaceable plugins. Every parser and
 every formatter has its own plugin file; the gateway/core only owns contracts, registry dispatch and
-storage. PDF ingestion moves from raw PDF.js page text to a resource-isolated Docling V2 service
-based on Granite Docling V2 (DocLang output), while PDF.js remains an explicit fallback.
+storage. PDF ingestion uses a resource-isolated Docling V2 service based on Granite Docling V2
+(DocLang output). PDF.js has been removed; Docling is the sole PDF parser.
 
 ## Parser and formatter boundaries
 
@@ -43,17 +47,9 @@ based on Granite Docling V2 (DocLang output), while PDF.js remains an explicit f
   `/v1/result/:id`. It requests PDF → Markdown + Docling JSON with DocLang, embedded picture images,
   VLM pipeline, and a configurable page-break placeholder.
 - PDF selection:
-  - `SAIP_PDF_PARSER=auto` (default): Docling when `SAIP_DOCLING_BASE_URL` is set, otherwise PDF.js.
-    If a selected Docling conversion fails at runtime (task failure, timeout, malformed/unusable
-    result, or unreachable service), auto mode records the named Docling error (task id and server
-    message when available), then runs the PDF.js processor on the same bytes. The manifest’s
-    `processed_by`/`parser`/`formatter`, `fallback`, `processing_attempts`, `processing_errors` and
-    `processing_errors_key` retain the parser/formatter names, fallback reason, Docling task id and
-    attempt timings. Fallback documents are never treated or counted as Docling-processed; collection
-    snapshots/dirty digests include the fallback identity, and re-processing stages them again.
-  - `SAIP_PDF_PARSER=docling`: require Docling; a missing URL or failed service is a fail-visible
-    processing error (no silent fallback).
-  - `SAIP_PDF_PARSER=pdfjs`: force the always-local fallback.
+  - Docling is the sole PDF parser. A missing URL or failed service is a fail-visible processing
+    error (no local fallback); rejection records retain the named error, task id/server message and
+    attempt timings. Collection snapshots/dirty digests track Docling output only.
 - The Docling Markdown formatter:
   - preserves real Markdown headings and paragraphs; never inserts synthetic `# Page N` headings;
   - converts configured page-break placeholders to page-provenance comments;
