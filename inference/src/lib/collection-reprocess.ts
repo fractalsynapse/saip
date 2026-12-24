@@ -78,7 +78,7 @@ export interface ReprocessDocumentState {
   assets?: Array<{ key: string; mime: string; size_bytes: number; sha256: string; alt?: string; source?: string }>
   processed_digest?: string
   structure_digest?: string
-  staged?: { processed_key: string; structure_key: string; manifest_key: string; asset_keys: string[] }
+  staged?: { processed_key: string; structure_key: string; manifest_key: string; asset_keys: string[]; doclang_key?: string }
   previous_processed_by?: string
   /** Set only when this document was verified as Docling output. */
   verified?: boolean
@@ -528,6 +528,7 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
       const processedKey = `${root}/processed.md`
       const structureKey = `${root}/structure.json`
       const manifestKey = `${root}/manifest.json`
+      const stagedDoclangKey = preview.doclang ? `${root}/doclang.dclg.xml` : undefined
       const assetKeys: string[] = []
       for (const asset of preview.assets) {
         const assetKey = `${root}/assets/${safe(asset.key)}`
@@ -536,6 +537,7 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
       }
       const structureText = JSON.stringify(preview.structure, null, 2)
       await storage.put(processedKey, preview.intermediate)
+      if (stagedDoclangKey && preview.doclang) await storage.put(stagedDoclangKey, preview.doclang)
       await storage.put(structureKey, structureText)
       await storage.put(manifestKey, JSON.stringify(preview.manifest, null, 2))
       const pageMarkers = (preview.intermediate.match(/<!--\s*page:\s*\d+\s*-->/g) ?? []).length
@@ -562,7 +564,7 @@ export async function reprocessCollection(options: ReprocessOptions): Promise<Re
         assets,
         processed_digest: sha256(preview.intermediate),
         structure_digest: sha256(structureText),
-        staged: { processed_key: processedKey, structure_key: structureKey, manifest_key: manifestKey, asset_keys: assetKeys },
+        staged: { processed_key: processedKey, structure_key: structureKey, manifest_key: manifestKey, asset_keys: assetKeys, ...(stagedDoclangKey ? { doclang_key: stagedDoclangKey } : {}) },
         updated_at: now().toISOString(),
       }
       delete state.documents[id].failure
@@ -810,6 +812,7 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
           const processedKey = `${root}/processed.md`
           const structureKey = `${root}/structure.json`
           const manifestKey = `${root}/manifest.json`
+          const stagedDoclangKey = preview.doclang ? `${root}/doclang.dclg.xml` : undefined
           const assetKeys: string[] = []
           for (const asset of preview.assets) {
             const assetKey = `${root}/assets/${safe(asset.key)}`
@@ -818,6 +821,7 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
           }
           const structureText = JSON.stringify(preview.structure, null, 2)
           await storage.put(processedKey, preview.intermediate)
+          if (stagedDoclangKey && preview.doclang) await storage.put(stagedDoclangKey, preview.doclang)
           await storage.put(structureKey, structureText)
           await storage.put(manifestKey, JSON.stringify(preview.manifest, null, 2))
           const pageMarkers = (preview.intermediate.match(/<!--\s*page:\s*\d+\s*-->/g) ?? []).length
@@ -845,7 +849,7 @@ export async function reprocessCollectionBatched(options: BatchedReprocessOption
             assets,
             processed_digest: sha256(preview.intermediate),
             structure_digest: sha256(structureText),
-            staged: { processed_key: processedKey, structure_key: structureKey, manifest_key: manifestKey, asset_keys: assetKeys },
+            staged: { processed_key: processedKey, structure_key: structureKey, manifest_key: manifestKey, asset_keys: assetKeys, ...(stagedDoclangKey ? { doclang_key: stagedDoclangKey } : {}) },
             updated_at: now().toISOString(),
           }
           delete state!.documents[id].failure
@@ -1025,6 +1029,8 @@ async function applyStagedRun(
       const processedKey = entry.processed_key ?? `knowledge/${doc.id}/processed.md`
       const structureKey = `knowledge/${doc.id}/structure.json`
       const manifestKey = `knowledge/${doc.id}/manifest.json`
+      const stagedDoclang = doc.staged?.doclang_key ? await storage.get(doc.staged.doclang_key) : undefined
+      if (stagedDoclang !== undefined) await backup(`knowledge/${doc.id}/doclang.dclg.xml`)
       await backup(processedKey)
       await backup(structureKey)
       await backup(manifestKey)
@@ -1044,6 +1050,7 @@ async function applyStagedRun(
         await storage.put(key, data)
       }
       await storage.put(processedKey, stagedProcessed)
+      if (stagedDoclang !== undefined) await storage.put(`knowledge/${doc.id}/doclang.dclg.xml`, stagedDoclang)
       await storage.put(structureKey, stagedStructure)
       await storage.put(manifestKey, stagedManifest)
       index.documents[doc.id] = JSON.parse(stagedManifest)

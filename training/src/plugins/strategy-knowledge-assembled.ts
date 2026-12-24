@@ -64,15 +64,19 @@ export class KnowledgeAssembledService extends Service implements TrainingStrate
 
     for (const key of keys) {
       const id = docId(key)
-      const manifest = await readJson<{ processed_key?: string; source_key?: string; created_at?: string }>(storage, `knowledge/${id}/manifest.json`)
-      const textKey = manifest?.processed_key ?? key
-      let text = await storage.get(textKey)
-      if (text === undefined && manifest?.source_key) text = await storage.get(manifest.source_key)
-      if (text === undefined) text = await storage.get(key)
+      const manifest = await readJson<{ processed_key?: string; source_key?: string; doclang_key?: string; created_at?: string }>(storage, `knowledge/${id}/manifest.json`)
+      let text = manifest?.doclang_key ? await storage.get(manifest.doclang_key) : undefined
+      const usesDoclang = text !== undefined
+      if (!usesDoclang) {
+        const textKey = manifest?.processed_key ?? key
+        text = await storage.get(textKey)
+        if (text === undefined && manifest?.source_key) text = await storage.get(manifest.source_key)
+        if (text === undefined) text = await storage.get(key)
+      }
       if (!text || !text.trim()) { empty.push(id); continue }
 
       // Try to load structure graph
-      const structure = await readJson<StructureGraph>(storage, `knowledge/${id}/structure.json`)
+      const structure = usesDoclang ? undefined : await readJson<StructureGraph>(storage, `knowledge/${id}/structure.json`)
 
       if (structure && structure.nodes.length > 1) {
         // Structure-aware assembly: one row per heading node
@@ -100,7 +104,7 @@ export class KnowledgeAssembledService extends Service implements TrainingStrate
       } else {
         // Fallback: flat chunking when no structure available
         const maxChars = Number(job.params?.chunk_chars ?? DEFAULT_CHUNK_CHARS)
-        const chunks = chunkText(text, { maxChars, sequenceLen: Math.ceil(maxChars / 2) })
+        const chunks = chunkText(text, { maxChars, sequenceLen: Math.ceil(maxChars / 2) }, usesDoclang ? { format: 'doclang' } : {})
         chunks.forEach((c) => {
           rows.push({
             role: 'assistant',

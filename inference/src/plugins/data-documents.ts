@@ -140,7 +140,13 @@ interface DocIndexEntry {
   tags?: string[]
   created_at: string
   source_key?: string
+  /** Derived Markdown view; DocLang is canonical for Docling documents. */
   processed_key?: string
+  /** Canonical DocLang XML stored for every Docling conversion. */
+  doclang_key?: string
+  doclang_version?: string
+  doclang_sha256?: string
+  canonical_format?: 'doclang' | 'markdown'
   /** Knowledge collections this document belongs to (#422). */
   collections?: string[]
   /** Parsed frontmatter metadata from the source document. (#376 Phase 1c) */
@@ -269,6 +275,7 @@ interface CollectionSyncReport {
 }
 
 const MAX_BYTES = 10 * 1024 * 1024 // 10 MB text guard (MVP)
+const doclangVersionOf = (xml: string): string | undefined => /<(?:doclang|dclg)\b[^>]*\bversion="([^"]+)"/i.exec(xml)?.[1]
 /** Docling conversions are long-running; the default seconds buckets top out too low. */
 const DOCLING_DURATION_BUCKETS = [1, 5, 15, 30, 60, 120, 300, 600, 1200, 1800] as const
 const DOCLING_PROCESSOR_NAME = 'pdf-docling-processor'
@@ -325,6 +332,7 @@ export class DataDocumentsService extends Service {
     if (this.cfg.authMiddleware) (this.app as any).use('/v1/data/collections/*', this.cfg.authMiddleware)
     this.app.post('/v1/data/documents', (c) => this.create(c))
     this.app.get('/v1/data/documents', (c) => this.list(c))
+    this.app.post('/v1/data/documents/:id/render', (c) => this.renderDocument(c))
     this.app.delete('/v1/data/documents/:id', (c) => this.remove(c))
     this.app.get('/v1/data/collections', (c) => this.listCollections(c))
     this.app.get('/v1/data/collections/:name', (c) => this.getCollection(c))
@@ -1007,11 +1015,22 @@ export class DataDocumentsService extends Service {
     const processedKey = `knowledge/${id}/processed.md`
     entry.source_key = sourceKey
     entry.processed_key = processedKey
+    entry.canonical_format = processed.doclang ? 'doclang' : 'markdown'
+    const doclangKey = processed.doclang ? `knowledge/${id}/doclang.dclg.xml` : undefined
+    if (doclangKey && processed.doclang) {
+      entry.doclang_key = doclangKey
+      const version = doclangVersionOf(processed.doclang)
+      if (version) entry.doclang_version = version
+      entry.doclang_sha256 = createHash('sha256').update(processed.doclang).digest('hex')
+    }
+    // DocLang is the canonical stored document; processed.md is the derived
+    // readability view retained for existing graph/benchmark consumers.
     // Bytes → assets → structure → manifest → index (§1.4). A crash before the manifest leaves an
     // orphan object, never an index entry pointing at bytes that were never written.
     const writes: Array<Promise<void>> = [
       this.cfg.storage.put(sourceKey, input.content),
       this.cfg.storage.put(processedKey, processed.intermediate),
+      ...(doclangKey && processed.doclang ? [this.cfg.storage.put(doclangKey, processed.doclang)] : []),
     ]
     const assets: NonNullable<DocIndexEntry['assets']> = []
     const usedAssetKeys = new Set<string>()
@@ -1124,13 +1143,21 @@ export class DataDocumentsService extends Service {
     }
     const {
       assets: _oldAssets, frontmatter: _oldFrontmatter,
-      parser: _oldParser, formatter: _oldFormatter, processing_attempts: _oldAttempts, ...rest
+      parser: _oldParser, formatter: _oldFormatter, processing_attempts: _oldAttempts,
+      doclang_key: _oldDoclangKey, doclang_version: _oldDoclangVersion, doclang_sha256: _oldDoclangSha,
+      canonical_format: _oldCanonicalFormat, ...rest
     } = entry
     const previewParts = splitProcessedBy(processed.processedBy)
     const manifest: Record<string, any> = {
       ...rest,
       processed_by: processed.processedBy,
       parser: previewParts.parser,
+      canonical_format: processed.doclang ? 'doclang' : 'markdown',
+      ...(processed.doclang ? {
+        doclang_key: `knowledge/${entry.id}/doclang.dclg.xml`,
+        doclang_version: doclangVersionOf(processed.doclang),
+        doclang_sha256: createHash('sha256').update(processed.doclang).digest('hex'),
+      } : {}),
       structure_summary: summary,
       ...(summary.pages > 0 ? { pages: summary.pages } : {}),
       ...(previewParts.formatter ? { formatter: previewParts.formatter } : {}),
@@ -1154,6 +1181,7 @@ export class DataDocumentsService extends Service {
       processor: processor.name,
       processedBy: processed.processedBy,
       intermediate: processed.intermediate,
+      doclang: processed.doclang,
       structure,
       assets,
       links: processed.links ?? [],
@@ -1508,6 +1536,41 @@ export class DataDocumentsService extends Service {
     if (tag) entries = entries.filter((e) => e.tags?.includes(tag))
     const total = entries.length
     return c.json({ entries: entries.slice(offset, offset + limit), total, limit, offset })
+  }
+
+  /** Re-render a stored DocLang document through the Docling service, bypassing the model. */
+  private async renderDocument(c: any) {
+    const id = c.req.param('id')
+    const index = await this.readIndex()
+    const entry = index.documents[id]
+    if (!entry) return c.json({ error: { message: `document not found: ${id}`, code: 'not_found' } }, 404)
+    if (!entry.doclang_key) {
+      return c.json({ error: { message: `document ${id} has no stored DocLang representation`, code: 'doclang_missing' } }, 409)
+    }
+    let body: any
+    try { body = await c.req.json() } catch { body = {} }
+    const format = typeof body?.format === 'string' ? body.format.trim() : ''
+    if (!format) return c.json({ error: { message: 'format is required', code: 'invalid_request' } }, 400)
+    const doclang = await this.cfg.storage.get(entry.doclang_key)
+    if (doclang === undefined) return c.json({ error: { message: 'stored DocLang is missing', code: 'doclang_missing' } }, 409)
+    const meta: ProcessMeta = {
+      sourceType: entry.source_type as ProcessMeta['sourceType'],
+      ...(entry.ext ? { ext: entry.ext } : {}),
+      ...(entry.source ? { source: entry.source } : {}),
+      ...(this.cfg.env ? { env: this.cfg.env } : {}),
+    }
+    const processor = this.processors.find((candidate) => candidate.renderDocLang && candidate.name === entry.parser)
+      ?? this.processors.find((candidate) => candidate.renderDocLang)
+    if (!processor?.renderDocLang) {
+      return c.json({ error: { message: 'no processor can render DocLang in this deployment', code: 'renderer_unavailable' } }, 503)
+    }
+    try {
+      const rendered = await processor.renderDocLang(doclang, format, meta, entry.assets ?? [])
+      return c.json({ id, format: rendered.format, content: rendered.content, assets: entry.assets ?? [] })
+    } catch (error: any) {
+      const code = String(error?.code ?? 'docling_render_failed')
+      return c.json({ error: { code, message: String(error?.message ?? error) } }, code === 'docling_unsupported_output' ? 400 : 502)
+    }
   }
 
   private async remove(c: any) {

@@ -23,6 +23,7 @@ describe('Docling V2 parser through the loaded extension (#489)', () => {
       .mockResolvedValueOnce(json({
         document: {
           md_content: '# Docling title\n\n## Methods\n\nA real section.\n',
+          doclang_content: '<doclang version="0.11"><text>Docling title</text></doclang>',
         },
         status: 'success',
       }))
@@ -57,7 +58,7 @@ describe('Docling V2 parser through the loaded extension (#489)', () => {
       .mockResolvedValueOnce(json({ task_id: 'docling-docx', task_status: 'pending' }))
       .mockResolvedValueOnce(json({ task_id: 'docling-docx', task_status: 'success' }))
       .mockResolvedValueOnce(json({
-        document: { md_content: '# Docling DOCX\n\nA converted paragraph.', json_content: { texts: [] } },
+        document: { md_content: '# Docling DOCX\n\nA converted paragraph.', json_content: { texts: [] }, doclang_content: '<doclang version="0.11"><text>DOCX body</text></doclang>' },
         status: 'success',
       }))
     globalThis.fetch = fetchMock as any

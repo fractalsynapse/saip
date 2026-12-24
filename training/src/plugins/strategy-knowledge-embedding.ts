@@ -41,6 +41,7 @@ export interface KnowledgeManifest {
   ext?: string
   processed_key?: string
   source_key?: string
+  doclang_key?: string
 }
 
 /**
@@ -98,20 +99,27 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     for (const key of keys) {
       const id = docId(key)
       const manifest = await readJson<KnowledgeManifest>(storage, `knowledge/${id}/manifest.json`)
-      const textKey = manifest?.processed_key ?? key
-      let text = await storage.get(textKey)
-      if (text === undefined && manifest?.source_key) text = await storage.get(manifest.source_key)
-      if (text === undefined) text = await storage.get(key)
+      // DocLang is the canonical stored representation; prefer it for training.
+      let text = manifest?.doclang_key ? await storage.get(manifest.doclang_key) : undefined
+      const usesDoclang = text !== undefined
+      if (!usesDoclang) {
+        const textKey = manifest?.processed_key ?? key
+        text = await storage.get(textKey)
+        if (text === undefined && manifest?.source_key) text = await storage.get(manifest.source_key)
+        if (text === undefined) text = await storage.get(key)
+      }
       if (!text || !text.trim()) { empty.push(id); continue }
       const maxChars = Number(job.params?.chunk_chars ?? DEFAULT_CHUNK_CHARS)
 
       // #376: Load structure graph for structure-aware chunking when available.
       // This chunks by semantic boundaries (headings, functions) instead of paragraph breaks.
       let structure: any = undefined
-      try {
-        const structRaw = await storage.get(`knowledge/${id}/structure.json`)
-        if (structRaw) structure = JSON.parse(structRaw)
-      } catch { /* no structure available, chunker falls back to paragraphs */ }
+      if (!usesDoclang) {
+        try {
+          const structRaw = await storage.get(`knowledge/${id}/structure.json`)
+          if (structRaw) structure = JSON.parse(structRaw)
+        } catch { /* no structure available, chunker falls back to paragraphs */ }
+      }
 
       // #376: Weighted sampling — oversample code files relative to prose.
       // ext is derived from the source path when the manifest omits it: the upload path only
@@ -131,12 +139,12 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
 
       const chunkerMeta = {
         ext,
+        ...(usesDoclang ? { format: 'doclang' as const } : { structure }),
         sourceType: manifest?.source_type as 'document' | 'repository' | 'dataset' | undefined,
-        structure,
       }
       const chunks = chunkText(text, { maxChars, sequenceLen: Math.ceil(maxChars / 2) }, chunkerMeta)
       perDoc.set(id, chunks.length)
-      const graphContext = job.params?.graph_context === true
+      const graphContext = job.params?.graph_context === true && !usesDoclang
         ? buildChunkGraphContext({
           docId: id,
           source: String(manifest?.source ?? key),

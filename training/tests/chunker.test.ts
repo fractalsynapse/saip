@@ -6,7 +6,7 @@
  * rather than captured, and it passed every test because those compared whitespace-normalized text.
  */
 import { describe, it, expect } from 'vitest'
-import { paragraphChunker, chunkText, chunkerFor, type Chunker, type ChunkOptions } from '../src/lib/chunker.js'
+import { doclangChunker, paragraphChunker, chunkText, chunkerFor, type Chunker, type ChunkOptions } from '../src/lib/chunker.js'
 
 const opts = (maxChars: number): ChunkOptions => ({ maxChars, sequenceLen: Math.ceil(maxChars / 2) })
 
@@ -50,6 +50,22 @@ describe('paragraphChunker — reassembly invariant', () => {
       const rejoined = chunks.map((c) => c.content).join('')
       expect(rejoined, `reassembly failed at maxChars=${maxChars}`).toBe(text)
     }
+  })
+})
+
+describe('doclangChunker — DocLang XML boundaries (#504)', () => {
+  it('splits on top-level DocLang elements and preserves reassembly byte-for-byte', () => {
+    const text = '<doclang version="0.11">\n  <heading>Title</heading>\n  <text>First paragraph.</text>\n  <table><row><cell>a</cell></row></table>\n</doclang>\n'
+    const chunks = doclangChunker.chunk(text, opts(70), { format: 'doclang' })
+    expect(chunks.length).toBeGreaterThanOrEqual(2)
+    expect(chunks.map((c) => c.content).join('')).toBe(text)
+    expect(chunks.some((c) => c.content.includes('<heading>Title</heading>'))).toBe(true)
+  })
+
+  it('is selected for doclang format via the registry', () => {
+    expect(chunkerFor({ format: 'doclang' })?.name).toBe('doclang')
+    expect(chunkText('<doclang><text>Hello</text></doclang>', opts(1000), { format: 'doclang' }).map((c) => c.content).join(''))
+      .toBe('<doclang><text>Hello</text></doclang>')
   })
 })
 

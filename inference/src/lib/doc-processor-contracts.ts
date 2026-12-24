@@ -55,8 +55,11 @@ export interface ProcessingAttempt {
 }
 
 export interface ProcessedDoc {
+  /** Derived readability view (Markdown); DocLang is canonical when present. */
   intermediate: string
   processedBy: string
+  /** Canonical DocLang XML emitted by the Docling runtime for this document. */
+  doclang?: string
   /** Parsed frontmatter metadata (YAML). Present when the source document contains a YAML frontmatter block. (#376 Phase 1c) */
   frontmatter?: Record<string, unknown>
   /** Binary assets preserved from the source; written alongside processed.md and linked in the graph. */
@@ -78,4 +81,6 @@ export interface DocProcessor {
   priority?: number
   accepts(meta: ProcessMeta): boolean
   process(content: Uint8Array, meta: ProcessMeta): Promise<ProcessedDoc>
+  /** Re-render a stored native document (for example DocLang) without a model, when supported. */
+  renderDocLang?(doclang: string, format: string, meta: ProcessMeta, assets?: Array<{ key: string; alt?: string; caption?: string }>): Promise<{ format: string; content: unknown; assets?: unknown }>
 }

@@ -83,7 +83,7 @@ const doclingResponse = (body: unknown) => new Response(JSON.stringify(body), { 
 const doclingChain = () => [
   doclingResponse({ task_id: 'task-1', task_status: 'pending' }),
   doclingResponse({ task_id: 'task-1', task_status: 'success' }),
-  doclingResponse({ document: { md_content: '# Paper\n\nHello Docling', json_content: { texts: [] } }, status: 'success' }),
+  doclingResponse({ document: { md_content: '# Paper\n\nHello Docling', json_content: { texts: [] }, doclang_content: '<doclang version="0.11"><text>Paper</text></doclang>' }, status: 'success' }),
 ]
 const doclingEnv = { SAIP_DOCLING_BASE_URL: 'http://docling.test:5001', SAIP_DOCLING_TIMEOUT_MS: '2000', SAIP_DOCLING_POLL_MS: '1' }
 const originalFetch = globalThis.fetch

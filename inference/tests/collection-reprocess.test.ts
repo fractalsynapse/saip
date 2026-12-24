@@ -72,6 +72,7 @@ function installDoclingMock() {
         document: {
           md_content: PAGED_MARKDOWN,
           json_content: { texts: [{ label: 'page_footer', text: 'Page 1' }] },
+          doclang_content: '<doclang version="0.11"><text>reprocessed</text></doclang>',
         },
         status: 'success',
       }), { status: 200, headers: { 'content-type': 'application/json' } })

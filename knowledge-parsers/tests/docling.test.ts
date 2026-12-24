@@ -92,6 +92,7 @@ describe('Docling V2 PDF parser and formatter plugins (#489)', () => {
     })
 
     expect(out.processedBy).toBe('pdf-docling-processor+docling-markdown-formatter')
+    expect(out.doclang).toContain('<doclang')
     expect(out.intermediate).toContain('# Automated rock joint trace mapping')
     expect(out.intermediate).toContain('## Abstract')
     expect(out.intermediate).toContain('## Methods')
@@ -114,7 +115,7 @@ describe('Docling V2 PDF parser and formatter plugins (#489)', () => {
     expect(first[1].method).toBe('POST')
     const form = first[1].body as FormData
     expect(form.get('from_formats')).toBe('pdf')
-    expect(form.getAll('to_formats')).toEqual(['md', 'json'])
+    expect(form.getAll('to_formats')).toEqual(['doclang', 'md', 'json'])
     expect(form.get('pipeline')).toBe('vlm')
     expect(form.get('vlm_pipeline_preset')).toBe('granite_docling_v2_500m')
     expect(form.get('image_export_mode')).toBe('embedded')
@@ -231,5 +232,26 @@ describe('Docling V2 PDF parser and formatter plugins (#489)', () => {
       server.closeAllConnections?.()
       await new Promise((resolve) => server.close(() => resolve(undefined)))
     }
+  })
+
+  it('rehydrates stored assets when rendering DocLang to Markdown and HTML (#504)', async () => {
+    const processor = collect().find((item) => item.name === 'pdf-docling-processor')
+    const doclang = '<doclang version="0.11"><text>Figure caption</text><picture/></doclang>'
+    const assets = [{ key: 'figure-1.png', alt: 'Figure 1', caption: 'Figure 1 caption' }]
+    const mock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ task_id: 'render-asset', task_status: 'pending' }))
+      .mockResolvedValueOnce(jsonResponse({ task_id: 'render-asset', task_status: 'success' }))
+      .mockResolvedValueOnce(jsonResponse({ document: { md_content: 'Body\n\n<!-- 🖼️❌ Image not available. -->' }, status: 'success' }))
+      .mockResolvedValueOnce(jsonResponse({ task_id: 'render-html', task_status: 'pending' }))
+      .mockResolvedValueOnce(jsonResponse({ task_id: 'render-html', task_status: 'success' }))
+      .mockResolvedValueOnce(jsonResponse({ document: { html_content: '<html><body><p>Body</p></body></html>' }, status: 'success' }))
+    globalThis.fetch = mock as any
+    const md = await processor.renderDocLang(doclang, 'md', {}, assets)
+    expect(md.content).toContain('![Figure 1 caption](assets/figure-1.png)')
+    expect(md.content).not.toContain('Image not available')
+    expect(md.assets).toEqual(assets)
+    const html = await processor.renderDocLang(doclang, 'html', {}, assets)
+    expect(html.content).toContain('<img src="assets/figure-1.png"')
+    expect(html.content).toContain('data-saip-asset="figure-1.png"')
   })
 })
