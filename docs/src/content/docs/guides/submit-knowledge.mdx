@@ -9,14 +9,15 @@ Documents submitted through the inference gateway's Data API feed SAIP's trainin
 
 | Format | Extension | Max Size | Notes |
 |--------|-----------|----------|-------|
-| Plain/text/config | `.txt`, `.rst`, `.json`, `.jsonl`, `.yaml`, `.yml`, `.toml`, `.ini`, `.lock`, dotfiles, etc. | 10 MB | Core JSONL plus the `@saip/knowledge-parsers` extension parsers |
-| Markdown | `.md`, `.mdx` | 10 MB | Frontmatter stripped during processing; headings and links graph-indexed |
-| Source code | `.py`, `.ts`, `.tsx`, `.js`, `.mjs`, `.rs`, `.go`, `.sh`, `.sql`, `.tf`, `.astro`, etc. | 10 MB | Language auto-detected; code symbols/imports graph-indexed |
-| Markup | `.html`, `.htm`, `.xml`, `.css`, `.scss`, `.less` | 10 MB | Preserved text plus parsed href/src links |
-| Images | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.avif`, `.svg` | 10 MB | Bytes preserved as assets; SVG markup also retained as text |
-| PDF | `.pdf` | 10 MB uploads; source `max_file_bytes` for imports | Docling V2 is required (layout-aware Markdown, tables, formulas, figures). Embedded images preserved as assets; fails visibly if Docling is unavailable |
-| Word | `.docx` | 10 MB | Text extracted with Mammoth; embedded images preserved as assets |
+| Plain/text/config | `.rst`, `.json`, `.jsonl`, `.yaml`, `.yml`, `.toml`, `.ini`, `.lock`, dotfiles, etc. | 10 MB | Core JSONL plus the `@saip/knowledge-parsers` extension parsers (`.txt` is claimed by Docling when configured) |
+| Docling document formats | `.pdf`, `.docx`/`.doc`/`.rtf`/`.odt`, `.pptx`/`.ppt`/`.odp`, `.xlsx`/`.xls`/`.ods`, `.html`/`.htm`/`.xhtml`, `.mhtml`, `.md`/`.txt`, `.adoc`, `.csv`, images, `.tex`, `.vtt`, `.epub`, `.eml`/`.msg`, iWork, audio/video, and the explicit XML/Docling suffixes | 10 MB uploads; source `max_file_bytes` for imports | When `SAIP_DOCLING_BASE_URL` is configured, Docling takes precedence for every format the pinned runtime supports (layout-aware Markdown, tables, formulas, figures, captions and assets); fails visibly if Docling is unavailable. Without a Docling URL, non-PDF formats use local parsers while PDFs fail visibly |
+| Markdown | `.md`, `.mdx` | 10 MB | Local Markdown processor when Docling is not configured (frontmatter stripped; headings/links graph-indexed); Docling first when configured |
+| Source code | `.py`, `.ts`, `.tsx`, `.js`, `.mjs`, `.rs`, `.go`, `.sh`, `.sql`, `.tf`, `.astro`, etc. | 10 MB | Language auto-detected; code symbols/imports graph-indexed; local processor |
+| Markup | `.html`, `.xml`, `.css`, `.scss`, `.less` | 10 MB | HTML is claimed by Docling when configured; XML/CSS markup uses the local parser; preserved text plus parsed href/src links |
+| Images | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.avif`, `.svg` | 10 MB | Docling image conversion when configured; otherwise bytes preserved as assets, SVG markup also retained as text |
 | Repository fallback | any tracked file | 10 MB | Readable text retained; other binary bytes preserved as assets |
+
+Generic `.json`, `.xml` and `.tar.gz` containers are ambiguous for Docling and stay with the local parsers; use an explicit Docling suffix such as `.docling.json`, `.jats`/`.nxml`, `.xbrl`, `.dclg`/`.dclg.xml`, `.uspto.xml`, `.mets.tar.gz` or `.wiki.gz` to route those formats to Docling.
 
 All formats share a single 10 MB size limit (`MAX_BYTES` in `data-documents.ts`). Text can be sent
 as JSON; binary formats such as PDF and DOCX must be sent as `multipart/form-data` so their bytes are
@@ -165,10 +166,12 @@ document (`fulltext:pdf`); a failed/oversized download falls back to the abstrac
 sync are spaced three seconds apart. A full-text PDF preserves its embedded images as assets and
 gets a document graph just like uploads.
 
-PDFs are parsed by the required Docling V2 service (`SAIP_DOCLING_BASE_URL`, see
-[deploy-local](/saip/guides/deploy-local/#optional-docling-v2-pdf-service)): real section headings,
-paragraphs, tables, LaTeX formulas and figures survive into the processed Markdown. Docling is the
-only PDF parser; ingestion fails visibly when the service or URL is unavailable.
+PDFs and every other Docling-supported format are parsed by the Docling V2 service when
+`SAIP_DOCLING_BASE_URL` is configured (see
+[deploy-local](/saip/guides/deploy-local/#docling-v2-document-conversion-service)): real section
+headings, paragraphs, tables, LaTeX formulas, figures and captions survive into the processed
+Markdown, and embedded images become assets. Docling takes precedence over the local parsers for its
+formats; ingestion fails visibly when the configured service is unavailable.
 
 Existing PDF collections can be re-processed with the integrated `saip docs` command:
 
@@ -200,10 +203,10 @@ starting or resuming work. A lock at
 an interruption. `--until-complete` retries remaining and failed documents until they verify or the
 run makes no further progress. Keep the default single worker for resource isolation; worker,
 thread and batch settings are configurable through the compose settings documented in
-[configuration](/saip/reference/configuration/#pdf-parser). The default per-document Docling deadline is 30 minutes
+[configuration](/saip/reference/configuration/#document-parser-docling). The default per-document Docling deadline is 30 minutes
 (`SAIP_DOCLING_TIMEOUT_MS`); pass the provider option `--timeout-ms` for 200+ page papers that need
 longer. Resource limits and single-worker defaults are documented in
-[configuration](/saip/reference/configuration/#pdf-parser).
+[configuration](/saip/reference/configuration/#document-parser-docling).
 
 On a constrained host, `saip arxiv trial` runs a single-paper diagnostic trial in a
 hard-capped, single-worker container (with the default two-paper headroom gate left intact) and

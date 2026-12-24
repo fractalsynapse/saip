@@ -184,7 +184,7 @@ names. A missing root fails closed with `unknown_adapter_ref@users[0] (default).
 instead of serving a partial profile. Boot never installs packages: after changing an extension
 package's code, rebuild the image / extension distribution before restarting the stack.
 
-### Optional Docling V2 PDF service
+### Docling V2 document conversion service
 
 The stock compose file includes an optional `docling` service under the `docling` profile, pinned to
 `quay.io/docling-project/docling-serve-cpu:v1.43.0`. It runs without a GPU reservation by default and
@@ -196,9 +196,12 @@ SAIP_DOCLING_BASE_URL=http://docling:5001 docker compose -f inference/docker-com
 ```
 
 Wait for the sidecar's `/ready` health check (the first run downloads the model into the
-`saip-docling-cache` volume). Docling is the only PDF parser: connect the gateway with
-`SAIP_DOCLING_BASE_URL`; if the service is unavailable or a task fails/times out, PDF ingestion fails
-visibly and records the named Docling error and attempt timings. For the 2B open model set
+`saip-docling-cache` volume). When connected with `SAIP_DOCLING_BASE_URL`, Docling is the primary
+parser for every format it supports: PDF, Office/OpenDocument, HTML/MHTML, Markdown/plain text, CSV,
+images, AsciiDoc, LaTeX, VTT, EPUB, email, iWork, supported XML families and audio/video. If the
+service is unavailable or a task fails/times out, ingestion fails visibly with the named Docling
+error and attempt timings; there is no fallback for a configured Docling. Without a Docling URL,
+non-PDF formats use the local parsers and PDFs fail visibly. For the 2B open model set
 `SAIP_DOCLING_VLM_PRESET=granite_docling_v2_2b` before starting both services.
 
 The compose service caps memory (`SAIP_DOCLING_MEM_LIMIT`), swap (`SAIP_DOCLING_MEMSWAP_LIMIT`) and
@@ -305,10 +308,11 @@ With `SAIP_MONITORING_PROVIDER=prometheus` (set by the dev compose), both gatewa
 curl -H "Authorization: Bearer $SAIP_GATEWAY_TOKEN" http://localhost:8001/metrics
 ```
 
-The dev stack also runs a Prometheus server at `http://localhost:9090` preconfigured to scrape both gateways (with the token), the engine's native endpoint and Prometheus itself (job `prometheus`); `saip_chat_requests_total`, `saip_learning_jobs_queued_total` and friends appear under Status → Targets. Without the provider set, `/metrics` answers an empty exposition — observation is opt-in and never fatal (#403).
+The dev stack also runs a Prometheus server at `http://localhost:9090` preconfigured to scrape both gateways (with the token), the engine's native endpoint, the Docling sidecar's native `/metrics` endpoint (job `docling`; default `host.docker.internal:5001`) and Prometheus itself (job `prometheus`); `saip_chat_requests_total`, `saip_learning_jobs_queued_total` and friends appear under Status → Targets. Without the provider set, `/metrics` answers an empty exposition — observation is opt-in and never fatal (#403).
 
 Beyond the business counters, both gateways emit request and lifecycle telemetry:
 
+- **Docling**: `saip_docling_conversions_total{format,status}` — conversion attempts by file format and outcome; `saip_docling_conversion_duration_seconds{format,status}` — conversion latency histogram with long-running buckets up to 30 minutes; `saip_docling_input_bytes_total{format,status}` — input bytes by format and outcome. The sidecar is also scraped directly at `GET /metrics`; its native process/HTTP metrics include `up{job="docling"}`, `process_resident_memory_bytes`, `process_cpu_seconds_total`, `process_open_fds`, `http_server_active_requests` and `http_server_duration_milliseconds_*` (unauthenticated by upstream design, like the engine).
 - **Inference**: `saip_http_request_duration_seconds{method,route,status}` — an HTTP request-latency histogram labelled with the matched route pattern (not the raw path), excluding the `/metrics` and `/health` scrape noise; and `saip_http_errors_total{method,route,status}` — a counter for responses with status >= 400. The histogram's buckets span 5 ms–5 min so long non-streaming completions do not all land in `+Inf`.
 - **Inference automation**: `saip_collection_syncs_total{collection,status}` — sync attempts by success/failure; `saip_collection_last_sync_timestamp_seconds{collection}` — last attempt time; `saip_review_outcomes_total{kind,status}` — completed/failed review outputs; `saip_reviews_pending` — sessions waiting for a reviewer model or retry; `saip_reviews_failed` — failed-review artifacts. The same state is readable without Prometheus via `GET /v1/data/collections/:name/status`, `GET /v1/data/reviews/status`, and the training gateway's `GET /v1/learning/profiles/:name/loop-status`.
 - **Training**: `saip_learning_jobs_total{state}` — one increment per lifecycle transition, with `state` in `queued`, `running`, `succeeded`, `failed`, `cancelled`, and the gate outcome `unmeasured`; `saip_learning_job_duration_seconds{state}` — a duration histogram for terminal job outcomes (and the unmeasured gate outcome), bucketed from 1 s to 1 h; and `saip_learning_fidelity{adapter}` — a gauge carrying the latest recall-benchmark mean fidelity.
@@ -351,7 +355,7 @@ forwards `TRACKIO_SERVER_URL` into the worker exec by name. The dashboard lives 
 
 The dev stack also runs **Perses** at `http://localhost:8080` (loopback-only, like Prometheus at
 `:9090` — both re-expose scraped series without their own auth, so neither is published widely).
-Perses is **the central monitoring surface**: the `saip` project holds five function-split
+Perses is **the central monitoring surface**: the `saip` project holds six function-split
 dashboards, each provisioned as code in `monitoring/perses/provisioning/dashboards/` and linked
 from the others:
 
@@ -361,6 +365,7 @@ from the others:
 | **SAIP Inference — vLLM Engine** (`saip-inference-engine`) | Every vLLM metric family: capacity/load, throughput & tokens, cache effectiveness, request-latency p50/p95/p99, request-shape histograms, cache/LoRA config tables, the engine's own HTTP server, process/Python runtime and scrape health. |
 | **SAIP Inference — Gateway** (`saip-inference-gateway`) | Chat/session/data-stored counters and rates, HTTP requests, latency (p95/p99/average), errors and scrape health by matched route and status; collection sync attempts (by collection/status), failed syncs, sync freshness, review outcomes, pending reviews and failed-review artifacts. |
 | **SAIP Training — Learning & Jobs** (`saip-training`) | Job lifecycle counts and transition rates, queued counter, job-duration p50/p95/p99/average by outcome, fidelity over time, profile automation runs and per-leg outcomes, profile gate decisions, paired aggregate scores, seconds since last profile promotion, and scrape health. |
+| **SAIP Docling — Document Conversion** (`saip-docling`) | Docling sidecar scrape health and native process/HTTP metrics, plus gateway conversion counts/rates by outcome and format, failure ratio, latency p50/p95, input bytes by format, active HTTP requests and HTTP 5xx rate. |
 | **SAIP Telemetry — Scrape & Metrics Catalog** (`saip-telemetry`) | Scrape health across all jobs, Prometheus runtime health (CPU/RSS/FDs, Go heap/GC/goroutines, TSDB head, samples, storage, compactions, HTTP handler) and two live, filterable catalog tables listing **every** metric name Prometheus holds (application and Prometheus runtime). |
 
 The catalog tables query Prometheus itself with `count by (job, __name__)`, so any new metric

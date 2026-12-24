@@ -331,7 +331,7 @@ The Data API handles document upload, processing, session history ingestion, and
 |--------|---------|------------|
 | `markdown-processor` | `.md`, `.mdx` files | Structured text with heading hierarchy |
 | `code-processor` | Source code files | Language-tagged code with file structure metadata |
-| `pdf-docling-processor` | PDF documents | Required Docling V2 service conversion to layout-aware Markdown; fails visibly when Docling is unavailable, with no local PDF fallback |
+| `pdf-docling-processor` | Every format the pinned Docling runtime supports: PDF, Office/OpenDocument, HTML/MHTML, Markdown/plain text, CSV, images, AsciiDoc, LaTeX, VTT, EPUB, email, iWork and audio/video (see [Docling formats](/saip/reference/configuration/#document-parser-docling)) | Docling V2 service conversion to layout-aware Markdown; takes precedence when `SAIP_DOCLING_BASE_URL` is configured and fails visibly when the service is unavailable |
 | `docx-processor` | Word `.docx` documents | Text extraction with Mammoth |
 | `jsonl-processor` | JSONL datasets | Validated record sequences |
 | *(extensible)* | *(new formats)* | *(canonical intermediate format)* |
@@ -342,7 +342,7 @@ Each data type plugin registers its own endpoint under `/v1/data/<name>` with st
 
 Submit a document for processing. The registered document processors handle format-specific conversion. Text documents can be sent as JSON; binary documents such as PDF and DOCX must be sent as `multipart/form-data` so their bytes are preserved exactly for the processor and stored verbatim under `source_key`. A processor failure is returned as `processing_failed` and its original bytes are retained under `knowledge/_rejected/<hash>/` with no index entry.
 
-Core processors cover markdown, code, JSONL and DOCX. The first-party `@saip/knowledge-parsers` extension adds the required Docling V2 PDF processor, JSON, YAML/TOML/config, markup, extra code languages and names, plain text, images/SVG and a repository-only fallback that keeps readable text as text and preserves binary bytes as assets. Docling PDF and DOCX embedded images are written to `knowledge/<id>/assets/` and referenced from `processed.md`; the manifest records each asset's key, MIME type, size, SHA-256 and optional alt text. Every document also writes `structure.json` v2 (document/section/symbol/asset/reference nodes and edges) and the collection's `collections/<name>/graph.json` index is refreshed.
+Core processors cover markdown, code, JSONL and DOCX. The first-party `@saip/knowledge-parsers` extension adds the Docling V2 document processor, JSON, YAML/TOML/config, markup, extra code languages and names, plain text, images/SVG and a repository-only fallback that keeps readable text as text and preserves binary bytes as assets. Docling and DOCX embedded images are written to `knowledge/<id>/assets/` and referenced from `processed.md`; the manifest records each asset's key, MIME type, size, SHA-256 and optional alt text. Every document also writes `structure.json` v2 (document/section/symbol/asset/reference nodes and edges) and the collection's `collections/<name>/graph.json` index is refreshed.
 
 ### Request Headers
 

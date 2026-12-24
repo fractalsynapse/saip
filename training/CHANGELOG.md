@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Docling monitoring dashboard and scrape job (#502).** The dev Prometheus stack scrapes the Docling sidecar `/metrics` as job `docling`; Perses provisions a `saip-docling` dashboard for conversion outcome/latency/bytes and native process/HTTP metrics, cross-linked with the other dashboards.
 - **Knowledge imports, typed parsers and graph index (#487).** Repository sync now includes every tracked file by default; the new `@saip/knowledge-parsers` extension covers structured/config/markup/code/image/fallback formats; PDF/DOCX images are preserved as assets; per-document structure graphs and collection graph indexes link docs, sections/symbols, assets and cross-document references; arxiv saved searches support date/size bounds and total-result accounting; knowledge rows can carry graph context for reconstructability.
 - **Rate-limited profile cadence with job-store hints (#483).** Leg fingerprints prefer durable collection input snapshots, the orchestrator reads index-only job hints for duplicate/latest checks, and automatic profile runs are rate-limited per profile with deferred dirty markers left pending.
 - **Profile-loop status surface (#481).** `GET /v1/learning/profiles/:name/loop-status` returns collection freshness/sync failures, pending/failed reviews, per-leg job outcomes, recent promotion decisions and the latest candidate/incumbent aggregate score; `/v1/learning/profiles/status` entries include the same `loop` view.

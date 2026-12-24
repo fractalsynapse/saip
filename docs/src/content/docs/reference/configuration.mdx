@@ -385,19 +385,42 @@ engineer profile, its three strategy legs, benchmark suites and review tasks; it
 collections remain deployment declarations in this file. The shipped `saip.yaml` uses this package
 as its only model definition.
 
-## PDF parser
+## Document parser (Docling)
 
-PDF parsing is handled solely by the `pdf-docling-processor` (priority 50), which sends PDFs to a
-Docling V2 sidecar and formats its structured response through the Docling Markdown formatter. PDF
-ingestion fails visibly when the service or URL is unavailable. Environment variables:
+Docling document conversion is handled by the `pdf-docling-processor` (priority 50; the historical
+name is retained for compatibility with existing document manifests). When `SAIP_DOCLING_BASE_URL`
+is configured it takes precedence over the local parsers for every format the pinned Docling runtime
+supports: PDF, Word/Office/OpenDocument, HTML/MHTML, Markdown/plain text, CSV, images, AsciiDoc,
+LaTeX, VTT, EPUB, email, iWork, supported XML families, audio and video. The formatter converts the
+structured response to canonical Markdown and extracts embedded images as assets. PDFs are always
+claimed so an unconfigured Docling service fails visibly; without a configured URL, non-PDF formats
+continue through the local parsers. With Docling configured, a conversion failure fails visibly with
+no fallback. Environment variables:
 
 | Variable | Default | Behavior |
 |---|---|---|
-| `SAIP_DOCLING_BASE_URL` | unset | Docling service URL, for example `http://docling:5001`; required for PDF ingestion |
+| `SAIP_DOCLING_BASE_URL` | unset | Docling service URL, for example `http://docling:5001`; required for Docling-first document ingestion and PDFs |
 | `SAIP_DOCLING_VLM_PRESET` | `granite_docling_v2_500m` | Docling VLM preset; use `granite_docling_v2_2b` for the larger open model |
 | `SAIP_DOCLING_TIMEOUT_MS` | `1800000` | Total timeout for submit + poll + result (30 minutes; 200+ page papers exceeded the previous 15-minute default) |
 | `SAIP_DOCLING_POLL_MS` | `1000` | Status polling interval |
 | `SAIP_DOCLING_API_KEY` | unset | Optional `X-Api-Key` for a Docling service started with API-key auth |
+
+### Docling format mapping
+
+Docling extension groups (case-insensitive):
+
+| Docling input format | Extensions |
+|---|---|
+| PDF | `.pdf` |
+| Word / Office / OpenDocument | `.docx`, `.dotx`, `.docm`, `.dotm`, `.doc`, `.dot`, `.rtf`, `.pptx`, `.potx`, `.ppsx`, `.pptm`, `.potm`, `.ppsm`, `.ppt`, `.pot`, `.pps`, `.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xls`, `.xlt`, `.odt`, `.ott`, `.ods`, `.ots`, `.odp`, `.otp` |
+| Web / text / markup | `.html`, `.htm`, `.xhtml`, `.mhtml`, `.mht`, `.md`, `.markdown`, `.txt`, `.text`, `.qmd`, `.rmd`, `.adoc`, `.asciidoc`, `.asc`, `.csv`, `.vtt`, `.tex`, `.latex`, `.epub`, `.eml`, `.msg` |
+| Images | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.tif`, `.tiff` |
+| Docling/XML containers | `.jats`, `.nxml`, `.xbrl`, `.dclg`, `.dclg.xml`, `.uspto.xml`, `.dclx`, `.docling.json`, `.mets.tar.gz`, `.wiki`, `.wikitext`, `.wiki.gz`, `.wikitext.gz` |
+| iWork / legacy | `.pages`, `.key`, `.numbers`, `.ebc`, `.ebcdic`, `.afp`, `.ics`, `.ical`, `.icalendar`, `.ifb`, `.boxnote` |
+| Audio / video | `.wav`, `.mp3`, `.m4a`, `.aac`, `.ogg`, `.flac`, `.mp4`, `.avi`, `.mov`, `.mkv`, `.webm` |
+
+Generic `.json`, `.xml` and `.tar.gz` are ambiguous for Docling and remain with the local parsers;
+use an explicit suffix above to route Docling JSON/XML/METS/MediaWiki formats.
 
 A Docling task failure, timeout, malformed result or unreachable service fails the document
 visibly; there is no local PDF fallback. The rejection record retains the named error, optional task

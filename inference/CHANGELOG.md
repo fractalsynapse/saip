@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Docling all-format routing and conversion metrics (#502).** The Docling processor accepts every mapped Docling format when `SAIP_DOCLING_BASE_URL` is configured (PDFs remain fail-visible when unconfigured), and `DataDocumentsService` emits `saip_docling_conversions_total`, `saip_docling_conversion_duration_seconds` and `saip_docling_input_bytes_total` by format/outcome.
 - **Docling-only PDF ingestion (#489).** Removed the PDF.js processor and fallback path; `verify-collection` reports non-Docling documents as incomplete, reprocess status reports migrated/failed only, and comparison captures/evidence use Docling alone. Missing Docling or conversion failures return named `processing_failed` errors with bytes retained under `knowledge/_rejected/`.
 - **Docling structure/backfill edge fixes (#489).** `structure.json` recognizes post-image and standalone figure captions and excludes orphan stored assets from backfill; `verify-collection` handles table-cell `$$` and caption-only figures. Tests cover orphan assets, post-image captions and standalone figure nodes.
 - **Per-document reprocess checkpoints and status (#489).** Batched reprocessing persists `active`/`last_completed` and per-document `outcome` as each document finishes, supports cooperative abort/resume without reconverting completed staged documents, and exposes `readReprocessStatus` through the Docling provider and CLI status readout.
