@@ -40,7 +40,6 @@ const passingSummary = (revision = '2602.07590v1') => ({
   papers: [{
     sourceRevision: revision,
     captures: {
-      pdfjs: { metric: { semanticHeadings: 0, pageHeadings: 20, tableBlocks: 0, formulaBlocks: 0, assets: 25, pageMarkers: 0 } },
       docling: { metric: { semanticHeadings: 5, pageHeadings: 0, tableBlocks: 2, formulaBlocks: 3, assets: 1, pageMarkers: 1 } },
     },
   }],
@@ -50,7 +49,6 @@ const failingSummary = () => ({
   papers: [{
     sourceRevision: '2602.07590v1',
     captures: {
-      pdfjs: { metric: { semanticHeadings: 0, pageHeadings: 20, tableBlocks: 0, formulaBlocks: 0, assets: 25, pageMarkers: 0 } },
       docling: { metric: { semanticHeadings: 5, pageHeadings: 2, tableBlocks: 2, formulaBlocks: 3, assets: 1, pageMarkers: 1 } },
     },
   }],
@@ -90,7 +88,7 @@ const makeDoc = (id: string, revision: string) => ({
   source_type: 'document',
   hash: `sha256:${'a'.repeat(64)}`,
   size_bytes: samplePdf.byteLength,
-  processed_by: 'pdf-processor',
+  processed_by: 'legacy-page-parser',
   created_at: '2026-12-01T00:00:00.000Z',
   source_key: `knowledge/${id}/source.pdf`,
   processed_key: `knowledge/${id}/processed.md`,
@@ -109,7 +107,7 @@ async function seed(storage: MemoryStorage, options: { missingSourceFor?: string
   for (const [id, entry] of Object.entries(docs)) {
     if (options.missingSourceFor !== id) await storage.put(entry.source_key, new Uint8Array(samplePdf))
     await storage.put(`knowledge/${id}/manifest.json`, JSON.stringify(entry, null, 2))
-    await storage.put(`knowledge/${id}/processed.md`, `# Page 1\n\nold pdfjs text for ${id}\n`)
+    await storage.put(`knowledge/${id}/processed.md`, `# Page 1\n\nold page text for ${id}\n`)
     await storage.put(`knowledge/${id}/structure.json`, JSON.stringify({ version: '1.0', nodes: [], links: [] }))
     await storage.put(`knowledge/${id}/assets/page-1-image-1.png`, new Uint8Array([1, 2, 3, 4]))
   }
@@ -132,7 +130,6 @@ async function boot(storage: MemoryStorage) {
     env: {
       SAIP_STORAGE: 'memory',
       SAIP_EXTENSIONS_DIR: extensionsDir,
-      SAIP_PDF_PARSER: 'docling',
       SAIP_DOCLING_BASE_URL: 'http://docling.test:5001',
       SAIP_DOCLING_VLM_PRESET: 'granite_docling_v2_500m',
       SAIP_DOCLING_TIMEOUT_MS: '2000',
@@ -182,51 +179,6 @@ describe('bounded arXiv collection re-processing (#489)', () => {
     const evaluation = evaluateComparisonSummary({ ...passingSummary(), bounded: true, fullComparison: false }, THRESHOLDS)
     expect(evaluation.ok).toBe(false)
     expect(evaluation.reasons).toContain('bounded_trial_not_full_comparison')
-    const fallbackSummary: any = passingSummary()
-    fallbackSummary.papers[0].captures.docling.processedBy = 'pdf-processor'
-    const fallbackEvaluation = evaluateComparisonSummary(fallbackSummary, THRESHOLDS)
-    expect(fallbackEvaluation.ok).toBe(false)
-    expect(fallbackEvaluation.reasons.some((reason) => reason.includes('PDF.js fallback'))).toBe(true)
-  })
-
-  it('reports fallback documents and treats them as not yet Docling-processed', async () => {
-    const index = JSON.parse((await storage.get('knowledge/_index.json'))!)
-    const fallback = {
-      used: true,
-      reason: 'docling_task_failed',
-      parser: 'pdf-processor',
-      formatter: 'pdfjs-page-text',
-      docling_parser: 'pdf-docling-processor',
-      docling_formatter: 'docling-markdown-formatter',
-      docling_task_id: 'task-fallback',
-      docling_error: {
-        code: 'docling_task_failed', message: 'docling task failed: GPU out of memory',
-        task_id: 'task-fallback', server_message: 'GPU out of memory', phase: 'poll',
-      },
-      attempts: [],
-    }
-    for (const id of ['doc-test-1', 'doc-test-2']) {
-      index.documents[id] = {
-        ...index.documents[id],
-        processed_by: id === 'doc-test-1' ? 'pdf-processor' : 'pdf-docling-processor+docling-markdown-formatter',
-        fallback,
-      }
-      await storage.put(`knowledge/${id}/manifest.json`, JSON.stringify(index.documents[id], null, 2))
-    }
-    await storage.put('knowledge/_index.json', JSON.stringify(index, null, 2))
-
-    const result = await reprocessCollection({
-      storage, dataDocuments, collection: 'arxiv-ml-methods', runId: 'fallback-pending', dryRun: true,
-      thresholds: THRESHOLDS,
-    })
-    expect(result).toMatchObject({ ok: true, status: 'dry_run', fallbackCount: 2 })
-    expect(result.fallbacks).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'doc-test-1', reason: 'docling_task_failed', docling_task_id: 'task-fallback' }),
-    ]))
-    expect(result.documents['doc-test-1']).toMatchObject({
-      status: 'staged', fallback: { used: true, reason: 'docling_task_failed' },
-    })
-    expect(result.documents['doc-test-2'].status).toBe('staged')
   })
 
   it('refuses apply below thresholds, keeps staging resumable, and records pre/post digests after a later apply', async () => {
@@ -351,7 +303,7 @@ describe('bounded arXiv collection re-processing (#489)', () => {
     expect(state.documents['doc-test-1'].status).toBe('staged')
   })
 
-  it('commits a partial batch, keeps failed PDF.js data, and resumes without reparsing applied documents', async () => {
+  it('commits a partial batch, keeps failed prior data, and resumes without reparsing applied documents', async () => {
     const batchStorage = new MemoryStorage()
     const batchService = await boot(batchStorage)
     await seed(batchStorage, { missingSourceFor: 'doc-test-2' })
@@ -368,8 +320,8 @@ describe('bounded arXiv collection re-processing (#489)', () => {
     expect(firstState.documents['doc-test-2'].failure.code).toBeTruthy()
     const afterFirst = JSON.parse((await batchStorage.get('knowledge/_index.json'))!)
     expect(afterFirst.documents['doc-test-1'].processed_by).toBe('pdf-docling-processor+docling-markdown-formatter')
-    expect(afterFirst.documents['doc-test-2'].processed_by).toBe('pdf-processor')
-    expect(await batchStorage.get('knowledge/doc-test-2/processed.md')).toContain('old pdfjs text')
+    expect(afterFirst.documents['doc-test-2'].processed_by).toBe('legacy-page-parser')
+    expect(await batchStorage.get('knowledge/doc-test-2/processed.md')).toContain('old page text')
 
     await batchStorage.put('knowledge/doc-test-2/source.pdf', new Uint8Array(samplePdf))
     const second = await reprocessCollectionBatched({
@@ -413,7 +365,7 @@ describe('bounded arXiv collection re-processing (#489)', () => {
     expect(midState.documents['doc-test-2']).toBeUndefined()
     expect(midState.active).toEqual([])
     expect(midState.last_completed).toMatchObject({ id: 'doc-test-1', outcome: 'docling', status: 'staged' })
-    expect(await storage.get('knowledge/doc-test-1/processed.md')).toContain('old pdfjs text for doc-test-1')
+    expect(await storage.get('knowledge/doc-test-1/processed.md')).toContain('old page text for doc-test-1')
     expect(await storage.get('reprocess/arxiv-ml-methods/apply.lock.json')).toBeUndefined()
 
     const resumed = await reprocessCollectionBatched({
@@ -429,7 +381,7 @@ describe('bounded arXiv collection re-processing (#489)', () => {
     expect(finalState.documents['doc-test-2']).toMatchObject({ status: 'applied', outcome: 'docling' })
   })
 
-  it('reports the in-flight document and live migrated/PDF.js/failed counts through the status readout', async () => {
+  it('reports the in-flight document and live migrated/failed counts through the status readout', async () => {
     installDoclingMock()
     let release!: () => void
     const gate = new Promise<void>((resolveGate) => { release = resolveGate })
@@ -451,14 +403,14 @@ describe('bounded arXiv collection re-processing (#489)', () => {
     const inFlight = await readReprocessStatus(storage, 'arxiv-ml-methods', 'status-view')
     expect(inFlight).toMatchObject({
       collection: 'arxiv-ml-methods', run_id: 'status-view', total: 2,
-      migrated: 0, pdfjs: 2, failed: 0, staged: 0, applied: 0, skipped: 0, pending: 2, lock_held: true,
+      migrated: 0, failed: 0, staged: 0, applied: 0, skipped: 0, pending: 2, lock_held: true,
       current: { id: 'doc-test-1', phase: 'staging' },
     })
     release()
     await running
     const after = await readReprocessStatus(storage, 'arxiv-ml-methods', 'status-view')
     expect(after).toMatchObject({
-      total: 2, migrated: 2, pdfjs: 0, failed: 0, staged: 0, applied: 2, skipped: 0, pending: 0,
+      total: 2, migrated: 2, failed: 0, staged: 0, applied: 2, skipped: 0, pending: 0,
       lock_held: false, active: [],
     })
     expect(after.current).toBeNull()

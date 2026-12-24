@@ -55,17 +55,16 @@ function reprocessSummary(result: any): any {
     } : undefined,
     counts: {
       staged: result.stagedCount, applied: result.appliedCount, skipped: result.skippedCount,
-      fallback: result.fallbackCount, resumed: result.resumedCount,
+      resumed: result.resumedCount,
     },
     ...(result.batches !== undefined ? {
       batches: result.batches, remainingCount: result.remainingCount,
       verifiedCount: result.verifiedCount, applyLockKey: result.applyLockKey,
     } : {}),
-    fallbacks: result.fallbacks,
     failures: result.failures,
     documents: Object.fromEntries(Object.entries(result.documents ?? {}).map(([id, doc]: [string, any]) => [id, {
       status: doc.status, parser: doc.parser, parser_version: doc.parser_version, processed_by: doc.processed_by,
-      fallback: doc.fallback, pages: doc.pages, page_markers: doc.page_markers,
+      pages: doc.pages, page_markers: doc.page_markers,
       assets: doc.assets?.length ?? 0, processed_digest: doc.processed_digest,
       structure_digest: doc.structure_digest, failure: doc.failure,
     }])),
@@ -183,9 +182,9 @@ const spec: CommandSpec = {
         const totals = report.totals
         const lines = [
           `collection: ${report.collection}`,
-          `total: ${totals.total}  verified: ${totals.verified} (docling: ${totals.verified_docling}, recorded failures: ${totals.recorded_failures})  remaining: ${totals.remaining} (invalid docling: ${totals.invalid_docling}, incomplete PDF.js: ${totals.incomplete_pdfjs})`,
+          `total: ${totals.total}  verified: ${totals.verified} (docling: ${totals.verified_docling}, recorded failures: ${totals.recorded_failures})  remaining: ${totals.remaining} (invalid docling: ${totals.invalid_docling}, incomplete: ${totals.incomplete})`,
           `membership: ${report.membership.members} members; missing index: ${report.membership.missing_index.length}; unlisted documents: ${report.membership.unlisted_documents.length}`,
-          ...report.documents.map((doc: any) => `${doc.id}  ${doc.status}${doc.pdfjs ? ' [pdfjs]' : ''}  nodes=${JSON.stringify(doc.node_counts)}${doc.missing_fields?.length ? `  missing=${doc.missing_fields.join(',')}` : ''}${doc.reason ? `  reason=${doc.reason}` : ''}`),
+          ...report.documents.map((doc: any) => `${doc.id}  ${doc.status}  nodes=${JSON.stringify(doc.node_counts)}${doc.missing_fields?.length ? `  missing=${doc.missing_fields.join(',')}` : ''}${doc.reason ? `  reason=${doc.reason}` : ''}`),
         ]
         ui?.show({ kind: 'raw', lines })
       }
@@ -232,7 +231,7 @@ const spec: CommandSpec = {
         ui?.show({ kind: 'raw', lines: [
           `collection: ${status.collection}`,
           `run: ${status.run_id ?? 'no run'}  status: ${status.status}  lock: ${status.lock_held ? 'held' : 'released'}`,
-          `total: ${status.total}  migrated: ${status.migrated}  PDF.js: ${status.pdfjs}  failed: ${status.failed}`,
+          `total: ${status.total}  migrated: ${status.migrated}  failed: ${status.failed}`,
           `progress: staged=${status.staged} applied=${status.applied} skipped=${status.skipped} pending=${status.pending}`,
           `current: ${current}`,
           `last_completed: ${last}`,

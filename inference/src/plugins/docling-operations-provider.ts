@@ -56,7 +56,6 @@ async function reprocessWithDocling(
   const env = {
     ...cfg.env,
     ...process.env,
-    SAIP_PDF_PARSER: 'docling',
     SAIP_DOCLING_BASE_URL: String(mergedOptions.baseUrl ?? cfg.env.SAIP_DOCLING_BASE_URL ?? 'http://127.0.0.1:5001'),
     SAIP_DOCLING_VLM_PRESET: String(mergedOptions.preset ?? cfg.env.SAIP_DOCLING_VLM_PRESET ?? 'granite_docling_v2_500m'),
     ...(mergedOptions.timeoutMs !== undefined ? { SAIP_DOCLING_TIMEOUT_MS: String(mergedOptions.timeoutMs) } : {}),
@@ -76,7 +75,7 @@ export const doclingOperationsProvider = {
   apply(ctx: Context, config: DoclingOperationsProviderConfig) {
     const registered: DocumentOperationsProvider = {
       name: 'docling',
-      description: 'Granite Docling V2 via the resource-isolated Docling service (PDF.js remains the fallback)',
+      description: 'Granite Docling V2 via the resource-isolated Docling service (the sole PDF parser)',
       options: [
         { name: 'baseUrl', flag: 'base-url', type: 'string', description: 'Docling service base URL' },
         { name: 'preset', type: 'string', description: 'Docling VLM preset' },

@@ -1,13 +1,13 @@
-import { DoclingError, convertPdfWithDocling, shouldUseDocling } from '../../lib/docling-client.js'
+import { DoclingError, convertPdfWithDocling } from '../../lib/docling-client.js'
 import { formatDoclingResponse } from '../formatters/docling-markdown.js'
 
 const FORMATTER = 'docling-markdown-formatter'
 
 const pdfDoclingProcessor = {
   name: 'pdf-docling-processor',
-  // Outrank the built-in PDF.js fallback only when selected by the deployment's PDF parser mode.
+  // Docling is the sole PDF parser.
   priority: 50,
-  accepts: (meta) => meta.ext === '.pdf' && shouldUseDocling(meta.env),
+  accepts: (meta) => meta.ext === '.pdf',
   async process(content, meta) {
     let response
     try {

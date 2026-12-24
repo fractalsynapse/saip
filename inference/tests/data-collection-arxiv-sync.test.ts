@@ -79,6 +79,13 @@ function configWithArxivCollection(yaml = ARXIV_COLLECTION_YAML): string {
 }
 
 const atomResponse = (xml: string) => ({ ok: true, text: async () => xml })
+const doclingResponse = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+const doclingChain = () => [
+  doclingResponse({ task_id: 'task-1', task_status: 'pending' }),
+  doclingResponse({ task_id: 'task-1', task_status: 'success' }),
+  doclingResponse({ document: { md_content: '# Paper\n\nHello Docling', json_content: { texts: [] } }, status: 'success' }),
+]
+const doclingEnv = { SAIP_DOCLING_BASE_URL: 'http://docling.test:5001', SAIP_DOCLING_TIMEOUT_MS: '2000', SAIP_DOCLING_POLL_MS: '1' }
 const originalFetch = globalThis.fetch
 
 beforeEach(() => {
@@ -152,11 +159,12 @@ describe('arxiv collection sync', () => {
 
   it('downloads full-text PDFs when a search enables full_text', async () => {
     const storage = new MemoryStorage()
-    const { app } = await bootAuthed({ configPath: configWithArxivCollection(ARXIV_FULLTEXT_COLLECTION_YAML), storage })
+    const { app } = await bootAuthed({ configPath: configWithArxivCollection(ARXIV_FULLTEXT_COLLECTION_YAML), storage, env: doclingEnv })
     const pdf = readFileSync(new URL('./fixtures/sample.pdf', import.meta.url))
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(atomResponse(ATOM_SECOND))
       .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength) })
+    for (const response of doclingChain()) fetchMock.mockResolvedValueOnce(response)
     globalThis.fetch = fetchMock as any
 
     const res = await app.request('/v1/data/collections/arxiv-knowledge/sync', { method: 'POST' })
@@ -179,10 +187,10 @@ describe('arxiv collection sync', () => {
     const manifest = JSON.parse((await storage.get(documents[0]))!)
     expect(manifest).toMatchObject({
       ext: '.pdf',
-      processed_by: 'pdf-processor',
+      processed_by: 'pdf-docling-processor+docling-markdown-formatter',
       source_revision: '2402.00001v1',
     })
-    expect(await storage.get(`knowledge/${manifest.id}/processed.md`)).toContain('Hello SAIP PDF')
+    expect(await storage.get(`knowledge/${manifest.id}/processed.md`)).toContain('Hello Docling')
 
     // A repeat sync must not re-download a PDF already represented in the collection.
     const secondFetch = vi.fn().mockResolvedValueOnce(atomResponse(ATOM_SECOND))
@@ -207,10 +215,11 @@ describe('arxiv collection sync', () => {
 
     const pdf = readFileSync(new URL('./fixtures/sample.pdf', import.meta.url))
     const fullTextConfig = configWithArxivCollection(ARXIV_FULLTEXT_COLLECTION_YAML)
-    const second = await bootAuthed({ configPath: fullTextConfig, storage })
+    const second = await bootAuthed({ configPath: fullTextConfig, storage, env: doclingEnv })
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(atomResponse(ATOM_SECOND))
       .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength) })
+    for (const response of doclingChain()) fetchMock.mockResolvedValueOnce(response)
     globalThis.fetch = fetchMock as any
 
     const secondSync = await second.app.request('/v1/data/collections/arxiv-knowledge/sync', { method: 'POST' })

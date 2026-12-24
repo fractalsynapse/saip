@@ -1,6 +1,6 @@
 /**
  * The shipped extension root loads the Docling parser; when deployment env selects Docling, its
- * higher priority must beat the built-in PDF.js fallback through the real Data API route.
+ * higher priority must be the sole PDF parser through the real Data API route.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -30,7 +30,6 @@ describe('Docling V2 parser through the loaded extension (#489)', () => {
 
     const { app, storage } = await bootAuthed({
       env: {
-        SAIP_PDF_PARSER: 'docling',
         SAIP_DOCLING_BASE_URL: 'http://docling.test:5001',
         SAIP_DOCLING_POLL_MS: '1',
         SAIP_DOCLING_TIMEOUT_MS: '2000',
