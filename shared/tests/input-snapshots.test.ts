@@ -51,29 +51,19 @@ describe('durable collection input snapshots (#483)', () => {
     expect(await storage.get(collectionInputSnapshotKey('feedback'))).toContain('rb-1')
   })
 
-  it('changes the digest when a document switches to or from PDF.js fallback provenance', async () => {
+  it('changes the digest when a document parser identity changes', async () => {
     const storage = new MemoryStorage()
-    const write = async (fallback: unknown) => {
+    const write = async (processedBy: string) => {
       await storage.put('collections/knowledge/manifest.json', JSON.stringify({
         name: 'knowledge', kind: 'knowledge', members: ['d1'], count: 1, updated_at: '2026-01-01T00:00:00Z',
       }))
       await storage.put('knowledge/_index.json', JSON.stringify({ documents: {
-        d1: {
-          id: 'd1', hash: 'h1', processed_by: 'pdf-processor', processed_key: 'knowledge/d1/processed.md',
-          ...(fallback ? { fallback } : {}),
-        },
+        d1: { id: 'd1', hash: 'h1', processed_by: processedBy, processed_key: 'knowledge/d1/processed.md' },
       } }))
     }
-    const fallback = {
-      used: true, reason: 'docling_task_failed', parser: 'pdf-processor', formatter: 'pdfjs-page-text',
-      docling_task_id: 'task-1', docling_error: { code: 'docling_task_failed', message: 'failed' },
-    }
-    await write(undefined)
-    const plain = await knowledgeCollectionInputDigest(storage, 'knowledge')
-    await write(fallback)
-    const fallbackDigest = await knowledgeCollectionInputDigest(storage, 'knowledge')
-    expect(fallbackDigest).not.toBe(plain)
-    await write({ ...fallback, reason: 'docling_timeout', docling_task_id: 'task-2' })
-    expect(await knowledgeCollectionInputDigest(storage, 'knowledge')).not.toBe(fallbackDigest)
+    await write('pdf-docling-processor+docling-markdown-formatter')
+    const docling = await knowledgeCollectionInputDigest(storage, 'knowledge')
+    await write('markdown-processor')
+    expect(await knowledgeCollectionInputDigest(storage, 'knowledge')).not.toBe(docling)
   })
 })
