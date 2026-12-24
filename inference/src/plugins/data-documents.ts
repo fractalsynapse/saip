@@ -41,7 +41,7 @@ import type {
   KnowledgeSourceSyncResult,
 } from '@saip/extensions'
 import {
-  BUILTIN_PROCESSORS, processorFor, type DocProcessor, type FallbackProvenance, type ProcessMeta,
+  BUILTIN_PROCESSORS, processorFor, type DocProcessor, type ProcessMeta,
   type ProcessedDoc, type ProcessingAttempt, type ProcessingErrorRecord,
 } from '../lib/doc-processors.js'
 import { extractDocumentGraph, rebuildDocumentStructure, summarizeDocumentStructure } from '../lib/structure-extractor.js'
@@ -72,7 +72,6 @@ const formatterForProcessor = (name: string): string | undefined => (
 const failureFromError = (error: any, processorName: string): {
   record: ProcessingErrorRecord
   formatter?: string
-  fallbackEligible: boolean
 } => {
   const message = error instanceof Error ? error.message : String(error?.message ?? error)
   const taskId = typeof error?.taskId === 'string'
@@ -92,7 +91,6 @@ const failureFromError = (error: any, processorName: string): {
       ...(phase ? { phase } : {}),
     },
     ...(formatter ? { formatter } : {}),
-    fallbackEligible: error?.fallbackEligible !== false,
   }
 }
 
@@ -157,17 +155,11 @@ interface DocIndexEntry {
   source_revision?: string
   /** Binary assets preserved from this document (embedded images or tracked image files). */
   assets?: Array<{ key: string; mime: string; size_bytes: number; sha256: string; alt?: string; source?: string; caption?: string }>
-  /** Parser/formatter identity that actually produced processed.md (PDF.js on fallback). */
+  /** Parser/formatter identity that actually produced processed.md. */
   parser?: string
   formatter?: string
-  /** Named Docling failure and PDF.js fallback provenance when auto mode fell back (#489). */
-  fallback?: FallbackProvenance
-  /** Every parser attempt with timings, including failed Docling and successful fallback. */
+  /** Every parser attempt with timings, including failed Docling attempts. */
   processing_attempts?: ProcessingAttempt[]
-  /** Named processing failures retrievable from the manifest (task id and server message when available). */
-  processing_errors?: ProcessingErrorRecord[]
-  /** Storage key of the full processing-errors/fallback record written for fallback documents. */
-  processing_errors_key?: string
   /** Counts of structured document elements persisted in structure.json (#489). */
   structure_summary?: ReturnType<typeof summarizeDocumentStructure>
   /** Physical page count derived from the persisted page-provenance markers (#489). */
@@ -911,10 +903,8 @@ export class DataDocumentsService extends Service {
     }
 
     this.ctx.emit('document/uploaded', { source: input.source, source_type: input.source_type })
-    const parserMode = String(this.cfg.env?.SAIP_PDF_PARSER ?? 'auto').trim().toLowerCase() || 'auto'
     const attempts: ProcessingAttempt[] = []
     let processed!: ProcessedDoc
-    let fallback: FallbackProvenance | undefined
     const tryProcess = async (candidate: DocProcessor): Promise<
       | { ok: true; processed: ProcessedDoc }
       | { ok: false; failure: ReturnType<typeof failureFromError> }
@@ -922,12 +912,11 @@ export class DataDocumentsService extends Service {
       const startedAt = new Date()
       const startedMs = Date.now()
       try {
-        // A processor must never be able to alter the bytes we store: PDF.js takes ownership of its
-        // input and can detach the buffer, which would otherwise leave source_key empty/corrupt.
+        // A processor must never be able to alter the bytes we store.
         const result = await candidate.process(input.content.slice(), meta)
         const finishedAt = new Date()
         const parts = splitProcessedBy(result.processedBy)
-        const attemptFormatter = parts.formatter ?? (candidate.name === 'pdf-processor' ? 'pdfjs-page-text' : undefined)
+        const attemptFormatter = parts.formatter
         attempts.push({
           parser: candidate.name,
           ...(attemptFormatter ? { formatter: attemptFormatter } : {}),
@@ -957,60 +946,21 @@ export class DataDocumentsService extends Service {
       processed = first.processed
     } else {
       const firstFailure = first.failure
-      const fallbackProcessor = parserMode === 'auto'
-        && processor.name === 'pdf-docling-processor'
-        && firstFailure.fallbackEligible
-        ? this.processors.find((candidate) => candidate.name === 'pdf-processor' && candidate.accepts(meta))
-        : undefined
-      if (!fallbackProcessor) {
-        const message = firstFailure.record.message
-        const rejection = await this.recordRejection(
-          input, meta, hash, { code: 'processing_failed', message, failure: firstFailure.record },
-          processor.name, true,
-        )
-        return {
-          ok: false,
-          error: { code: 'processing_failed', message, detail: firstFailure.record, rejection },
-          status: 422,
-        }
-      }
-      const second = await tryProcess(fallbackProcessor)
-      if (!second.ok) {
-        const message = `${firstFailure.record.message}; pdfjs fallback failed: ${second.failure.record.message}`
-        const combined: ProcessingErrorRecord = {
-          code: 'processing_failed', message,
-          ...(firstFailure.record.task_id ? { task_id: firstFailure.record.task_id } : {}),
-          ...(firstFailure.record.server_message ? { server_message: firstFailure.record.server_message } : {}),
-        }
-        const rejection = await this.recordRejection(
-          input, meta, hash, { code: 'processing_failed', message, failure: combined }, processor.name, true,
-        )
-        return { ok: false, error: { code: 'processing_failed', message, detail: combined, rejection }, status: 422 }
-      }
-      processed = second.processed
-      const fallbackParts = splitProcessedBy(processed.processedBy)
-      fallback = {
-        used: true,
-        reason: firstFailure.record.code,
-        parser: fallbackParts.parser,
-        formatter: fallbackParts.formatter ?? 'pdfjs-page-text',
-        docling_parser: processor.name,
-        ...(firstFailure.formatter ? { docling_formatter: firstFailure.formatter } : {}),
-        ...(firstFailure.record.task_id ? { docling_task_id: firstFailure.record.task_id } : {}),
-        docling_error: firstFailure.record,
-        attempts: attempts.map((attempt) => ({
-          ...attempt,
-          ...(attempt.error ? { error: { ...attempt.error } } : {}),
-        })),
+      const message = firstFailure.record.message
+      const rejection = await this.recordRejection(
+        input, meta, hash, { code: 'processing_failed', message, failure: firstFailure.record },
+        processor.name, true,
+      )
+      return {
+        ok: false,
+        error: { code: 'processing_failed', message, detail: firstFailure.record, rejection },
+        status: 422,
       }
     }
-    const processingErrors = attempts
-      .filter((attempt) => !attempt.ok && attempt.error)
-      .map((attempt) => ({ ...attempt.error! }))
     const processedParts = splitProcessedBy(processed.processedBy)
-    const processedFormatter = fallback?.formatter ?? processedParts.formatter
+    const processedFormatter = processedParts.formatter
     this.ctx.emit('document/processed', {
-      source: input.source, processed_by: processed.processedBy, ...(fallback ? { fallback } : {}),
+      source: input.source, processed_by: processed.processedBy,
     })
 
     // The counter is per-process, so a restarted gateway would otherwise reuse today's earlier
@@ -1030,11 +980,6 @@ export class DataDocumentsService extends Service {
       parser: processedParts.parser,
       ...(processedFormatter ? { formatter: processedFormatter } : {}),
       processing_attempts: attempts,
-      ...(fallback ? {
-        fallback,
-        processing_errors: processingErrors,
-        processing_errors_key: `knowledge/${id}/processing-errors.json`,
-      } : processingErrors.length > 0 ? { processing_errors: processingErrors } : {}),
       ...(input.license ? { license: input.license } : {}),
       origin: input.origin,
       ...(input.revision ? { source_revision: input.revision } : {}),
@@ -1056,12 +1001,6 @@ export class DataDocumentsService extends Service {
       this.cfg.storage.put(sourceKey, input.content),
       this.cfg.storage.put(processedKey, processed.intermediate),
     ]
-    if (fallback) {
-      writes.push(this.cfg.storage.put(
-        `knowledge/${id}/processing-errors.json`,
-        JSON.stringify({ errors: processingErrors, fallback, attempts }, null, 2),
-      ))
-    }
     const assets: NonNullable<DocIndexEntry['assets']> = []
     const usedAssetKeys = new Set<string>()
     for (const asset of processed.assets ?? []) {
@@ -1172,9 +1111,8 @@ export class DataDocumentsService extends Service {
       if (node?.caption) (asset as any).caption = node.caption
     }
     const {
-      assets: _oldAssets, frontmatter: _oldFrontmatter, fallback: _oldFallback,
-      parser: _oldParser, formatter: _oldFormatter, processing_attempts: _oldAttempts,
-      processing_errors: _oldErrors, processing_errors_key: _oldErrorsKey, ...rest
+      assets: _oldAssets, frontmatter: _oldFrontmatter,
+      parser: _oldParser, formatter: _oldFormatter, processing_attempts: _oldAttempts, ...rest
     } = entry
     const previewParts = splitProcessedBy(processed.processedBy)
     const manifest: Record<string, any> = {
@@ -1274,7 +1212,7 @@ export class DataDocumentsService extends Service {
         const storedAssets = []
         for (const objectKey of storedKeys) {
           const key = objectKey.split('/').pop()!
-          // Old PDF.js page images can remain after a Docling apply; never import unreferenced orphans.
+          // Old page images can remain after a re-apply; never import unreferenced orphans.
           if (!referencedAssets.has(key)) continue
           const bytes = await this.cfg.storage.getBytes(objectKey)
           if (!bytes) continue
@@ -1335,7 +1273,7 @@ export class DataDocumentsService extends Service {
   /**
    * Read-only audit of collection membership and persisted document objects against the Docling
    * acceptance contract (#489). A member is accepted when it is either a pdf-docling document with
-   * the required structure/manifest/assets, or a recorded named failure with its reason. PDF.js
+   * the required structure/manifest/assets, or a recorded named failure with its reason. Non-Docling
    * documents without a recorded failure are reported as incomplete.
    */
   async verifyCollection(collectionName: string): Promise<{
@@ -1348,8 +1286,7 @@ export class DataDocumentsService extends Service {
       recorded_failures: number
       remaining: number
       invalid_docling: number
-      incomplete_pdfjs: number
-      pdfjs_members: number
+      incomplete: number
     }
     membership: { members: number; missing_index: string[]; unlisted_documents: string[] }
     documents: Array<{
@@ -1358,7 +1295,6 @@ export class DataDocumentsService extends Service {
       processed_by?: string
       status: 'verified' | 'failed' | 'invalid' | 'incomplete'
       accepted: boolean
-      pdfjs: boolean
       node_counts: { headings: number; paragraphs: number; tables: number; formulas: number; assets: number; page_markers: number; figure_captions: number }
       missing_fields: string[]
       missing_assets?: string[]
@@ -1410,14 +1346,13 @@ export class DataDocumentsService extends Service {
       const emptyCounts = { headings: 0, paragraphs: 0, tables: 0, formulas: 0, assets: 0, page_markers: 0, figure_captions: 0 }
       if (!entry) {
         documents.push({
-          ...base, status: 'incomplete', accepted: false, pdfjs: false, node_counts: emptyCounts,
+          ...base, status: 'incomplete', accepted: false, node_counts: emptyCounts,
           missing_fields: ['index_entry'], reason: 'document is missing from knowledge/_index.json',
         })
         continue
       }
       const processedBy = String(entry.processed_by ?? '')
       const isDocling = processedBy.startsWith('pdf-docling-processor')
-      const isPdfjs = !isDocling && /pdf-processor|pdfjs/i.test(processedBy)
       let manifest: any
       let structure: any
       let processed: string | undefined
@@ -1447,29 +1382,17 @@ export class DataDocumentsService extends Service {
       if (!isDocling) {
         const stateFailure = failureRecords.get(id)
         let manifestFailure: Record<string, any> | undefined
-        if (!stateFailure) {
-          const errors = Array.isArray(manifest?.processing_errors) ? manifest.processing_errors : []
-          const first = errors.find((error: any) => error?.message || error?.code)
-          if (first) manifestFailure = {
-            ...(first.code ? { code: String(first.code) } : {}), ...(first.message ? { message: String(first.message) } : {}),
-            source: 'manifest:processing_errors',
-          }
-          else if (manifest?.fallback?.used) {
-            const reason = manifest.fallback.docling_error?.message ?? manifest.fallback.reason
-            if (reason) manifestFailure = { code: String(manifest.fallback.reason ?? 'fallback'), message: String(reason), source: 'manifest:fallback' }
-          }
-        }
         const failure = stateFailure ?? manifestFailure
         if (failure) {
           documents.push({
-            ...base, status: 'failed', accepted: true, pdfjs: isPdfjs, node_counts, missing_fields: [],
+            ...base, status: 'failed', accepted: true, node_counts, missing_fields: [],
             reason: failure.message ?? failure.code ?? 'recorded failure', failure,
           })
         } else {
           documents.push({
-            ...base, status: 'incomplete', accepted: false, pdfjs: isPdfjs, node_counts,
-            missing_fields: ['pdf_docling_processing'],
-            reason: 'still processed by PDF.js and no recorded named failure',
+            ...base, status: 'incomplete', accepted: false, node_counts,
+            missing_fields: ['docling_processing'],
+            reason: 'not processed by Docling and no recorded named failure',
           })
         }
         continue
@@ -1530,12 +1453,12 @@ export class DataDocumentsService extends Service {
       const missingFields = [...missing]
       if (missingFields.length) {
         documents.push({
-          ...base, status: 'invalid', accepted: false, pdfjs: false, node_counts,
+          ...base, status: 'invalid', accepted: false, node_counts,
           missing_fields: missingFields, ...(missingAssets.length ? { missing_assets: missingAssets } : {}),
           reason: `missing persisted fields: ${missingFields.slice(0, 6).join(', ')}${missingFields.length > 6 ? '…' : ''}`,
         })
       } else {
-        documents.push({ ...base, status: 'verified', accepted: true, pdfjs: false, node_counts, missing_fields: [] })
+        documents.push({ ...base, status: 'verified', accepted: true, node_counts, missing_fields: [] })
       }
     }
     const memberSet = new Set(members)
@@ -1546,8 +1469,7 @@ export class DataDocumentsService extends Service {
     const verifiedDocling = documents.filter((doc) => doc.status === 'verified').length
     const recordedFailures = documents.filter((doc) => doc.status === 'failed').length
     const invalidDocling = documents.filter((doc) => doc.status === 'invalid').length
-    const incompletePdfjs = documents.filter((doc) => doc.status === 'incomplete' && doc.pdfjs).length
-    const pdfjsMembers = documents.filter((doc) => doc.pdfjs).length
+    const incompleteCount = documents.filter((doc) => doc.status === 'incomplete').length
     return {
       collection: collectionName,
       generated_at: new Date().toISOString(),
@@ -1558,8 +1480,7 @@ export class DataDocumentsService extends Service {
         recorded_failures: recordedFailures,
         remaining: members.length - verifiedDocling - recordedFailures,
         invalid_docling: invalidDocling,
-        incomplete_pdfjs: incompletePdfjs,
-        pdfjs_members: pdfjsMembers,
+        incomplete: incompleteCount,
       },
       membership: { members: rawMembers.length, missing_index: missingIndex, unlisted_documents: unlistedDocuments },
       documents,

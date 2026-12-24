@@ -1,6 +1,7 @@
 # Changelog — @saip/knowledge-parsers
 
 ### Added
+- **Docling required for PDFs (#489).** Removed `SAIP_PDF_PARSER` modes and PDF.js fallback selection; the `pdf-docling` plugin accepts every PDF and fails visibly when `SAIP_DOCLING_BASE_URL` or the service is unavailable.
 - **Docling timeout default (#489).** Raised the default conversion deadline to 30 minutes for 200+ page papers; test covers the default and env override.
 - **Named Docling errors for runtime fallback (#489).** `DoclingError` now carries stable failure codes, task id, server message, phase and formatter identity; task failure, timeout, malformed response/result, HTTP failure and unreachable-service cases are distinguishable, and the `pdf-docling` plugin preserves them for auto-mode fallback.
 - **One plugin file per parser/formatter and Docling V2 PDF plugins (#489).** `inference.js` is now a thin registration manifest; each existing processor moved into `plugins/parsers/`. Added the `pdf-docling` parser and `docling-markdown` formatter plugins for the Docling V2 service: real headings, tables, LaTeX formulas, page-provenance comments, furniture removal and embedded figure assets, with no synthetic `# Page N` headings.

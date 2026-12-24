@@ -10,7 +10,7 @@
  *
  * The harness never mutates the live knowledge collections: both parsers run through an in-process
  * gateway with MemoryStorage, while the source PDF bytes are read from R2. That keeps the trial
- * bounded and lets us compare PDF.js and Docling on the exact same source bytes.
+ * bounded and captures Docling on the exact same source bytes.
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -541,7 +541,7 @@ function ensureModelWeightsBeforeStart(args, capMB) {
   return record
 }
 
-function summarizeDiagnostics(info, args, pdfjsMetric) {
+function summarizeDiagnostics(info, args) {
   const capabilities = info?.capabilities ?? {}
   const stages = capabilities.stages ?? {}
   const vlmStage = stages.vlm
@@ -552,7 +552,7 @@ function summarizeDiagnostics(info, args, pdfjsMetric) {
   const limits = capabilities.limits ?? {}
   const maxPages = capabilityLimit(limits.max_num_pages)
   const maxFileSize = capabilityLimit(limits.max_file_size)
-  const pdfPages = Number.isFinite(Number(pdfjsMetric?.pageHeadings)) ? Number(pdfjsMetric.pageHeadings) : null
+  const pdfPages = null
   return {
     capabilities,
     version: info?.version ?? null,
@@ -638,19 +638,11 @@ function metrics(processed, manifest, structure) {
   const latexCommands = String(processed).match(/\\[A-Za-z]+/g) ?? []
   const imageLinks = String(processed).match(/!\[[^\]]*\]\(assets\/[^)]+\)/g) ?? []
   const assets = manifest?.assets ?? []
-  const fallback = manifest?.fallback
   return {
     processedBy: manifest?.processed_by,
     parser: manifest?.parser ?? null,
     formatter: manifest?.formatter ?? null,
-    doclingProcessed: String(manifest?.processed_by ?? '').startsWith('pdf-docling-processor') && fallback?.used !== true,
-    fallbackUsed: fallback?.used === true,
-    fallbackReason: fallback?.reason ?? null,
-    fallbackParser: fallback?.parser ?? null,
-    fallbackFormatter: fallback?.formatter ?? null,
-    doclingTaskId: fallback?.docling_task_id ?? null,
-    doclingErrorCode: fallback?.docling_error?.code ?? null,
-    processingErrors: manifest?.processing_errors ?? [],
+    doclingProcessed: String(manifest?.processed_by ?? '').startsWith('pdf-docling-processor'),
     docId: manifest?.id,
     bytes: Buffer.byteLength(String(processed)),
     headings: headings.length,
@@ -671,7 +663,7 @@ function metrics(processed, manifest, structure) {
 
 const safe = (value) => String(value).replace(/[^A-Za-z0-9._-]+/g, '_') || 'document'
 
-async function runParser(mode, rev, bytes, args) {
+async function runParser(rev, bytes, args) {
   const { MemoryStorage } = await import('../../../shared/dist/index.js')
   const { createApp } = await import('../index.js')
   const storage = new MemoryStorage()
@@ -679,7 +671,6 @@ async function runParser(mode, rev, bytes, args) {
     ...process.env,
     SAIP_STORAGE: 'memory',
     SAIP_EXTENSIONS_DIR: extensionsDir,
-    SAIP_PDF_PARSER: mode,
     SAIP_DOCLING_BASE_URL: args.baseUrl,
     SAIP_DOCLING_VLM_PRESET: args.preset,
     SAIP_DOCLING_TIMEOUT_MS: args.timeoutMs ? String(args.timeoutMs) : (process.env.SAIP_DOCLING_TIMEOUT_MS || '900000'),
@@ -693,7 +684,7 @@ async function runParser(mode, rev, bytes, args) {
     collection: 'engineer-knowledge', origin: 'upload', max_bytes: 100 * 1024 * 1024,
   })
   const elapsedMs = Date.now() - started
-  if (!result.ok) throw new Error(`${mode} parser failed: ${result.error.code}: ${result.error.message}`)
+  if (!result.ok) throw new Error(`docling parser failed: ${result.error.code}: ${result.error.message}`)
   const id = result.entry.id
   const processedKey = `knowledge/${id}/processed.md`
   const processed = (await storage.get(processedKey)) ?? ''
@@ -718,22 +709,12 @@ async function writeCaptured(dir, rev, mode, capture) {
 }
 
 function summaryRow(rev, mode, metric, elapsedMs, processedBy) {
-  const fallback = metric.fallbackUsed
-    ? `${metric.fallbackReason ?? 'fallback'} -> ${metric.fallbackParser ?? ''}${metric.fallbackFormatter ? `+${metric.fallbackFormatter}` : ''} (task ${metric.doclingTaskId ?? 'unknown'})`
-    : 'no'
-  return `| ${rev} | ${mode} | ${processedBy ?? ''} | ${metric.semanticHeadings} | ${metric.pageHeadings} | ${metric.pageMarkers} | ${metric.tableBlocks} | ${metric.tableRows} | ${metric.formulaBlocks} | ${metric.latexCommands} | ${metric.assets} | ${metric.imageLinks} | ${fallback} | ${elapsedMs} |`
+  return `| ${rev} | ${mode} | ${processedBy ?? ''} | ${metric.semanticHeadings} | ${metric.pageHeadings} | ${metric.pageMarkers} | ${metric.tableBlocks} | ${metric.tableRows} | ${metric.formulaBlocks} | ${metric.latexCommands} | ${metric.assets} | ${metric.imageLinks} | ${elapsedMs} |`
 }
 
 function captureRecord(capture, metric, assetKeys) {
   return {
     metric, elapsedMs: capture.elapsedMs, processedBy: capture.manifest.processed_by, id: capture.id, assetKeys,
-    fallbackUsed: metric.fallbackUsed,
-    ...(metric.fallbackUsed ? {
-      fallback: {
-        used: true, reason: metric.fallbackReason, parser: metric.fallbackParser,
-        formatter: metric.fallbackFormatter, taskId: metric.doclingTaskId, errorCode: metric.doclingErrorCode,
-      },
-    } : {}),
   }
 }
 
@@ -806,7 +787,6 @@ async function warmupDocling(args, capMB, timeoutMs, abortCheck) {
         const { convertPdfWithDocling } = await import('../../knowledge-parsers/lib/docling-client.js')
         const env = {
           ...process.env,
-          SAIP_PDF_PARSER: 'docling',
           SAIP_DOCLING_BASE_URL: args.baseUrl,
           SAIP_DOCLING_VLM_PRESET: args.preset,
           SAIP_DOCLING_TIMEOUT_MS: String(Math.max(1_000, remaining)),
@@ -897,11 +877,10 @@ async function runBoundedTrial(args, report) {
     SAIP_DOCLING_DEBUG_ERROR_DETAILS: 'true',
     SAIP_DOCLING_LOG_LEVEL: 'debug',
   }
-  const rows = ['| Paper | Parser | processedBy | semantic headings | page headings | page markers | table blocks | pipe rows | formula blocks | LaTeX commands | assets | image links | fallback | ms |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|']
+  const rows = ['| Paper | Parser | processedBy | semantic headings | page headings | page markers | table blocks | pipe rows | formula blocks | LaTeX commands | assets | image links | ms |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
   let entryInfo = null
   let bytes = null
   let pdfSha256 = null
-  let pdfjs = null
   let docling = null
   let before = null
   let after = null
@@ -920,17 +899,6 @@ async function runBoundedTrial(args, report) {
     entryInfo = source.entry
     bytes = source.bytes
     pdfSha256 = createHash('sha256').update(bytes).digest('hex')
-
-    // PDF.js is local and cheap; capture it before the capped service starts.
-    try {
-      const capture = await runParser('pdfjs', rev, bytes, args)
-      const { assetKeys } = await writeCaptured(outDir, rev, 'pdfjs', capture)
-      const metric = metrics(capture.processed, capture.manifest, capture.structure)
-      pdfjs = captureRecord(capture, metric, assetKeys)
-      rows.push(summaryRow(rev, 'pdfjs', metric, capture.elapsedMs, capture.manifest.processed_by))
-    } catch (error) {
-      failure = { code: 'pdfjs_baseline_failed', message: String(error?.message ?? error) }
-    }
 
     modelBootstrap = ensureModelWeightsBeforeStart(args, report.capMB)
     containerAttempted = true
@@ -951,7 +919,7 @@ async function runBoundedTrial(args, report) {
     try {
       const info = warmup.info ?? await serviceDiagnosticInfo(args)
       const modelCache = containerModelCache(before.id)
-      diagnostics = { ...summarizeDiagnostics(info, args, pdfjs?.metric), modelCache, modelBootstrap }
+      diagnostics = { ...summarizeDiagnostics(info, args), modelCache, modelBootstrap }
       if (diagnostics.presetSupported === false) {
         throw Object.assign(
           new Error(`VLM preset ${args.preset} is not advertised by the service; supported: ${diagnostics.vlmPresets.join(', ') || 'none'}`),
@@ -981,7 +949,7 @@ async function runBoundedTrial(args, report) {
       if (error?.code) throw error
       capabilitiesError = String(error?.message ?? error)
     }
-    const capture = await runParser('docling', rev, bytes, args)
+    const capture = await runParser(rev, bytes, args)
     const { assetKeys } = await writeCaptured(outDir, rev, 'docling', capture)
     const metric = metrics(capture.processed, capture.manifest, capture.structure)
     docling = captureRecord(capture, metric, assetKeys)
@@ -992,7 +960,7 @@ async function runBoundedTrial(args, report) {
       ? String(error.code)
       : (timeout(error) ? 'bounded_timeout' : 'bounded_conversion_failed')
     if (!failure) failure = { code, message: String(error?.message ?? error) }
-    else failure = { ...failure, code: failure.code === 'pdfjs_baseline_failed' ? code : failure.code, message: `${failure.message}; ${String(error?.message ?? error)}` }
+    else failure = { ...failure, message: `${failure.message}; ${String(error?.message ?? error)}` }
   } finally {
     if (containerAttempted && composeContainerId()) {
       after = inspectContainerResource(report.capMB)
@@ -1024,7 +992,7 @@ async function runBoundedTrial(args, report) {
     ...(bytes ? { pdfBytes: bytes.byteLength } : {}),
     ...(pdfSha256 ? { pdfSha256 } : {}),
     preset: args.preset, doclingBaseUrl: args.baseUrl, bounded: true,
-    captures: { ...(pdfjs ? { pdfjs } : {}), ...(docling ? { docling } : {}) },
+    captures: docling ? { docling } : {},
   }
   const evidence = {
     generatedAt: stamp,
@@ -1100,19 +1068,17 @@ export async function runDoclingCompare(argv = process.argv.slice(2)): Promise<n
   const outDir = resolve(repoRoot, args.out)
   mkdirSync(outDir, { recursive: true })
   const entries = await loadDocumentEntries(args)
-  const rows = ['| Paper | Parser | processedBy | semantic headings | page headings | page markers | table blocks | pipe rows | formula blocks | LaTeX commands | assets | image links | fallback | ms |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|']
+  const rows = ['| Paper | Parser | processedBy | semantic headings | page headings | page markers | table blocks | pipe rows | formula blocks | LaTeX commands | assets | image links | ms |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
   const evidence = []
   for (const rev of args.ids) {
     const { entry, bytes } = await sourcePdf(rev, entries)
     const pdfSha256 = createHash('sha256').update(bytes).digest('hex')
     const captures = {}
-    for (const mode of ['pdfjs', 'docling']) {
-      const capture = await runParser(mode, rev, bytes, args)
-      const { assetKeys } = await writeCaptured(outDir, rev, mode, capture)
-      const metric = metrics(capture.processed, capture.manifest, capture.structure)
-      captures[mode] = captureRecord(capture, metric, assetKeys)
-      rows.push(summaryRow(rev, mode, metric, capture.elapsedMs, capture.manifest.processed_by))
-    }
+    const capture = await runParser(rev, bytes, args)
+    const { assetKeys } = await writeCaptured(outDir, rev, 'docling', capture)
+    const metric = metrics(capture.processed, capture.manifest, capture.structure)
+    captures.docling = captureRecord(capture, metric, assetKeys)
+    rows.push(summaryRow(rev, 'docling', metric, capture.elapsedMs, capture.manifest.processed_by))
     const paper = {
       sourceRevision: rev, docId: entry.id, sourceKey: entry.source_key, pdfBytes: bytes.byteLength,
       pdfSha256, preset: args.preset, doclingBaseUrl: args.baseUrl, captures,
@@ -1123,7 +1089,7 @@ export async function runDoclingCompare(argv = process.argv.slice(2)): Promise<n
   const stamp = new Date().toISOString()
   writeFileSync(join(outDir, 'comparison.json'), JSON.stringify({ generatedAt: stamp, preset: args.preset, papers: evidence }, null, 2))
   const summary = [
-    '# Docling V2 vs PDF.js comparison', '',
+    '# Docling V2 comparison', '',
     `Generated ${stamp}; preset \`${args.preset}\`; service \`${args.baseUrl}\`.`, '',
     ...rows, '',
     'Full processed Markdown, structure JSON, manifests and extracted assets are under `papers/<revision>/<parser>/`.',

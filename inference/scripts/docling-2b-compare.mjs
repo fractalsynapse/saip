@@ -331,7 +331,7 @@ function runCompare(candidateDir, ids, timeoutMs) {
       '--preset', PRESET_2B, '--base-url', SERVICE_URL, '--timeout-ms', String(timeoutMs),
     ], {
       cwd: repoRoot,
-      env: { ...process.env, SAIP_PDF_PARSER: 'docling', SAIP_DOCLING_BASE_URL: SERVICE_URL, SAIP_DOCLING_VLM_PRESET: PRESET_2B, SAIP_DOCLING_TIMEOUT_MS: String(timeoutMs) },
+      env: { ...process.env, SAIP_DOCLING_BASE_URL: SERVICE_URL, SAIP_DOCLING_VLM_PRESET: PRESET_2B, SAIP_DOCLING_TIMEOUT_MS: String(timeoutMs) },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let tail = ''

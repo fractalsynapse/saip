@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer } from 'node:http'
 import register from '../inference.js'
-import { convertPdfWithDocling, DOCLING_PAGE_BREAK, doclingConfig, shouldUseDocling } from '../lib/docling-client.js'
+import { convertPdfWithDocling, DOCLING_PAGE_BREAK, doclingConfig } from '../lib/docling-client.js'
 import { formatDoclingResponse } from '../plugins/formatters/docling-markdown.js'
 
 const ENV_KEYS = [
-  'SAIP_PDF_PARSER', 'SAIP_DOCLING_BASE_URL', 'SAIP_DOCLING_VLM_PRESET',
+  'SAIP_DOCLING_BASE_URL', 'SAIP_DOCLING_VLM_PRESET',
   'SAIP_DOCLING_TIMEOUT_MS', 'SAIP_DOCLING_POLL_MS', 'SAIP_DOCLING_API_KEY',
 ]
 const originalEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]))
@@ -24,7 +24,6 @@ const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringif
 
 describe('Docling V2 PDF parser and formatter plugins (#489)', () => {
   beforeEach(() => {
-    process.env.SAIP_PDF_PARSER = 'docling'
     process.env.SAIP_DOCLING_BASE_URL = 'http://docling.test:5001'
     process.env.SAIP_DOCLING_VLM_PRESET = 'granite_docling_v2_500m'
     process.env.SAIP_DOCLING_TIMEOUT_MS = '2000'
@@ -44,21 +43,6 @@ describe('Docling V2 PDF parser and formatter plugins (#489)', () => {
     expect(doclingConfig().timeoutMs).toBe(1_800_000)
     process.env.SAIP_DOCLING_TIMEOUT_MS = '420000'
     expect(doclingConfig().timeoutMs).toBe(420000)
-  })
-
-  it('selects Docling only for explicitly configured modes', () => {
-    expect(doclingConfig().preset).toBe('granite_docling_v2_500m')
-    expect(shouldUseDocling()).toBe(true)
-
-    process.env.SAIP_PDF_PARSER = 'pdfjs'
-    expect(shouldUseDocling()).toBe(false)
-
-    process.env.SAIP_PDF_PARSER = 'auto'
-    delete process.env.SAIP_DOCLING_BASE_URL
-    expect(shouldUseDocling()).toBe(false)
-
-    process.env.SAIP_DOCLING_BASE_URL = 'http://docling.test:5001'
-    expect(shouldUseDocling()).toBe(true)
   })
 
   it('submits asynchronously, polls, and formats DocLang-derived Markdown without page headings', async () => {
@@ -193,7 +177,6 @@ describe('Docling V2 PDF parser and formatter plugins (#489)', () => {
     const port = server.address().port
     try {
       const result = await convertPdfWithDocling(bytes('%PDF'), { source: 'paper.pdf' }, {
-        SAIP_PDF_PARSER: 'docling',
         SAIP_DOCLING_BASE_URL: `http://127.0.0.1:${port}`,
         SAIP_DOCLING_TIMEOUT_MS: '2000',
         SAIP_DOCLING_POLL_MS: '1',

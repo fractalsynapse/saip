@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { MemoryStorage } from '@saip/shared'
 import { extractDocumentGraph } from '../src/lib/structure-extractor.js'
 import { buildCollectionGraph } from '../src/lib/collection-graph.js'
-import { pdfProcessor, docxProcessor } from '../src/lib/doc-processors.js'
+import { docxProcessor } from '../src/lib/doc-processors.js'
 import { readFileSync } from 'node:fs'
 
 describe('document structure graphs with assets and links (#487)', () => {
@@ -25,13 +25,7 @@ describe('document structure graphs with assets and links (#487)', () => {
     expect(asset.char_range[1]).toBeGreaterThan(asset.char_range[0])
   })
 
-  it('preserves embedded images from PDF and DOCX as assets with graph links', async () => {
-    const pdf = await pdfProcessor.process(readFileSync(new URL('./fixtures/sample-image.pdf', import.meta.url)), { sourceType: 'repository', ext: '.pdf', source: 'paper.pdf' })
-    expect(pdf.assets).toHaveLength(1)
-    expect(pdf.assets![0].data.subarray(0, 4)).toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))
-    expect(pdf.intermediate).toContain('assets/page-1-image-1.png')
-    expect(pdf.links?.some((l) => l.kind === 'image')).toBe(true)
-
+  it('preserves embedded images from DOCX as assets with graph links', async () => {
     const docx = await docxProcessor.process(readFileSync(new URL('./fixtures/sample-image.docx', import.meta.url)), { sourceType: 'repository', ext: '.docx', source: 'manual.docx' })
     expect(docx.assets).toHaveLength(1)
     expect(docx.assets![0].mime).toBe('image/png')

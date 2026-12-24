@@ -40,9 +40,8 @@ describe('inference compose Docling V2 sidecar (#489)', () => {
     expect(compose.volumes['docling-cache']).toBeDefined()
   })
 
-  it('exposes PDF parser selection and Docling URL to the gateway without forcing Docling', () => {
-    expect(api.environment.SAIP_PDF_PARSER).toBe('${SAIP_PDF_PARSER:-auto}')
-    expect(api.environment.SAIP_DOCLING_BASE_URL).toBe('${SAIP_DOCLING_BASE_URL:-}')
+  it('makes Docling the sole PDF parser and exposes its URL to the gateway', () => {
+    expect(api.environment.SAIP_DOCLING_BASE_URL).toBe('${SAIP_DOCLING_BASE_URL:-http://docling:5001}')
     expect(api.environment.SAIP_DOCLING_VLM_PRESET).toBe('${SAIP_DOCLING_VLM_PRESET:-granite_docling_v2_500m}')
   })
 

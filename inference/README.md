@@ -23,7 +23,7 @@ The inference gateway is a Cordis application composed of focused plugins. Statu
 | `data-documents` | ✅ | Data API `/v1/data/documents` — validate, dedup by hash, process, store |
 | `data-sessions` | ✅ | Data API `/v1/data/sessions` — uploaded conversation history |
 | `data-feedback` | ✅ | Data API `/v1/data/feedback` — reward validation within configured range |
-| doc processors | ✅ | `markdown`/`code`/`jsonl`/`pdf`/`docx`; PDF text via PDF.js, Word via Mammoth, optional OCR seam for scanned PDFs |
+| doc processors | ✅ | `markdown`/`code`/`jsonl`/`docx`; PDFs via the required Docling V2 plugin, Word via Mammoth |
 | `server` | ✅ | Composes all sub-apps into one Hono app; `startServer(port)` on direct run |
 
 Plugins communicate through Cordis events:
@@ -134,9 +134,8 @@ without a GPU or network:
   serializes to SSE frames. The interface previously declared `AsyncIterable<string>` while
   the consumer stringified each value — a contract no implementation could satisfy without
   double-encoding; it is now typed as `AsyncIterable<VllmStreamChunk>`.
-- **Scanned-PDF OCR** — the built-in `pdf-processor` extracts text with PDF.js and rejects a
-  text-less PDF unless an OCR backend is passed to `createPdfProcessor`; the gateway does not
-  configure one yet.
+- **Scanned-PDF handling** — PDFs are converted by the Docling V2 VLM service; there is no
+  local PDF or OCR fallback.
 
 ## Configuration
 

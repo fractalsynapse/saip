@@ -396,7 +396,7 @@ export function rebuildDocumentStructure(input: {
   for (const match of input.processed.matchAll(/!\[[^\]]*\]\(assets\/([^)]+)\)/g)) referencedAssetKeys.add(match[1])
   for (const asset of input.storedAssets ?? []) {
     const key = String(asset.key)
-    // Stored asset directories can retain old PDF.js page images after a Docling apply. Only
+    // Stored asset directories can retain old page images after a Docling apply. Only
     // referenced images belong in the Docling manifest and structure graph.
     if (!referencedAssetKeys.has(key)) continue
     byKey.set(key, { ...(byKey.get(key) ?? { key }), ...asset, key })

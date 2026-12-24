@@ -37,12 +37,10 @@ services:
       # Reach the engine by service name on the compose network.
       SAIP_VLLM_BASE_URL: http://vllm:8000/v1
       SAIP_EXTENSIONS_DIR: /app/.saip/extensions
-      # PDF parser selection: auto uses Docling only when SAIP_DOCLING_BASE_URL is set; pdfjs
-      # forces the local fallback; docling fails visibly if the service or URL is unavailable.
-      SAIP_PDF_PARSER: ${SAIP_PDF_PARSER:-auto}
-      SAIP_DOCLING_BASE_URL: ${SAIP_DOCLING_BASE_URL:-}
+      # Docling is the sole PDF parser; PDF ingestion fails visibly if the sidecar is unavailable.
+      SAIP_DOCLING_BASE_URL: ${SAIP_DOCLING_BASE_URL:-http://docling:5001}
       SAIP_DOCLING_VLM_PRESET: ${SAIP_DOCLING_VLM_PRESET:-granite_docling_v2_500m}
-      SAIP_DOCLING_TIMEOUT_MS: ${SAIP_DOCLING_TIMEOUT_MS:-900000}
+      SAIP_DOCLING_TIMEOUT_MS: ${SAIP_DOCLING_TIMEOUT_MS:-1800000}
       # Monitoring phase 1 (#403): Prometheus provider opt-in; noop remains the platform default.
       SAIP_MONITORING_PROVIDER: prometheus
     depends_on:

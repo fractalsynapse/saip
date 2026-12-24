@@ -387,24 +387,21 @@ as its only model definition.
 
 ## PDF parser
 
-PDF parsing is plugin-selected. The built-in `pdf-processor` uses PDF.js; the optional
-`pdf-docling-processor` (priority 50) sends PDFs to a Docling V2 sidecar and formats its structured
-response through the Docling Markdown formatter. Environment variables:
+PDF parsing is handled solely by the `pdf-docling-processor` (priority 50), which sends PDFs to a
+Docling V2 sidecar and formats its structured response through the Docling Markdown formatter. PDF
+ingestion fails visibly when the service or URL is unavailable. Environment variables:
 
 | Variable | Default | Behavior |
 |---|---|---|
-| `SAIP_PDF_PARSER` | `auto` | `auto` uses Docling when `SAIP_DOCLING_BASE_URL` is set and PDF.js otherwise; `docling` requires the service and fails visibly if it is missing/unreachable; `pdfjs` forces the local fallback |
-| `SAIP_DOCLING_BASE_URL` | unset | Docling service URL, for example `http://docling:5001`; required for Docling in `docling` mode |
+| `SAIP_DOCLING_BASE_URL` | unset | Docling service URL, for example `http://docling:5001`; required for PDF ingestion |
 | `SAIP_DOCLING_VLM_PRESET` | `granite_docling_v2_500m` | Docling VLM preset; use `granite_docling_v2_2b` for the larger open model |
 | `SAIP_DOCLING_TIMEOUT_MS` | `1800000` | Total timeout for submit + poll + result (30 minutes; 200+ page papers exceeded the previous 15-minute default) |
 | `SAIP_DOCLING_POLL_MS` | `1000` | Status polling interval |
 | `SAIP_DOCLING_API_KEY` | unset | Optional `X-Api-Key` for a Docling service started with API-key auth |
 
-In `auto` mode a Docling task failure, timeout, malformed result or unreachable service falls back to
-the local PDF.js parser on the same source bytes. The stored manifest keeps the named error, optional
-task id/server message, fallback reason and attempt timings, and the processed document is labelled
-`pdf-processor` / `pdfjs-page-text` rather than Docling; `SAIP_PDF_PARSER=docling` requires Docling
-and fails visibly without a fallback, while `pdfjs` forces the local parser.
+A Docling task failure, timeout, malformed result or unreachable service fails the document
+visibly; there is no local PDF fallback. The rejection record retains the named error, optional task
+id/server message and attempt timings, and the original bytes remain under `knowledge/_rejected/`.
 
 Enable the sidecar with `docker compose -f inference/docker-compose.yml --profile docling up -d docling`
 and set `SAIP_DOCLING_BASE_URL=http://docling:5001` before starting the gateway. The sidecar image is

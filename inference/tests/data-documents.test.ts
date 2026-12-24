@@ -96,17 +96,17 @@ describe('Data API documents', () => {
     expect(updatedManifest.structure_summary).toMatchObject({ tables: 1, formulas: 1, page_markers: 1 })
   })
 
-  it('verifyCollection accepts structured Docling output and recorded failures, and reports missing fields/assets and PDF.js members', async () => {
+  it('verifyCollection accepts structured Docling output and recorded failures, and reports missing fields/assets and non-Docling members', async () => {
     const { ctx, storage } = await bootAuthed()
     const processed = ['# Heading', '', 'A paragraph.', '', '| a | b |', '| --- | --- |', '| 1 | 2 |', '', '$$', 'E = mc^2', '$$', '', '<!-- page: 2 -->', '', 'Figure 1: Caption.', '', '![Image](assets/figure-1.png)', ''].join('\n')
     const fullStructure = extractDocumentGraph(processed, '.pdf', { assets: [{ key: 'figure-1.png', mime: 'image/png' }] })
     const fullSummary = summarizeDocumentStructure(fullStructure)
     const collection = 'engineer-knowledge'
-    const ids = ['doc-full', 'doc-missing-structure', 'doc-missing-asset', 'doc-pdfjs', 'doc-failure']
+    const ids = ['doc-full', 'doc-missing-structure', 'doc-missing-asset', 'doc-legacy', 'doc-failure']
     const entry = (id: string, processedBy = 'pdf-docling-processor+docling-markdown-formatter') => ({
       id, source: `${id}.pdf`, source_type: 'document', hash: `hash-${id}`, size_bytes: 12,
       processed_by: processedBy, created_at: new Date().toISOString(),
-      ...(processedBy.startsWith('pdf-docling') ? { parser: 'pdf-docling-processor', formatter: 'docling-markdown-formatter' } : { parser: 'pdf-processor' }),
+      ...(processedBy.startsWith('pdf-docling') ? { parser: 'pdf-docling-processor', formatter: 'docling-markdown-formatter' } : { parser: 'markdown-processor' }),
       ext: '.pdf', collections: [collection], source_key: `knowledge/${id}/source.pdf`, processed_key: `knowledge/${id}/processed.md`,
     })
     const structuredManifest = (id: string, processedBy?: string) => ({
@@ -128,13 +128,13 @@ describe('Data API documents', () => {
       'doc-full': structuredManifest('doc-full'),
       'doc-missing-structure': structuredManifest('doc-missing-structure'),
       'doc-missing-asset': structuredManifest('doc-missing-asset'),
-      'doc-pdfjs': { ...entry('doc-pdfjs', 'pdf-processor'), structure_summary: { headings: 0, paragraphs: 0, tables: 0, formulas: 0, assets: 0, page_markers: 0, figures: 0, pages: 0 } },
-      'doc-failure': { ...entry('doc-failure', 'pdf-processor') },
+      'doc-legacy': { ...entry('doc-legacy', 'markdown-processor'), structure_summary: { headings: 0, paragraphs: 0, tables: 0, formulas: 0, assets: 0, page_markers: 0, figures: 0, pages: 0 } },
+      'doc-failure': { ...entry('doc-failure', 'markdown-processor') },
     }
     for (const id of ids) {
       await storage.put(`knowledge/${id}/manifest.json`, JSON.stringify(manifests[id], null, 2))
       await storage.put(`knowledge/${id}/processed.md`, processed)
-      const structure = id === 'doc-missing-structure' || id === 'doc-pdfjs'
+      const structure = id === 'doc-missing-structure' || id === 'doc-legacy'
         ? oldStructure : (id === 'doc-failure' ? oldStructure : fullStructure)
       await storage.put(`knowledge/${id}/structure.json`, JSON.stringify(structure, null, 2))
     }
@@ -147,16 +147,16 @@ describe('Data API documents', () => {
     await storage.put('knowledge/_index.json', JSON.stringify({ documents: Object.fromEntries(ids.map((id) => [id, manifests[id]])), updated_at: new Date().toISOString() }, null, 2))
     await storage.put(`collections/${collection}/manifest.json`, JSON.stringify({ name: collection, kind: 'knowledge', members: ids, count: ids.length, updated_at: new Date().toISOString() }, null, 2))
     const report = await ctx.dataDocuments.verifyCollection(collection)
-    expect(report.totals).toMatchObject({ total: 5, verified: 2, verified_docling: 1, recorded_failures: 1, remaining: 3, invalid_docling: 2, incomplete_pdfjs: 1, pdfjs_members: 2 })
+    expect(report.totals).toMatchObject({ total: 5, verified: 2, verified_docling: 1, recorded_failures: 1, remaining: 3, invalid_docling: 2, incomplete: 1 })
     const byId = Object.fromEntries(report.documents.map((doc: any) => [doc.id, doc]))
     expect(byId['doc-full']).toMatchObject({ status: 'verified', accepted: true, missing_fields: [] })
     expect(byId['doc-full'].node_counts).toMatchObject({ page_markers: 1, tables: 1, formulas: 1, assets: 1, figure_captions: 1 })
     expect(byId['doc-full'].node_counts.paragraphs).toBeGreaterThan(0)
     expect(byId['doc-missing-structure'].missing_fields).toEqual(expect.arrayContaining(['structure:page', 'structure:paragraph', 'structure:table', 'structure:formula', 'structure:figure_caption']))
     expect(byId['doc-missing-asset'].missing_fields).toContain('asset_object:figure-1.png')
-    expect(byId['doc-pdfjs']).toMatchObject({ status: 'incomplete', accepted: false, pdfjs: true })
-    expect(byId['doc-pdfjs'].missing_fields).toContain('pdf_docling_processing')
-    expect(byId['doc-failure']).toMatchObject({ status: 'failed', accepted: true, pdfjs: true, reason: 'docling request failed: fetch failed' })
+    expect(byId['doc-legacy']).toMatchObject({ status: 'incomplete', accepted: false })
+    expect(byId['doc-legacy'].missing_fields).toContain('docling_processing')
+    expect(byId['doc-failure']).toMatchObject({ status: 'failed', accepted: true, reason: 'docling request failed: fetch failed' })
   })
 
   it('dedups identical content by hash — flagged, no duplicate stored', async () => {
@@ -319,24 +319,6 @@ describe('Data API documents — binary uploads and rejections (#422)', () => {
     }
   }
 
-  it('preserves multipart file bytes and processes PDF', async () => {
-    const { app, storage } = await boot()
-    const bytes = fixture('sample.pdf')
-    const form = new FormData()
-    form.append('source', 'papers/sample.pdf')
-    form.append('source_type', 'document')
-    form.append('collection', 'engineer-knowledge')
-    form.append('file', new Blob([bytes], { type: 'application/pdf' }), 'sample.pdf')
-
-    const res = await app.request('/v1/data/documents', await multipart(form))
-    expect(res.status).toBe(201)
-    const body = await res.json()
-    expect(body.processed_by).toBe('pdf-processor')
-    const stored = await storage.getBytes(`knowledge/${body.id}/source.pdf`)
-    expect(stored && Buffer.from(stored).equals(bytes)).toBe(true)
-    expect(await storage.get(`knowledge/${body.id}/processed.md`)).toContain('Hello SAIP PDF')
-  })
-
   it('preserves binary bytes through the explicit multipart path and processes DOCX', async () => {
     const { app, storage } = await boot()
     const bytes = fixture('sample.docx')
@@ -373,19 +355,8 @@ describe('Data API documents — binary uploads and rejections (#422)', () => {
     const structure = JSON.parse((await storage.get(`knowledge/${image.id}/structure.json`))!)
     expect(structure.nodes.some((n: any) => n.type === 'asset' && n.asset_key === 'logo.png')).toBe(true)
 
-    const pdfForm = new FormData()
-    pdfForm.append('source', 'papers/imagery.pdf')
-    pdfForm.append('source_type', 'repository')
-    pdfForm.append('collection', 'fractalsynapse-projects')
-    pdfForm.append('file', new Blob([fixture('sample-image.pdf')], { type: 'application/pdf' }), 'imagery.pdf')
-    const pdfRes = await app.request('/v1/data/documents', await multipart(pdfForm))
-    expect(pdfRes.status).toBe(201)
-    const pdf = await pdfRes.json()
-    expect(pdf.assets?.length).toBe(1)
-    expect(await storage.getBytes(`knowledge/${pdf.id}/assets/${pdf.assets[0].key}`)).toBeTruthy()
-
     const graph = JSON.parse((await storage.get('collections/fractalsynapse-projects/graph.json'))!)
-    expect(graph.summary).toMatchObject({ documents: 2, assets: 2 })
+    expect(graph.summary).toMatchObject({ documents: 1, assets: 1 })
     expect(graph.nodes.some((n: any) => n.type === 'asset' && n.asset_key === 'logo.png')).toBe(true)
     expect(graph.documents[image.id].assets[0].key).toBe('logo.png')
   })

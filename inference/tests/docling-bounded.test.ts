@@ -118,7 +118,7 @@ describe('bounded Docling trial resource guards (#489)', () => {
         new TextEncoder().encode('%PDF-1.7 fake'),
         { sourceType: 'repository', source: '2602.07590v1.pdf', ext: '.pdf' },
         {
-          SAIP_DOCLING_BASE_URL: baseUrl, SAIP_PDF_PARSER: 'docling',
+          SAIP_DOCLING_BASE_URL: baseUrl,
           SAIP_DOCLING_TIMEOUT_MS: '120', SAIP_DOCLING_POLL_MS: '5',
           SAIP_DOCLING_VLM_PRESET: 'granite_docling_v2_500m',
         },

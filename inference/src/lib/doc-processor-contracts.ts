@@ -54,19 +54,6 @@ export interface ProcessingAttempt {
   error?: ProcessingErrorRecord
 }
 
-/** Provenance when auto mode fell back from Docling to the local PDF.js parser. */
-export interface FallbackProvenance {
-  used: true
-  reason: string
-  parser: string
-  formatter?: string
-  docling_parser: string
-  docling_formatter?: string
-  docling_task_id?: string
-  docling_error: ProcessingErrorRecord
-  attempts: ProcessingAttempt[]
-}
-
 export interface ProcessedDoc {
   intermediate: string
   processedBy: string
@@ -84,21 +71,11 @@ export interface ProcessedDoc {
  * Accepts Uint8Array to support binary inputs (PDF, images, archives).
  *
  * Dispatch chooses the highest-priority accepting processor; equal priority preserves registration
- * order. A configured Docling parser uses a higher priority to override the PDF.js fallback without
- * letting the repository fallback override specific built-in parsers.
+ * order. Docling is the sole PDF parser and uses a higher priority than generic built-ins.
  */
 export interface DocProcessor {
   name: string
   priority?: number
   accepts(meta: ProcessMeta): boolean
   process(content: Uint8Array, meta: ProcessMeta): Promise<ProcessedDoc>
-}
-
-/**
- * Optional OCR/converter seam for PDFs whose pages have no extractable text (#422). The built-in
- * gateway supplies no OCR backend; a deployment or extension can pass one to `createPdfProcessor`.
- */
-export interface PdfOcrBackend {
-  name: string
-  extractText(content: Uint8Array): Promise<string>
 }
