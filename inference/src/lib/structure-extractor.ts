@@ -335,7 +335,7 @@ export function summarizeDocumentStructure(graph: StructureGraph): {
     paragraphs: ofType('paragraph'),
     tables: ofType('table'),
     formulas: ofType('formula'),
-    figures: ofType('asset'),
+    figures: ofType('asset') + ofType('figure'),
     page_markers: ofType('page'),
     pages: pages.length ? Math.max(...pages) : 0,
     assets: ofType('asset'),
@@ -384,8 +384,21 @@ export function rebuildDocumentStructure(input: {
       ...(node.caption ? { caption: String(node.caption) } : {}),
     })
   }
+  const referencedAssetKeys = new Set<string>(byKey.keys())
+  for (const node of Array.isArray(old?.nodes) ? old.nodes : []) {
+    if (node?.type === 'asset' && node.asset_key) referencedAssetKeys.add(String(node.asset_key))
+  }
+  for (const link of Array.isArray(old?.links) ? old.links : []) {
+    if (link?.kind === 'image' && typeof link.target === 'string' && link.target.startsWith('assets/')) {
+      referencedAssetKeys.add(link.target.slice('assets/'.length))
+    }
+  }
+  for (const match of input.processed.matchAll(/!\[[^\]]*\]\(assets\/([^)]+)\)/g)) referencedAssetKeys.add(match[1])
   for (const asset of input.storedAssets ?? []) {
     const key = String(asset.key)
+    // Stored asset directories can retain old PDF.js page images after a Docling apply. Only
+    // referenced images belong in the Docling manifest and structure graph.
+    if (!referencedAssetKeys.has(key)) continue
     byKey.set(key, { ...(byKey.get(key) ?? { key }), ...asset, key })
   }
   const assets = [...byKey.values()]
@@ -441,9 +454,14 @@ function attachLinksAndAssets(
       matched = asset.key
       at = text.indexOf(matched)
     }
-    const before = text.slice(Math.max(0, at - 5000), Math.max(0, at))
-    const captionMatches = [...before.matchAll(/^(?:Figure|Fig\.)\s+\d+\s*[:.][^\n]*/gim)]
-    const caption = captionMatches.at(-1)?.[0].trim()
+    const captionPattern = /^(?:Figure|Fig\.)\s+\d+\s*[:.][^\n]*/gim
+    const before = text.slice(Math.max(0, at - 10000), Math.max(0, at))
+    const captionMatches = [...before.matchAll(captionPattern)]
+    let caption = captionMatches.at(-1)?.[0].trim()
+    if (!caption && at >= 0) {
+      const after = text.slice(at + matched.length, at + matched.length + 5000)
+      caption = /^(?:Figure|Fig\.)\s+\d+\s*[:.][^\n]*/im.exec(after)?.[0].trim()
+    }
     addNode({
       id: `asset-${assetKeys.size}`, type: 'asset', title: caption ?? asset.alt ?? asset.key,
       char_range: at >= 0 ? [at, Math.min(text.length, at + matched.length)] : [0, 0],
@@ -451,6 +469,18 @@ function attachLinksAndAssets(
       ...(asset.mime ? { mime: asset.mime } : {}), ...(asset.alt ? { alt: asset.alt } : {}),
       ...(caption ? { caption } : {}),
     }, 'asset')
+  }
+  // Captions that are not adjacent to an extracted image still belong in the structure graph.
+  const attachedCaptions = new Set(nodes.filter((node) => node.type === 'asset' && node.caption).map((node) => String(node.caption)))
+  let figureSequence = 0
+  for (const match of text.matchAll(/^(?:Figure|Fig\.)\s+\d+\s*[:.][^\n]*/gim)) {
+    const captionText = match[0].trim()
+    if (!captionText || attachedCaptions.has(captionText)) continue
+    const start = match.index ?? 0
+    addNode({
+      id: `figure-${++figureSequence}`, type: 'figure', title: captionText.slice(0, 200), caption: captionText,
+      char_range: [start, start + match[0].length], parent: 'doc-root', children: [],
+    }, 'contains')
   }
   // Deduplicate links by kind+target; asset placeholder links already have an asset node.
   const seen = new Set<string>()

@@ -184,10 +184,12 @@ itself is a usable PDF.js parse (`processed.md` plus `structure.json` and assets
 ### knowledge/\<id\>/structure.json
 
 The derived document structure graph: `version`, `structured_by`, `nodes`, `edges` and `links`.
-Node types include `document`, `heading`, `paragraph`, `table`, `formula`, `page`, `asset` and
+Node types include `document`, `heading`, `paragraph`, `table`, `formula`, `page`, `asset`, `figure` and
 `reference` (code documents also have symbol nodes). Table nodes carry `rows` and `columns`, formula
-nodes carry the LaTeX `formula`, page nodes carry the 1-based `page`, and an asset node carries its
-`asset_key` and captured `caption` when the processed Markdown contains one. The graph is derived
+nodes carry the LaTeX `formula`, page nodes carry the 1-based `page`, asset nodes carry their
+`asset_key`, and asset or standalone `figure` nodes carry a captured `caption` when the processed
+Markdown contains one. Only referenced stored images enter the Docling asset manifest; unreferenced
+legacy PDF.js image objects are not imported by backfill. The graph is derived
 from the retained `processed.md` and can be recomputed without re-running the parser.
 
 ### knowledge/_rejected/\<hash\>/
