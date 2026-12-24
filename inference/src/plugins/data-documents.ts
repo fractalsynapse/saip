@@ -1264,10 +1264,18 @@ export class DataDocumentsService extends Service {
         const oldStructureRaw = await this.cfg.storage.get(`knowledge/${id}/structure.json`)
         const oldStructure = oldStructureRaw ? JSON.parse(oldStructureRaw) : undefined
         const existingAssets = Array.isArray(manifest.assets) ? manifest.assets : []
+        const referencedAssets = new Set<string>()
+        for (const asset of existingAssets) if (asset?.key) referencedAssets.add(String(asset.key))
+        for (const node of Array.isArray(oldStructure?.nodes) ? oldStructure.nodes : []) {
+          if (node?.type === 'asset' && node.asset_key) referencedAssets.add(String(node.asset_key))
+        }
+        for (const match of processed.matchAll(/!\[[^\]]*\]\(assets\/([^)]+)\)/g)) referencedAssets.add(match[1])
         const storedKeys = await this.cfg.storage.list(`knowledge/${id}/assets/`)
         const storedAssets = []
         for (const objectKey of storedKeys) {
           const key = objectKey.split('/').pop()!
+          // Old PDF.js page images can remain after a Docling apply; never import unreferenced orphans.
+          if (!referencedAssets.has(key)) continue
           const bytes = await this.cfg.storage.getBytes(objectKey)
           if (!bytes) continue
           const existing = existingAssets.find((asset: any) => asset.key === key)
@@ -1426,6 +1434,7 @@ export class DataDocumentsService extends Service {
       const ofType = (type: string) => nodes.filter((node: any) => node.type === type)
       const assetNodes = ofType('asset')
       const captionNodes = assetNodes.filter((node: any) => Boolean(node.caption))
+      const figureNodes = ofType('figure').filter((node: any) => Boolean(node.caption))
       const node_counts = {
         headings: ofType('heading').length,
         paragraphs: ofType('paragraph').length,
@@ -1433,7 +1442,7 @@ export class DataDocumentsService extends Service {
         formulas: ofType('formula').length,
         assets: assetNodes.length,
         page_markers: ofType('page').length,
-        figure_captions: captionNodes.length,
+        figure_captions: captionNodes.length + figureNodes.length,
       }
       if (!isDocling) {
         const stateFailure = failureRecords.get(id)
@@ -1468,7 +1477,8 @@ export class DataDocumentsService extends Service {
       const missing = new Set<string>(readErrors)
       const processedText = processed ?? ''
       const expectedTable = /^\s*\|.*\|\s*$/m.test(processedText) && /^\s*\|?\s*:?-{3,}/m.test(processedText)
-      const expectedFormula = /\$\$[\s\S]*?\$\$/.test(processedText)
+      const nonTableText = processedText.split('\n').filter((line) => !/^\s*\|.*\|\s*$/.test(line)).join('\n')
+      const expectedFormula = /\$\$[\s\S]*?\$\$/.test(nonTableText)
       const expectedCaption = /^(?:Figure|Fig\.)\s+\d+\s*[:.]/im.test(processedText)
       const manifestAssets = Array.isArray(manifest?.assets) ? manifest.assets : []
       const expectedImage = /!\[[^\]]*\]\(assets\/[^)]+\)/.test(processedText) || manifestAssets.length > 0
@@ -1497,7 +1507,8 @@ export class DataDocumentsService extends Service {
         }
         if (expectedImage && manifestAssets.length === 0) missing.add('manifest:assets')
         if (expectedCaption) {
-          if (!manifestAssets.some((asset: any) => asset?.caption)) missing.add('manifest:asset_captions')
+          const hasImageAssets = manifestAssets.length > 0 || assetNodes.length > 0
+          if (hasImageAssets && !manifestAssets.some((asset: any) => asset?.caption)) missing.add('manifest:asset_captions')
           for (const node of captionNodes) {
             const asset = manifestAssets.find((candidate: any) => candidate?.key === node.asset_key)
             if (!asset?.caption) missing.add(`manifest:asset_caption:${node.asset_key}`)

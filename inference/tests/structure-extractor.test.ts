@@ -219,3 +219,22 @@ describe('structure backfill helper (#489)', () => {
     expect(manifest.assets[0].caption).toBe('Figure 1: Caption.')
   })
 })
+
+
+describe('Docling caption and asset edge cases (#489)', () => {
+  it('attaches captions after an image, keeps caption-only FIG nodes, and ignores orphan stored assets', () => {
+    const processed = ['# Title', '', 'A paragraph.', '', '![Image](assets/figure-1.png)', '', 'Figure 1: Caption after the image.', '', 'FIG. 2. Standalone caption.', ''].join('\n')
+    const { structure, manifest } = rebuildDocumentStructure({
+      processed, ext: '.pdf', manifest: { assets: [{ key: 'figure-1.png', mime: 'image/png', alt: 'Image' }] },
+      oldStructure: { nodes: [], links: [] },
+      storedAssets: [
+        { key: 'figure-1.png', mime: 'image/png', size_bytes: 4, sha256: 'new' },
+        { key: 'page-1-image-1.png', mime: 'image/png', size_bytes: 4, sha256: 'old' },
+      ],
+    })
+    expect(structure.nodes.find((node) => node.type === 'asset')).toMatchObject({ asset_key: 'figure-1.png', caption: 'Figure 1: Caption after the image.' })
+    expect(structure.nodes.find((node) => node.type === 'figure')).toMatchObject({ caption: 'FIG. 2. Standalone caption.' })
+    expect(manifest.assets.map((asset: any) => asset.key)).toEqual(['figure-1.png'])
+    expect(manifest.structure_summary).toMatchObject({ assets: 1, figures: 2 })
+  })
+})
