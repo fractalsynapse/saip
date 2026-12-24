@@ -173,6 +173,8 @@ headings, paragraphs, tables, LaTeX formulas, figures and captions survive into 
 Markdown, and embedded images become assets. Docling takes precedence over the local parsers for its
 formats; ingestion fails visibly when the configured service is unavailable.
 
+Docling results are stored canonically as **DocLang XML** (`knowledge/<id>/doclang.dclg.xml`); the stored Markdown is a derived view. The Docling service can re-parse the stored DocLang to produce Markdown, JSON, HTML, text, DocTags or DocLang without re-running the VLM. Because DocLang does not carry image bytes, extracted images remain separate assets under `knowledge/<id>/assets/`. Training knowledge strategies prefer the stored DocLang and use a DocLang-aware chunker; documents without DocLang keep the Markdown path.
+
 Existing PDF collections can be re-processed with the integrated `saip docs` command:
 
 ```bash

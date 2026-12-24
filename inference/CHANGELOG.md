@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Canonical DocLang and render API (#504).** Docling responses must include `doclang_content`; `DataDocumentsService` stores `knowledge/<id>/doclang.dclg.xml` and manifest canonical fields, and `POST /v1/data/documents/:id/render` renders supported Docling content formats from stored DocLang with no VLM and returns/rehydrates linked assets.
 - **Docling all-format routing and conversion metrics (#502).** The Docling processor accepts every mapped Docling format when `SAIP_DOCLING_BASE_URL` is configured (PDFs remain fail-visible when unconfigured), and `DataDocumentsService` emits `saip_docling_conversions_total`, `saip_docling_conversion_duration_seconds` and `saip_docling_input_bytes_total` by format/outcome.
 - **Docling-only PDF ingestion (#489).** Removed the PDF.js processor and fallback path; `verify-collection` reports non-Docling documents as incomplete, reprocess status reports migrated/failed only, and comparison captures/evidence use Docling alone. Missing Docling or conversion failures return named `processing_failed` errors with bytes retained under `knowledge/_rejected/`.
 - **Docling structure/backfill edge fixes (#489).** `structure.json` recognizes post-image and standalone figure captions and excludes orphan stored assets from backfill; `verify-collection` handles table-cell `$$` and caption-only figures. Tests cover orphan assets, post-image captions and standalone figure nodes.
