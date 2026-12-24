@@ -20,7 +20,7 @@ describe('Docling conversion metrics (#502)', () => {
       .mockResolvedValueOnce(json({ task_id: 'metric-docx', task_status: 'pending' }))
       .mockResolvedValueOnce(json({ task_id: 'metric-docx', task_status: 'success' }))
       .mockResolvedValueOnce(json({
-        document: { md_content: '# Metric\n\nSuccessful conversion.', json_content: { texts: [] } },
+        document: { md_content: '# Metric\n\nSuccessful conversion.', json_content: { texts: [] }, doclang_content: '<doclang version="0.11"><text>Metric</text></doclang>' },
         status: 'success',
       })) as any
     const { app } = await bootAuthed({

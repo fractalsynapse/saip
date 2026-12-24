@@ -1,6 +1,7 @@
 # Changelog — @saip/knowledge-parsers
 
 ### Added
+- **DocLang output from the Docling parser (#504).** Requested `doclang` alongside derived Markdown/JSON, returned canonical DocLang, and added `renderDocLang` for no-model re-rendering with stored-asset rehydration in Markdown/HTML.
 - **Docling all-format input mapping (#502).** Added `lib/docling-formats.js` mirroring the pinned Docling 1.43.0 InputFormat/extension table; the Docling processor now parses all mapped formats and sends the corresponding `from_formats` value. Generic JSON/XML/tar.gz remain local unless an explicit Docling suffix is used.
 - **Docling required for PDFs (#489).** Removed `SAIP_PDF_PARSER` modes and PDF.js fallback selection; the `pdf-docling` plugin accepts every PDF and fails visibly when `SAIP_DOCLING_BASE_URL` or the service is unavailable.
 - **Docling timeout default (#489).** Raised the default conversion deadline to 30 minutes for 200+ page papers; test covers the default and env override.

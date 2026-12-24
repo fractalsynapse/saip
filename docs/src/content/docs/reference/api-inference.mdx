@@ -336,6 +336,17 @@ The Data API handles document upload, processing, session history ingestion, and
 | `jsonl-processor` | JSONL datasets | Validated record sequences |
 | *(extensible)* | *(new formats)* | *(canonical intermediate format)* |
 
+### Canonical DocLang and rendering
+
+Docling conversions store the canonical DocLang XML at `knowledge/<id>/doclang.dclg.xml` (`doclang_key` in the manifest); `processed.md` remains a derived Markdown view. To render any Docling content format from the stored DocLang without invoking the model:
+
+```json
+POST /v1/data/documents/<id>/render
+{ "format": "md" }
+```
+
+The response is `{ "id", "format", "content", "assets" }`. Supported content formats from the Docling 1.43.0 file API are `md`, `json`, `html`, `text`, `doctags` and `doclang`; the render request uses `from_formats=xml_doclang` and no VLM pipeline. Stored image assets are returned in `assets` and rehydrated into Markdown image links and HTML `<figure>` links; they remain under `knowledge/<id>/assets/` because DocLang does not contain image bytes. This route is bearer-guarded like the rest of the Data API.
+
 Each data type plugin registers its own endpoint under `/v1/data/<name>` with standard CRUD operations. When you install a new data type plugin, it registers its own endpoint path, declares its processor function, and specifies which training strategies can consume its output. No changes to the gateway core are needed.
 
 ## POST /v1/data/documents

@@ -382,4 +382,23 @@ describe('SAIP strategy params are accepted but never emitted (#322)', () => {
   it('still rejects a genuinely unknown name, so the exemption is narrow', async () => {
     await expect(cfgFor({ chunk_lenght: 1600 })).rejects.toThrow(/unknown_field/)
   })
+
+  it('prefers stored DocLang over derived Markdown for training (#504)', async () => {
+    const storage = new MemoryStorage()
+    const doclang = '<doclang version="0.11">\n  <heading>Canonical</heading>\n  <text>DocLang training body.</text>\n</doclang>\n'
+    await storage.put('knowledge/doc-20261203-010/doclang.dclg.xml', doclang)
+    await storage.put('knowledge/doc-20261203-010/processed.md', '# Derived Markdown should not be trained')
+    await storage.put('knowledge/doc-20261203-010/manifest.json', JSON.stringify({
+      id: 'doc-20261203-010', source: 'paper.pdf', source_type: 'document', ext: '.pdf', created_at: '2026-01-01T00:00:00Z',
+      processed_key: 'knowledge/doc-20261203-010/processed.md', doclang_key: 'knowledge/doc-20261203-010/doclang.dclg.xml',
+      canonical_format: 'doclang',
+    }))
+    await storage.put('knowledge/_index.json', JSON.stringify({ documents: { 'doc-20261203-010': { id: 'doc-20261203-010' } } }))
+    const ke = await plugin()
+    const rows = await ke.build({ storage, job: job({ params: { chunk_chars: 120 } }) })
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.map((r: any) => r.content).join('')).toBe(doclang)
+    expect(rows.some((r: any) => r.content.includes('<doclang'))).toBe(true)
+    expect(rows.some((r: any) => r.content.includes('Derived Markdown'))).toBe(false)
+  })
 })

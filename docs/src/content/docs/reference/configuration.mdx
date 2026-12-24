@@ -392,7 +392,9 @@ name is retained for compatibility with existing document manifests). When `SAIP
 is configured it takes precedence over the local parsers for every format the pinned Docling runtime
 supports: PDF, Word/Office/OpenDocument, HTML/MHTML, Markdown/plain text, CSV, images, AsciiDoc,
 LaTeX, VTT, EPUB, email, iWork, supported XML families, audio and video. The formatter converts the
-structured response to canonical Markdown and extracts embedded images as assets. PDFs are always
+structured response to a derived Markdown view, extracts embedded images as assets, and stores the
+canonical DocLang XML (`doclang_key`). The Docling service can re-parse that DocLang into other
+content formats without the model. PDFs are always
 claimed so an unconfigured Docling service fails visibly; without a configured URL, non-PDF formats
 continue through the local parsers. With Docling configured, a conversion failure fails visibly with
 no fallback. Environment variables:

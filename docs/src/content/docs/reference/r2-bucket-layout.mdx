@@ -153,7 +153,11 @@ fall back to it, and no re-ingestion migration is required. New writes use `sour
 | `license`    | `string?`                     | SPDX license identifier.                         |
 | `hash`       | `string`                      | SHA-256 hash of the content file.                |
 | `source_key` | `string?`                     | Storage key of the original upload (`knowledge/<id>/source.<ext>`). Absent on pre-#198 entries. |
-| `processed_key` | `string?`                  | Storage key of the processed text (`knowledge/<id>/processed.md`). Absent on pre-#198 entries, whose readers fall back to `knowledge/<id>/content.<ext>`. |
+| `processed_key` | `string?`                  | Storage key of the derived Markdown view (`knowledge/<id>/processed.md`). DocLang is canonical for Docling documents; this view remains for compatibility and graph/benchmark consumers. |
+| `doclang_key` | `string?`                    | Canonical DocLang XML (`knowledge/<id>/doclang.dclg.xml`) stored for Docling conversions. Can be re-rendered to Docling content formats without the model. |
+| `doclang_version` | `string?`                | DocLang XML `version` attribute (for example `0.11`). |
+| `doclang_sha256` | `string?`                 | SHA-256 of the canonical DocLang XML. |
+| `canonical_format` | `'doclang' \| 'markdown'?` | Which stored representation is canonical; `doclang` for Docling documents and `markdown` for local processors. |
 | `size_bytes` | `number`                      | Content file size in bytes.                      |
 | `created_at` | `string` (ISO 8601)           | Creation timestamp.                              |
 | `updated_at` | `string` (ISO 8601)           | Last update timestamp.                           |
@@ -167,6 +171,10 @@ fall back to it, and no re-ingestion migration is required. New writes use `sour
 | `structure_summary` | `object?`             | Counts of persisted structure elements: `headings`, `paragraphs`, `tables`, `formulas`, `figures`, `assets`, `page_markers`, `pages`. |
 | `assets`     | `object[]?`                   | Preserved image assets with `key`, `mime`, `size_bytes`, `sha256`, optional `alt`, `source` and figure `caption`. |
 | `processing_attempts` | `object[]?`            | Parser attempts with `parser`, optional `formatter`, `started_at`, `finished_at`, `elapsed_ms`, `ok` and optional `error`. |
+
+### knowledge/\<id\>/doclang.dclg.xml
+
+Canonical DocLang XML for Docling-processed documents. Stored from the initial conversion; the Docling service can re-parse it with `from_formats=xml_doclang` to produce Markdown, JSON, HTML, text, DocTags or DocLang without invoking the VLM. Image bytes are not embedded in DocLang, so extracted images remain in `knowledge/<id>/assets/`.
 
 ### knowledge/\<id\>/structure.json
 

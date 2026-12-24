@@ -19,6 +19,8 @@
 export interface ChunkerMeta {
   /** File extension (e.g. '.md', '.py') if known. */
   ext?: string
+  /** Canonical document format when the text is DocLang XML. */
+  format?: 'doclang'
   /** Source type classification. */
   sourceType?: 'document' | 'repository' | 'dataset'
   /** Explicit chunker name override (from strategy params or config). */
@@ -193,7 +195,66 @@ export const structureAwareChunker: Chunker = {
 }
 
 /** Built-in chunkers. New chunkers register here or via config. */
-export const BUILTIN_CHUNKERS: Chunker[] = [structureAwareChunker, paragraphChunker]
+
+/**
+ * DocLang-aware chunker (#504). DocLang is XML; split on top-level document
+ * elements so training sees whole headings/tables/pictures instead of cutting
+ * through markup. The root open/close tags are retained in the first/last chunk
+ * to preserve the byte-exact reassembly invariant.
+ */
+export const doclangChunker: Chunker = {
+  name: 'doclang',
+  accepts: (meta) => meta.format === 'doclang',
+  chunk(text: string, opts: ChunkOptions): Chunk[] {
+    const rootOpen = /^\s*<doclang\b[^>]*>/i.exec(text)
+    const close = /<\/doclang\s*>\s*$/i.exec(text)
+    if (!rootOpen || !close || close.index < rootOpen[0].length) return paragraphChunker.chunk(text, opts, { ext: '.dclg.xml' })
+    const openEnd = rootOpen[0].length
+    const closeStart = close.index
+    const body = text.slice(openEnd, closeStart)
+    // Walk the body and record the end of each top-level element.
+    const ends: number[] = []
+    let depth = 0
+    for (let i = 0; i < body.length; i++) {
+      if (body[i] !== '<') continue
+      if (body.startsWith('<!--', i)) { const e = body.indexOf('-->', i + 4); if (e < 0) break; i = e + 2; continue }
+      if (body.startsWith('<![CDATA[', i)) { const e = body.indexOf(']]>', i + 9); if (e < 0) break; i = e + 2; continue }
+      if (body.startsWith('<?', i)) { const e = body.indexOf('?>', i + 2); if (e < 0) break; i = e + 1; continue }
+      const e = body.indexOf('>', i + 1)
+      if (e < 0) break
+      const tag = body.slice(i, e + 1)
+      if (tag.startsWith('<!')) { i = e; continue }
+      if (tag.startsWith('</')) { depth = Math.max(0, depth - 1); if (depth === 0) ends.push(e + 1); i = e; continue }
+      if (!tag.endsWith('/>')) depth += 1
+      i = e
+    }
+    if (depth !== 0 || ends.length === 0) return paragraphChunker.chunk(text, opts, { ext: '.dclg.xml' })
+    const segments: string[] = []
+    let cursor = 0
+    for (const end of ends) { segments.push(body.slice(cursor, end)); cursor = end }
+    if (cursor < body.length) segments[segments.length - 1] += body.slice(cursor)
+    const pieces = segments.map((segment, index) => (
+      (index === 0 ? rootOpen[0] : '') + segment + (index === segments.length - 1 ? text.slice(closeStart) : '')
+    ))
+    const out: Chunk[] = []
+    let buf = ''
+    const flush = () => { if (buf) { out.push({ content: buf, index: out.length }); buf = '' } }
+    for (const piece of pieces) {
+      let remaining = piece
+      while (remaining.length > 0) {
+        const room = opts.maxChars - buf.length
+        if (remaining.length <= room) { buf += remaining; remaining = '' }
+        else if (room > 0) { buf += remaining.slice(0, room); remaining = remaining.slice(room); flush() }
+        else { flush() }
+      }
+    }
+    flush()
+    for (const c of out) c.total = out.length
+    return out
+  },
+}
+
+export const BUILTIN_CHUNKERS: Chunker[] = [doclangChunker, structureAwareChunker, paragraphChunker]
 
 /**
  * Select a chunker for the given metadata. If chunkerName is specified, match by name.

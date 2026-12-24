@@ -13,6 +13,8 @@ export interface ReprocessPreview {
   processor: string
   processedBy: string
   intermediate: string
+  /** Canonical DocLang XML when the processor emitted it. */
+  doclang?: string
   structure: unknown
   assets: ReprocessPreviewAsset[]
   links: Array<{ kind: string; target: string; label?: string }>

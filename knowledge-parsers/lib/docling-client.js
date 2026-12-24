@@ -4,6 +4,16 @@ import { doclingFormatFor } from './docling-formats.js'
 /** The formatter replaces this placeholder with page-provenance comments. */
 export const DOCLING_PAGE_BREAK = '<!-- SAIP_DOCLING_PAGE_BREAK -->'
 
+/** Output formats exposed as content fields by the Docling 1.43.0 file API. */
+export const DOCLING_CONTENT_FORMATS = ['md', 'json', 'html', 'text', 'doctags', 'doclang']
+export const DOCLING_RENDER_FORMATS = ['md', 'json', 'html', 'yaml', 'html_split_page', 'text', 'doctags', 'vtt', 'doclang', 'dclx', 'chunks', 'latex']
+const CONTENT_FIELDS = {
+  md: 'md_content', json: 'json_content', html: 'html_content', text: 'text_content',
+  doctags: 'doctags_content', doclang: 'doclang_content',
+  yaml: 'yaml_content', html_split_page: 'html_split_page_content', vtt: 'vtt_content',
+  dclx: 'dclx_content', chunks: 'chunks_content', latex: 'latex_content',
+}
+
 const DEFAULT_TIMEOUT_MS = 1_800_000
 const DEFAULT_POLL_MS = 1_000
 
@@ -85,7 +95,7 @@ async function requestJson(url, init, deadline, context = {}) {
  * The service and the gateway communicate over HTTP, so the Docling Python runtime never becomes
  * part of the Node gateway image and its vLLM version cannot disturb the serving engine.
  */
-export async function convertWithDocling(content, meta, env = process.env) {
+export async function convertWithDocling(content, meta, env = process.env, options = {}) {
   const cfg = doclingConfig(env)
   if (!cfg.baseUrl) {
     throw new DoclingError('docling_not_configured', 'SAIP_DOCLING_BASE_URL is not configured; Docling is the only PDF parser')
@@ -100,15 +110,17 @@ export async function convertWithDocling(content, meta, env = process.env) {
   }
   const fileName = baseName(meta.source) || 'upload.bin'
   form.append('files', new Blob([content], { type: inputFormat === 'pdf' ? 'application/pdf' : 'application/octet-stream' }), fileName)
+  // DocLang/DCLX/Docling JSON are native document-model inputs: rendering them
+  // must not invoke the VLM. The initial source conversion uses the VLM pipeline.
+  const nativeInput = ['xml_doclang', 'dclx', 'json_docling'].includes(inputFormat)
+  const outputFormats = options.toFormats ?? ['doclang', 'md', 'json']
   const fields = [
     ['from_formats', inputFormat],
-    ['to_formats', 'md'],
-    ['to_formats', 'json'],
+    ...outputFormats.map((format) => ['to_formats', format]),
     ['image_export_mode', 'embedded'],
     ['include_images', 'true'],
     ['images_scale', '2'],
-    ['pipeline', 'vlm'],
-    ['vlm_pipeline_preset', cfg.preset],
+    ...(nativeInput ? [] : [['pipeline', 'vlm'], ['vlm_pipeline_preset', cfg.preset]]),
     ['abort_on_error', 'true'],
     ['md_page_break_placeholder', DOCLING_PAGE_BREAK],
   ]
@@ -163,6 +175,34 @@ export async function convertWithDocling(content, meta, env = process.env) {
   }
   try { Object.defineProperty(result, '__saipTaskId', { value: taskId, enumerable: false, configurable: true }) } catch { /* ignore */ }
   return result
+}
+
+/**
+ * Re-render a stored DocLang XML document through the Docling service. The
+ * input is native DocLang, so no layout/VLM model is involved; only the
+ * deterministic document-model serializer runs.
+ */
+export async function renderDocLangWithDocling(doclang, format, env = process.env) {
+  if (!DOCLING_RENDER_FORMATS.includes(format)) {
+    throw new DoclingError('docling_unsupported_output', `Docling output format "${format}" is not supported`)
+  }
+  const result = await convertWithDocling(
+    Buffer.from(doclang, 'utf8'),
+    { sourceType: 'document', source: 'document.dclg.xml', ext: '.xml' },
+    env,
+    { toFormats: [format] },
+  )
+  const document = result?.document ?? result?.content ?? result
+  const field = CONTENT_FIELDS[format]
+  const content = document?.[field]
+  if (content === undefined || content === null || content === '') {
+    throw new DoclingError(
+      'docling_output_unavailable',
+      `docling result did not include ${field ?? format} for requested format "${format}"`,
+      { phase: 'result' },
+    )
+  }
+  return { format, content, document, status: result?.status }
 }
 
 /** Backwards-compatible name for the original PDF-only entry point. */
