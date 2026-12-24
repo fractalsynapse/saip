@@ -160,6 +160,13 @@ services:
             static_configs:
               - targets: ['host.docker.internal:8733']
 
+          # Docling's native exporter: unauthenticated by upstream design, sidecar-internal
+          # process/HTTP series only. The sidecar is published on SAIP_DOCLING_PORT (default 5001).
+          - job_name: docling
+            metrics_path: /metrics
+            static_configs:
+              - targets: ['host.docker.internal:5001']
+
           # Prometheus monitors itself (#420): the runtime dashboard graphs its Go/process/TSDB
           # health, and the telemetry catalog lists every series it holds. Loopback inside its
           # own container; the server is already bound to the host's loopback only.

@@ -37,7 +37,7 @@ services:
       # Reach the engine by service name on the compose network.
       SAIP_VLLM_BASE_URL: http://vllm:8000/v1
       SAIP_EXTENSIONS_DIR: /app/.saip/extensions
-      # Docling is the sole PDF parser; PDF ingestion fails visibly if the sidecar is unavailable.
+      # Docling is the primary parser for every format it supports; PDF and configured-format ingestion fails visibly if the sidecar is unavailable.
       SAIP_DOCLING_BASE_URL: ${SAIP_DOCLING_BASE_URL:-http://docling:5001}
       SAIP_DOCLING_VLM_PRESET: ${SAIP_DOCLING_VLM_PRESET:-granite_docling_v2_500m}
       SAIP_DOCLING_TIMEOUT_MS: ${SAIP_DOCLING_TIMEOUT_MS:-1800000}
@@ -93,7 +93,7 @@ services:
               count: 1
               capabilities: [gpu]
 
-  # Optional layout-aware PDF service. It is isolated behind a profile so the serving engine's
+  # Docling document-conversion service. It is isolated behind a profile so the serving engine's
   # image and vLLM version stay untouched, and it never reserves a GPU by default.
   # Enable with: docker compose --profile docling up -d docling
   # Then set SAIP_DOCLING_BASE_URL=http://docling:5001 and start/restart inference-api.

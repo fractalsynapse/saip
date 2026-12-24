@@ -6,34 +6,40 @@
   },
   "spec": {
     "display": {
-      "name": "SAIP Training \u2014 Learning & Jobs",
+      "name": "SAIP Training — Learning & Jobs",
       "description": "Learning-job lifecycle, durations by outcome, queue activity, benchmark fidelity, profile automation, leg outcomes and gate decisions."
     },
     "duration": "6h",
     "refreshInterval": "30s",
     "links": [
       {
-        "name": "SAIP Platform \u2014 Overview",
+        "name": "SAIP Platform — Overview",
         "url": "/projects/saip/dashboards/saip-platform",
         "tooltip": "Health, top-line metrics and the map of the specialized dashboards.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Inference \u2014 vLLM Engine",
+        "name": "SAIP Inference — vLLM Engine",
         "url": "/projects/saip/dashboards/saip-inference-engine",
         "tooltip": "Every vLLM 0.31.0 engine metric: capacity, tokens, caches, latency, request shape, HTTP server and process/Python runtime.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Inference \u2014 Gateway",
+        "name": "SAIP Inference — Gateway",
         "url": "/projects/saip/dashboards/saip-inference-gateway",
         "tooltip": "Gateway business counters and HTTP traffic by matched route (rate, latency, errors).",
         "targetBlank": false
       },
       {
-        "name": "SAIP Telemetry \u2014 Scrape & Metrics Catalog",
+        "name": "SAIP Telemetry — Scrape & Metrics Catalog",
         "url": "/projects/saip/dashboards/saip-telemetry",
         "tooltip": "Scrape health across jobs, Prometheus runtime health and a live, filterable catalog of every metric in Prometheus.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Docling — Document Conversion",
+        "url": "/projects/saip/dashboards/saip-docling",
+        "tooltip": "Docling sidecar scrape health, native process/HTTP metrics and gateway conversion outcomes, latency and bytes by format.",
         "targetBlank": false
       }
     ],
@@ -47,7 +53,7 @@
           "plugin": {
             "kind": "Markdown",
             "spec": {
-              "text": "Jobs are counted per lifecycle transition since the training gateway started: `queued`, `running`, `succeeded`, `failed`, `cancelled`, plus the promotion gate's `unmeasured` verdict (the trainer succeeded but the benchmark could not measure the candidate). A VRAM-gate deferral writes `queued \u2192 queued` with a reason and is not counted as a new queueing event.\n\nDurations are histograms bucketed from 1 second to 1 hour. Because the counters/histograms start when the gateway does, cumulative panels show the first events immediately while the rate panels show current activity. The Profile automation and gates section tracks durable profile runs, per-leg terminal outcomes, gate verdicts, paired candidate/incumbent aggregate scores and seconds since the last promotion; rate-limited ticks leave dirty markers pending for the next allowed run."
+              "text": "Jobs are counted per lifecycle transition since the training gateway started: `queued`, `running`, `succeeded`, `failed`, `cancelled`, plus the promotion gate's `unmeasured` verdict (the trainer succeeded but the benchmark could not measure the candidate). A VRAM-gate deferral writes `queued → queued` with a reason and is not counted as a new queueing event.\n\nDurations are histograms bucketed from 1 second to 1 hour. Because the counters/histograms start when the gateway does, cumulative panels show the first events immediately while the rate panels show current activity. The Profile automation and gates section tracks durable profile runs, per-leg terminal outcomes, gate verdicts, paired candidate/incumbent aggregate scores and seconds since the last promotion; rate-limited ticks leave dirty markers pending for the next allowed run."
             }
           }
         }
@@ -57,7 +63,7 @@
         "spec": {
           "display": {
             "name": "Jobs by state (since gateway start)",
-            "description": "saip_learning_jobs_total{state} \u2014 cumulative transitions by state."
+            "description": "saip_learning_jobs_total{state} — cumulative transitions by state."
           },
           "plugin": {
             "kind": "StatChart",
@@ -90,7 +96,7 @@
         "spec": {
           "display": {
             "name": "Jobs queued (since gateway start)",
-            "description": "sum(saip_learning_jobs_queued_total) \u2014 the original queueing counter."
+            "description": "sum(saip_learning_jobs_queued_total) — the original queueing counter."
           },
           "plugin": {
             "kind": "StatChart",
@@ -302,7 +308,7 @@
         "spec": {
           "display": {
             "name": "Job duration p95 (s) by state, cumulative",
-            "description": "histogram_quantile(0.95, ... saip_learning_job_duration_seconds_bucket) \u2014 cumulative since gateway start, so sparse jobs stay visible."
+            "description": "histogram_quantile(0.95, ... saip_learning_job_duration_seconds_bucket) — cumulative since gateway start, so sparse jobs stay visible."
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -332,7 +338,7 @@
         "spec": {
           "display": {
             "name": "Latest recall-benchmark fidelity by adapter",
-            "description": "saip_learning_fidelity \u2014 the mean fidelity of the latest benchmark run, per adapter."
+            "description": "saip_learning_fidelity — the mean fidelity of the latest benchmark run, per adapter."
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -362,7 +368,7 @@
         "spec": {
           "display": {
             "name": "Current fidelity",
-            "description": "saip_learning_fidelity \u2014 latest value per adapter."
+            "description": "saip_learning_fidelity — latest value per adapter."
           },
           "plugin": {
             "kind": "StatChart",
@@ -395,7 +401,7 @@
         "spec": {
           "display": {
             "name": "Gateway scrape target up",
-            "description": "up{job=\"saip-training\"} \u2014 1 while Prometheus can scrape the training gateway."
+            "description": "up{job=\"saip-training\"} — 1 while Prometheus can scrape the training gateway."
           },
           "plugin": {
             "kind": "StatChart",
@@ -530,7 +536,7 @@
         "spec": {
           "display": {
             "name": "Profile runs",
-            "description": "saip_profile_runs_total{profile,status} \u2014 durable profile orchestration runs by status."
+            "description": "saip_profile_runs_total{profile,status} — durable profile orchestration runs by status."
           },
           "plugin": {
             "kind": "StatChart",
@@ -563,7 +569,7 @@
         "spec": {
           "display": {
             "name": "Profile leg job outcomes",
-            "description": "saip_profile_leg_outcomes_total{profile,leg,state} \u2014 terminal outcomes of profile-requested leg jobs."
+            "description": "saip_profile_leg_outcomes_total{profile,leg,state} — terminal outcomes of profile-requested leg jobs."
           },
           "plugin": {
             "kind": "StatChart",
@@ -596,7 +602,7 @@
         "spec": {
           "display": {
             "name": "Profile gate decisions",
-            "description": "saip_profile_decisions_total{profile,verdict} \u2014 committed, deferred, first_version and unmeasured verdicts."
+            "description": "saip_profile_decisions_total{profile,verdict} — committed, deferred, first_version and unmeasured verdicts."
           },
           "plugin": {
             "kind": "StatChart",
@@ -629,7 +635,7 @@
         "spec": {
           "display": {
             "name": "Profile aggregate score",
-            "description": "saip_profile_aggregate_score{profile,side} \u2014 paired candidate and incumbent leg-suite aggregates."
+            "description": "saip_profile_aggregate_score{profile,side} — paired candidate and incumbent leg-suite aggregates."
           },
           "plugin": {
             "kind": "StatChart",
@@ -662,7 +668,7 @@
         "spec": {
           "display": {
             "name": "Seconds since last profile promotion",
-            "description": "time() - saip_profile_last_promotion_timestamp_seconds{profile} \u2014 promotion cadence from the gate."
+            "description": "time() - saip_profile_last_promotion_timestamp_seconds{profile} — promotion cadence from the gate."
           },
           "plugin": {
             "kind": "StatChart",

@@ -6,34 +6,40 @@
   },
   "spec": {
     "display": {
-      "name": "SAIP Telemetry \u2014 Scrape & Metrics Catalog",
+      "name": "SAIP Telemetry — Scrape & Metrics Catalog",
       "description": "Scrape health across jobs, Prometheus runtime health and a live, filterable catalog of every metric in Prometheus."
     },
     "duration": "6h",
     "refreshInterval": "30s",
     "links": [
       {
-        "name": "SAIP Platform \u2014 Overview",
+        "name": "SAIP Platform — Overview",
         "url": "/projects/saip/dashboards/saip-platform",
         "tooltip": "Health, top-line metrics and the map of the specialized dashboards.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Inference \u2014 vLLM Engine",
+        "name": "SAIP Inference — vLLM Engine",
         "url": "/projects/saip/dashboards/saip-inference-engine",
         "tooltip": "Every vLLM 0.31.0 engine metric: capacity, tokens, caches, latency, request shape, HTTP server and process/Python runtime.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Inference \u2014 Gateway",
+        "name": "SAIP Inference — Gateway",
         "url": "/projects/saip/dashboards/saip-inference-gateway",
         "tooltip": "Gateway business counters and HTTP traffic by matched route (rate, latency, errors).",
         "targetBlank": false
       },
       {
-        "name": "SAIP Training \u2014 Learning & Jobs",
+        "name": "SAIP Training — Learning & Jobs",
         "url": "/projects/saip/dashboards/saip-training",
         "tooltip": "Learning-job lifecycle, durations by outcome, queue activity and benchmark fidelity.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Docling — Document Conversion",
+        "url": "/projects/saip/dashboards/saip-docling",
+        "tooltip": "Docling sidecar scrape health, native process/HTTP metrics and gateway conversion outcomes, latency and bytes by format.",
         "targetBlank": false
       }
     ],
@@ -47,7 +53,7 @@
           "plugin": {
             "kind": "Markdown",
             "spec": {
-              "text": "This is the monitoring-of-monitoring view: **are the scrape targets healthy**, **how is Prometheus itself doing**, and **what metrics exist**.\n\nThe two catalog tables query Prometheus itself with `count by (job, __name__)`; they list every series name Prometheus holds \u2014 SAIP, vLLM and Prometheus's own runtime \u2014 including histogram `_bucket`/`_sum`/`_count` and `_created` companions. Click a column header to sort and use the column filters to search (for example filter `__name__` by `vllm:` or `saip_`).\n\nThe Prometheus runtime section graphs the health essentials (process CPU/RSS/FDs, Go heap/GC/goroutines, TSDB head, samples appended, storage, WAL, compactions, HTTP handler). Other Go runtime internals are discoverable in the catalog."
+              "text": "This is the monitoring-of-monitoring view: **are the scrape targets healthy**, **how is Prometheus itself doing**, and **what metrics exist**.\n\nThe two catalog tables query Prometheus itself with `count by (job, __name__)`; they list every series name Prometheus holds — SAIP, vLLM and Prometheus's own runtime — including histogram `_bucket`/`_sum`/`_count` and `_created` companions. Click a column header to sort and use the column filters to search (for example filter `__name__` by `vllm:` or `saip_`).\n\nThe Prometheus runtime section graphs the health essentials (process CPU/RSS/FDs, Go heap/GC/goroutines, TSDB head, samples appended, storage, WAL, compactions, HTTP handler). Other Go runtime internals are discoverable in the catalog."
             }
           }
         }
@@ -57,7 +63,7 @@
         "spec": {
           "display": {
             "name": "Scrape targets up",
-            "description": "up \u2014 1 per job while Prometheus can reach it."
+            "description": "up — 1 per job while Prometheus can reach it."
           },
           "plugin": {
             "kind": "StatChart",
@@ -90,7 +96,7 @@
         "spec": {
           "display": {
             "name": "Scrape duration (s) by job",
-            "description": "scrape_duration_seconds \u2014 how long each scrape takes."
+            "description": "scrape_duration_seconds — how long each scrape takes."
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -163,7 +169,7 @@
         "spec": {
           "display": {
             "name": "Series added by scrape",
-            "description": "scrape_series_added \u2014 new time series introduced by a scrape."
+            "description": "scrape_series_added — new time series introduced by a scrape."
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -659,7 +665,7 @@
         "spec": {
           "display": {
             "name": "Prometheus build info",
-            "description": "prometheus_build_info \u2014 version and revision labels."
+            "description": "prometheus_build_info — version and revision labels."
           },
           "plugin": {
             "kind": "Table",
@@ -689,7 +695,7 @@
         "kind": "Panel",
         "spec": {
           "display": {
-            "name": "Application metrics catalog \u2014 every SAIP & engine metric",
+            "name": "Application metrics catalog — every SAIP & engine metric",
             "description": "Every metric name Prometheus holds for saip-inference, saip-training and vllm-engine (including scrape_* series) with its series count. Filter/sort columns to search."
           },
           "plugin": {

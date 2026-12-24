@@ -6,34 +6,40 @@
   },
   "spec": {
     "display": {
-      "name": "SAIP Inference \u2014 Gateway",
+      "name": "SAIP Inference — Gateway",
       "description": "Gateway business counters, HTTP traffic by matched route, collection sync health and model-review health."
     },
     "duration": "1h",
     "refreshInterval": "30s",
     "links": [
       {
-        "name": "SAIP Platform \u2014 Overview",
+        "name": "SAIP Platform — Overview",
         "url": "/projects/saip/dashboards/saip-platform",
         "tooltip": "Health, top-line metrics and the map of the specialized dashboards.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Inference \u2014 vLLM Engine",
+        "name": "SAIP Inference — vLLM Engine",
         "url": "/projects/saip/dashboards/saip-inference-engine",
         "tooltip": "Every vLLM 0.31.0 engine metric: capacity, tokens, caches, latency, request shape, HTTP server and process/Python runtime.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Training \u2014 Learning & Jobs",
+        "name": "SAIP Training — Learning & Jobs",
         "url": "/projects/saip/dashboards/saip-training",
         "tooltip": "Learning-job lifecycle, durations by outcome, queue activity and benchmark fidelity.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Telemetry \u2014 Scrape & Metrics Catalog",
+        "name": "SAIP Telemetry — Scrape & Metrics Catalog",
         "url": "/projects/saip/dashboards/saip-telemetry",
         "tooltip": "Scrape health across jobs, Prometheus runtime health and a live, filterable catalog of every metric in Prometheus.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Docling — Document Conversion",
+        "url": "/projects/saip/dashboards/saip-docling",
+        "tooltip": "Docling sidecar scrape health, native process/HTTP metrics and gateway conversion outcomes, latency and bytes by format.",
         "targetBlank": false
       }
     ],
@@ -121,7 +127,7 @@
         "spec": {
           "display": {
             "name": "Stored data by kind (since gateway start)",
-            "description": "saip_data_stored_total{kind} \u2014 feedback, documents, sessions, \u2026 (the series appears after the first stored record of each kind)."
+            "description": "saip_data_stored_total{kind} — feedback, documents, sessions, … (the series appears after the first stored record of each kind)."
           },
           "plugin": {
             "kind": "StatChart",
@@ -460,7 +466,7 @@
         "spec": {
           "display": {
             "name": "HTTP latency p95 (s) by route, cumulative since gateway start",
-            "description": "histogram_quantile(0.95, ... saip_http_request_duration_seconds_bucket) \u2014 cumulative buckets, so the first requests are visible immediately."
+            "description": "histogram_quantile(0.95, ... saip_http_request_duration_seconds_bucket) — cumulative buckets, so the first requests are visible immediately."
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -490,7 +496,7 @@
         "spec": {
           "display": {
             "name": "Gateway scrape target up",
-            "description": "up{job=\"saip-inference\"} \u2014 1 while Prometheus can scrape the inference gateway."
+            "description": "up{job=\"saip-inference\"} — 1 while Prometheus can scrape the inference gateway."
           },
           "plugin": {
             "kind": "StatChart",
@@ -625,7 +631,7 @@
         "spec": {
           "display": {
             "name": "Collection sync attempts",
-            "description": "saip_collection_syncs_total{collection,status} \u2014 cumulative sync attempts by collection and outcome."
+            "description": "saip_collection_syncs_total{collection,status} — cumulative sync attempts by collection and outcome."
           },
           "plugin": {
             "kind": "StatChart",
@@ -658,7 +664,7 @@
         "spec": {
           "display": {
             "name": "Failed collection syncs",
-            "description": "saip_collection_syncs_total{status=\"failed\"} \u2014 cumulative failed sync attempts by collection; pair with GET /v1/data/collections/:name/status for the recorded errors."
+            "description": "saip_collection_syncs_total{status=\"failed\"} — cumulative failed sync attempts by collection; pair with GET /v1/data/collections/:name/status for the recorded errors."
           },
           "plugin": {
             "kind": "StatChart",
@@ -691,7 +697,7 @@
         "spec": {
           "display": {
             "name": "Seconds since collection sync",
-            "description": "time() - saip_collection_last_sync_timestamp_seconds{collection} \u2014 age of the last sync attempt."
+            "description": "time() - saip_collection_last_sync_timestamp_seconds{collection} — age of the last sync attempt."
           },
           "plugin": {
             "kind": "StatChart",
@@ -724,7 +730,7 @@
         "spec": {
           "display": {
             "name": "Review outcomes",
-            "description": "saip_review_outcomes_total{kind,status} \u2014 completed and failed reviewer outputs."
+            "description": "saip_review_outcomes_total{kind,status} — completed and failed reviewer outputs."
           },
           "plugin": {
             "kind": "StatChart",
@@ -757,7 +763,7 @@
         "spec": {
           "display": {
             "name": "Pending review sessions",
-            "description": "saip_reviews_pending \u2014 review sessions waiting for a reviewer model or retry."
+            "description": "saip_reviews_pending — review sessions waiting for a reviewer model or retry."
           },
           "plugin": {
             "kind": "StatChart",
@@ -789,7 +795,7 @@
         "spec": {
           "display": {
             "name": "Failed review artifacts",
-            "description": "saip_reviews_failed \u2014 failed-review artifacts awaiting operator inspection."
+            "description": "saip_reviews_failed — failed-review artifacts awaiting operator inspection."
           },
           "plugin": {
             "kind": "StatChart",

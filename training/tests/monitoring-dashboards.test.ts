@@ -21,7 +21,7 @@ const dashDir = join(prov, 'dashboards')
 
 const read = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
 const ENGINE_FIXTURE = join(repoRoot, 'monitoring', 'perses', 'engine-metrics.v0.31.0.txt')
-const EXPECTED_DASHBOARDS = ['saip-platform', 'saip-inference-engine', 'saip-inference-gateway', 'saip-training', 'saip-telemetry']
+const EXPECTED_DASHBOARDS = ['saip-platform', 'saip-inference-engine', 'saip-inference-gateway', 'saip-training', 'saip-telemetry', 'saip-docling']
 const SCRAPE_METRICS = ['up', 'scrape_duration_seconds', 'scrape_samples_scraped', 'scrape_samples_post_metric_relabeling', 'scrape_series_added']
 
 /** The metric names the gateways emit, read from their call sites (the drift guard's source of truth). */
@@ -101,6 +101,24 @@ describe('provisioned dashboards reference only real series (#403)', () => {
       all.some((q) => q.includes('saip_collection_syncs_total') && q.includes('status="failed"')),
       'no provisioned panel isolates failed collection syncs',
     ).toBe(true)
+  })
+
+
+  it('covers the Docling conversion path and native sidecar metrics (#502)', () => {
+    const all = dashes.flatMap(queriesOf)
+    for (const needle of [
+      'saip_docling_conversions_total',
+      'saip_docling_conversion_duration_seconds_bucket',
+      'saip_docling_input_bytes_total',
+      'up{job="docling"}',
+      'process_resident_memory_bytes',
+      'http_server_duration_milliseconds_bucket',
+    ]) {
+      expect(all.some((q) => q.includes(needle)), `no provisioned panel queries ${needle}`).toBe(true)
+    }
+    // The dev Prometheus stack must scrape the sidecar, not only the two gateways and vLLM.
+    const devStack = readFileSync(join(repoRoot, 'training', 'docker-compose.dev.yml'), 'utf8')
+    expect(devStack).toContain('job_name: docling')
   })
 
   it('every literal vllm:* series queried is one the deploy guide documents', () => {

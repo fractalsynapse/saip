@@ -6,34 +6,40 @@
   },
   "spec": {
     "display": {
-      "name": "SAIP Inference \u2014 vLLM Engine",
+      "name": "SAIP Inference — vLLM Engine",
       "description": "Every vLLM 0.31.0 engine metric: capacity, tokens, caches, latency, request shape, HTTP server and process/Python runtime."
     },
     "duration": "1h",
     "refreshInterval": "30s",
     "links": [
       {
-        "name": "SAIP Platform \u2014 Overview",
+        "name": "SAIP Platform — Overview",
         "url": "/projects/saip/dashboards/saip-platform",
         "tooltip": "Health, top-line metrics and the map of the specialized dashboards.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Inference \u2014 Gateway",
+        "name": "SAIP Inference — Gateway",
         "url": "/projects/saip/dashboards/saip-inference-gateway",
         "tooltip": "Gateway business counters and HTTP traffic by matched route (rate, latency, errors).",
         "targetBlank": false
       },
       {
-        "name": "SAIP Training \u2014 Learning & Jobs",
+        "name": "SAIP Training — Learning & Jobs",
         "url": "/projects/saip/dashboards/saip-training",
         "tooltip": "Learning-job lifecycle, durations by outcome, queue activity and benchmark fidelity.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Telemetry \u2014 Scrape & Metrics Catalog",
+        "name": "SAIP Telemetry — Scrape & Metrics Catalog",
         "url": "/projects/saip/dashboards/saip-telemetry",
         "tooltip": "Scrape health across jobs, Prometheus runtime health and a live, filterable catalog of every metric in Prometheus.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Docling — Document Conversion",
+        "url": "/projects/saip/dashboards/saip-docling",
+        "tooltip": "Docling sidecar scrape health, native process/HTTP metrics and gateway conversion outcomes, latency and bytes by format.",
         "targetBlank": false
       }
     ],
@@ -57,7 +63,7 @@
         "spec": {
           "display": {
             "name": "Engine scrape target up",
-            "description": "up{job=\"vllm-engine\"} \u2014 1 while Prometheus can scrape the engine."
+            "description": "up{job=\"vllm-engine\"} — 1 while Prometheus can scrape the engine."
           },
           "plugin": {
             "kind": "StatChart",
@@ -89,7 +95,7 @@
         "spec": {
           "display": {
             "name": "Engine sleep state",
-            "description": "vllm:engine_sleep_state \u2014 1 marks the current state (awake / sleeping), labelled by sleep_state."
+            "description": "vllm:engine_sleep_state — 1 marks the current state (awake / sleeping), labelled by sleep_state."
           },
           "plugin": {
             "kind": "StatChart",
@@ -121,8 +127,8 @@
         "kind": "Panel",
         "spec": {
           "display": {
-            "name": "KV cache utilization (0\u20131)",
-            "description": "vllm:kv_cache_usage_perc \u2014 fraction of the KV cache in use; high means near capacity."
+            "name": "KV cache utilization (0–1)",
+            "description": "vllm:kv_cache_usage_perc — fraction of the KV cache in use; high means near capacity."
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -212,7 +218,7 @@
         "spec": {
           "display": {
             "name": "Waiting requests by reason",
-            "description": "vllm:num_requests_waiting_by_reason \u2014 why requests are queued (capacity, \u2026)."
+            "description": "vllm:num_requests_waiting_by_reason — why requests are queued (capacity, …)."
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -242,7 +248,7 @@
         "spec": {
           "display": {
             "name": "Preemptions (per s)",
-            "description": "rate(vllm:num_preemptions_total[5m]) \u2014 batch preemptions due to memory pressure."
+            "description": "rate(vllm:num_preemptions_total[5m]) — batch preemptions due to memory pressure."
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -272,7 +278,7 @@
         "spec": {
           "display": {
             "name": "Tool-call parser invocations (per s)",
-            "description": "rate(vllm:tool_call_parser_invocations_total[5m]) \u2014 tool-call parser activity."
+            "description": "rate(vllm:tool_call_parser_invocations_total[5m]) — tool-call parser activity."
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -302,7 +308,7 @@
         "spec": {
           "display": {
             "name": "Estimated FLOPs (per s, per GPU)",
-            "description": "rate(vllm:estimated_flops_per_gpu_total[5m]) \u2014 the engine's own work estimate."
+            "description": "rate(vllm:estimated_flops_per_gpu_total[5m]) — the engine's own work estimate."
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -332,7 +338,7 @@
         "spec": {
           "display": {
             "name": "Estimated KV read/write bytes (per s)",
-            "description": "rate(vllm:estimated_read_bytes_per_gpu_total[5m]) and the write counterpart \u2014 the engine's KV traffic estimate."
+            "description": "rate(vllm:estimated_read_bytes_per_gpu_total[5m]) and the write counterpart — the engine's KV traffic estimate."
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -375,7 +381,7 @@
         "spec": {
           "display": {
             "name": "Cache configuration (all labels)",
-            "description": "vllm:cache_config_info \u2014 a one-row-per-engine table of every cache configuration label (block size, KV dtype, GPU blocks, prefix-caching settings, \u2026)."
+            "description": "vllm:cache_config_info — a one-row-per-engine table of every cache configuration label (block size, KV dtype, GPU blocks, prefix-caching settings, …)."
           },
           "plugin": {
             "kind": "Table",
@@ -406,7 +412,7 @@
         "spec": {
           "display": {
             "name": "LoRA requests info",
-            "description": "vllm:lora_requests_info \u2014 adapter/LoRA registration labels from the engine."
+            "description": "vllm:lora_requests_info — adapter/LoRA registration labels from the engine."
           },
           "plugin": {
             "kind": "Table",
@@ -526,7 +532,7 @@
         "kind": "Panel",
         "spec": {
           "display": {
-            "name": "Prompt-token cache share (0\u20131)",
+            "name": "Prompt-token cache share (0–1)",
             "description": "rate(vllm:prompt_tokens_cached_total[5m]) / rate(vllm:prompt_tokens_total[5m])."
           },
           "plugin": {
@@ -1600,7 +1606,7 @@
         "spec": {
           "display": {
             "name": "Python runtime info",
-            "description": "python_info \u2014 interpreter version labels from the engine process."
+            "description": "python_info — interpreter version labels from the engine process."
           },
           "plugin": {
             "kind": "Table",

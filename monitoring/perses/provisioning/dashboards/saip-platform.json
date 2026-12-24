@@ -6,34 +6,40 @@
   },
   "spec": {
     "display": {
-      "name": "SAIP Platform \u2014 Overview",
+      "name": "SAIP Platform — Overview",
       "description": "Health, top-line metrics and the map of the specialized dashboards."
     },
     "duration": "1h",
     "refreshInterval": "30s",
     "links": [
       {
-        "name": "SAIP Inference \u2014 vLLM Engine",
+        "name": "SAIP Inference — vLLM Engine",
         "url": "/projects/saip/dashboards/saip-inference-engine",
         "tooltip": "Every vLLM 0.31.0 engine metric: capacity, tokens, caches, latency, request shape, HTTP server and process/Python runtime.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Inference \u2014 Gateway",
+        "name": "SAIP Inference — Gateway",
         "url": "/projects/saip/dashboards/saip-inference-gateway",
         "tooltip": "Gateway business counters and HTTP traffic by matched route (rate, latency, errors).",
         "targetBlank": false
       },
       {
-        "name": "SAIP Training \u2014 Learning & Jobs",
+        "name": "SAIP Training — Learning & Jobs",
         "url": "/projects/saip/dashboards/saip-training",
         "tooltip": "Learning-job lifecycle, durations by outcome, queue activity and benchmark fidelity.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Telemetry \u2014 Scrape & Metrics Catalog",
+        "name": "SAIP Telemetry — Scrape & Metrics Catalog",
         "url": "/projects/saip/dashboards/saip-telemetry",
         "tooltip": "Scrape health across jobs, Prometheus runtime health and a live, filterable catalog of every metric in Prometheus.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Docling — Document Conversion",
+        "url": "/projects/saip/dashboards/saip-docling",
+        "tooltip": "Docling sidecar scrape health, native process/HTTP metrics and gateway conversion outcomes, latency and bytes by format.",
         "targetBlank": false
       }
     ],
@@ -42,12 +48,12 @@
         "kind": "Panel",
         "spec": {
           "display": {
-            "name": "SAIP Platform \u2014 how to use this page"
+            "name": "SAIP Platform — how to use this page"
           },
           "plugin": {
             "kind": "Markdown",
             "spec": {
-              "text": "**Central monitoring for the SAIP stack.** This page is the overview and the map of the rest of the dashboards.\n\n| Dashboard | What it answers |\n|---|---|\n| [Inference \u2014 Engine](/projects/saip/dashboards/saip-inference-engine) | What is the vLLM engine doing? Capacity, tokens, caches, latency distributions, engine HTTP, Python/process runtime \u2014 every metric family the engine exposes. |\n| [Inference \u2014 Gateway](/projects/saip/dashboards/saip-inference-gateway) | What is the inference gateway serving? Chat/session storage counters and HTTP request rate, latency and errors by matched route. |\n| [Training & Learning](/projects/saip/dashboards/saip-training) | What is the training gateway doing? Job lifecycle, durations by outcome, queue activity and benchmark fidelity. |\n| [Telemetry & Metrics Catalog](/projects/saip/dashboards/saip-telemetry) | Is the monitoring stack healthy, and what metrics exist? Scrape health, Prometheus runtime and a live, filterable list of every metric in Prometheus. |\n\nAll values come from Prometheus (`http://localhost:9090`), which scrapes the inference gateway, the training gateway, the vLLM engine and itself. Use the time range picker (top right) to look back over hours or days; panels are provisioned as code under `monitoring/perses/provisioning/dashboards/`."
+              "text": "**Central monitoring for the SAIP stack.** This page is the overview and the map of the rest of the dashboards.\n\n| Dashboard | What it answers |\n|---|---|\n| [Inference — Engine](/projects/saip/dashboards/saip-inference-engine) | What is the vLLM engine doing? Capacity, tokens, caches, latency distributions, engine HTTP, Python/process runtime — every metric family the engine exposes. |\n| [Inference — Gateway](/projects/saip/dashboards/saip-inference-gateway) | What is the inference gateway serving? Chat/session storage counters and HTTP request rate, latency and errors by matched route. |\n| [Training & Learning](/projects/saip/dashboards/saip-training) | What is the training gateway doing? Job lifecycle, durations by outcome, queue activity and benchmark fidelity. |\n| [Telemetry & Metrics Catalog](/projects/saip/dashboards/saip-telemetry) | Is the monitoring stack healthy, and what metrics exist? Scrape health, Prometheus runtime and a live, filterable list of every metric in Prometheus. |\n\nAll values come from Prometheus (`http://localhost:9090`), which scrapes the inference gateway, the training gateway, the vLLM engine and itself. Use the time range picker (top right) to look back over hours or days; panels are provisioned as code under `monitoring/perses/provisioning/dashboards/`."
             }
           }
         }
@@ -57,7 +63,7 @@
         "spec": {
           "display": {
             "name": "Scrape targets up",
-            "description": "1 per scrape job while Prometheus can reach it \u2014 saip-inference, saip-training, vllm-engine, prometheus. All should be 1."
+            "description": "1 per scrape job while Prometheus can reach it — saip-inference, saip-training, vllm-engine, prometheus. All should be 1."
           },
           "plugin": {
             "kind": "StatChart",
@@ -89,8 +95,8 @@
         "kind": "Panel",
         "spec": {
           "display": {
-            "name": "Engine KV cache utilization (0\u20131)",
-            "description": "vllm:kv_cache_usage_perc \u2014 fraction of the KV cache currently in use."
+            "name": "Engine KV cache utilization (0–1)",
+            "description": "vllm:kv_cache_usage_perc — fraction of the KV cache currently in use."
           },
           "plugin": {
             "kind": "StatChart",
@@ -122,7 +128,7 @@
         "spec": {
           "display": {
             "name": "Engine running requests",
-            "description": "sum(vllm:num_requests_running) \u2014 requests generating right now."
+            "description": "sum(vllm:num_requests_running) — requests generating right now."
           },
           "plugin": {
             "kind": "StatChart",
@@ -154,7 +160,7 @@
         "spec": {
           "display": {
             "name": "Engine waiting requests",
-            "description": "sum(vllm:num_requests_waiting) \u2014 requests queued for a batch slot."
+            "description": "sum(vllm:num_requests_waiting) — requests queued for a batch slot."
           },
           "plugin": {
             "kind": "StatChart",
@@ -186,7 +192,7 @@
         "spec": {
           "display": {
             "name": "Chat requests (since gateway start)",
-            "description": "saip_chat_requests_total \u2014 cumulative chat requests through the inference gateway."
+            "description": "saip_chat_requests_total — cumulative chat requests through the inference gateway."
           },
           "plugin": {
             "kind": "StatChart",
@@ -218,7 +224,7 @@
         "spec": {
           "display": {
             "name": "Sessions collected (since gateway start)",
-            "description": "saip_sessions_collected_total \u2014 chat sessions persisted for learning."
+            "description": "saip_sessions_collected_total — chat sessions persisted for learning."
           },
           "plugin": {
             "kind": "StatChart",
@@ -250,7 +256,7 @@
         "spec": {
           "display": {
             "name": "Training jobs by state (since start)",
-            "description": "saip_learning_jobs_total \u2014 cumulative lifecycle transitions by state (queued, running, succeeded, failed, cancelled, unmeasured)."
+            "description": "saip_learning_jobs_total — cumulative lifecycle transitions by state (queued, running, succeeded, failed, cancelled, unmeasured)."
           },
           "plugin": {
             "kind": "StatChart",
@@ -283,7 +289,7 @@
         "spec": {
           "display": {
             "name": "Learning fidelity (latest benchmark)",
-            "description": "saip_learning_fidelity \u2014 latest recall-benchmark mean fidelity per adapter."
+            "description": "saip_learning_fidelity — latest recall-benchmark mean fidelity per adapter."
           },
           "plugin": {
             "kind": "StatChart",
@@ -496,7 +502,7 @@
         "spec": {
           "display": {
             "name": "Learning job duration p95 (s) by outcome",
-            "description": "histogram_quantile(0.95, ... saip_learning_job_duration_seconds_bucket) \u2014 cumulative since gateway start."
+            "description": "histogram_quantile(0.95, ... saip_learning_job_duration_seconds_bucket) — cumulative since gateway start."
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -556,7 +562,7 @@
         "spec": {
           "display": {
             "name": "Learning jobs queued (per s)",
-            "description": "sum(rate(saip_learning_jobs_queued_total[5m])) \u2014 queue arrivals."
+            "description": "sum(rate(saip_learning_jobs_queued_total[5m])) — queue arrivals."
           },
           "plugin": {
             "kind": "TimeSeriesChart",
