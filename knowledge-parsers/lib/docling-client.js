@@ -1,4 +1,5 @@
 import { baseName } from './text.js'
+import { doclingFormatFor } from './docling-formats.js'
 
 /** The formatter replaces this placeholder with page-provenance comments. */
 export const DOCLING_PAGE_BREAK = '<!-- SAIP_DOCLING_PAGE_BREAK -->'
@@ -84,7 +85,7 @@ async function requestJson(url, init, deadline, context = {}) {
  * The service and the gateway communicate over HTTP, so the Docling Python runtime never becomes
  * part of the Node gateway image and its vLLM version cannot disturb the serving engine.
  */
-export async function convertPdfWithDocling(content, meta, env = process.env) {
+export async function convertWithDocling(content, meta, env = process.env) {
   const cfg = doclingConfig(env)
   if (!cfg.baseUrl) {
     throw new DoclingError('docling_not_configured', 'SAIP_DOCLING_BASE_URL is not configured; Docling is the only PDF parser')
@@ -93,10 +94,14 @@ export async function convertPdfWithDocling(content, meta, env = process.env) {
   const deadline = Date.now() + cfg.timeoutMs
   const headers = { accept: 'application/json', ...(cfg.apiKey ? { 'X-Api-Key': cfg.apiKey } : {}) }
   const form = new FormData()
-  const fileName = baseName(meta.source) || 'upload.pdf'
-  form.append('files', new Blob([content], { type: 'application/pdf' }), fileName)
+  const inputFormat = doclingFormatFor(meta)
+  if (!inputFormat) {
+    throw new DoclingError('docling_unsupported_format', `Docling does not have a mapped input format for ${meta?.source ?? meta?.ext ?? 'this file'}`)
+  }
+  const fileName = baseName(meta.source) || 'upload.bin'
+  form.append('files', new Blob([content], { type: inputFormat === 'pdf' ? 'application/pdf' : 'application/octet-stream' }), fileName)
   const fields = [
-    ['from_formats', 'pdf'],
+    ['from_formats', inputFormat],
     ['to_formats', 'md'],
     ['to_formats', 'json'],
     ['image_export_mode', 'embedded'],
@@ -159,3 +164,6 @@ export async function convertPdfWithDocling(content, meta, env = process.env) {
   try { Object.defineProperty(result, '__saipTaskId', { value: taskId, enumerable: false, configurable: true }) } catch { /* ignore */ }
   return result
 }
+
+/** Backwards-compatible name for the original PDF-only entry point. */
+export const convertPdfWithDocling = convertWithDocling

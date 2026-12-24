@@ -114,10 +114,11 @@ export interface DataDocumentsConfig {
   knowledgeSources?: Record<string, KnowledgeSourceContribution>
   /** Extension chunkers registered by loaded packages (observable via `listChunkers`). */
   chunkers?: ChunkerContribution[]
-  /** Observe-only metrics sink for sync attempts/freshness. */
+  /** Observe-only metrics sink for sync/document-processing attempts and freshness. */
   metrics?: {
     counter(name: string, tags?: Record<string, string>, value?: number): void
     gauge(name: string, tags?: Record<string, string>, value?: number): void
+    histogram(name: string, tags?: Record<string, string>, value?: number, buckets?: readonly number[]): void
   }
 }
 
@@ -268,6 +269,9 @@ interface CollectionSyncReport {
 }
 
 const MAX_BYTES = 10 * 1024 * 1024 // 10 MB text guard (MVP)
+/** Docling conversions are long-running; the default seconds buckets top out too low. */
+const DOCLING_DURATION_BUCKETS = [1, 5, 15, 30, 60, 120, 300, 600, 1200, 1800] as const
+const DOCLING_PROCESSOR_NAME = 'pdf-docling-processor'
 /** arxiv asks clients to space API requests; searches in one sync run sequentially. */
 const ARXIV_SEARCH_DELAY_MS = 3000
 
@@ -942,6 +946,14 @@ export class DataDocumentsService extends Service {
       }
     }
     const first = await tryProcess(processor)
+    if (processor.name === DOCLING_PROCESSOR_NAME) {
+      const format = String(meta.ext ?? '').replace(/^\.+/, '').toLowerCase() || 'unknown'
+      const status = first.ok ? 'success' : 'failed'
+      const elapsed = attempts[attempts.length - 1]
+      this.cfg.metrics?.counter('saip_docling_conversions_total', { format, status })
+      this.cfg.metrics?.histogram('saip_docling_conversion_duration_seconds', { format, status }, Math.max(0, (elapsed?.elapsed_ms ?? 0) / 1000), DOCLING_DURATION_BUCKETS)
+      this.cfg.metrics?.counter('saip_docling_input_bytes_total', { format, status }, input.content.byteLength)
+    }
     if (first.ok) {
       processed = first.processed
     } else {

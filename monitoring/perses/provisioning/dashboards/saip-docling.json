@@ -1,0 +1,808 @@
+{
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "saip-docling",
+    "project": "saip"
+  },
+  "spec": {
+    "display": {
+      "name": "SAIP Docling — Document Conversion",
+      "description": "Docling sidecar scrape health and native process/HTTP metrics, plus gateway conversion outcomes, latency and input bytes by format."
+    },
+    "panels": {
+      "About": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "How to read the Docling dashboard"
+          },
+          "plugin": {
+            "kind": "Markdown",
+            "spec": {
+              "text": "The Docling document-conversion sidecar is scraped directly as job **docling**; the inference gateway emits conversion counters/histograms labelled by file format and outcome.\n\nUse **Docling service health** to confirm the scrape target is up, **Conversion activity** and **Conversion latency** for ingestion outcomes, and **Native Docling runtime** for the sidecar process and HTTP server. The gateway conversion metrics count conversions attempted by this gateway process, so the first sample appears after an upload; rate panels are 5-minute windows."
+            }
+          }
+        }
+      },
+      "DoclingUp": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling scrape target up",
+            "description": "up{job=\"docling\"} — 1 while Prometheus can scrape the Docling sidecar."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "up{job=\"docling\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingScrapeDuration": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling scrape duration (s)",
+            "description": "scrape_duration_seconds{job=\"docling\"}."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_duration_seconds{job=\"docling\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingScrapeSamples": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling samples scraped",
+            "description": "scrape_samples_scraped{job=\"docling\"}."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "scrape_samples_scraped{job=\"docling\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingConversions": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling conversions (since gateway start)",
+            "description": "sum(saip_docling_conversions_total)."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(saip_docling_conversions_total)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingConversionsByStatus": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling conversions by outcome (per s)",
+            "description": "sum by (status) (rate(saip_docling_conversions_total[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (status) (rate(saip_docling_conversions_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingConversionFailures": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling conversion failures (per s)",
+            "description": "sum(rate(saip_docling_conversions_total{status=\"failed\"}[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(saip_docling_conversions_total{status=\"failed\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingSuccessRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling conversion success ratio",
+            "description": "Success rate over the last 5 minutes: sum(rate(saip_docling_conversions_total{status=\"success\"}[5m])) / sum(rate(saip_docling_conversions_total[5m]))."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(saip_docling_conversions_total{status=\"success\"}[5m])) / clamp_min(sum(rate(saip_docling_conversions_total[5m])), 1e-9)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingConversionsByFormat": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling conversions by format (per s)",
+            "description": "sum by (format) (rate(saip_docling_conversions_total[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (format) (rate(saip_docling_conversions_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingInputBytes": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling input throughput by format (bytes/s)",
+            "description": "sum by (format) (rate(saip_docling_input_bytes_total[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (format) (rate(saip_docling_input_bytes_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingDurationP50": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling conversion duration p50 (s)",
+            "description": "histogram_quantile(0.50, sum by (le) (rate(saip_docling_conversion_duration_seconds_bucket[5m])))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.50, sum by (le) (rate(saip_docling_conversion_duration_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingDurationP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling conversion duration p95 (s)",
+            "description": "histogram_quantile(0.95, sum by (le) (rate(saip_docling_conversion_duration_seconds_bucket[5m])))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(saip_docling_conversion_duration_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingResidentMemory": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling resident memory (bytes)",
+            "description": "process_resident_memory_bytes{job=\"docling\"}."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "process_resident_memory_bytes{job=\"docling\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingCpu": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling CPU (cores)",
+            "description": "rate(process_cpu_seconds_total{job=\"docling\"}[5m])."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "rate(process_cpu_seconds_total{job=\"docling\"}[5m])"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingOpenFds": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling open file descriptors",
+            "description": "process_open_fds{job=\"docling\"}."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "process_open_fds{job=\"docling\"}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingActiveRequests": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling active HTTP requests",
+            "description": "sum(http_server_active_requests{job=\"docling\"})."
+          },
+          "plugin": {
+            "kind": "StatChart",
+            "spec": {
+              "calculation": "last",
+              "format": {
+                "unit": "decimal",
+                "shortValues": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(http_server_active_requests{job=\"docling\"})"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingHttpP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling HTTP request duration p95 (ms)",
+            "description": "histogram_quantile(0.95, sum by (le) (rate(http_server_duration_milliseconds_bucket{job=\"docling\"}[5m])))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(http_server_duration_milliseconds_bucket{job=\"docling\"}[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DoclingHttp5xx": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Docling HTTP 5xx rate (per s)",
+            "description": "sum by (http_status_code) (rate(http_server_duration_milliseconds_count{job=\"docling\",http_status_code=~\"5..\"}[5m]))."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (http_status_code) (rate(http_server_duration_milliseconds_count{job=\"docling\",http_status_code=~\"5..\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Docling service health",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingUp"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingScrapeDuration"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingScrapeSamples"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Conversion activity",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingConversions"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingConversionsByStatus"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingConversionFailures"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingSuccessRate"
+              }
+            },
+            {
+              "x": 8,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingConversionsByFormat"
+              }
+            },
+            {
+              "x": 16,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingInputBytes"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Conversion latency",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingDurationP50"
+              }
+            },
+            {
+              "x": 12,
+              "y": 0,
+              "width": 12,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingDurationP95"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Native Docling runtime",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingResidentMemory"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingCpu"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingOpenFds"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingActiveRequests"
+              }
+            },
+            {
+              "x": 8,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingHttpP95"
+              }
+            },
+            {
+              "x": 16,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/DoclingHttp5xx"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "How to read this dashboard",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/About"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "links": [
+      {
+        "name": "SAIP Platform — Overview",
+        "url": "/projects/saip/dashboards/saip-platform",
+        "tooltip": "Health, top-line metrics and the map of the specialized dashboards.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Inference — vLLM Engine",
+        "url": "/projects/saip/dashboards/saip-inference-engine",
+        "tooltip": "vLLM 0.31.0 engine metrics: capacity, tokens, caches, latency, request shape, HTTP and process runtime.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Inference — Gateway",
+        "url": "/projects/saip/dashboards/saip-inference-gateway",
+        "tooltip": "Gateway business counters, HTTP traffic by matched route, collection sync health and model-review health.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Training — Learning & Jobs",
+        "url": "/projects/saip/dashboards/saip-training",
+        "tooltip": "Learning-job lifecycle, durations by outcome, queue activity and benchmark fidelity.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Telemetry — Scrape & Metrics Catalog",
+        "url": "/projects/saip/dashboards/saip-telemetry",
+        "tooltip": "Scrape health across jobs, Prometheus runtime health and a live, filterable catalog of every metric in Prometheus.",
+        "targetBlank": false
+      }
+    ]
+  }
+}

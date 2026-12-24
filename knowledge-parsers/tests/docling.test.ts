@@ -129,6 +129,46 @@ describe('Docling V2 PDF parser and formatter plugins (#489)', () => {
     ])
   })
 
+  it('accepts every mapped Docling format when configured and keeps PDF fail-visible when unconfigured', async () => {
+    const processor = collect().find((item) => item.name === 'pdf-docling-processor')
+    const configured = { sourceType: 'document', source: 'report.docx', ext: '.docx', env: { SAIP_DOCLING_BASE_URL: 'http://docling.test:5001' } }
+    for (const meta of [
+      configured,
+      { ...configured, source: 'slides.pptx', ext: '.pptx' },
+      { ...configured, source: 'sheet.xlsx', ext: '.xlsx' },
+      { ...configured, source: 'page.html', ext: '.html' },
+      { ...configured, source: 'scan.png', ext: '.png' },
+      { ...configured, source: 'captions.vtt', ext: '.vtt' },
+      { ...configured, source: 'call.wav', ext: '.wav' },
+      { ...configured, source: 'paper.pdf', ext: '.pdf' },
+    ]) {
+      expect(processor.accepts(meta), meta.source).toBe(true)
+    }
+    for (const meta of [
+      { source: 'package.json', ext: '.json' },
+      { source: 'feed.xml', ext: '.xml' },
+      { source: 'code.py', ext: '.py' },
+    ]) {
+      expect(processor.accepts({ ...configured, ...meta }), meta.source).toBe(false)
+    }
+    expect(processor.accepts({ sourceType: 'document', source: 'report.docx', ext: '.docx', env: {} })).toBe(false)
+    expect(processor.accepts({ sourceType: 'document', source: 'paper.pdf', ext: '.pdf', env: {} })).toBe(true)
+  })
+
+  it('sends the mapped Docling input format for non-PDF files', async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ task_id: 'task-docx', task_status: 'pending' }))
+      .mockResolvedValueOnce(jsonResponse({ task_id: 'task-docx', task_status: 'success' }))
+      .mockResolvedValueOnce(jsonResponse({ document: { md_content: '# Report\n\nConverted DOCX body.', json_content: { texts: [] } }, status: 'success' })) as any
+    const out = await convertPdfWithDocling(bytes('PK fake docx'), {
+      sourceType: 'document', source: 'report.docx', ext: '.docx',
+    }, { SAIP_DOCLING_BASE_URL: 'http://docling.test:5001', SAIP_DOCLING_POLL_MS: '1', SAIP_DOCLING_TIMEOUT_MS: '2000' })
+    expect(out.document.md_content).toContain('Converted DOCX body')
+    const form = (globalThis.fetch as any).mock.calls[0][1].body as FormData
+    expect(form.get('from_formats')).toBe('docx')
+    expect((form.get('files') as File).name).toBe('report.docx')
+  })
+
   it('fails visibly when the configured service cannot serve the conversion', async () => {
     globalThis.fetch = vi.fn().mockResolvedValueOnce(new Response('down', { status: 503 })) as any
     const processor = collect().find((item) => item.name === 'pdf-docling-processor')

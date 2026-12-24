@@ -1,17 +1,25 @@
-import { DoclingError, convertPdfWithDocling } from '../../lib/docling-client.js'
+import { DoclingError, convertWithDocling, doclingConfig } from '../../lib/docling-client.js'
+import { doclingFormatFor } from '../../lib/docling-formats.js'
 import { formatDoclingResponse } from '../formatters/docling-markdown.js'
 
 const FORMATTER = 'docling-markdown-formatter'
 
 const pdfDoclingProcessor = {
   name: 'pdf-docling-processor',
-  // Docling is the sole PDF parser.
+  // Docling is the primary parser for every format it advertises. PDFs are always
+  // claimed so an unconfigured service fails visibly; other formats fall back to the
+  // local parsers only when no Docling URL is configured.
   priority: 50,
-  accepts: (meta) => meta.ext === '.pdf',
+  accepts: (meta) => {
+    const format = doclingFormatFor(meta)
+    if (!format) return false
+    if (format === 'pdf') return true
+    return Boolean(doclingConfig(meta.env ?? process.env).baseUrl)
+  },
   async process(content, meta) {
     let response
     try {
-      response = await convertPdfWithDocling(content, meta, meta.env)
+      response = await convertWithDocling(content, meta, meta.env)
     } catch (error) {
       if (error instanceof DoclingError) {
         if (!error.formatter) error.formatter = FORMATTER

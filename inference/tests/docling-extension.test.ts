@@ -50,4 +50,35 @@ describe('Docling V2 parser through the loaded extension (#489)', () => {
     expect(processed).not.toContain('# Page')
     expect(String(fetchMock.mock.calls[0][0])).toBe('http://docling.test:5001/v1/convert/file/async')
   })
+
+  it('takes precedence for a configured non-PDF Docling format (DOCX)', async () => {
+    const docx = readFileSync(new URL('./fixtures/sample.docx', import.meta.url))
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json({ task_id: 'docling-docx', task_status: 'pending' }))
+      .mockResolvedValueOnce(json({ task_id: 'docling-docx', task_status: 'success' }))
+      .mockResolvedValueOnce(json({
+        document: { md_content: '# Docling DOCX\n\nA converted paragraph.', json_content: { texts: [] } },
+        status: 'success',
+      }))
+    globalThis.fetch = fetchMock as any
+    const { app, storage } = await bootAuthed({
+      env: {
+        SAIP_DOCLING_BASE_URL: 'http://docling.test:5001',
+        SAIP_DOCLING_POLL_MS: '1',
+        SAIP_DOCLING_TIMEOUT_MS: '2000',
+      },
+    })
+    const form = new FormData()
+    form.append('source', 'manual.docx')
+    form.append('source_type', 'document')
+    form.append('collection', 'engineer-knowledge')
+    form.append('file', new Blob([docx]), 'manual.docx')
+    const res = await app.request('/v1/data/documents?multipart=1', { method: 'POST', body: form })
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    expect(body.processed_by).toBe('pdf-docling-processor+docling-markdown-formatter')
+    expect(await storage.get(`knowledge/${body.id}/processed.md`)).toContain('A converted paragraph.')
+    const sent = fetchMock.mock.calls[0][1].body as FormData
+    expect(sent.get('from_formats')).toBe('docx')
+  })
 })
