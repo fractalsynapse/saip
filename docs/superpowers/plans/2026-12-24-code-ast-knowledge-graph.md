@@ -172,6 +172,15 @@ in the dataset manifest, filters held-out collections, and raises named stale/mi
 - Update reference docs, bucket layout, schema docs and changelogs; close #506 only when all
   acceptance evidence is recorded.
 
+**Status (2026-12-24): evaluation implemented in the sixth increment.** Added graph-quality
+metrics/provider, DocLang/code-aligned recall generation, representation/graph-context ablation arms,
+snapshot/test-set/reviewer/held-out identity evidence and durable graph-quality/recall artifacts.
+
+**Closeout evidence validator (2026-12-25):** `tools/validate-graph-eval-evidence.mjs` validates the
+staged graph-quality and engineer-knowledge recall evidence and prints the issue #506 summary; see the
+knowledge-graph reference for the exact post-backfill commands and expected summary format. Live
+snapshot/graph-quality/recall evidence remains pending while the DocLang backfill and gated jobs run.
+
 ## Checks
 
 - Targeted: `pnpm --filter @saip/inference test`, `pnpm --filter @saip/knowledge-parsers test`,
