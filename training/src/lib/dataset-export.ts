@@ -96,6 +96,8 @@ export interface DatasetExportResult {
   strategy_notes?: string[]
   /** Rows whose older context was shed to fit the budget, with the pre-trim length (#255). */
   truncated?: Array<{ message_id: string; from: number; to: number }>
+  /** Graph-context snapshot, coverage and used/unused counts from a strategy metadata build (#506). */
+  graph_context?: Record<string, unknown>
 }
 
 export interface DatasetExportOptions {
@@ -385,7 +387,11 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
   }
 
   const { applied: weights, requested: weightsRequested, clamped: weightsClamped } = resolveWeights(opts.magnitudeWeights)
-  const rows = await plugin.build({ storage: opts.storage, job: opts.job })
+  const built = plugin.buildWithMetadata
+    ? await plugin.buildWithMetadata({ storage: opts.storage, job: opts.job })
+    : { rows: await plugin.build({ storage: opts.storage, job: opts.job }) }
+  const rows = built.rows
+  const strategyMetadata = built.metadata
   // Sorted and de-duplicated (#327): a plugin rebuilt in one process must not make the manifest digest
   // drift, and an unreported skip is what let a one-sided KTO corpus look complete.
   const notes = [...new Set(plugin.notes ?? [])].sort()
@@ -432,6 +438,28 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
       key,
       sha256: createHash('sha256').update(body, 'utf8').digest('hex'),
       records: reviewMetadataRecords.length,
+    }
+  }
+
+  let graphContext: DatasetExportResult['graph_context']
+  const rawGraphMetadata = strategyMetadata?.graph_context
+  if (rawGraphMetadata && typeof rawGraphMetadata === 'object') {
+    const rawRows = (strategyMetadata as Record<string, unknown>).graph_rows
+    const graphRows = Array.isArray(rawRows)
+      ? [...rawRows].filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === 'object')
+          .sort((a, b) => String(a.row_key ?? '').localeCompare(String(b.row_key ?? '')))
+      : []
+    let graphSidecar: { key: string; sha256: string; records: number } | undefined
+    if (graphRows.length) {
+      const key = `${dir}/graph_metadata.jsonl`
+      const body = graphRows.map((record) => JSON.stringify(record)).join('\n') + '\n'
+      written.set(key, body)
+      graphSidecar = { key, sha256: createHash('sha256').update(body, 'utf8').digest('hex'), records: graphRows.length }
+    }
+    graphContext = {
+      ...(rawGraphMetadata as Record<string, unknown>),
+      ...(graphSidecar ? { metadata_sidecar: graphSidecar } : {}),
+      ...(graphRows.length ? { context_records: graphRows.length } : {}),
     }
   }
 
@@ -514,6 +542,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
       ...(guidanceRecords ? { guidance_records: guidanceRecords } : {}),
       ...(improvedResponseRecords ? { improved_response_records: improvedResponseRecords } : {}),
       ...(reviewSidecar ? { review_metadata: reviewSidecar } : {}),
+      ...(graphContext ? { graph_context: graphContext } : {}),
       files,
       rejected_records: rejected.length,
       // Rows this layer removed and why (#255). Without it, an export that produced *fewer* rows than the
@@ -549,6 +578,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
     ...(guidanceRecords ? { guidance_records: guidanceRecords } : {}),
     ...(improvedResponseRecords ? { improved_response_records: improvedResponseRecords } : {}),
     ...(reviewSidecar ? { review_metadata: reviewSidecar } : {}),
+    ...(graphContext ? { graph_context: graphContext } : {}),
     ...(skipped.length ? { skipped } : {}),
     ...(trimmed.length ? { truncated: trimmed } : {}),
     ...(isKto ? {

@@ -56,10 +56,26 @@ describe('reconstructable graph context for knowledge chunks (#487)', () => {
       processed_key: 'knowledge/doc-a/processed.md', size_bytes: text.length, hash: 'sha256:x', created_at: '2026-01-01T00:00:00Z',
     }))
     await storage.put('knowledge/_index.json', JSON.stringify({ documents: { 'doc-a': { id: 'doc-a' } } }))
+    const nodeIds = ['doc:doc-a', 'node:doc-a:h1', 'node:doc-a:h2']
+    await storage.put('graph/unified/current.json', JSON.stringify({
+      version: '3.0', id_scheme: 'stable-v3', kind: 'unified', collections: ['docs'],
+      generated_at: '2026-01-01T00:00:00Z', snapshot_id: 'snap:test',
+      summary: { collections: 1, documents: 1, observations: 1, doclang_observations: 1, ast_observations: 0, nodes: 3, edges: 0, assets: 0, diagnostics: 0 },
+      nodes: [
+        { id: 'doc:doc-a', type: 'document', doc_id: 'doc-a', source: 'repo/docs/a.md', title: 'repo/docs/a.md', parent: null, children: ['node:doc-a:h1', 'node:doc-a:h2'], char_range: [0, text.length], observation_ids: ['obs:docs:doc-a:doclang:c1:doclang@0.11'] },
+        { id: 'node:doc-a:h1', type: 'heading', doc_id: 'doc-a', source: 'repo/docs/a.md', title: 'Alpha', parent: 'doc:doc-a', children: [], char_range: [0, 33], observation_ids: ['obs:docs:doc-a:doclang:c1:doclang@0.11'] },
+        { id: 'node:doc-a:h2', type: 'heading', doc_id: 'doc-a', source: 'repo/docs/a.md', title: 'Beta', parent: 'doc:doc-a', children: [], char_range: [33, text.length], observation_ids: ['obs:docs:doc-a:doclang:c1:doclang@0.11'] },
+      ], edges: [], diagnostics: [],
+      observations: [{
+        id: 'obs:docs:doc-a:doclang:c1:doclang@0.11', collection: 'docs', document_id: 'doc-a', source: 'repo/docs/a.md',
+        adapter: 'doclang', parser_version: 'doclang@0.11', content_hash: 'c1', document_hash: 'sha256:x',
+        observed_at: '2026-01-01T00:00:00Z', node_ids: nodeIds, edge_ids: [], diagnostics: [],
+      }],
+    }))
     const plain = await ke.build({ storage, job: job({}) })
     expect(plain.map((r: any) => r.content).join('')).toBe(text)
     const graphed = await ke.build({ storage, job: job({ graph_context: true }) })
-    expect(graphed[0].content).toMatch(/^\[graph doc=doc-a source=repo\/docs\/a\.md chunk=1\/\d+/)
+    expect(graphed[0].content).toMatch(/^\[graph snapshot=snap:test digest=test doc=doc-a source=repo\/docs\/a\.md chunk=1\/\d+/)
     expect(graphed[0].content).toContain('section="Alpha"')
     expect(graphed.map((r: any) => r.content).join('')).toContain('# Beta')
   })

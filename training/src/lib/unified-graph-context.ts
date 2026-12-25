@@ -1,0 +1,395 @@
+/**
+ * Deterministic training-side context loader for the materialized unified graph (#506 Phase 5).
+ *
+ * The strategy asks for its resolved training collections and document ids. This module reads
+ * graph/unified/current.json, filters observations to those collections (so held-out/evaluation
+ * collections in a broader materialization cannot leak), verifies coverage and document hashes,
+ * and builds one deterministic graph envelope + metadata record per chunk. Missing, unreadable,
+ * schema-incompatible or stale graph state raises a named GraphContextError rather than silently
+ * producing un-enriched rows.
+ */
+import { createHash } from 'node:crypto'
+import type {
+  KnowledgeGraph,
+  KnowledgeGraphDiagnostic,
+  KnowledgeGraphEdge,
+  KnowledgeGraphNode,
+  KnowledgeGraphObservation,
+  PendingGraphLink,
+  StorageProvider,
+} from '@saip/shared'
+
+export const UNIFIED_GRAPH_TRAINING_KEY = 'graph/unified/current.json'
+
+export class GraphContextError extends Error {
+  readonly code: string
+  readonly details?: Record<string, unknown>
+  constructor(code: string, message: string, details?: Record<string, unknown>) {
+    super(message)
+    this.name = 'GraphContextError'
+    this.code = code
+    this.details = details
+  }
+}
+
+export interface LoadedDocumentGraphContext {
+  documentId: string
+  source: string
+  observations: KnowledgeGraphObservation[]
+  observationIds: string[]
+  parserVersions: string[]
+  nodes: KnowledgeGraphNode[]
+  edges: KnowledgeGraphEdge[]
+}
+
+export interface LoadedGraphContext {
+  snapshotId: string
+  digest: string
+  collections: string[]
+  graph: KnowledgeGraph
+  observations: KnowledgeGraphObservation[]
+  nodes: KnowledgeGraphNode[]
+  edges: KnowledgeGraphEdge[]
+  nodeMap: Map<string, KnowledgeGraphNode>
+  diagnostics: KnowledgeGraphDiagnostic[]
+  pendingLinks: PendingGraphLink[]
+  documents: Map<string, LoadedDocumentGraphContext>
+}
+
+export interface GraphContextCoverage {
+  documents: number
+  covered: number
+  missing: number
+  observations: number
+  nodes: number
+  edges: number
+  assets: number
+  symbols: number
+  imports: number
+  cross_document_edges: number
+  diagnostics: number
+  pending_links: number
+}
+
+export interface GraphEntityCounts {
+  nodes: number
+  edges: number
+  assets: number
+  symbols: number
+  imports: number
+  cross_document_edges: number
+  doclang_nodes: number
+  code_nodes: number
+}
+
+const SYMBOL_TYPES = new Set(['function', 'class', 'method', 'interface', 'type', 'struct', 'enum', 'const', 'macro', 'module'])
+const DOCLANG_TYPES = new Set(['heading', 'paragraph', 'table', 'formula', 'figure', 'code', 'asset', 'reference'])
+const CODE_DOC_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.py', '.ex', '.exs', '.rs', '.sh', '.bash', '.go', '.java', '.rb'])
+
+function hash(value: string): string {
+  return createHash('sha256').update(value).digest('hex')
+}
+
+function manifestHashOf(manifest: Record<string, unknown> | undefined): string | undefined {
+  if (!manifest) return undefined
+  for (const key of ['hash', 'content_hash']) {
+    const value = manifest[key]
+    if (typeof value === 'string' && value.length) return value
+  }
+  return undefined
+}
+
+/**
+ * Load and validate the materialized graph for the strategy's training document set.
+ * `collections` are the resolved training collections; when absent (a raw `documents` scope),
+ * every collection in the materialization is eligible.
+ */
+export async function loadUnifiedGraphContext(
+  storage: StorageProvider,
+  options: { collections?: string[]; documentIds: string[] },
+): Promise<LoadedGraphContext> {
+  const raw = await storage.get(UNIFIED_GRAPH_TRAINING_KEY)
+  if (!raw) {
+    throw new GraphContextError('graph_not_materialized', 'graph_context requested but no materialized unified graph exists at graph/unified/current.json; run POST /v1/data/graph/rebuild or saip docs graph --rebuild')
+  }
+  let graph: KnowledgeGraph
+  try {
+    graph = JSON.parse(raw) as KnowledgeGraph
+  } catch {
+    throw new GraphContextError('graph_unreadable', 'graph/unified/current.json is not readable JSON')
+  }
+  if (graph?.version !== '3.0' || graph?.kind !== 'unified' || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges) || !Array.isArray(graph.observations)) {
+    throw new GraphContextError('graph_schema_unsupported', `unified graph schema is not supported (version=${String(graph?.version)}, kind=${String(graph?.kind)})`)
+  }
+  if (!graph.snapshot_id) {
+    throw new GraphContextError('graph_snapshot_missing', 'materialized unified graph has no snapshot_id; rematerialize it before using graph_context')
+  }
+  const collections = options.collections?.length ? [...new Set(options.collections)].sort() : [...new Set(graph.collections ?? [])].sort()
+  const allowed = new Set(collections)
+  const observations = graph.observations.filter((observation) => allowed.has(observation.collection))
+  const observationIds = new Set(observations.map((observation) => observation.id))
+  const nodes: KnowledgeGraphNode[] = graph.nodes
+    .map((node) => ({ ...node, observation_ids: node.observation_ids.filter((id) => observationIds.has(id)) }))
+    .filter((node) => node.observation_ids.length > 0)
+  const edges: KnowledgeGraphEdge[] = graph.edges
+    .map((edge) => ({ ...edge, observation_ids: edge.observation_ids.filter((id) => observationIds.has(id)) }))
+    .filter((edge) => edge.observation_ids.length > 0)
+  const nodeMap = new Map(nodes.map((node) => [node.id, node]))
+  const diagnostics = (graph.diagnostics ?? []).filter((diagnostic) => observationIds.has(diagnostic.observation_id))
+  const pendingLinks = (graph.pending_links ?? []).filter((pending) => observationIds.has(pending.observation_id))
+
+  const requested = [...new Set(options.documentIds)].sort()
+  const missing: string[] = []
+  const stale: string[] = []
+  const documents = new Map<string, LoadedDocumentGraphContext>()
+  for (const documentId of requested) {
+    const docObservations = observations.filter((observation) => observation.document_id === documentId)
+    if (!docObservations.length) { missing.push(documentId); continue }
+    let manifest: Record<string, unknown> | undefined
+    const manifestRaw = await storage.get(`knowledge/${documentId}/manifest.json`)
+    if (manifestRaw) {
+      try { manifest = JSON.parse(manifestRaw) as Record<string, unknown> } catch { manifest = undefined }
+    }
+    const expectedHash = manifestHashOf(manifest)
+    const docStale = Boolean(expectedHash && docObservations.some((observation) => observation.document_hash && observation.document_hash !== expectedHash))
+    if (manifestRaw && !manifest) stale.push(documentId)
+    else if (docStale) stale.push(documentId)
+    const ids = docObservations.map((observation) => observation.id).sort()
+    const nodeSet = new Set(nodes.filter((node) => node.doc_id === documentId).map((node) => node.id))
+    const docEdges = edges.filter((edge) => edge.observation_ids.some((id) => ids.includes(id)))
+    const docNodes = nodes.filter((node) => node.doc_id === documentId).sort((a, b) => a.id.localeCompare(b.id))
+    documents.set(documentId, {
+      documentId,
+      source: String(docObservations[0].source),
+      observations: docObservations.sort((a, b) => a.id.localeCompare(b.id)),
+      observationIds: ids,
+      parserVersions: [...new Set(docObservations.map((observation) => observation.parser_version ?? 'unknown'))].sort(),
+      nodes: docNodes,
+      edges: docEdges.sort((a, b) => a.id.localeCompare(b.id)),
+    })
+    void nodeSet
+  }
+  if (missing.length || stale.length) {
+    const reasons: string[] = []
+    if (missing.length) reasons.push(`missing documents: ${missing.slice(0, 8).join(', ')}${missing.length > 8 ? '…' : ''}`)
+    if (stale.length) reasons.push(`stale documents (manifest hash differs from graph observation): ${stale.slice(0, 8).join(', ')}${stale.length > 8 ? '…' : ''}`)
+    throw new GraphContextError('graph_stale', `materialized unified graph does not cover the current training documents — ${reasons.join('; ')}; rematerialize with POST /v1/data/graph/rebuild or saip docs graph --rebuild`, { missing_documents: missing, stale_documents: stale, collections })
+  }
+  const digest = graph.snapshot_id.startsWith('snap:') ? graph.snapshot_id.slice('snap:'.length) : hash(graph.snapshot_id)
+  return {
+    snapshotId: graph.snapshot_id, digest, collections, graph, observations, nodes, edges, nodeMap, diagnostics, pendingLinks, documents,
+  }
+}
+
+function crossDocumentEdge(edge: KnowledgeGraphEdge, documentId: string, nodeMap: Map<string, KnowledgeGraphNode>): boolean {
+  if (edge.to.startsWith('external:')) return true
+  if (edge.to === `doc:${documentId}`) return false
+  const target = nodeMap.get(edge.to)
+  return target ? target.doc_id !== documentId : edge.to.startsWith('doc:')
+}
+
+function isCodeDocument(document: LoadedDocumentGraphContext): boolean {
+  if (document.observations.some((observation) => observation.adapter === 'code-ast')) return true
+  const ext = document.nodes.find((node) => node.ext)?.ext
+  return Boolean(ext && CODE_DOC_EXTS.has(ext.toLowerCase()))
+}
+
+export function chartAvailableIds(loaded: LoadedGraphContext, documentIds: string[]): { nodeIds: Set<string>; edgeIds: Set<string> } {
+  const ids = new Set(documentIds)
+  const observationIds = new Set(loaded.observations.filter((observation) => ids.has(observation.document_id)).map((observation) => observation.id))
+  return {
+    nodeIds: new Set(loaded.nodes.filter((node) => ids.has(node.doc_id)).map((node) => node.id)),
+    edgeIds: new Set(loaded.edges.filter((edge) => edge.observation_ids.some((id) => observationIds.has(id))).map((edge) => edge.id)),
+  }
+}
+
+export function countGraphEntities(
+  loaded: LoadedGraphContext,
+  nodeIds: Set<string>,
+  edgeIds: Set<string>,
+  documentIds: string[],
+): GraphEntityCounts {
+  const nodes = loaded.nodes.filter((node) => nodeIds.has(node.id))
+  const edges = loaded.edges.filter((edge) => edgeIds.has(edge.id))
+  const ids = new Set(documentIds)
+  return {
+    nodes: nodes.length,
+    edges: edges.length,
+    assets: nodes.filter((node) => node.type === 'asset').length,
+    symbols: nodes.filter((node) => SYMBOL_TYPES.has(node.type)).length,
+    imports: edges.filter((edge) => edge.type === 'imports').length,
+    cross_document_edges: edges.filter((edge) => {
+      const sourceDoc = edge.observation_ids.map((id) => loaded.observations.find((observation) => observation.id === id)?.document_id).find(Boolean)
+      return sourceDoc ? crossDocumentEdge(edge, sourceDoc, loaded.nodeMap) : false
+    }).length,
+    doclang_nodes: nodes.filter((node) => DOCLANG_TYPES.has(node.type)).length,
+    code_nodes: nodes.filter((node) => SYMBOL_TYPES.has(node.type) || node.type === 'reference').length,
+  }
+}
+
+export function graphContextCoverage(loaded: LoadedGraphContext): GraphContextCoverage {
+  const documentIds = [...loaded.documents.keys()].sort()
+  const available = chartAvailableIds(loaded, documentIds)
+  const counts = countGraphEntities(loaded, available.nodeIds, available.edgeIds, documentIds)
+  return {
+    documents: documentIds.length,
+    covered: loaded.documents.size,
+    missing: 0,
+    observations: loaded.observations.filter((observation) => loaded.documents.has(observation.document_id)).length,
+    nodes: counts.nodes,
+    edges: counts.edges,
+    assets: counts.assets,
+    symbols: counts.symbols,
+    imports: counts.imports,
+    cross_document_edges: counts.cross_document_edges,
+    diagnostics: loaded.diagnostics.length,
+    pending_links: loaded.pendingLinks.length,
+  }
+}
+
+function rangesForChunks(text: string, chunks: Array<{ content: string }>): Array<[number, number]> {
+  const ranges: Array<[number, number]> = []
+  let cursor = 0
+  for (const chunk of chunks) {
+    let at = text.indexOf(chunk.content, cursor)
+    if (at < 0) at = text.indexOf(chunk.content)
+    if (at >= 0) { ranges.push([at, at + chunk.content.length]); cursor = at + chunk.content.length }
+    else { ranges.push([cursor, cursor + chunk.content.length]); cursor += chunk.content.length }
+  }
+  return ranges
+}
+
+function sectionPathFor(node: KnowledgeGraphNode, nodeMap: Map<string, KnowledgeGraphNode>): string[] {
+  const path: string[] = []
+  const visited = new Set<string>()
+  let current: KnowledgeGraphNode | undefined = node
+  while (current && !visited.has(current.id)) {
+    visited.add(current.id)
+    if ((current.type === 'heading' || SYMBOL_TYPES.has(current.type)) && current.title) path.unshift(current.title)
+    current = current.parent ? nodeMap.get(current.parent) : undefined
+  }
+  return path
+}
+
+function compactNode(node: KnowledgeGraphNode): Record<string, unknown> {
+  return {
+    id: node.id,
+    type: node.type,
+    ...(node.title ? { title: node.title } : {}),
+    ...(node.asset_key ? { asset_key: node.asset_key } : {}),
+    ...(node.target ? { target: node.target } : {}),
+    ...(node.attributes ? { attributes: node.attributes } : {}),
+  }
+}
+
+function edgeSummary(edge: KnowledgeGraphEdge, nodeMap: Map<string, KnowledgeGraphNode>): Record<string, unknown> {
+  const target = nodeMap.get(edge.to)
+  const source = nodeMap.get(edge.from)
+  return {
+    id: edge.id,
+    from: edge.from,
+    to: edge.to,
+    type: edge.type,
+    ...(edge.target ? { target: edge.target } : {}),
+    ...(edge.symbol ? { symbol: edge.symbol } : {}),
+    ...(edge.rule ? { rule: edge.rule } : {}),
+    ...(source?.title ? { source_title: source.title } : {}),
+    ...(target?.title ? { target_title: target.title } : {}),
+    ...(target?.doc_id ? { target_document_id: target.doc_id } : {}),
+    ...(target?.source ? { target_source: target.source } : {}),
+    ...(edge.observation_ids.length ? { observation_ids: [...edge.observation_ids].sort() } : {}),
+  }
+}
+
+export interface GraphChunkContext {
+  header: string
+  metadata: Record<string, unknown>
+  nodeIds: string[]
+  edgeIds: string[]
+}
+
+/**
+ * Build deterministic graph envelopes and metadata records for one document's chunks.
+ * Node/edge ids, sections, DocLang facts, code symbols/imports and cross-document edges are
+ * derived from the materialized graph filtered by the training collections.
+ */
+export function buildUnifiedGraphChunkContexts(input: {
+  loaded: LoadedGraphContext
+  documentId: string
+  chunks: Array<{ content: string }>
+  text: string
+}): GraphChunkContext[] {
+  const document = input.loaded.documents.get(input.documentId)
+  if (!document) throw new GraphContextError('graph_stale', `document ${input.documentId} is absent from the loaded unified graph`, { document_id: input.documentId })
+  const nodeMap = input.loaded.nodeMap
+  const ranges = rangesForChunks(input.text, input.chunks)
+  const docNodeId = `doc:${input.documentId}`
+  const codeDocument = isCodeDocument(document)
+  return input.chunks.map((chunk, index) => {
+    const [start, end] = ranges[index]
+    const overlapping = document.nodes.filter((node) => node.char_range && node.char_range[0] < end && node.char_range[1] > start)
+    const nodeIds = new Set<string>([docNodeId, ...overlapping.map((node) => node.id)])
+    const nodeList = [...nodeIds].sort()
+    const selected = document.nodes.filter((node) => nodeIds.has(node.id)).sort((a, b) => a.id.localeCompare(b.id))
+    const relatedEdges = document.edges
+      .filter((edge) => edge.type !== 'contains' && (nodeIds.has(edge.from) || nodeIds.has(edge.to)))
+      .sort((a, b) => a.id.localeCompare(b.id))
+    const edgeIds = relatedEdges.map((edge) => edge.id)
+    const crossDocument = relatedEdges
+      .filter((edge) => crossDocumentEdge(edge, input.documentId, nodeMap))
+      .map((edge) => edgeSummary(edge, nodeMap))
+    const sections: string[] = []
+    for (const node of selected) {
+      const path = sectionPathFor(node, nodeMap)
+      if (path.length) {
+        const joined = path.join(' > ')
+        if (!sections.includes(joined)) sections.push(joined)
+      }
+    }
+    const pick = (types: string[]) => selected.filter((node) => types.includes(node.type)).map(compactNode)
+    const doclang = {
+      headings: pick(['heading']),
+      paragraphs: pick(['paragraph']),
+      tables: pick(['table']),
+      formulas: pick(['formula']),
+      figures: pick(['figure']),
+      code: pick(['code']),
+      assets: [...new Set(selected.filter((node) => node.type === 'asset' && node.asset_key).map((node) => node.asset_key!))].sort(),
+      references: selected.filter((node) => node.type === 'reference').map((node) => ({ id: node.id, target: node.target, ...(node.title ? { title: node.title } : {}) })).sort((a, b) => a.id.localeCompare(b.id)),
+    }
+    const code = codeDocument ? {
+      symbols: selected.filter((node) => SYMBOL_TYPES.has(node.type)).map(compactNode),
+      imports: relatedEdges.filter((edge) => edge.type === 'imports').map((edge) => edgeSummary(edge, nodeMap)),
+      references: selected.filter((node) => node.type === 'reference').map(compactNode),
+      cross_document: crossDocument,
+    } : undefined
+    const assets = [...new Set([
+      ...selected.filter((node) => node.type === 'asset' && node.asset_key).map((node) => node.asset_key!),
+      ...selected.filter((node) => node.type === 'figure' && node.asset_key).map((node) => node.asset_key!),
+    ])].sort()
+    const links = doclang.references.map((reference) => reference.target).filter((value): value is string => typeof value === 'string').sort()
+    const section = sections[0] ?? ''
+    const header = `[graph snapshot=${input.loaded.snapshotId} digest=${input.loaded.digest} doc=${input.documentId} source=${document.source} chunk=${index + 1}/${input.chunks.length} obs=${JSON.stringify(document.observationIds)} parsers=${JSON.stringify(document.parserVersions)} nodes=${JSON.stringify(nodeList)} section=${JSON.stringify(section)} sections=${JSON.stringify(sections)} doclang=${JSON.stringify(doclang)} ${codeDocument ? `code=${JSON.stringify(code)}` : 'code=none'} cross=${JSON.stringify(crossDocument)} assets=${JSON.stringify(assets)} links=${JSON.stringify(links)}]`
+    const metadata: Record<string, unknown> = {
+      row_key: `${input.documentId}#c${index}`,
+      snapshot_id: input.loaded.snapshotId,
+      graph_digest: input.loaded.digest,
+      document_id: input.documentId,
+      source: document.source,
+      chunk: index + 1,
+      chunks: input.chunks.length,
+      observation_ids: document.observationIds,
+      parser_versions: document.parserVersions,
+      node_ids: nodeList,
+      edge_ids: edgeIds,
+      section,
+      sections,
+      doclang,
+      ...(codeDocument ? { code } : {}),
+      cross_document: crossDocument,
+      assets,
+      links,
+    }
+    return { header, metadata, nodeIds: nodeList, edgeIds }
+  })
+}
