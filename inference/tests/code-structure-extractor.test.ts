@@ -1,10 +1,9 @@
 /**
  * Code structure extractor tests (#376 Phase 4a).
  *
- * Tests regex-based heuristic extraction of symbols (functions, classes, methods)
- * from source code. This is the initial implementation; tree-sitter WASM will
- * replace it when the dependency can be added. The manifest records which parser
- * was used so stale heuristic results are detectable.
+ * Tests AST extraction of symbols and imports from source code (#506). The
+ * manifest records parser/grammar identity so stale extraction results are
+ * detectable.
  */
 import { describe, it, expect } from 'vitest'
 import { extractCodeStructure, type CodeSymbol } from '../src/lib/code-structure-extractor.js'
@@ -147,10 +146,11 @@ impl Config {
 })
 
 describe('extractCodeStructure — metadata', () => {
-  it('records parser type as heuristic', () => {
+  it('records tree-sitter parser identity', () => {
     const result = extractCodeStructure('fn main() {}', '.rs')
-    expect(result.parser).toBe('heuristic')
+    expect(result.parser).toBe('tree-sitter')
     expect(result.language).toBe('rust')
+    expect(result.parser_version).toContain('tree-sitter')
   })
 
   it('returns empty symbols for unsupported extensions', () => {
@@ -169,3 +169,85 @@ describe('extractCodeStructure — metadata', () => {
     }
   })
 })
+
+describe('extractCodeStructure — tree-sitter coverage (#506)', () => {
+  it('extracts multiline TypeScript imports and re-exports', () => {
+    const code = `import {
+  readFile,
+  readFile as read,
+} from './files.js'
+export { helper } from '../helper'
+export * from './barrel'`
+    const result = extractCodeStructure(code, '.ts')
+    expect(result.imports.some((i) => i.module === './files.js')).toBe(true)
+    expect(result.imports.find((i) => i.module === './files.js')?.names).toEqual(expect.arrayContaining(['readFile']))
+    expect(result.imports.some((i) => i.module === '../helper' && i.kind === 'export')).toBe(true)
+    expect(result.imports.some((i) => i.module === './barrel' && i.kind === 'export')).toBe(true)
+  })
+
+  it('extracts Python relative imports with their names', () => {
+    const code = `from .module import thing, other as alias
+from ..package.sub import x
+import os, sys`
+    const result = extractCodeStructure(code, '.py')
+    expect(result.imports.find((i) => i.module === '.module')?.names).toEqual(['thing', 'other'])
+    expect(result.imports.some((i) => i.module === '..package.sub')).toBe(true)
+    expect(result.imports.filter((i) => i.kind === 'import').some((i) => i.module === 'os')).toBe(true)
+    expect(result.imports.some((i) => i.module === 'sys')).toBe(true)
+  })
+
+  it('extracts Elixir modules, functions, macros and directives', () => {
+    const code = `defmodule Foo.Bar do
+  alias Foo.Baz
+  import Enum, only: [map: 2]
+  require Logger
+  use GenServer
+  def hello(x) do
+    x
+  end
+  defp private(x), do: x
+  defmacro bang(x), do: x
+end`
+    const result = extractCodeStructure(code, '.ex')
+    expect(result.language).toBe('elixir')
+    expect(result.symbols.find((s) => s.name === 'Foo.Bar')?.kind).toBe('module')
+    expect(result.symbols.find((s) => s.name === 'hello')).toMatchObject({ kind: 'function', parent: 'Foo.Bar' })
+    expect(result.symbols.some((s) => s.name === 'private' && s.parent === 'Foo.Bar')).toBe(true)
+    expect(result.symbols.some((s) => s.name === 'bang' && s.kind === 'macro')).toBe(true)
+    const modules = result.imports.map((i) => i.module)
+    expect(modules).toEqual(expect.arrayContaining(['Foo.Baz', 'Enum', 'Logger', 'GenServer']))
+  })
+
+  it('extracts Bash functions, variables and source imports', () => {
+    const code = `#!/usr/bin/env bash
+source ./lib.sh
+. ./other.sh
+foo=bar
+hello() {
+  echo "$1"
+}
+hello world`
+    const result = extractCodeStructure(code, '.sh')
+    expect(result.symbols.some((s) => s.name === 'hello' && s.kind === 'function')).toBe(true)
+    expect(result.symbols.some((s) => s.name === 'foo' && s.kind === 'const')).toBe(true)
+    expect(result.imports.map((i) => i.module)).toEqual(expect.arrayContaining(['./lib.sh', './other.sh']))
+  })
+
+  it('parses code with the processor language marker without shifting ranges', () => {
+    const marker = '// language: python\n'
+    const code = `${marker}def run(x):\n    return x\n`
+    const result = extractCodeStructure(code, '.py')
+    expect(result.diagnostics?.has_error).toBe(false)
+    const fn = result.symbols.find((s) => s.name === 'run')
+    expect(fn?.char_range[0]).toBeGreaterThanOrEqual(marker.length)
+    expect(code.slice(fn!.char_range[0], fn!.char_range[1])).toContain('def run')
+  })
+
+  it('reports syntax errors instead of silently treating malformed code as clean', () => {
+    const result = extractCodeStructure('function broken( {', '.ts')
+    expect(result.parser).toBe('tree-sitter')
+    expect(result.diagnostics?.has_error).toBe(true)
+    expect(result.diagnostics?.error_nodes).toBeGreaterThan(0)
+  })
+})
+
