@@ -101,3 +101,51 @@ error instead of an un-enriched or silently partial dataset.
   `graph_context`) can run on the same corpus and report `scoresByVariant`.
 - Evaluation evidence carries `snapshotId`/`graphDigest`, `testSetDigest`, `reviewer` and
   `heldOutCollections` on provider/suite identities and durable recall/graph-quality result records.
+
+## Live evaluation closeout evidence
+
+After the DocLang backfill finishes and the staged graph/serving jobs complete, validate the two
+evidence files before opening the #506 closeout PR (the validator only reads files; it never starts
+the GPU or serving stack):
+
+```bash
+# validate the staged graph-quality and engineer-knowledge recall evidence
+node tools/validate-graph-eval-evidence.mjs \
+  --graph-quality var/docling-smoke/live-graph-eval.json \
+  --recall var/docling-smoke/live-recall-eval.json
+
+# print the issue-ready markdown summary after validation succeeds
+node tools/validate-graph-eval-evidence.mjs \
+  --graph-quality var/docling-smoke/live-graph-eval.json \
+  --recall var/docling-smoke/live-recall-eval.json \
+  --markdown
+```
+
+The validator requires the materialized snapshot ID and graph digest, graph-quality and recall
+test-set digests, reviewer identities (`graph-quality`, `recall-benchmark`), recall model identity
+(`engineer-knowledge@<version>`), `engineer-knowledge-eval` held-out collection names with no
+training/held-out overlap, complete backfill totals with recorded failures, and measured `auto`
+(DocLang-aligned) and `graph_context` per-variant recall scores with non-zero test and completion
+probe counts. It exits non-zero with named errors: `evidence_missing`, `evidence_unreadable`,
+`missing_field`, `invalid_field`, `incomplete_backfill`, `stale_snapshot`, `stale_graph_digest`,
+`stale_evidence`, `held_out_missing`, `held_out_leak`, `held_out_mismatch`, `unmeasured_arm`,
+`unmeasured_metric`, `unaligned_representation` and `inconsistent_scores`.
+
+Expected issue #506 evidence summary format (produced by `--markdown`; values below are placeholders):
+
+```markdown
+## Issue #506 — live unified graph evaluation evidence
+
+- **Snapshot:** `<snapshot-id>` (generated `<generated-at>`)
+- **Graph digest:** `<graph-digest>`
+- **Materialized collections:** `<collection>`, ...
+- **Held-out collections:** `<held-out-collection>`, ...
+- **Backfill:** `<completed>`/`<total>` completed; `<failed>` failed (`<failed-doc-ids>`)
+- **Graph quality** (`graph-quality`, test-set `<test-set-digest>`): score **<score>**; <documents> documents, <observations> observations, <symbols> symbols, <imports> imports, <cross-document-edges> cross-document edges, <parse-errors> parse errors, <pending-links> pending links
+- **Engineer-knowledge recall** (`recall-benchmark`, model `engineer-knowledge@<version>`, test-set `<test-set-digest>`): <tests> tests, completion probes <probes>/<tests>; mean fidelity **<fidelity>**, coverage <coverage>, hallucination <hallucination>
+  - `auto` (doclang, n=<count>): fidelity <fidelity>, coverage <coverage>, hallucination <hallucination>
+  - `graph_context` (doclang, n=<count>): fidelity <fidelity>, coverage <coverage>, hallucination <hallucination>
+
+- **Answer/evidence file:** `var/docling-smoke/live-recall-eval.json`, result `<result-id>` at `<result-key>`
+```
+
