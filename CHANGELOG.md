@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Sharded unified graph storage (#525).** Large unified graphs are stored as a manifest plus array chunks with a streaming content digest; small graphs keep the single-JSON format and inference/training readers transparently reassemble both. This keeps fully parsed repositories materializable past V8's single-string limit.
 - **Live evaluation runner compose-port defaults (#506).** `tools/run-graph-eval.mjs` now derives the gateway/engine URLs from the compose project's `inference/.env` port settings (with explicit env overrides), matching the actual local stack instead of assuming 8000/8081.
 - **Validator held-out materialization fix (#506).** The evidence validator no longer flags evaluation collections present in the materialized graph as a leak when graph-quality training metrics exclude them; held-out recall needs those observations for the graph-context arm.
 - **AST comments and graph confidence/resolution status (#506).** Added normalized comment extraction across supported languages and structure persistence; graph nodes/edges now carry confidence and link edges carry resolution status, exposed with graph quality metrics through graph status API/CLI.
