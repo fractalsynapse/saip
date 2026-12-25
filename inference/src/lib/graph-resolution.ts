@@ -73,6 +73,10 @@ export interface ResolutionOutcome {
 
 export interface ResolverLookup {
   bySource: ReadonlyMap<string, ResolutionDocument>
+  /** Documents indexed by normalized path basename for O(candidates) suffix resolution. */
+  byBasename: ReadonlyMap<string, ResolutionDocument[]>
+  /** Original entry order, used to keep ambiguous candidates deterministic. */
+  order: ReadonlyMap<ResolutionDocument, number>
   entries: ResolutionDocument[]
 }
 
@@ -86,8 +90,17 @@ const BASH_EXTENSIONS = ['.sh', '.bash']
 
 export function createResolver(entries: ResolutionDocument[]): ResolverLookup {
   const bySource = new Map<string, ResolutionDocument>()
-  for (const entry of entries) bySource.set(entry.source, entry)
-  return { bySource, entries }
+  const byBasename = new Map<string, ResolutionDocument[]>()
+  const order = new Map<ResolutionDocument, number>()
+  entries.forEach((entry, index) => {
+    bySource.set(entry.source, entry)
+    order.set(entry, index)
+    const basename = posix.basename(entry.source.replace(/^\/+/, ''))
+    const list = byBasename.get(basename) ?? []
+    list.push(entry)
+    byBasename.set(basename, list)
+  })
+  return { bySource, byBasename, order, entries }
 }
 
 function isExternalUrl(target: string): boolean {
@@ -141,12 +154,15 @@ function relativePath(source: string, target: string): string {
 }
 
 function suffixMatches(lookup: ResolverLookup, suffixes: string[]): ResolutionDocument[] {
-  const matches: ResolutionDocument[] = []
-  for (const entry of lookup.entries) {
-    const source = entry.source.replace(/^\/+/, '')
-    if (suffixes.some((suffix) => source === suffix || source.endsWith(`/${suffix}`))) matches.push(entry)
+  const matches = new Set<ResolutionDocument>()
+  for (const suffix of suffixes) {
+    const basename = posix.basename(suffix)
+    for (const entry of lookup.byBasename.get(basename) ?? []) {
+      const source = entry.source.replace(/^\/+/, '')
+      if (suffixes.some((candidate) => source === candidate || source.endsWith(`/${candidate}`))) matches.add(entry)
+    }
   }
-  return matches
+  return [...matches].sort((a, b) => (lookup.order.get(a) ?? 0) - (lookup.order.get(b) ?? 0))
 }
 
 function unresolved(code: string, rule: string, message: string, candidates?: string[]): ResolutionOutcome {
