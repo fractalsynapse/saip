@@ -177,7 +177,8 @@ fall back to it, and no re-ingestion migration is required. New writes use `sour
 ### graph/unified/
 
 Durable materialized unified knowledge graph: `current.json`, immutable `snapshots/<snapshot-id>.json`
-and `snapshots/_index.json`. Observations record `content_hash` and `parser_version`; pending links,
+and `snapshots/_index.json`. Observations record `content_hash`, `parser_version`, `fingerprint` and raw
+`links`; nodes/edges carry `confidence` and edges carry `resolution` status. Pending links,
 re-resolved links and tombstones preserve incremental/temporal history. Materialization writes only
 under this prefix and does not modify document artifacts.
 
@@ -187,7 +188,7 @@ Canonical DocLang XML for Docling-processed documents. Stored from the initial c
 
 ### knowledge/\<id\>/structure.json
 
-The derived document structure graph (`version: "3.0"`, `id_scheme: "stable-v3"`): `version`, `structured_by`, `parser_version`, optional `diagnostics`, `nodes`, `edges` and `links`. Node ids are deterministic semantic hashes rather than positional counters, so re-parsing unchanged content reproduces them; duplicate semantic identities receive deterministic ordinals. Rebuilt legacy v2 entries keep their old ids on matching nodes as `legacy_id`. Links may carry `id`, imported `names` and `syntax` for collection-level resolution.
+The derived document structure graph (`version: "3.0"`, `id_scheme: "stable-v3"`): `version`, `structured_by`, `parser_version`, optional `diagnostics`, `nodes`, `edges`, `links`, `bindings`, `variables` and `comments`. Node ids are deterministic semantic hashes rather than positional counters, so re-parsing unchanged content reproduces them; duplicate semantic identities receive deterministic ordinals. Rebuilt legacy v2 entries keep their old ids on matching nodes as `legacy_id`. Links may carry `id`, imported `names`, `syntax`, and qualifier `label` for collection-level resolution. `bindings` records import/module aliases; `variables` records simple local receiver types; `comments` records normalized AST comments with kind and source range.
 Node types include `document`, `heading`, `paragraph`, `table`, `formula`, `page`, `asset`, `figure` and
 `reference`; code documents also have AST symbol nodes (`function`, `class`, `method`, `interface`,
 `type`, `struct`, `enum`, `const`, `macro`, `module`) and import reference links. Table nodes carry `rows` and `columns`, formula

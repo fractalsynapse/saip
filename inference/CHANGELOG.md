@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **AST comments and graph quality status (#506).** Structure graphs persist normalized comments; unified nodes/edges include confidence and resolution status; `GET /v1/data/graph/status` and `saip docs graph` report parse/symbol/import/call/resolution/pending/diagnostic metrics.
 - **Local-variable receiver types (#506).** Added structure `variables` inference for TypeScript/Python/Rust/Elixir declarations and variable-type narrowing in qualified symbol resolution; fixtures cover shadowed/duplicate names, target arrival/removal and byte-identical incremental rebuilds.
 - **Module-qualified symbol resolution (#506).** Added structure bindings and call/type qualifiers across TypeScript, Python, Rust, Elixir and Bash; resolution narrows by local symbols, imports/module aliases and qualified module paths before name fallback, including qualified pending links and rerecording on target arrival/removal.
 - **DocLang manifest/artifact validation (#506).** Incremental materialization reads the stored DocLang artifact to verify manifest `doclang_sha256`/`doclang_version`; stale manifests invalidate adapter reuse and force re-adaptation while unchanged matches still skip adapters.
