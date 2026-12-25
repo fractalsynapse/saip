@@ -249,5 +249,13 @@ hello world`
     expect(result.diagnostics?.has_error).toBe(true)
     expect(result.diagnostics?.error_nodes).toBeGreaterThan(0)
   })
+  it('parses bash case statements with the runtime isalpha import shim (#525)', () => {
+    const source = '#!/usr/bin/env bash\ncase "$ROLE" in\n  web)\n    echo "starting web"\n    ;;\n  *)\n    exit 1\n    ;;\nesac\n'
+    const result = extractCodeStructure(source, '.sh')
+    expect(result.parser).toBe('tree-sitter')
+    expect(result.parser_version).toContain('bash-iswalpha')
+    expect(result.diagnostics?.hasError ?? false).toBe(false)
+  })
+
 })
 
