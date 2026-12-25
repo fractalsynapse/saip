@@ -37,6 +37,29 @@ visible as multiple observations on one node. A document that belongs to several
 observation per collection and adapter. Nodes, edges, observations and diagnostics are sorted by
 stable identity, making a rerun with the same inputs and timestamp deterministic.
 
-This projection is currently an inference library (`buildUnifiedKnowledgeGraph`); materializing
-incremental/temporal graph snapshots and exposing them through storage/API is Phase 4 of issue
-[#506](https://github.com/fractalsynapse/saip/issues/506).
+## Materialization, incremental updates and snapshots
+
+The unified projection is materialized durably under:
+
+- `graph/unified/current.json` — current graph state
+- `graph/unified/snapshots/<snapshot-id>.json` — immutable content-addressed snapshots
+- `graph/unified/snapshots/_index.json` — snapshot index
+
+Materialization compares observations by collection, document, adapter, content hash and parser
+version. Unchanged observations keep their original `observed_at`; changed or removed observations,
+documents and symbols are retired into `tombstones`. Unresolved/ambiguous links are retained in
+`pending_links` and re-resolved on later materializations; links that resolve when new target
+documents arrive are recorded in `re_resolved_links`. A snapshot identity is derived from graph content
+(names, edges, observations, pending links and tombstones), excluding timestamps, so reruns with
+unchanged content produce the same snapshot and do not create duplicates.
+
+Current state and snapshots are available through:
+
+- `GET /v1/data/graph`
+- `GET /v1/data/graph/snapshots`
+- `GET /v1/data/graph/snapshots/:id`
+- `POST /v1/data/graph/rebuild` with optional `{ "collections": ["name"] }`
+
+The CLI equivalent is `saip docs graph` for status and `saip docs graph --rebuild [collections...]` to
+materialize or update the graph. Materialization writes only under `graph/unified/`; it does not touch
+the DocLang or structure artifacts used by a running backfill.

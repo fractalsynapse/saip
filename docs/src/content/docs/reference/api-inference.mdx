@@ -621,6 +621,17 @@ and resolve stored `assets/` links to asset nodes instead of counting them unres
 `404 graph_not_materialized` means the collection has not been synced or populated yet. The
 collection status endpoint carries the same graph summary in its `graph` field.
 
+## Unified knowledge graph
+
+- `GET /v1/data/graph` returns the current materialized unified DocLang + AST graph, including
+  `snapshot_id`, `previous_snapshot_id`, `pending_links`, `re_resolved_links`, `tombstones`,
+  observations and diagnostics. `404 graph_not_materialized` means no materialization has run.
+- `GET /v1/data/graph/snapshots` lists immutable snapshot metadata.
+- `GET /v1/data/graph/snapshots/:id` returns one snapshot.
+- `POST /v1/data/graph/rebuild` materializes or updates the graph; body may include `collections`
+  (default: every knowledge collection) and `snapshot: false` to suppress snapshot storage. The
+  response carries `snapshot_id`, `previous_snapshot_id`, `summary` and `generated_at`.
+
 ## GET /v1/data/collections/:name/status
 
 Reports the collection's member count and the latest per-source sync state read from
