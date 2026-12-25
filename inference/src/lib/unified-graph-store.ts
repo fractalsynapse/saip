@@ -241,7 +241,7 @@ export async function materializeUnifiedKnowledgeGraph(
 ): Promise<KnowledgeGraph> {
   const now = options.now ?? new Date()
   const previous = await readUnifiedKnowledgeGraph(storage)
-  const built = await buildUnifiedKnowledgeGraph(storage, entries, { ...options, now })
+  const built = await buildUnifiedKnowledgeGraph(storage, entries, { ...options, now, ...(previous ? { previous } : {}) })
   const merged = mergePreviousGraph(previous, built, now)
   const digest = contentDigest(merged)
   const snapshotId = `snap:${digest.slice(0, 16)}`

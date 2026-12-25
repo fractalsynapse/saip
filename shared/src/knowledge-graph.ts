@@ -118,6 +118,10 @@ export interface KnowledgeGraphObservation {
   node_ids: string[]
   edge_ids: string[]
   diagnostics: KnowledgeGraphDiagnostic[]
+  /** Raw links emitted by the adapter before cross-document resolution (#506). */
+  links?: KnowledgeGraphLink[]
+  /** Manifest + artifact + parser fingerprint used to skip unchanged adapter runs (#506). */
+  fingerprint?: string
 }
 
 export interface KnowledgeGraphSummary {
