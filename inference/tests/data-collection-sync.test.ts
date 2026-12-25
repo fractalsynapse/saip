@@ -15,7 +15,7 @@ case "$cmd" in
     for last in "$@"; do :; done
     mkdir -p "$last/src"
     printf '# Synced\\nfrom git\\n' > "$last/README.md"
-    printf 'export const synced = true\\n' > "$last/src/main.ts"
+    printf 'export function synced() { return true }\\n' > "$last/src/main.ts"
     ;;
   rev-parse)
     printf 'abc123def456\\n'
@@ -30,9 +30,33 @@ case "$cmd" in
 esac
 `
 
+const GIT_STUB_CHANGED = `#!/bin/sh
+set -e
+cmd="$1"
+shift
+case "$cmd" in
+  clone)
+    for last in "$@"; do :; done
+    mkdir -p "$last/src"
+    printf '# Changed\nnew content\n' > "$last/README.md"
+    printf 'export function extra() { return true }\n' > "$last/src/extra.ts"
+    ;;
+  rev-parse)
+    printf 'def789012345\n'
+    ;;
+  ls-files)
+    printf 'README.md\nsrc/extra.ts\n'
+    ;;
+  *)
+    echo "unexpected git command: $cmd" >&2
+    exit 1
+    ;;
+esac
+`
+
 const BIG_GIT_STUB = GIT_STUB.replace(
-  'printf \'export const synced = true\\n\' > "$last/src/main.ts"\n',
-  'printf \'export const synced = true\\n\' > "$last/src/main.ts"\n    head -c 10485761 /dev/zero | tr "\\0" "a" > "$last/big.txt"\n',
+  'printf \'export function synced() { return true }\\n\' > "$last/src/main.ts"\n',
+  'printf \'export function synced() { return true }\\n\' > "$last/src/main.ts"\n    head -c 10485761 /dev/zero | tr "\\0" "a" > "$last/big.txt"\n',
 ).replace('binary.bin\\n', 'big.txt\\nbinary.bin\\n')
 
 const BIG_GIT_COLLECTION_YAML = `
@@ -81,6 +105,10 @@ function installGitStub(stub = GIT_STUB): void {
   writeFileSync(path, stub)
   chmodSync(path, 0o755)
   process.env.PATH = `${dir}:${originalPath ?? ''}`
+}
+
+async function bootstrapIndex(storage: MemoryStorage, docs: Record<string, any>): Promise<void> {
+  await storage.put('knowledge/_index.json', JSON.stringify({ documents: docs }, null, 2))
 }
 
 describe('Git collection sync', () => {
@@ -176,5 +204,134 @@ describe('Git collection sync', () => {
     const res = await uploadsOnly.app.request('/v1/data/collections/push-only/sync', { method: 'POST' })
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ collection: 'push-only', sources: [], ingested: 0, duplicates: 0, failed: 0 })
+  })
+  it('retires removed and modified git paths and parses current files', async () => {
+    const storage = new MemoryStorage()
+    const { app } = await bootAuthed({ configPath: configWithGitCollection(), storage })
+    installGitStub()
+    expect((await app.request('/v1/data/collections/synced-knowledge/sync', { method: 'POST' })).status).toBe(200)
+    const indexAfterFirst = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    const firstDocs = Object.values(indexAfterFirst.documents) as any[]
+    const oldReadme = firstDocs.find((d) => d.source === 'synced-knowledge-0/README.md')
+    const oldMain = firstDocs.find((d) => d.source === 'synced-knowledge-0/src/main.ts')
+    expect(oldReadme?.id).toBeTruthy()
+    expect(oldMain?.id).toBeTruthy()
+
+    installGitStub(GIT_STUB_CHANGED)
+    const second = await app.request('/v1/data/collections/synced-knowledge/sync', { method: 'POST' })
+    expect(second.status).toBe(200)
+    const report = await second.json()
+    expect(report).toMatchObject({ collection: 'synced-knowledge', ingested: 2, duplicates: 0, failed: 0, removed: 2 })
+    expect(report.parse_jobs.failed).toBe(0)
+
+    const indexAfterSecond = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    const docs = Object.values(indexAfterSecond.documents) as any[]
+    expect(docs.some((d) => d.source === 'synced-knowledge-0/src/main.ts')).toBe(false)
+    expect(docs.filter((d) => d.source === 'synced-knowledge-0/README.md')).toHaveLength(1)
+    const readme = docs.find((d) => d.source === 'synced-knowledge-0/README.md')
+    const extra = docs.find((d) => d.source === 'synced-knowledge-0/src/extra.ts')
+    expect(readme.id).not.toBe(oldReadme.id)
+    expect(extra?.processed_by).toBe('code-processor')
+    expect(await storage.list(`knowledge/${oldReadme.id}/`)).toEqual([])
+    expect(await storage.list(`knowledge/${oldMain.id}/`)).toEqual([])
+    const structure = JSON.parse((await storage.get(`knowledge/${extra.id}/structure.json`))!)
+    expect(structure.parser_version).toContain('tree-sitter-wasms')
+    expect(structure.nodes.some((node: any) => node.type === 'function' && node.title === 'extra')).toBe(true)
+    const jobs = (await storage.list('parse/jobs/synced-knowledge/')).map(async (key) => JSON.parse((await storage.get(key))!))
+    const records = await Promise.all(jobs)
+    expect(records.some((job: any) => job.document_id === extra.id && job.kind === 'code-ast' && job.status === 'done')).toBe(true)
+    expect(records.some((job: any) => job.document_id === readme.id && job.kind === 'processor' && job.status === 'done')).toBe(true)
+
+    const third = await app.request('/v1/data/collections/synced-knowledge/sync', { method: 'POST' })
+    const thirdReport = await third.json()
+    expect(thirdReport).toMatchObject({ ingested: 0, duplicates: 2, removed: 0 })
+    expect(thirdReport.parse_jobs.queued).toBe(0)
+  })
+
+  it('removes legacy uncollected documents and unreferenced assets automatically', async () => {
+    const storage = new MemoryStorage()
+    const { app } = await bootAuthed({ configPath: configWithGitCollection(), storage })
+    installGitStub()
+    expect((await app.request('/v1/data/collections/synced-knowledge/sync', { method: 'POST' })).status).toBe(200)
+    const index = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    const readme = Object.values(index.documents).find((d: any) => d.source === 'synced-knowledge-0/README.md') as any
+    index.documents['legacy-doc'] = { id: 'legacy-doc', source: 'old/legacy.ts', hash: 'sha256:legacy', collections: [] }
+    await storage.put('knowledge/_index.json', JSON.stringify(index, null, 2))
+    await storage.put('knowledge/legacy-doc/manifest.json', JSON.stringify({ id: 'legacy-doc', source: 'old/legacy.ts' }))
+    await storage.put('knowledge/legacy-doc/processed.md', 'legacy')
+    await storage.put('knowledge/legacy-doc/source.ts', 'legacy')
+    const manifest = JSON.parse((await storage.get(`knowledge/${readme.id}/manifest.json`))!)
+    manifest.assets = [{ key: 'keep.png', mime: 'image/png', size_bytes: 4, sha256: 'x' }]
+    await storage.put(`knowledge/${readme.id}/manifest.json`, JSON.stringify(manifest, null, 2))
+    await storage.put(`knowledge/${readme.id}/processed.md`, '# Synced\n![keep](assets/keep.png)\n')
+    await storage.put(`knowledge/${readme.id}/assets/keep.png`, new Uint8Array([1, 2, 3, 4]))
+    await storage.put(`knowledge/${readme.id}/assets/stale.png`, new Uint8Array([5, 6, 7, 8]))
+
+    const res = await app.request('/v1/data/collections/synced-knowledge/sync', { method: 'POST' })
+    expect(res.status).toBe(200)
+    const report = await res.json()
+    expect(report.cleanup).toMatchObject({ legacy_removed: 1, orphan_assets_removed: 1, orphan_objects_removed: 0 })
+    const after = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    expect(after.documents['legacy-doc']).toBeUndefined()
+    expect(await storage.list('knowledge/legacy-doc/')).toEqual([])
+    expect(await storage.list(`knowledge/${readme.id}/assets/`)).toEqual([`knowledge/${readme.id}/assets/keep.png`])
+  })
+
+  it('repairs stale code structures through a drained parse job before rebuilding the graph', async () => {
+    const storage = new MemoryStorage()
+    const { app } = await bootAuthed({ configPath: configWithGitCollection(), storage })
+    installGitStub()
+    expect((await app.request('/v1/data/collections/synced-knowledge/sync', { method: 'POST' })).status).toBe(200)
+    const index = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    const main = Object.values(index.documents).find((d: any) => d.source === 'synced-knowledge-0/src/main.ts') as any
+    await storage.put(`knowledge/${main.id}/structure.json`, JSON.stringify({
+      version: '3.0', id_scheme: 'stable-v3', structured_by: 'minimal@1.0.0',
+      nodes: [{ id: 'doc-root', type: 'document', char_range: [0, 1], parent: null, children: [] }], edges: [], links: [],
+    }))
+    const res = await app.request('/v1/data/collections/synced-knowledge/sync', { method: 'POST' })
+    expect(res.status).toBe(200)
+    const report = await res.json()
+    expect(report.parse_jobs.failed).toBe(0)
+    expect(report.parse_jobs.parsed).toBeGreaterThanOrEqual(1)
+    const structure = JSON.parse((await storage.get(`knowledge/${main.id}/structure.json`))!)
+    expect(structure.parser_version).toContain('tree-sitter-wasms')
+    expect(structure.structured_by).toContain('code-structure-extractor@2.0.0')
+    const jobs = await Promise.all((await storage.list('parse/jobs/synced-knowledge/')).map(async (key) => JSON.parse((await storage.get(key))!)))
+    expect(jobs.some((job: any) => job.document_id === main.id && job.kind === 'code-ast' && job.status === 'done' && job.result === 'parsed')).toBe(true)
+    const graph = JSON.parse((await storage.get('collections/synced-knowledge/graph.json'))!)
+    expect(graph.nodes.some((node: any) => node.type === 'function' && node.title === 'synced')).toBe(true)
+  })
+
+  it('reparses a legacy txt document through the processor parse job after Docling routing is removed', async () => {
+    const storage = new MemoryStorage()
+    const { app } = await bootAuthed({ configPath: configWithGitCollection(), storage })
+    installGitStub()
+    const legacyId = 'doc-legacy-txt'
+    const manifest = {
+      id: legacyId, source: 'legacy/notes.txt', source_type: 'repository', hash: 'sha256:txt', size_bytes: 5,
+      processed_by: 'pdf-docling-processor+docling-markdown-formatter', parser: 'pdf-docling-processor', created_at: new Date().toISOString(),
+      ext: '.txt', origin: 'source', collections: ['synced-knowledge'],
+      source_key: `knowledge/${legacyId}/source.txt`, processed_key: `knowledge/${legacyId}/processed.md`,
+      doclang_key: `knowledge/${legacyId}/doclang.dclg.xml`, doclang_version: '0.11', canonical_format: 'doclang',
+    }
+    await bootstrapIndex(storage, { [legacyId]: manifest })
+    await storage.put(`knowledge/${legacyId}/manifest.json`, JSON.stringify(manifest, null, 2))
+    await storage.put(`knowledge/${legacyId}/source.txt`, 'hello')
+    await storage.put(`knowledge/${legacyId}/processed.md`, '# old docling')
+    await storage.put(`knowledge/${legacyId}/doclang.dclg.xml`, '<doclang version="0.11"><text>hello</text></doclang>')
+    await storage.put(`knowledge/${legacyId}/structure.json`, JSON.stringify({ version: '3.0', id_scheme: 'stable-v3', structured_by: 'heading-extractor@1.0.0', nodes: [{ id: 'doc-root', type: 'document', char_range: [0, 1], parent: null, children: [] }], edges: [], links: [] }))
+    installGitStub()
+    const res = await app.request('/v1/data/collections/synced-knowledge/sync', { method: 'POST' })
+    expect(res.status).toBe(200)
+    const report = await res.json()
+    expect(report.parse_jobs.failed).toBe(0)
+    const index = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    const updated = index.documents[legacyId]
+    expect(updated.processed_by).toBe('plain-text-processor')
+    expect(updated.doclang_key).toBeUndefined()
+    expect(await storage.get(`knowledge/${legacyId}/doclang.dclg.xml`)).toBeUndefined()
+    expect(await storage.get(`knowledge/${legacyId}/processed.md`)).toContain('# language: txt')
+    const jobs = await Promise.all((await storage.list(`parse/jobs/synced-knowledge/${legacyId}/`)).map(async (key) => JSON.parse((await storage.get(key))!)))
+    expect(jobs).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'processor', target: 'plain-text-processor', status: 'done', result: 'parsed' })]))
   })
 })
