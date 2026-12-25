@@ -1,0 +1,302 @@
+#!/usr/bin/env node
+/**
+ * Live unified-graph closeout evaluation runner (#506).
+ *
+ * This is the checked-in replacement for the staged `var/docling-smoke` scripts. It:
+ *   1. requires the DocLang backfill to have finished;
+ *   2. materializes `graph/unified/current.json` over all knowledge collections;
+ *   3. records graph-quality evidence for the engineer knowledge leg and all training collections;
+ *   4. runs engineer-knowledge recall over `engineer-knowledge-eval` with DocLang-aligned `auto`
+ *      and `graph_context` arms;
+ *   5. invokes `tools/validate-graph-eval-evidence.mjs --markdown` on completion.
+ *
+ * It NEVER starts the GPU or inference/vLLM serving stack: the serving stack must already be
+ * running for the recall step, and the command fails with `serving_unavailable` otherwise.
+ * `--dry-run` prints the plan without reading storage, materializing, calling a model, writing
+ * evidence or invoking the validator.
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createHash } from 'node:crypto'
+
+export const REPO = fileURLToPath(new URL('..', import.meta.url))
+export const DEFAULT_GRAPH_QUALITY = 'var/docling-smoke/live-graph-eval.json'
+export const DEFAULT_RECALL = 'var/docling-smoke/live-recall-eval.json'
+export const DEFAULT_BACKFILL_PROGRESS = 'var/docling-smoke/backfill-progress.json'
+export const DEFAULT_VALIDATOR = 'tools/validate-graph-eval-evidence.mjs'
+export const EVAL_COLLECTION = 'engineer-knowledge-eval'
+export const EVAL_ADAPTER = 'engineer-knowledge'
+export const RECALL_VARIANTS = ['auto', 'graph_context']
+
+export class LiveEvaluationError extends Error {
+  constructor(code, message, details) {
+    super(`${code}: ${message}`)
+    this.name = 'LiveEvaluationError'
+    this.code = code
+    if (details !== undefined) this.details = details
+  }
+}
+
+export function parseRunGraphEvalArgs(argv) {
+  const opts = {
+    dryRun: false, help: false,
+    graphQuality: DEFAULT_GRAPH_QUALITY, recall: DEFAULT_RECALL,
+    backfillProgress: DEFAULT_BACKFILL_PROGRESS, validator: DEFAULT_VALIDATOR,
+  }
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg === '--help' || arg === '-h') opts.help = true
+    else if (arg === '--dry-run') opts.dryRun = true
+    else if (arg === '--graph-quality') opts.graphQuality = argv[++i]
+    else if (arg.startsWith('--graph-quality=')) opts.graphQuality = arg.slice('--graph-quality='.length)
+    else if (arg === '--recall') opts.recall = argv[++i]
+    else if (arg.startsWith('--recall=')) opts.recall = arg.slice('--recall='.length)
+    else if (arg === '--backfill-progress') opts.backfillProgress = argv[++i]
+    else if (arg.startsWith('--backfill-progress=')) opts.backfillProgress = arg.slice('--backfill-progress='.length)
+    else if (arg === '--validator') opts.validator = argv[++i]
+    else if (arg.startsWith('--validator=')) opts.validator = arg.slice('--validator='.length)
+    else throw new Error(`unknown argument: ${arg}`)
+  }
+  for (const key of ['graphQuality', 'recall', 'backfillProgress', 'validator']) {
+    if (!opts[key]) throw new Error(`missing value for option ${key}`)
+  }
+  return opts
+}
+
+function dryRunPlan(opts) {
+  return {
+    dryRun: true,
+    graphQualityPath: opts.graphQuality,
+    recallPath: opts.recall,
+    backfillProgressPath: opts.backfillProgress,
+    validatorPath: opts.validator,
+    steps: [
+      { step: 'precondition', description: `require finishedAt in ${opts.backfillProgress}` },
+      { step: 'materialize', description: 'materialize graph/unified/current.json over all knowledge collections' },
+      { step: 'graph-quality', description: `evaluate engineer-knowledge + all training graph quality and write ${opts.graphQuality}` },
+      { step: 'recall', description: `run ${EVAL_ADAPTER} recall over ${EVAL_COLLECTION} with ${RECALL_VARIANTS.join('+')} arms; serving stack must already be running (never started by this command)` },
+      { step: 'write', description: `write ${opts.recall}` },
+      { step: 'validate', description: `invoke ${opts.validator} --graph-quality ${opts.graphQuality} --recall ${opts.recall} --markdown` },
+    ],
+  }
+}
+
+/**
+ * Orchestrate the live evaluation with injectable dependencies. Pure for tests and dry-runs.
+ * Expected deps: readBackfill(), evaluateGraph(backfill), evaluateRecall(graphEvidence),
+ * writeJson(path, value), validate(graphPath, recallPath) -> { ok, stdout, stderr }.
+ */
+export async function runLiveEvaluation(options, deps) {
+  if (options.dryRun) return dryRunPlan(options)
+  const backfill = await deps.readBackfill()
+  if (!backfill || !backfill.finishedAt) {
+    throw new LiveEvaluationError('backfill_incomplete', `DocLang backfill has not finished (${options.backfillProgress} has no finishedAt); refusing to evaluate a partial corpus`)
+  }
+  const graphEvidence = await deps.evaluateGraph(backfill)
+  await deps.writeJson(options.graphQuality, graphEvidence)
+  const recallEvidence = await deps.evaluateRecall(graphEvidence)
+  await deps.writeJson(options.recall, recallEvidence)
+  const validation = await deps.validate(options.graphQuality, options.recall)
+  if (!validation?.ok) {
+    throw new LiveEvaluationError('evidence_validation_failed', 'tools/validate-graph-eval-evidence.mjs rejected the evidence', { stderr: validation?.stderr, stdout: validation?.stdout })
+  }
+  return { dryRun: false, graphQuality: graphEvidence, recall: recallEvidence, validation }
+}
+
+/** Invoke the checked-in validator; exported so the actual invocation is testable. */
+export function invokeValidator(validatorPath, graphQualityPath, recallPath) {
+  const run = spawnSync(process.execPath, [validatorPath, '--graph-quality', graphQualityPath, '--recall', recallPath, '--markdown'], { encoding: 'utf8' })
+  return { ok: run.status === 0, stdout: run.stdout ?? '', stderr: run.stderr ?? '', status: run.status }
+}
+
+function loadEnv() {
+  const env = {}
+  const path = resolve(REPO, '.env')
+  if (!existsSync(path)) return env
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line.trim())
+    if (!match) continue
+    let value = match[2].trim()
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1)
+    env[match[1]] = value
+  }
+  return env
+}
+
+function readBackfillProgress(path) {
+  try {
+    const raw = readFileSync(path, 'utf8')
+    return JSON.parse(raw)
+  } catch { return undefined }
+}
+
+
+async function main(argv = process.argv.slice(2)) {
+  let opts
+  try { opts = parseRunGraphEvalArgs(argv) } catch (error) { console.error(`error: ${error.message}`); return 2 }
+  if (opts.help) {
+    console.log('Usage: node tools/run-graph-eval.mjs [--dry-run] [--graph-quality <file>] [--recall <file>] [--backfill-progress <file>] [--validator <file>]')
+    console.log('Requires the DocLang backfill finishedAt and an already-running inference/vLLM serving stack; never starts serving or the GPU.')
+    console.log(`Defaults: ${DEFAULT_GRAPH_QUALITY}, ${DEFAULT_RECALL}, ${DEFAULT_BACKFILL_PROGRESS}, ${DEFAULT_VALIDATOR}`)
+    return 0
+  }
+  const resolved = {
+    dryRun: opts.dryRun,
+    graphQuality: resolve(REPO, opts.graphQuality),
+    recall: resolve(REPO, opts.recall),
+    backfillProgress: resolve(REPO, opts.backfillProgress),
+    validator: resolve(REPO, opts.validator),
+  }
+  if (resolved.dryRun) {
+    const plan = await runLiveEvaluation(resolved, null)
+    console.log(JSON.stringify(plan, null, 2))
+    return 0
+  }
+
+  const env = loadEnv()
+  Object.assign(process.env, env)
+  const storageConfigPath = resolve(REPO, 'saip.yaml')
+  let storage
+  let config
+  let materializeUnifiedKnowledgeGraph
+  let evaluateGraphQuality
+  let generateRecallTests
+  let runRecallBenchmark
+  try {
+    const loadModule = (relative) => import(pathToFileURL(resolve(REPO, relative)).href)
+    const { loadConfig } = await loadModule('inference/dist/lib/config.js')
+    const { storageProviderFor } = await loadModule('shared/dist/storage.js')
+    ;({ materializeUnifiedKnowledgeGraph } = await loadModule('inference/dist/lib/unified-graph-store.js'))
+    ;({ evaluateGraphQuality } = await loadModule('training/dist/lib/graph-quality-benchmark.js'))
+    ;({ generateRecallTests, runRecallBenchmark } = await loadModule('training/dist/lib/knowledge-recall-benchmark.js'))
+    config = loadConfig(storageConfigPath)
+    storage = await storageProviderFor({ config, env })
+  } catch (error) {
+    console.error(`error: cannot load evaluation dependencies: ${error?.message ?? error}`)
+    return 1
+  }
+
+  const gateway = process.env.SAIP_LIVE_GATEWAY || 'http://127.0.0.1:8000'
+  const engine = process.env.SAIP_LIVE_ENGINE || 'http://127.0.0.1:8081/v1'
+  const authToken = env.SAIP_GATEWAY_TOKEN || ''
+  const health = async (url) => {
+    try { const res = await fetch(url, { signal: AbortSignal.timeout(5000) }); return res.ok } catch { return false }
+  }
+  const engineHealth = (() => { try { return new URL('/health', engine).href } catch { return `${engine.replace(/\/v1\/?$/, '')}/health` } })()
+  const deps = {
+    readBackfill: async () => readBackfillProgress(resolved.backfillProgress),
+    evaluateGraph: async (backfill) => {
+      const indexRaw = await storage.get('knowledge/_index.json')
+      if (!indexRaw) throw new LiveEvaluationError('graph_input_missing', 'knowledge/_index.json is missing')
+      const index = JSON.parse(indexRaw)
+      const collections = []
+      const evalNames = []
+      for (const key of (await storage.list('collections/')).filter((key) => key.endsWith('/manifest.json'))) {
+        try {
+          const manifest = JSON.parse(await storage.get(key))
+          if (manifest.kind === 'knowledge') {
+            collections.push(manifest.name)
+            if (manifest.evaluation === true) evalNames.push(manifest.name)
+          }
+        } catch { /* skip corrupt manifest */ }
+      }
+      collections.sort(); evalNames.sort()
+      if (!collections.length) throw new LiveEvaluationError('graph_input_missing', 'no knowledge collections found')
+      const graph = await materializeUnifiedKnowledgeGraph(storage, Object.values(index.documents ?? {}), { collections, now: new Date() })
+      const trainingCollections = collections.filter((name) => !evalNames.includes(name))
+      const engineerReport = await evaluateGraphQuality(storage, { collections: ['engineer-knowledge'], heldOutCollections: [EVAL_COLLECTION] })
+      const allReport = await evaluateGraphQuality(storage, { collections: trainingCollections, heldOutCollections: evalNames })
+      return {
+        at: new Date().toISOString(),
+        backfill: {
+          completed: backfill.completed, failed: backfill.failed, total: backfill.total,
+          ...(backfill.finishedAt ? { finishedAt: backfill.finishedAt } : {}), errors: backfill.errors ?? [],
+        },
+        snapshot: {
+          snapshot_id: graph.snapshot_id, ...(graph.previous_snapshot_id ? { previous_snapshot_id: graph.previous_snapshot_id } : {}),
+          generated_at: graph.generated_at, collections: graph.collections, summary: graph.summary,
+        },
+        graph_quality: {
+          engineer_knowledge: {
+            snapshotId: engineerReport.snapshotId, graphDigest: engineerReport.graphDigest, collections: engineerReport.collections,
+            heldOutCollections: engineerReport.heldOutCollections, metrics: engineerReport.metrics, components: engineerReport.components,
+            score: engineerReport.score, identity: engineerReport.identity,
+          },
+          all_training: {
+            snapshotId: allReport.snapshotId, graphDigest: allReport.graphDigest, collections: allReport.collections,
+            heldOutCollections: allReport.heldOutCollections, metrics: allReport.metrics, components: allReport.components,
+            score: allReport.score, identity: allReport.identity,
+          },
+        },
+      }
+    },
+    evaluateRecall: async (graphEvidence) => {
+      if (!(await health(`${gateway}/health`)) || !(await health(engineHealth))) {
+        throw new LiveEvaluationError('serving_unavailable', `inference/vLLM serving stack is not running at ${gateway} and ${engine}; start it separately (this command never starts serving or the GPU)`)
+      }
+      const graphRaw = await storage.get('graph/unified/current.json')
+      if (!graphRaw) throw new LiveEvaluationError('graph_not_materialized', 'graph/unified/current.json is missing after materialization')
+      const graph = JSON.parse(graphRaw)
+      if (graphEvidence?.snapshot?.snapshot_id && graph.snapshot_id !== graphEvidence.snapshot.snapshot_id) {
+        throw new LiveEvaluationError('stale_snapshot', `current snapshot ${graph.snapshot_id} differs from evaluated snapshot ${graphEvidence.snapshot.snapshot_id}`)
+      }
+      const adapterIndex = JSON.parse(await storage.get('adapters/_index.json'))
+      const version = adapterIndex?.adapters?.[EVAL_ADAPTER]?.latest
+      if (!version) throw new LiveEvaluationError('model_missing', `no live version for ${EVAL_ADAPTER} in adapters/_index.json`)
+      const evalManifest = JSON.parse(await storage.get(`collections/${EVAL_COLLECTION}/manifest.json`))
+      const members = Array.isArray(evalManifest.members) ? evalManifest.members.map(String).sort() : []
+      if (!members.length) throw new LiveEvaluationError('held_out_missing', `${EVAL_COLLECTION} has no members`)
+      const tests = await generateRecallTests(storage, {
+        documents: members, variants: RECALL_VARIANTS, graphCollections: [EVAL_COLLECTION],
+        maxTestsPerDoc: 2, minChunkChars: 200, maxSectionChars: 2400,
+      })
+      if (!tests.length) throw new LiveEvaluationError('unmeasured_arm', `no recall tests generated for ${EVAL_COLLECTION}`)
+      const modelId = `${EVAL_ADAPTER}@${String(version).padStart(6, '0')}`
+      const warm = await fetch(`${gateway}/v1/chat/completions`, {
+        method: 'POST', headers: { Authorization: `Bearer ${authToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: modelId, messages: [{ role: 'user', content: 'hi' }], max_tokens: 1, temperature: 0 }),
+      })
+      if (warm.status === 404) throw new LiveEvaluationError('model_unavailable', `gateway cannot resolve ${modelId}: ${(await warm.text()).slice(0, 200)}`)
+      if (warm.status !== 200) throw new LiveEvaluationError('benchmark_unreachable', `warm-up failed (${warm.status}): ${(await warm.text()).slice(0, 200)}`)
+      const result = await runRecallBenchmark(tests, {
+        gatewayUrl: gateway, authToken, adapterId: EVAL_ADAPTER, modelId,
+        completionsUrl: engine, maxTokens: 1200, temperature: 0.1, heldOutCollections: [EVAL_COLLECTION],
+      })
+      result.testSetDigest = createHash('sha256').update(tests.map((test) => `${test.id}\n${test.prompt}\n${test.expectedOutput}`).join('\n')).digest('hex')
+      result.graphSnapshotId = result.graphSnapshotId || graph.snapshot_id
+      await storage.put(`benchmarks/${EVAL_ADAPTER}/${result.id}.json`, JSON.stringify(result, null, 2))
+      return {
+        at: new Date().toISOString(), adapter: EVAL_ADAPTER, version, modelId, gateway, engine,
+        snapshotId: graph.snapshot_id, snapshotGeneratedAt: graph.generated_at,
+        testSetDigest: result.testSetDigest, reviewer: result.reviewer, heldOutCollections: result.heldOutCollections,
+        totalTests: result.totalTests, meanFidelity: result.meanFidelity, meanCoverage: result.meanCoverage,
+        meanHallucinationRate: result.meanHallucinationRate, completionProbeCount: result.completionProbeCount,
+        scoresByVariant: result.scoresByVariant, scoresByCategory: result.scoresByCategory,
+        resultId: result.id, resultKey: `benchmarks/${EVAL_ADAPTER}/${result.id}.json`,
+        variants: [...new Set(tests.map((test) => test.variant))], representations: [...new Set(tests.map((test) => test.representation))],
+        testCount: tests.length,
+      }
+    },
+    writeJson: async (path, value) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, JSON.stringify(value, null, 2) + '\n') },
+    validate: async (graphPath, recallPath) => invokeValidator(resolved.validator, graphPath, recallPath),
+  }
+
+  try {
+    const result = await runLiveEvaluation(resolved, deps)
+    if (result.validation.stdout) process.stdout.write(result.validation.stdout)
+    return 0
+  } catch (error) {
+    if (error?.code) console.error(`[${error.code}] ${error.message}`)
+    else console.error(`error: ${error?.message ?? error}`)
+    if (error?.code === 'evidence_validation_failed' && error.details?.stderr) process.stderr.write(error.details.stderr)
+    return 1
+  } finally {
+    await storage?.close?.()
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  process.exitCode = await main()
+}

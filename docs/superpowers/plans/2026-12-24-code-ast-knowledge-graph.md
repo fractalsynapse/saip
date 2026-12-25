@@ -179,8 +179,10 @@ snapshot/test-set/reviewer/held-out identity evidence and durable graph-quality/
 
 **Closeout evidence validator (2026-12-25):** `tools/validate-graph-eval-evidence.mjs` validates the
 staged graph-quality and engineer-knowledge recall evidence and prints the issue #506 summary; see the
-knowledge-graph reference for the exact post-backfill commands and expected summary format. Live
-snapshot/graph-quality/recall evidence remains pending while the DocLang backfill and gated jobs run.
+knowledge-graph reference for the exact post-backfill commands and expected summary format.
+`tools/run-graph-eval.mjs` is the checked-in live runner (dry-run supported; never starts the GPU or
+serving stack) and invokes the validator on completion. Live snapshot/graph-quality/recall evidence
+remains pending while the DocLang backfill and gated jobs run.
 
 ## Checks
 
