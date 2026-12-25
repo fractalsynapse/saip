@@ -334,7 +334,7 @@ export async function materializeUnifiedKnowledgeGraph(
     const existing = await storage.get(snapshotKey)
     if (!existing) {
       const snapshot: KnowledgeGraph = { ...graph, previous_snapshot_id: previous?.snapshot_id }
-      await storage.put(snapshotKey, JSON.stringify(snapshot, null, 2))
+      await storage.put(snapshotKey, JSON.stringify(snapshot))
       const index = await listUnifiedGraphSnapshots(storage)
       if (!index.some((entry) => entry.id === snapshotId)) {
         index.push({
@@ -347,6 +347,6 @@ export async function materializeUnifiedKnowledgeGraph(
       }
     }
   }
-  await storage.put(UNIFIED_GRAPH_CURRENT_KEY, JSON.stringify(graph, null, 2))
+  await storage.put(UNIFIED_GRAPH_CURRENT_KEY, JSON.stringify(graph))
   return graph
 }
