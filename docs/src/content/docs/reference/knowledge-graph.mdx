@@ -106,17 +106,37 @@ error instead of an un-enriched or silently partial dataset.
 
 ## Live evaluation closeout evidence
 
-After the DocLang backfill finishes and the staged graph/serving jobs complete, validate the two
-evidence files before opening the #506 closeout PR (the validator only reads files; it never starts
-the GPU or serving stack):
+After the DocLang backfill has `finishedAt` and the inference/vLLM serving stack is already
+running, run the checked-in live evaluation command. It materializes the unified graph, records
+graph-quality evidence for `engineer-knowledge` and all training collections, runs
+`engineer-knowledge` recall over `engineer-knowledge-eval` with the DocLang-aligned `auto` and
+`graph_context` arms, writes both evidence files, and invokes the validator with `--markdown`. It
+never starts the GPU or serving stack; it fails with `backfill_incomplete` or `serving_unavailable`
+instead of running against partial or unserved state:
 
 ```bash
-# validate the staged graph-quality and engineer-knowledge recall evidence
+# show the plan without reading storage, calling a model, writing files or invoking the validator
+node tools/run-graph-eval.mjs --dry-run
+
+# exact post-backfill invocation (defaults write the two staged evidence files and run the validator)
+node tools/run-graph-eval.mjs
+
+# equivalent with explicit paths
+node tools/run-graph-eval.mjs \
+  --graph-quality var/docling-smoke/live-graph-eval.json \
+  --recall var/docling-smoke/live-recall-eval.json \
+  --backfill-progress var/docling-smoke/backfill-progress.json \
+  --validator tools/validate-graph-eval-evidence.mjs
+```
+
+To validate existing evidence without rerunning the evaluation:
+
+```bash
 node tools/validate-graph-eval-evidence.mjs \
   --graph-quality var/docling-smoke/live-graph-eval.json \
   --recall var/docling-smoke/live-recall-eval.json
 
-# print the issue-ready markdown summary after validation succeeds
+# issue-ready markdown summary after validation succeeds
 node tools/validate-graph-eval-evidence.mjs \
   --graph-quality var/docling-smoke/live-graph-eval.json \
   --recall var/docling-smoke/live-recall-eval.json \
