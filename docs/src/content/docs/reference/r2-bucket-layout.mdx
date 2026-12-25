@@ -174,6 +174,13 @@ fall back to it, and no re-ingestion migration is required. New writes use `sour
 | `assets`     | `object[]?`                   | Preserved image assets with `key`, `mime`, `size_bytes`, `sha256`, optional `alt`, `source` and figure `caption`. |
 | `processing_attempts` | `object[]?`            | Parser attempts with `parser`, optional `formatter`, `started_at`, `finished_at`, `elapsed_ms`, `ok` and optional `error`. |
 
+### graph/unified/
+
+Durable materialized unified knowledge graph: `current.json`, immutable `snapshots/<snapshot-id>.json`
+and `snapshots/_index.json`. Observations record `content_hash` and `parser_version`; pending links,
+re-resolved links and tombstones preserve incremental/temporal history. Materialization writes only
+under this prefix and does not modify document artifacts.
+
 ### knowledge/\<id\>/doclang.dclg.xml
 
 Canonical DocLang XML for Docling-processed documents. Stored from the initial conversion; the Docling service can re-parse it with `from_formats=xml_doclang` to produce Markdown, JSON, HTML, text, DocTags or DocLang without invoking the VLM. Image bytes are not embedded in DocLang, so extracted images remain in `knowledge/<id>/assets/`.

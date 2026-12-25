@@ -127,6 +127,11 @@ observations. Materialization/incremental storage remains Phase 4.
   resolutions; deleting it retires its edges; a snapshot can be reproduced by digest; tests cover
   add/update/delete/re-resolution.
 
+**Status (2026-12-24): complete in the fourth increment.** Added durable `graph/unified/` current
+state, immutable content-addressed snapshots, content-hash/parser-version observation fields,
+pending/re-resolved link tracking, document/symbol/observation tombstones, Data API routes and
+`saip docs graph` CLI paths.
+
 ### Phase 5 — Training data integration
 
 - Load the unified graph (including cross-document edges) into knowledge training strategies.

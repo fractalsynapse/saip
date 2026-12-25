@@ -600,4 +600,47 @@ describe('Data API documents — frontmatter preservation (#376 Phase 1c)', () =
     const manifest = JSON.parse(await storage.get(`knowledge/${body.id}/manifest.json`)!)
     expect(manifest.frontmatter).toBeUndefined()
   })
+  it('materializes and incrementally updates the unified graph through the Data API (#506)', async () => {
+    const { app, storage } = await bootAuthed()
+    const upload = async (source: string, content: string) => {
+      const res = await app.request('/v1/data/documents', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ collection: 'engineer-knowledge', source, source_type: 'repository', content }),
+      })
+      expect(res.status).toBe(201)
+      return (await res.json()).id as string
+    }
+    const a = await upload('src/a.ts', "import { run } from './b.js'\nexport function caller() { return run() }\n")
+    const first = await app.request('/v1/data/graph/rebuild', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collections: ['engineer-knowledge'] }),
+    })
+    expect(first.status).toBe(200)
+    const firstBody = await first.json()
+    expect(firstBody.snapshot_id).toMatch(/^snap:/)
+    expect(firstBody.summary.documents).toBe(1)
+    const current = await app.request('/v1/data/graph')
+    expect(current.status).toBe(200)
+    const currentBody = await current.json()
+    expect(currentBody.pending_links.length).toBeGreaterThan(0)
+    expect(currentBody.nodes.some((node: any) => node.id === `doc:${a}`)).toBe(true)
+    const snapshot = await app.request(`/v1/data/graph/snapshots/${encodeURIComponent(firstBody.snapshot_id)}`)
+    expect(snapshot.status).toBe(200)
+    expect((await snapshot.json()).snapshot_id).toBe(firstBody.snapshot_id)
+    const list = await app.request('/v1/data/graph/snapshots')
+    expect((await list.json()).snapshots.some((entry: any) => entry.id === firstBody.snapshot_id)).toBe(true)
+
+    await upload('src/b.ts', 'export function run() { return 1 }\n')
+    const second = await app.request('/v1/data/graph/rebuild', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collections: ['engineer-knowledge'] }),
+    })
+    const secondBody = await second.json()
+    expect(secondBody.snapshot_id).not.toBe(firstBody.snapshot_id)
+    expect(secondBody.previous_snapshot_id).toBe(firstBody.snapshot_id)
+    const after = await (await app.request('/v1/data/graph')).json()
+    expect(after.pending_links).toHaveLength(0)
+    expect(after.re_resolved_links.length).toBeGreaterThan(0)
+    expect(after.edges.some((edge: any) => edge.type === 'imports' && edge.to.startsWith('doc:'))).toBe(true)
+    void storage
+  })
+
 })

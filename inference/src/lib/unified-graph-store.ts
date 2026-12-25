@@ -1,0 +1,277 @@
+/**
+ * Durable unified knowledge-graph materialization (#506 Phase 4).
+ *
+ * Storage layout:
+ *   graph/unified/current.json                  current materialized graph
+ *   graph/unified/snapshots/<snapshot-id>.json  immutable content-addressed snapshots
+ *   graph/unified/snapshots/_index.json         snapshot index
+ *
+ * Materialization diffs observations by collection/document/adapter and content
+ * hash + parser version, retires removed observations/documents/symbols as
+ * tombstones, carries unresolved links forward as pending links, records links
+ * that become resolved when new targets arrive, and writes a new immutable
+ * snapshot only when graph content changes.
+ */
+import { createHash } from 'node:crypto'
+import type { StorageProvider } from '@saip/shared'
+import type {
+  GraphTombstone,
+  KnowledgeGraph,
+  KnowledgeGraphDiagnostic,
+  KnowledgeGraphEdge,
+  KnowledgeGraphNode,
+  KnowledgeGraphObservation,
+  PendingGraphLink,
+  ReResolvedGraphLink,
+} from '@saip/shared'
+import { buildUnifiedKnowledgeGraph, type UnifiedGraphBuildOptions } from './unified-graph.js'
+import type { GraphDocumentEntry } from './collection-graph.js'
+
+export const UNIFIED_GRAPH_CURRENT_KEY = 'graph/unified/current.json'
+export const UNIFIED_GRAPH_SNAPSHOT_PREFIX = 'graph/unified/snapshots/'
+export const UNIFIED_GRAPH_SNAPSHOT_INDEX_KEY = 'graph/unified/snapshots/_index.json'
+
+export interface UnifiedGraphSnapshotMeta {
+  id: string
+  key: string
+  generated_at: string
+  previous_snapshot_id?: string
+  collections: string[]
+  summary: KnowledgeGraph['summary']
+}
+
+export interface MaterializeUnifiedGraphOptions extends UnifiedGraphBuildOptions {
+  /** Suppress snapshot creation/update while still writing current state. Default true. */
+  snapshot?: boolean
+}
+
+const SYMBOL_TYPES = new Set(['function', 'class', 'method', 'interface', 'type', 'struct', 'enum', 'const', 'macro', 'module'])
+const TIMESTAMP_FIELDS = new Set(['generated_at', 'snapshot_id', 'previous_snapshot_id', 'observed_at', 'first_seen_at', 'last_attempt_at', 'resolved_at', 'retired_at'])
+
+function sha256(value: string): string {
+  return createHash('sha256').update(value).digest('hex')
+}
+
+function observationKey(observation: Pick<KnowledgeGraphObservation, 'collection' | 'document_id' | 'adapter'>): string {
+  return `${observation.collection}|${observation.document_id}|${observation.adapter}`
+}
+
+function sameObservation(a: KnowledgeGraphObservation, b: KnowledgeGraphObservation): boolean {
+  return a.content_hash === b.content_hash && a.parser_version === b.parser_version && a.document_hash === b.document_hash && a.source === b.source
+}
+
+function contentDigest(graph: KnowledgeGraph): string {
+  return sha256(JSON.stringify(graph, (key, value) => TIMESTAMP_FIELDS.has(key) ? undefined : value))
+}
+
+function derivePendingLinks(graph: KnowledgeGraph): PendingGraphLink[] {
+  const pending = new Map<string, PendingGraphLink>()
+  for (const diagnostic of graph.diagnostics) {
+    if (!diagnostic.link?.target) continue
+    const edge = graph.edges.find((candidate) =>
+      candidate.observation_ids.includes(diagnostic.observation_id)
+      && candidate.target === diagnostic.link!.target
+      && (candidate.type === 'imports' || candidate.type === 'references' || candidate.type === 'asset'))
+    const sourceNode = edge?.from ?? `doc:${diagnostic.document_id}`
+    const link = diagnostic.link
+    const id = `pending:${diagnostic.observation_id}:${link.kind}:${link.target}:${(link.names ?? []).join(',')}`
+    pending.set(id, {
+      id,
+      observation_id: diagnostic.observation_id,
+      collection: diagnostic.collection,
+      document_id: diagnostic.document_id,
+      source: diagnostic.source,
+      source_node: sourceNode,
+      link: { kind: link.kind, target: link.target, ...(link.syntax ? { syntax: link.syntax } : {}), ...(link.names ? { names: link.names } : {}) },
+      code: diagnostic.code,
+      ...(diagnostic.rule ? { rule: diagnostic.rule } : {}),
+      first_seen_at: graph.generated_at,
+      last_attempt_at: graph.generated_at,
+      ...(diagnostic.candidates?.length ? { candidates: diagnostic.candidates } : {}),
+    })
+  }
+  return [...pending.values()].sort((a, b) => a.id.localeCompare(b.id))
+}
+
+function resolvedEdgeFor(graph: KnowledgeGraph, pending: PendingGraphLink): KnowledgeGraphEdge | undefined {
+  return graph.edges.find((edge) =>
+    edge.from === pending.source_node
+    && edge.target === pending.link.target
+    && !edge.to.startsWith('external:')
+    && (edge.type === 'imports' || edge.type === 'references' || edge.type === 'asset'))
+}
+
+function collectionForDoc(graph: KnowledgeGraph, docId: string): string | undefined {
+  return graph.observations.find((observation) => observation.document_id === docId)?.collection
+}
+
+function mergePreviousGraph(
+  previous: KnowledgeGraph | undefined,
+  current: KnowledgeGraph,
+  now: Date,
+): KnowledgeGraph {
+  if (!previous) {
+    const pending = derivePendingLinks(current)
+    return { ...current, pending_links: pending, re_resolved_links: [], tombstones: [] }
+  }
+  const currentObservationsByKey = new Map(current.observations.map((observation) => [observationKey(observation), observation]))
+  const previousObservationsByKey = new Map(previous.observations.map((observation) => [observationKey(observation), observation]))
+  const tombstones: GraphTombstone[] = [...(previous.tombstones ?? [])]
+  const retiredAt = now.toISOString()
+  const priorSnapshotId = previous.snapshot_id
+
+  // Preserve observation timestamps when nothing about the observation changed.
+  for (const observation of current.observations) {
+    const prior = previousObservationsByKey.get(observationKey(observation))
+    if (prior && prior.id === observation.id && sameObservation(prior, observation)) observation.observed_at = prior.observed_at
+  }
+  const currentObservationIds = new Set(current.observations.map((observation) => observation.id))
+  const currentByKey = new Map(current.observations.map((observation) => [observationKey(observation), observation]))
+  for (const prior of previous.observations) {
+    const replacement = currentByKey.get(observationKey(prior))
+    const unchanged = replacement && replacement.id === prior.id && sameObservation(replacement, prior)
+    if (unchanged) continue
+    tombstones.push({
+      entity_type: 'observation', entity_id: prior.id, retired_at: retiredAt,
+      reason: replacement ? 'observation_replaced' : 'observation_removed',
+      collection: prior.collection, document_id: prior.document_id, source: prior.source,
+      ...(prior.parser_version ? { title: prior.parser_version } : {}), ...(priorSnapshotId ? { previous_snapshot_id: priorSnapshotId } : {}),
+    })
+  }
+
+  const currentNodes = new Map(current.nodes.map((node) => [node.id, node]))
+  const currentDocIds = new Set(current.nodes.filter((node) => node.type === 'document').map((node) => node.doc_id))
+  for (const node of previous.nodes) {
+    if (currentNodes.has(node.id)) continue
+    if (node.type === 'document') {
+      tombstones.push({
+        entity_type: 'document', entity_id: node.id, retired_at: retiredAt, reason: 'document_removed',
+        ...(collectionForDoc(previous, node.doc_id) ? { collection: collectionForDoc(previous, node.doc_id) } : {}),
+        document_id: node.doc_id, source: node.source, title: node.title,
+        ...(priorSnapshotId ? { previous_snapshot_id: priorSnapshotId } : {}),
+      })
+      continue
+    }
+    const symbol = SYMBOL_TYPES.has(node.type)
+    tombstones.push({
+      entity_type: symbol ? 'symbol' : 'node', entity_id: node.id, retired_at: retiredAt,
+      reason: symbol ? 'symbol_removed' : 'node_removed',
+      ...(collectionForDoc(previous, node.doc_id) ? { collection: collectionForDoc(previous, node.doc_id) } : {}),
+      document_id: node.doc_id, source: node.source, ...(node.title ? { title: node.title } : {}),
+      ...(priorSnapshotId ? { previous_snapshot_id: priorSnapshotId } : {}),
+    })
+  }
+  // Removed documents also retire nodes from those documents that may have been omitted in current.
+  for (const docId of new Set(previous.nodes.filter((node) => node.type === 'document').map((node) => node.doc_id))) {
+    if (currentDocIds.has(docId)) continue
+    if (tombstones.some((stone) => stone.entity_type === 'document' && stone.document_id === docId)) continue
+    const priorDoc = previous.nodes.find((node) => node.type === 'document' && node.doc_id === docId)
+    if (priorDoc) tombstones.push({
+      entity_type: 'document', entity_id: priorDoc.id, retired_at: retiredAt, reason: 'document_removed',
+      ...(collectionForDoc(previous, docId) ? { collection: collectionForDoc(previous, docId) } : {}),
+      document_id: docId, source: priorDoc.source, title: priorDoc.title,
+      ...(priorSnapshotId ? { previous_snapshot_id: priorSnapshotId } : {}),
+    })
+  }
+
+  const priorPending = previous.pending_links?.length ? previous.pending_links : derivePendingLinks(previous)
+  const currentPending = derivePendingLinks(current).map((pending) => {
+    const prior = priorPending.find((candidate) => candidate.id === pending.id)
+    return prior ? { ...pending, first_seen_at: prior.first_seen_at } : pending
+  })
+  const currentPendingIds = new Set(currentPending.map((pending) => pending.id))
+  const reResolved: ReResolvedGraphLink[] = []
+  for (const prior of priorPending) {
+    if (currentPendingIds.has(prior.id)) continue
+    if (!currentObservationIds.has(prior.observation_id)) continue
+    const edge = resolvedEdgeFor(current, prior)
+    if (!edge) continue
+    reResolved.push({ ...prior, last_attempt_at: now.toISOString(), resolved_at: now.toISOString(), resolved_to: edge.to })
+  }
+  const history = [...(previous.re_resolved_links ?? [])]
+  for (const resolved of reResolved) if (!history.some((entry) => entry.id === resolved.id)) history.push(resolved)
+
+  const seenTombstones = new Set<string>()
+  const dedupedTombstones = tombstones.filter((stone) => {
+    const key = `${stone.entity_type}:${stone.entity_id}:${stone.reason}`
+    if (seenTombstones.has(key)) return false
+    seenTombstones.add(key)
+    return true
+  }).sort((a, b) => `${a.entity_type}:${a.entity_id}:${a.reason}`.localeCompare(`${b.entity_type}:${b.entity_id}:${b.reason}`))
+
+  return {
+    ...current,
+    pending_links: currentPending,
+    re_resolved_links: history.sort((a, b) => a.id.localeCompare(b.id)),
+    tombstones: dedupedTombstones,
+  }
+}
+
+export async function readUnifiedKnowledgeGraph(storage: StorageProvider): Promise<KnowledgeGraph | undefined> {
+  const raw = await storage.get(UNIFIED_GRAPH_CURRENT_KEY)
+  if (!raw) return undefined
+  try { return JSON.parse(raw) as KnowledgeGraph } catch { return undefined }
+}
+
+export async function listUnifiedGraphSnapshots(storage: StorageProvider): Promise<UnifiedGraphSnapshotMeta[]> {
+  const raw = await storage.get(UNIFIED_GRAPH_SNAPSHOT_INDEX_KEY)
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw) as { snapshots?: UnifiedGraphSnapshotMeta[] }
+    return Array.isArray(parsed.snapshots) ? parsed.snapshots : []
+  } catch { return [] }
+}
+
+export async function readUnifiedGraphSnapshot(storage: StorageProvider, id: string): Promise<KnowledgeGraph | undefined> {
+  const raw = await storage.get(`${UNIFIED_GRAPH_SNAPSHOT_PREFIX}${id}.json`)
+  if (!raw) return undefined
+  try { return JSON.parse(raw) as KnowledgeGraph } catch { return undefined }
+}
+
+/**
+ * Materialize the unified graph. Reuses unchanged observations, diffs removed
+ * observations/documents/symbols into tombstones, re-resolves pending links
+ * against newly arrived targets, and stores an immutable snapshot when content
+ * changes.
+ */
+export async function materializeUnifiedKnowledgeGraph(
+  storage: StorageProvider,
+  entries: GraphDocumentEntry[],
+  options: MaterializeUnifiedGraphOptions = {},
+): Promise<KnowledgeGraph> {
+  const now = options.now ?? new Date()
+  const previous = await readUnifiedKnowledgeGraph(storage)
+  const built = await buildUnifiedKnowledgeGraph(storage, entries, { ...options, now })
+  const merged = mergePreviousGraph(previous, built, now)
+  const digest = contentDigest(merged)
+  const snapshotId = `snap:${digest.slice(0, 16)}`
+  const unchanged = previous?.snapshot_id === snapshotId
+  const previousSnapshotId = unchanged ? previous?.previous_snapshot_id : previous?.snapshot_id
+  const graph: KnowledgeGraph = {
+    ...merged,
+    generated_at: now.toISOString(),
+    snapshot_id: snapshotId,
+    ...(previousSnapshotId ? { previous_snapshot_id: previousSnapshotId } : {}),
+  }
+  const snapshotEnabled = options.snapshot !== false
+  if (snapshotEnabled) {
+    const snapshotKey = `${UNIFIED_GRAPH_SNAPSHOT_PREFIX}${snapshotId}.json`
+    const existing = await storage.get(snapshotKey)
+    if (!existing) {
+      const snapshot: KnowledgeGraph = { ...graph, previous_snapshot_id: previous?.snapshot_id }
+      await storage.put(snapshotKey, JSON.stringify(snapshot, null, 2))
+      const index = await listUnifiedGraphSnapshots(storage)
+      if (!index.some((entry) => entry.id === snapshotId)) {
+        index.push({
+          id: snapshotId, key: snapshotKey, generated_at: now.toISOString(),
+          ...(previous?.snapshot_id ? { previous_snapshot_id: previous.snapshot_id } : {}),
+          collections: graph.collections, summary: graph.summary,
+        })
+        index.sort((a, b) => a.generated_at.localeCompare(b.generated_at) || a.id.localeCompare(b.id))
+        await storage.put(UNIFIED_GRAPH_SNAPSHOT_INDEX_KEY, JSON.stringify({ snapshots: index }, null, 2))
+      }
+    }
+  }
+  await storage.put(UNIFIED_GRAPH_CURRENT_KEY, JSON.stringify(graph, null, 2))
+  return graph
+}
