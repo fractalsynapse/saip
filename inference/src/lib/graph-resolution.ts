@@ -8,11 +8,20 @@
 import { posix } from 'node:path'
 import { extensionOfSource, sourceDirectory, sourceRootPrefix } from './graph-identity.js'
 
+export interface ResolutionSymbol {
+  name: string
+  kind?: string
+  /** Global graph node id of the symbol, when known. */
+  node_id?: string
+}
+
 export interface ResolutionDocument {
   id: string
   source: string
   ext?: string
   assets?: Array<{ key: string; mime?: string; alt?: string }>
+  /** Symbol names exported/defined by this document for cross-document call/type resolution. */
+  symbols?: ResolutionSymbol[]
 }
 
 export interface ResolutionLink {
@@ -38,6 +47,10 @@ export interface ResolutionOutcome {
   rule: string
   document?: ResolutionDocument
   assetKey?: string
+  /** Resolved target symbol name for call/type links. */
+  symbol?: string
+  /** Global graph node id of the resolved target symbol. */
+  symbolId?: string
   diagnostic?: ResolutionDiagnostic
   candidates?: string[]
 }
@@ -288,12 +301,54 @@ function resolveGeneric(entry: ResolutionDocument, link: ResolutionLink, lookup:
   return unresolved('link_target_not_found', 'generic-relative', `link target ${target} has no matching collection member`, candidates)
 }
 
+
+function resolveSymbolReference(link: ResolutionLink, lookup: ResolverLookup): ResolutionOutcome {
+  const target = cleanTarget(link.target)
+  const rule = `${link.kind}-symbol`
+  const matches: Array<{ entry: ResolutionDocument; symbol: ResolutionSymbol }> = []
+  const seen = new Set<string>()
+  for (const entry of lookup.entries) {
+    for (const symbol of entry.symbols ?? []) {
+      if (symbol.name !== target) continue
+      const key = `${entry.id}|${symbol.node_id ?? `${symbol.kind ?? ''}:${symbol.name}`}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      matches.push({ entry, symbol })
+    }
+  }
+  if (matches.length === 1) {
+    const match = matches[0]
+    return {
+      status: 'resolved', rule, document: match.entry, symbol: match.symbol.name,
+      ...(match.symbol.node_id ? { symbolId: match.symbol.node_id } : {}),
+    }
+  }
+  if (matches.length > 1) {
+    return {
+      status: 'ambiguous', rule,
+      candidates: [...new Set(matches.map((match) => match.entry.source))].sort(),
+      diagnostic: {
+        code: `ambiguous_${link.kind}_target`, severity: 'warning',
+        message: `${link.kind} target ${target} has ${matches.length} candidate symbols`,
+      },
+    }
+  }
+  return {
+    status: 'unresolved', rule,
+    diagnostic: {
+      code: `${link.kind}_target_not_found`, severity: 'warning',
+      message: `${link.kind} target ${target} has no matching symbol in the selected collections`,
+    },
+  }
+}
+
 /** Resolve one raw link from one document. */
 export function resolveGraphLink(
   entry: ResolutionDocument,
   link: ResolutionLink,
   lookup: ResolverLookup,
 ): ResolutionOutcome {
+  if (link.kind === 'call' || link.kind === 'type') return resolveSymbolReference(link, lookup)
   const asset = resolveAsset(entry, link.target)
   if (asset) return asset
   const ext = (entry.ext ?? extensionOfSource(entry.source) ?? '').toLowerCase()

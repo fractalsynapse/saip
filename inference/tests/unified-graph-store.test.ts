@@ -30,13 +30,19 @@ describe('incremental unified knowledge-graph materialization (#506)', () => {
     expect(observation.content_hash).toMatch(/^[a-f0-9]{64}$/)
     expect(observation.parser_version).toContain('tree-sitter')
     expect(observation.observed_at).toBe('2026-01-01T00:00:00.000Z')
-    expect(first.pending_links).toEqual([expect.objectContaining({ code: 'module_not_found', document_id: 'a' })])
+    expect(first.pending_links).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'module_not_found', document_id: 'a' }),
+      expect.objectContaining({ code: 'call_target_not_found', document_id: 'a' }),
+    ]))
     expect(first.edges.some((edge) => edge.to === 'doc:b')).toBe(false)
 
     await putCode(storage, 'b', 'src/b.ts', 'export function run() { return 1 }\n')
     const second = await materializeUnifiedKnowledgeGraph(storage, entriesFor([{ id: 'a', source: 'src/a.ts' }, { id: 'b', source: 'src/b.ts' }]), { now: new Date('2026-01-02T00:00:00Z') })
     expect(second.pending_links).toHaveLength(0)
-    expect(second.re_resolved_links).toEqual([expect.objectContaining({ document_id: 'a', code: 'module_not_found', resolved_to: expect.stringMatching(/^(?:doc:b|node:b:sym-)/) })])
+    expect(second.re_resolved_links).toEqual(expect.arrayContaining([
+      expect.objectContaining({ document_id: 'a', code: 'module_not_found', resolved_to: expect.stringMatching(/^(?:doc:b|node:b:sym-)/) }),
+      expect.objectContaining({ document_id: 'a', code: 'call_target_not_found', resolved_to: expect.stringMatching(/^(?:doc:b|node:b:)/) }),
+    ]))
     expect(second.edges.some((edge) => edge.type === 'imports' && edge.to === 'doc:b')).toBe(true)
     expect(second.diagnostics.some((diagnostic) => diagnostic.code === 'module_not_found')).toBe(false)
     expect(second.previous_snapshot_id).toBe(firstSnapshot)
@@ -44,7 +50,8 @@ describe('incremental unified knowledge-graph materialization (#506)', () => {
     // Unchanged observation keeps its original timestamp; the old snapshot is immutable.
     expect(second.observations.find((o) => o.document_id === 'a')?.observed_at).toBe('2026-01-01T00:00:00.000Z')
     const prior = await readUnifiedGraphSnapshot(storage, firstSnapshot!)
-    expect(prior?.pending_links).toHaveLength(1)
+    expect(prior?.pending_links).toHaveLength(2)
+    expect(prior?.pending_links.map((link) => link.code).sort()).toEqual(['call_target_not_found', 'module_not_found'])
     expect(prior?.nodes.some((node) => node.id === 'doc:b')).toBe(false)
     expect((await listUnifiedGraphSnapshots(storage)).map((snapshot) => snapshot.id)).toEqual(expect.arrayContaining([firstSnapshot, second.snapshot_id]))
   })

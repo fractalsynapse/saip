@@ -71,7 +71,7 @@ function derivePendingLinks(graph: KnowledgeGraph): PendingGraphLink[] {
     const edge = graph.edges.find((candidate) =>
       candidate.observation_ids.includes(diagnostic.observation_id)
       && candidate.target === diagnostic.link!.target
-      && (candidate.type === 'imports' || candidate.type === 'references' || candidate.type === 'asset'))
+      && (candidate.type === 'imports' || candidate.type === 'references' || candidate.type === 'asset' || candidate.type === 'calls' || candidate.type === 'extends' || candidate.type === 'implements'))
     const sourceNode = edge?.from ?? `doc:${diagnostic.document_id}`
     const link = diagnostic.link
     const id = `pending:${diagnostic.observation_id}:${link.kind}:${link.target}:${(link.names ?? []).join(',')}`
@@ -98,7 +98,7 @@ function resolvedEdgeFor(graph: KnowledgeGraph, pending: PendingGraphLink): Know
     edge.from === pending.source_node
     && edge.target === pending.link.target
     && !edge.to.startsWith('external:')
-    && (edge.type === 'imports' || edge.type === 'references' || edge.type === 'asset'))
+    && (edge.type === 'imports' || edge.type === 'references' || edge.type === 'asset' || edge.type === 'calls' || edge.type === 'extends' || edge.type === 'implements'))
 }
 
 function collectionForDoc(graph: KnowledgeGraph, docId: string): string | undefined {
