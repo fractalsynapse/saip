@@ -35,12 +35,24 @@ document and code adapters:
   `observation_ids`; each observation records the collection, adapter, document, source,
   content hash, parser identity, timestamp, contributed node/edge ids and diagnostics.
 
-Calls and type references resolve by target symbol name across the selected collection members.
+Calls and type references resolve in scope-narrowed order. Local symbols take precedence (a local
+function shadows an imported binding; `this`/`self`/`super` and local type/module symbols narrow
+qualified receivers). Import and module bindings then narrow resolution: named imports and aliases,
+namespace imports, Python `from … import`, Rust `use`, Elixir aliases/imports and Bash `source`
+bindings are persisted in the structure graph (`bindings`) and carried by call/type links as their
+qualifier (`label`). A fully qualified module path can narrow without a local alias. Only when no
+local or imported binding applies does resolution fall back to name-based matching across selected
+collection members.
+
 A unique match produces both a document-level edge (`calls`, or `references`/`extends`/`implements`
 for types) and a symbol-level edge to the target symbol node; unresolved or ambiguous targets emit
 named diagnostics (`call_target_not_found`, `type_target_not_found`, `ambiguous_call_target`,
-`ambiguous_type_target`) and a pending link. Pending call/type links re-resolve when a target symbol
-arrives, just like imports.
+`ambiguous_type_target`) and a pending link that retains the qualifier. Duplicate names across
+collections are resolved through the import/module binding rather than reported ambiguous; if the
+bound scope still cannot disambiguate, the existing named ambiguous/unresolved diagnostics remain.
+Pending call/type links re-resolve when a target symbol arrives, just like imports, and incremental
+adapter reuse preserves the raw qualified links and bindings through arrival, removal and tombstone
+handling.
 
 The document node (`doc:<id>`) and canonical asset nodes are shared by both adapters, so overlap is
 visible as multiple observations on one node. A document that belongs to several collections has one

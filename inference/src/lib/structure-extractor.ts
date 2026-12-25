@@ -1,4 +1,4 @@
-import { extractCodeStructure } from './code-structure-extractor.js'
+import { extractCodeStructure, type ImportBinding } from './code-structure-extractor.js'
 import { extensionOfSource, stableNodeId } from './graph-identity.js'
 
 /**
@@ -97,6 +97,8 @@ export interface StructureGraph {
   edges: StructureEdge[]
   /** Parsed links (cross-document references, imports, image references). */
   links?: StructureLink[]
+  /** Local import/module bindings used to narrow qualified symbol resolution (#506). */
+  bindings?: ImportBinding[]
 }
 
 /**
@@ -273,11 +275,12 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
     addReference(id, title, call.name, range, { id, kind: 'call', target: call.name, char_range: range, ...(call.receiver ? { label: call.receiver } : {}) })
   })
   result.types.forEach((type) => {
-    const id = stableNodeId('type', `${type.relation ?? 'reference'}:${type.name}:${type.char_range[0]}`, usedReferenceIds)
+    const id = stableNodeId('type', `${type.relation ?? 'reference'}:${type.qualifier ? `${type.qualifier}.` : ''}${type.name}:${type.char_range[0]}`, usedReferenceIds)
     const range: [number, number] = [Math.max(0, type.char_range[0]), Math.min(text.length, type.char_range[1])]
-    addReference(id, type.name, type.name, range, { id, kind: 'type', target: type.name, char_range: range, ...(type.relation ? { syntax: type.relation } : {}) })
+    const title = type.qualifier ? `${type.qualifier}.${type.name}` : type.name
+    addReference(id, title, type.name, range, { id, kind: 'type', target: type.name, char_range: range, ...(type.qualifier ? { label: type.qualifier } : {}), ...(type.relation ? { syntax: type.relation } : {}) })
   })
-  return { version: '3.0', id_scheme: 'stable-v3', structured_by: `code-structure-extractor@2.0.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links }
+  return { version: '3.0', id_scheme: 'stable-v3', structured_by: `code-structure-extractor@2.0.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links, ...(result.bindings.length ? { bindings: result.bindings } : {}) }
 }
 
 /** Attach page, table, formula and paragraph nodes derived from the canonical processed Markdown. */

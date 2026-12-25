@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Module-qualified symbol resolution (#506).** Added structure bindings and call/type qualifiers across TypeScript, Python, Rust, Elixir and Bash; resolution narrows by local symbols, imports/module aliases and qualified module paths before name fallback, including qualified pending links and rerecording on target arrival/removal.
 - **DocLang manifest/artifact validation (#506).** Incremental materialization reads the stored DocLang artifact to verify manifest `doclang_sha256`/`doclang_version`; stale manifests invalidate adapter reuse and force re-adaptation while unchanged matches still skip adapters.
 - **AST call/type semantic facts (#506).** Added normalized call and type-reference extraction across supported grammars, stable structure reference nodes/links, cross-document symbol resolution with document/symbol edges, named unresolved/ambiguous diagnostics and incremental pending-link re-resolution.
 - **Incremental unified-graph adapter reuse (#506).** Materialization now stores observation fingerprints/raw links and skips unchanged DocLang/AST adapter execution, re-resolving links against current members; add/change/remove/parser-version tests and a byte-identical full-path comparison cover the optimization.

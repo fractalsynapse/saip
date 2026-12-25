@@ -15,6 +15,13 @@ export interface ResolutionSymbol {
   node_id?: string
 }
 
+export interface ResolutionBinding {
+  local: string
+  imported?: string
+  module: string
+  syntax?: string
+}
+
 export interface ResolutionDocument {
   id: string
   source: string
@@ -22,6 +29,8 @@ export interface ResolutionDocument {
   assets?: Array<{ key: string; mime?: string; alt?: string }>
   /** Symbol names exported/defined by this document for cross-document call/type resolution. */
   symbols?: ResolutionSymbol[]
+  /** Import/module bindings for qualified call/type resolution (#506). */
+  bindings?: ResolutionBinding[]
 }
 
 export interface ResolutionLink {
@@ -238,7 +247,9 @@ function resolveRust(entry: ResolutionDocument, link: ResolutionLink, lookup: Re
   let baseDir = ''
   let rest = target
   if (target.startsWith('crate::')) {
-    baseDir = rootRelativePath(entry.source, 'src/')
+    // `src/a.rs` is already rooted at the crate source directory; a repo-relative source such as
+    // `proj/src/a.rs` needs its project prefix plus `src/`.
+    baseDir = sourceRootPrefix(entry.source) === 'src/' ? 'src/' : rootRelativePath(entry.source, 'src/')
     rest = target.slice('crate::'.length)
   } else if (target.startsWith('self::')) {
     baseDir = rustSelfBase(entry.source)
@@ -302,44 +313,103 @@ function resolveGeneric(entry: ResolutionDocument, link: ResolutionLink, lookup:
 }
 
 
-function resolveSymbolReference(link: ResolutionLink, lookup: ResolverLookup): ResolutionOutcome {
-  const target = cleanTarget(link.target)
-  const rule = `${link.kind}-symbol`
-  const matches: Array<{ entry: ResolutionDocument; symbol: ResolutionSymbol }> = []
-  const seen = new Set<string>()
-  for (const entry of lookup.entries) {
-    for (const symbol of entry.symbols ?? []) {
-      if (symbol.name !== target) continue
-      const key = `${entry.id}|${symbol.node_id ?? `${symbol.kind ?? ''}:${symbol.name}`}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      matches.push({ entry, symbol })
+function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink, lookup: ResolverLookup): ResolutionOutcome {
+  const kind = link.kind
+  const name = cleanTarget(link.target)
+  const qualifier = typeof link.label === 'string' ? link.label.trim() : undefined
+  const targetCode = `${kind}_target_not_found`
+  const ambiguousCode = `ambiguous_${kind}_target`
+  const matchesIn = (documents: ResolutionDocument[], symbolName: string) => {
+    const matches: Array<{ entry: ResolutionDocument; symbol: ResolutionSymbol }> = []
+    const seen = new Set<string>()
+    for (const document of documents) {
+      for (const symbol of document.symbols ?? []) {
+        if (symbol.name !== symbolName) continue
+        const key = `${document.id}|${symbol.node_id ?? `${symbol.kind ?? ''}:${symbol.name}`}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        matches.push({ entry: document, symbol })
+      }
     }
+    return matches
   }
-  if (matches.length === 1) {
-    const match = matches[0]
-    return {
-      status: 'resolved', rule, document: match.entry, symbol: match.symbol.name,
-      ...(match.symbol.node_id ? { symbolId: match.symbol.node_id } : {}),
+  const resolved = (match: { entry: ResolutionDocument; symbol: ResolutionSymbol }, rule: string): ResolutionOutcome => ({
+    status: 'resolved', rule, document: match.entry, symbol: match.symbol.name,
+    ...(match.symbol.node_id ? { symbolId: match.symbol.node_id } : {}),
+  })
+  const finalize = (rawMatches: Array<{ entry: ResolutionDocument; symbol: ResolutionSymbol }>, symbolName: string, rule: string): ResolutionOutcome => {
+    const matches = [...new Map(rawMatches.map((match) => [`${match.entry.id}|${match.symbol.node_id ?? `${match.symbol.kind ?? ''}:${match.symbol.name}`}`, match])).values()]
+    if (matches.length === 1) return resolved(matches[0], rule)
+    if (matches.length > 1) {
+      return {
+        status: 'ambiguous', rule, candidates: [...new Set(matches.map((match) => match.entry.source))].sort(),
+        diagnostic: { code: ambiguousCode, severity: 'warning', message: `${kind} target ${symbolName} has ${matches.length} candidate symbols` },
+      }
     }
+    return { status: 'unresolved', rule, diagnostic: { code: targetCode, severity: 'warning', message: `${kind} target ${symbolName} has no matching symbol in the selected collections` } }
   }
-  if (matches.length > 1) {
-    return {
-      status: 'ambiguous', rule,
-      candidates: [...new Set(matches.map((match) => match.entry.source))].sort(),
-      diagnostic: {
-        code: `ambiguous_${link.kind}_target`, severity: 'warning',
-        message: `${link.kind} target ${target} has ${matches.length} candidate symbols`,
-      },
+  const moduleDocuments = (binding: ResolutionBinding): { documents: ResolutionDocument[]; candidates?: string[] } => {
+    const outcome = resolveGraphLink(entry, { kind: 'import', target: binding.module, ...(binding.syntax ? { syntax: binding.syntax } : {}) }, lookup)
+    if (outcome.status === 'resolved' && outcome.document) return { documents: [outcome.document] }
+    if (outcome.status === 'ambiguous') return { documents: [], ...(outcome.candidates ? { candidates: outcome.candidates } : {}) }
+    return { documents: [] }
+  }
+  const bindingScope = (bindings: ResolutionBinding[], symbolNameFor: (binding: ResolutionBinding) => string, rule: string): ResolutionOutcome => {
+    const matches: Array<{ entry: ResolutionDocument; symbol: ResolutionSymbol }> = []
+    const moduleCandidates: string[] = []
+    let resolvedDocuments = 0
+    for (const binding of bindings) {
+      const module = moduleDocuments(binding)
+      resolvedDocuments += module.documents.length
+      if (module.candidates) moduleCandidates.push(...module.candidates)
+      for (const document of module.documents) matches.push(...matchesIn([document], symbolNameFor(binding)))
     }
+    if (matches.length) return finalize(matches, name, rule)
+    if (!resolvedDocuments && moduleCandidates.length) {
+      return {
+        status: 'ambiguous', rule, candidates: [...new Set(moduleCandidates)].sort(),
+        diagnostic: { code: ambiguousCode, severity: 'warning', message: `${kind} target ${name} matches multiple imported module candidates` },
+      }
+    }
+    if (!resolvedDocuments) {
+      return {
+        status: 'unresolved', rule,
+        diagnostic: { code: targetCode, severity: 'warning', message: `${kind} target ${name} has no resolvable imported module binding` },
+      }
+    }
+    return finalize([], name, rule)
   }
-  return {
-    status: 'unresolved', rule,
-    diagnostic: {
-      code: `${link.kind}_target_not_found`, severity: 'warning',
-      message: `${link.kind} target ${target} has no matching symbol in the selected collections`,
-    },
+
+  // Local receivers/symbols shadow imports and global names.
+  if (qualifier) {
+    const localQualifier = ['this', 'self', 'super'].includes(qualifier)
+      || (entry.symbols ?? []).some((symbol) => symbol.name === qualifier)
+    if (localQualifier) {
+      const matches = matchesIn([entry], name)
+      return finalize(matches.length ? matches : [], name, `${kind}-local-qualified`)
+    }
+    const binding = (entry.bindings ?? []).find((candidate) => candidate.local === qualifier)
+    if (binding) return bindingScope([binding], () => name, `${kind}-qualified-binding`)
+    // A fully qualified module path (e.g. Rust crate::b or Elixir Foo.Bar) can narrow even without
+    // a local alias. Unknown receiver objects fall through to global name matching below.
+    const moduleOutcome = resolveGraphLink(entry, { kind: 'import', target: qualifier }, lookup)
+    if (moduleOutcome.status === 'resolved' || moduleOutcome.status === 'ambiguous') {
+      return bindingScope([{ local: qualifier, module: qualifier }], () => name, `${kind}-module-qualified`)
+    }
+    return finalize(matchesIn(lookup.entries, name), name, `${kind}-symbol`)
   }
+
+  const localMatches = matchesIn([entry], name)
+  if (localMatches.length) return finalize(localMatches, name, `${kind}-local`)
+
+  const bindings = entry.bindings ?? []
+  const explicit = bindings.filter((binding) => binding.local === name)
+  const selected = explicit.length ? explicit : bindings.filter((binding) => binding.local === '*')
+  if (selected.length) {
+    return bindingScope(selected, (binding) => (binding.imported && binding.imported !== '*') ? binding.imported : name, `${kind}-import-binding`)
+  }
+
+  return finalize(matchesIn(lookup.entries, name), name, `${kind}-symbol`)
 }
 
 /** Resolve one raw link from one document. */
@@ -348,7 +418,7 @@ export function resolveGraphLink(
   link: ResolutionLink,
   lookup: ResolverLookup,
 ): ResolutionOutcome {
-  if (link.kind === 'call' || link.kind === 'type') return resolveSymbolReference(link, lookup)
+  if (link.kind === 'call' || link.kind === 'type') return resolveSymbolReference(entry, link, lookup)
   const asset = resolveAsset(entry, link.target)
   if (asset) return asset
   const ext = (entry.ext ?? extensionOfSource(entry.source) ?? '').toLowerCase()

@@ -177,6 +177,11 @@ in the dataset manifest, filters held-out collections, and raises named stale/mi
 metrics/provider, DocLang/code-aligned recall generation, representation/graph-context ablation arms,
 snapshot/test-set/reviewer/held-out identity evidence and durable graph-quality/recall artifacts.
 
+**Module-qualified resolution (2026-12-25):** call/type links carry local qualifiers and structure
+bindings (import aliases, namespace/module imports, Rust `use`, Elixir aliases, Bash `source`);
+resolution prefers local symbols and binding-scoped modules before global name matching, preserving
+named ambiguous/unresolved diagnostics, pending-link re-resolution and tombstones.
+
 **Closeout evidence validator (2026-12-25):** `tools/validate-graph-eval-evidence.mjs` validates the
 staged graph-quality and engineer-knowledge recall evidence and prints the issue #506 summary; see the
 knowledge-graph reference for the exact post-backfill commands and expected summary format.

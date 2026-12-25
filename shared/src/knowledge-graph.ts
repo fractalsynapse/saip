@@ -97,7 +97,7 @@ export interface KnowledgeGraphDiagnostic {
   collection: string
   adapter: 'doclang' | 'code-ast'
   observation_id: string
-  link?: { kind: string; target: string; syntax?: string; names?: string[] }
+  link?: { kind: string; target: string; label?: string; syntax?: string; names?: string[] }
   rule?: string
   candidates?: string[]
 }

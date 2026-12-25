@@ -42,6 +42,17 @@ export interface ImportEdge {
 }
 
 /** A call expression reference extracted from an AST. */
+export interface ImportBinding {
+  /** Local name bound in this document. '*' is a wildcard/import-all binding. */
+  local: string
+  /** Imported symbol name; '*' for namespace/module bindings, absent for a module import. */
+  imported?: string
+  /** Module specifier/path the binding was imported from. */
+  module: string
+  /** Import syntax that produced the binding. */
+  syntax?: string
+}
+
 export interface CodeCallReference {
   /** Callee name (last symbol segment). */
   name: string
@@ -55,6 +66,8 @@ export interface CodeCallReference {
 export interface CodeTypeReference {
   /** Referenced type name. */
   name: string
+  /** Module/type qualifier preceding the referenced type (e.g. `Foo` in `Foo.Shape`). */
+  qualifier?: string
   /** Heritage relationship when the grammar distinguishes it. */
   relation?: 'implements' | 'extends'
   /** Character range [start, end) within the processed text. */
@@ -71,6 +84,8 @@ export interface CodeStructureResult {
   calls: CodeCallReference[]
   /** Type references from annotations/heritage clauses (#506). */
   types: CodeTypeReference[]
+  /** Import bindings local name -> module/imported symbol (#506). */
+  bindings: ImportBinding[]
   /** Parser type used: 'tree-sitter' for AST, 'none' for unsupported. */
   parser: 'heuristic' | 'tree-sitter' | 'none'
   /** Detected language. */
@@ -86,6 +101,7 @@ interface ExtractResult {
   imports: ImportEdge[]
   calls?: CodeCallReference[]
   types?: CodeTypeReference[]
+  bindings?: ImportBinding[]
 }
 
 const TS_LANGS = new Set<CodeLanguage>(['typescript', 'javascript', 'tsx'])
@@ -173,6 +189,14 @@ function lastSegment(value: string): string {
   return value.split('.').pop()?.trim() ?? ''
 }
 
+function pushBinding(bindings: ImportBinding[], seen: Set<string>, binding: ImportBinding): void {
+  if (!binding.local || !binding.module) return
+  const key = `${binding.local}:${binding.imported ?? ''}:${binding.module}`
+  if (seen.has(key)) return
+  seen.add(key)
+  bindings.push(binding)
+}
+
 function countErrorNodes(node: CodeSyntaxNode): number {
   let count = 0
   for (const child of node.children) {
@@ -192,7 +216,7 @@ function stripLanguageMarker(source: string): { source: string; offset: number }
 
 export function extractCodeStructure(source: string, ext: string): CodeStructureResult {
   const language = languageForExtension(ext)
-  if (!language) return { symbols: [], imports: [], calls: [], types: [], parser: 'none', language: 'unknown' }
+  if (!language) return { symbols: [], imports: [], calls: [], types: [], bindings: [], parser: 'none', language: 'unknown' }
 
   const { source: body, offset } = stripLanguageMarker(source)
   const tree = parseCode(language, body)
@@ -215,6 +239,7 @@ export function extractCodeStructure(source: string, ext: string): CodeStructure
     imports: result.imports,
     calls: (result.calls ?? []).sort((a, b) => a.char_range[0] - b.char_range[0] || a.name.localeCompare(b.name)),
     types: (result.types ?? []).sort((a, b) => a.char_range[0] - b.char_range[0] || a.name.localeCompare(b.name)),
+    bindings: result.bindings ?? [],
     parser: 'tree-sitter',
     language: name,
     parser_version: parserVersionFor(language),
@@ -229,10 +254,12 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
   const imports: ImportEdge[] = []
   const calls: CodeCallReference[] = []
   const types: CodeTypeReference[] = []
+  const bindings: ImportBinding[] = []
   const seenSymbols = new Set<string>()
   const seenImports = new Set<string>()
   const seenCalls = new Set<string>()
   const seenTypes = new Set<string>()
+  const seenBindings = new Set<string>()
 
   const symbolParentFor = (node: CodeSyntaxNode): string | undefined =>
     nearestSymbolAncestor(node.parent, ['class_declaration', 'class', 'class_expression', 'function_declaration', 'function_expression', 'arrow_function'])
@@ -268,7 +295,10 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
     } else if (node.type === 'import_statement') {
       const source = field(node, 'source')
       const moduleName = source ? text(source).replace(/^['"]|['"]$/g, '') : ''
-      if (moduleName) pushImport(imports, seenImports, { module: moduleName, names: tsImportNames(node), char_range: rangeOf(node, offset), kind: 'import' })
+      if (moduleName) {
+        pushImport(imports, seenImports, { module: moduleName, names: tsImportNames(node), char_range: rangeOf(node, offset), kind: 'import' })
+        for (const binding of tsImportBindings(node, moduleName)) pushBinding(bindings, seenBindings, { ...binding, syntax: 'import' })
+      }
     } else if (node.type === 'export_statement') {
       const source = field(node, 'source')
       const moduleName = source ? text(source).replace(/^['"]|['"]$/g, '') : ''
@@ -278,7 +308,13 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
       const args = field(node, 'arguments')
       if (fn && text(fn).trim() === 'require' && args) {
         const stringNode = args.namedChildren.find((child) => child.type === 'string')
-        if (stringNode) pushImport(imports, seenImports, { module: text(stringNode).replace(/^['"]|['"]$/g, ''), names: [], char_range: rangeOf(node, offset), kind: 'require' })
+        if (stringNode) {
+          const moduleName = text(stringNode).replace(/^['"]|['"]$/g, '')
+          pushImport(imports, seenImports, { module: moduleName, names: [], char_range: rangeOf(node, offset), kind: 'require' })
+          const declarator = nearestAncestor(node.parent, ['variable_declarator'])
+          const local = declarator ? field(declarator, 'name') : undefined
+          if (local?.type === 'identifier') pushBinding(bindings, seenBindings, { local: text(local).trim(), imported: '*', module: moduleName, syntax: 'require' })
+        }
       } else if (fn) {
         let name: string | undefined
         let receiver: string | undefined
@@ -299,7 +335,10 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
       if (!isDeclarationName) {
         const clause = nearestAncestor(node.parent, ['implements_clause', 'extends_type_clause', 'extends_clause', 'class_heritage'])
         const relation = clause?.type === 'implements_clause' ? 'implements' : clause ? 'extends' : undefined
-        pushType(types, seenTypes, { name: text(node).trim(), ...(relation ? { relation } : {}), char_range: rangeOf(node, offset) })
+        const qualifiedParent = nearestAncestor(node.parent, ['nested_type_identifier', 'qualified_name'])
+        const qualifiedText = qualifiedParent ? text(qualifiedParent).trim() : ''
+        const qualifier = qualifiedText.endsWith(`.${text(node).trim()}`) ? qualifiedText.slice(0, -text(node).trim().length - 1) : undefined
+        pushType(types, seenTypes, { name: text(node).trim(), ...(qualifier ? { qualifier } : {}), ...(relation ? { relation } : {}), char_range: rangeOf(node, offset) })
       }
     }
 
@@ -307,7 +346,28 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
   }
   walk(root)
 
-  return { symbols, imports, calls, types }
+  return { symbols, imports, calls, types, bindings }
+}
+
+function tsImportBindings(node: CodeSyntaxNode, moduleName: string): ImportBinding[] {
+  const bindings: ImportBinding[] = []
+  const add = (local: string, imported?: string) => { if (local) bindings.push({ local, ...(imported ? { imported } : {}), module: moduleName }) }
+  for (const clause of directNamed(node, 'import_clause').flatMap((c) => c.namedChildren)) {
+    if (clause.type === 'identifier') add(text(clause).trim(), text(clause).trim())
+    if (clause.type === 'namespace_import') {
+      const name = clause.namedChildren.find((child) => child.type === 'identifier')
+      if (name) add(text(name).trim(), '*')
+    }
+    if (clause.type === 'named_imports') {
+      for (const spec of clause.namedChildren) {
+        if (spec.type !== 'import_specifier') continue
+        const imported = field(spec, 'name') ?? spec.namedChildren[0]
+        const alias = field(spec, 'alias')
+        if (imported) add(alias ? text(alias).trim() : text(imported).trim(), text(imported).trim())
+      }
+    }
+  }
+  return bindings
 }
 
 function tsImportNames(node: CodeSyntaxNode): string[] {
@@ -346,32 +406,42 @@ function extractPython(root: CodeSyntaxNode, offset: number): ExtractResult {
   const imports: ImportEdge[] = []
   const calls: CodeCallReference[] = []
   const types: CodeTypeReference[] = []
+  const bindings: ImportBinding[] = []
   const seenSymbols = new Set<string>()
   const seenImports = new Set<string>()
   const seenCalls = new Set<string>()
   const seenTypes = new Set<string>()
+  const seenBindings = new Set<string>()
 
   const addTypeNames = (node: CodeSyntaxNode | null, relation?: 'extends') => {
     if (!node) return
-    const names = new Set<string>()
+    const found: Array<{ name: string; qualifier?: string }> = []
+    const seen = new Set<string>()
+    const remember = (name: string, qualifier?: string) => {
+      const clean = name.trim()
+      if (!clean || seen.has(`${qualifier ?? ''}.${clean}`)) return
+      seen.add(`${qualifier ?? ''}.${clean}`)
+      found.push({ name: clean, ...(qualifier ? { qualifier } : {}) })
+    }
     const visit = (current: CodeSyntaxNode): void => {
       if (current.type === 'dotted_name') {
         const ids = descendants(current, ['identifier'])
-        if (ids.length) names.add(text(ids[ids.length - 1]).trim())
+        if (ids.length) remember(text(ids[ids.length - 1]), ids.slice(0, -1).map((id) => text(id).trim()).join('.'))
         return
       }
       if (current.type === 'attribute') {
         const attr = field(current, 'attribute') ?? current.namedChildren.find((child) => child.type === 'identifier')
-        if (attr) names.add(text(attr).trim())
+        const object = field(current, 'object')
+        if (attr) remember(text(attr), object ? text(object).trim() : undefined)
         return
       }
-      if (current.type === 'identifier') { names.add(text(current).trim()); return }
+      if (current.type === 'identifier') { remember(text(current)); return }
       for (const child of current.namedChildren) visit(child)
     }
     visit(node)
-    for (const name of names) {
-      if (!name || PYTHON_BUILTIN_TYPES.has(name)) continue
-      pushType(types, seenTypes, { name, ...(relation ? { relation } : {}), char_range: rangeOf(node, offset) })
+    for (const item of found) {
+      if (PYTHON_BUILTIN_TYPES.has(item.name)) continue
+      pushType(types, seenTypes, { name: item.name, ...(item.qualifier ? { qualifier: item.qualifier } : {}), ...(relation ? { relation } : {}), char_range: rangeOf(node, offset) })
     }
   }
 
@@ -421,18 +491,41 @@ function extractPython(root: CodeSyntaxNode, offset: number): ExtractResult {
       addTypeNames(node)
     } else if (node.type === 'import_statement') {
       for (const part of text(node).replace(/^import\s+/, '').split(',')) {
-        const name = part.trim().split(/\s+as\s+/)[0]?.trim()
-        if (name) pushImport(imports, seenImports, { module: name, names: [], char_range: rangeOf(node, offset), kind: 'import' })
+        const raw = part.trim()
+        const [modulePart, alias] = raw.split(/\s+as\s+/)
+        const moduleName = modulePart?.trim()
+        if (moduleName) {
+          pushImport(imports, seenImports, { module: moduleName, names: [], char_range: rangeOf(node, offset), kind: 'import' })
+          pushBinding(bindings, seenBindings, { local: alias?.trim() || moduleName.split('.')[0], imported: '*', module: moduleName, syntax: 'import' })
+        }
       }
     } else if (node.type === 'import_from_statement') {
       const moduleNode = field(node, 'module_name')
       const moduleName = moduleNode ? text(moduleNode).trim() : ''
-      if (moduleName) pushImport(imports, seenImports, { module: moduleName, names: pythonImportNames(node), char_range: rangeOf(node, offset), kind: 'import' })
+      if (moduleName) {
+        pushImport(imports, seenImports, { module: moduleName, names: pythonImportNames(node), char_range: rangeOf(node, offset), kind: 'import' })
+        for (const binding of pythonImportBindings(node, moduleName)) pushBinding(bindings, seenBindings, binding)
+      }
     }
     for (const child of node.namedChildren) walk(child)
   }
   walk(root)
-  return { symbols, imports, calls, types }
+  return { symbols, imports, calls, types, bindings }
+}
+
+function pythonImportBindings(node: CodeSyntaxNode, moduleName: string): ImportBinding[] {
+  const match = /\bimport\s+([\s\S]+)$/.exec(text(node))
+  if (!match) return []
+  const bindings: ImportBinding[] = []
+  for (const part of match[1].replace(/[()]/g, '').split(',')) {
+    const raw = part.trim()
+    if (!raw) continue
+    const [importedPart, alias] = raw.split(/\s+as\s+/)
+    const imported = importedPart?.trim()
+    if (!imported) continue
+    bindings.push({ local: alias?.trim() || (imported === '*' ? '*' : imported), imported: imported === '*' ? '*' : imported, module: moduleName, syntax: 'import' })
+  }
+  return bindings
 }
 
 const PYTHON_BUILTIN_TYPES = new Set(['str', 'int', 'float', 'bool', 'bytes', 'bytearray', 'complex', 'list', 'dict', 'set', 'tuple', 'frozenset', 'object', 'type', 'None', 'Any', 'Optional', 'List', 'Dict', 'Set', 'Tuple', 'Union', 'Sequence', 'Mapping', 'Iterable', 'Callable'])
@@ -457,10 +550,12 @@ function extractElixir(root: CodeSyntaxNode, offset: number): ExtractResult {
   const imports: ImportEdge[] = []
   const calls: CodeCallReference[] = []
   const types: CodeTypeReference[] = []
+  const bindings: ImportBinding[] = []
   const seenSymbols = new Set<string>()
   const seenImports = new Set<string>()
   const seenCalls = new Set<string>()
   const seenTypes = new Set<string>()
+  const seenBindings = new Set<string>()
   const skipCalls = new Set(['def', 'defp', 'defmacro', 'defmacrop', 'defmodule', 'alias', 'import', 'use', 'require', 'type', 'typep', 'opaque', 'spec', 'callback', 'doc', 'moduledoc'])
   const inTypeContext = (node: CodeSyntaxNode): boolean => {
     let current = node.parent
@@ -516,6 +611,15 @@ function extractElixir(root: CodeSyntaxNode, offset: number): ExtractResult {
       }
       if (['alias', 'import', 'use', 'require'].includes(name) && firstArgText) {
         pushImport(imports, seenImports, { module: firstArgText, names: [], char_range: rangeOf(node, offset), kind: name === 'alias' ? 'alias' : 'import' })
+        const raw = text(node)
+        const moduleMatch = /^(?:alias|import|use|require)\s+([A-Za-z0-9_.]+)/.exec(raw)
+        const moduleName = moduleMatch?.[1] ?? firstArgText
+        const aliasMatch = /\bas:\s*([A-Za-z_][A-Za-z0-9_]*)/.exec(raw)
+        if (name === 'alias') {
+          pushBinding(bindings, seenBindings, { local: aliasMatch?.[1] ?? moduleName.split('.').pop() ?? moduleName, imported: '*', module: moduleName, syntax: 'alias' })
+        } else if (name === 'import' || name === 'use') {
+          pushBinding(bindings, seenBindings, { local: '*', imported: '*', module: moduleName, syntax: name })
+        }
       }
       if (['type', 'typep', 'opaque'].includes(name) && args) {
         const typeName = args.descendantsOfType(['identifier'])[0]
@@ -526,7 +630,7 @@ function extractElixir(root: CodeSyntaxNode, offset: number): ExtractResult {
       if (segment && !skipCalls.has(segment) && !isDefinitionHead(node) && !isAttributeHead(node)) {
         const receiverText = targetText.includes('.') ? targetText.slice(0, targetText.lastIndexOf('.')).trim() : undefined
         if (inTypeContext(node)) {
-          pushType(types, seenTypes, { name: segment, char_range: rangeOf(node, offset) })
+          pushType(types, seenTypes, { name: segment, ...(receiverText ? { qualifier: receiverText } : {}), char_range: rangeOf(node, offset) })
         } else {
           pushCall(calls, seenCalls, { name: segment, ...(receiverText ? { receiver: receiverText } : {}), char_range: rangeOf(node, offset) })
         }
@@ -535,7 +639,7 @@ function extractElixir(root: CodeSyntaxNode, offset: number): ExtractResult {
     for (const child of node.namedChildren) walk(child, parentModule)
   }
   walk(root)
-  return { symbols, imports, calls, types }
+  return { symbols, imports, calls, types, bindings }
 }
 
 // ─── Rust ────────────────────────────────────────────────────────────────────
@@ -545,10 +649,12 @@ function extractRust(root: CodeSyntaxNode, offset: number): ExtractResult {
   const imports: ImportEdge[] = []
   const calls: CodeCallReference[] = []
   const types: CodeTypeReference[] = []
+  const bindings: ImportBinding[] = []
   const seenSymbols = new Set<string>()
   const seenImports = new Set<string>()
   const seenCalls = new Set<string>()
   const seenTypes = new Set<string>()
+  const seenBindings = new Set<string>()
 
   const containerParent = (node: CodeSyntaxNode): string | undefined => {
     const impl = nearestAncestor(node.parent, ['impl_item'])
@@ -600,7 +706,10 @@ function extractRust(root: CodeSyntaxNode, offset: number): ExtractResult {
         let relation: 'implements' | undefined
         const traitNode = parent?.type === 'impl_item' ? field(parent, 'trait') : null
         if (traitNode && traitNode.startIndex === node.startIndex && traitNode.endIndex === node.endIndex) relation = 'implements'
-        pushType(types, seenTypes, { name: text(node).trim(), ...(relation ? { relation } : {}), char_range: rangeOf(node, offset) })
+        const scopedParent = nearestAncestor(node.parent, ['scoped_type_identifier'])
+        const scopedText = scopedParent ? text(scopedParent).trim() : ''
+        const qualifier = scopedText.endsWith(`::${text(node).trim()}`) ? scopedText.slice(0, -text(node).trim().length - 2) : undefined
+        pushType(types, seenTypes, { name: text(node).trim(), ...(qualifier ? { qualifier } : {}), ...(relation ? { relation } : {}), char_range: rangeOf(node, offset) })
       }
     }
     else if (node.type === 'use_declaration') {
@@ -610,12 +719,25 @@ function extractRust(root: CodeSyntaxNode, offset: number): ExtractResult {
         const moduleName = brace ? brace[1].trim() : raw
         const names = brace ? brace[2].split(',').map((part) => part.trim().split(/\s+as\s+/)[0].trim()).filter(Boolean) : [raw.split('::').pop() ?? raw]
         pushImport(imports, seenImports, { module: moduleName, names, char_range: rangeOf(node, offset), kind: 'use' })
+        if (brace) {
+          for (const part of brace[2].split(',')) {
+            const [importedPart, alias] = part.trim().split(/\s+as\s+/)
+            const imported = importedPart?.trim()
+            if (!imported) continue
+            pushBinding(bindings, seenBindings, { local: alias?.trim() || (imported === '*' ? '*' : imported), ...(imported !== '*' ? { imported } : {}), module: moduleName, syntax: 'use' })
+          }
+        } else {
+          const [pathPart, alias] = raw.split(/\s+as\s+/)
+          const segments = (pathPart ?? raw).split('::').filter(Boolean)
+          const last = segments[segments.length - 1] ?? ''
+          if (last) pushBinding(bindings, seenBindings, { local: alias?.trim() || (last === '*' ? '*' : last), ...(alias ? { imported: last } : {}), module: pathPart ?? raw, syntax: 'use' })
+        }
       }
     }
     for (const child of node.namedChildren) walk(child)
   }
   walk(root)
-  return { symbols, imports, calls, types }
+  return { symbols, imports, calls, types, bindings }
 }
 
 // ─── Bash ────────────────────────────────────────────────────────────────────
@@ -625,10 +747,12 @@ function extractBash(root: CodeSyntaxNode, offset: number): ExtractResult {
   const imports: ImportEdge[] = []
   const calls: CodeCallReference[] = []
   const types: CodeTypeReference[] = []
+  const bindings: ImportBinding[] = []
   const seenSymbols = new Set<string>()
   const seenImports = new Set<string>()
   const seenCalls = new Set<string>()
   const seenTypes = new Set<string>()
+  const seenBindings = new Set<string>()
 
   const parentFunction = (node: CodeSyntaxNode): string | undefined => nearestSymbolAncestor(node.parent, ['function_definition'])
 
@@ -644,7 +768,10 @@ function extractBash(root: CodeSyntaxNode, offset: number): ExtractResult {
       if (commandName === 'source' || commandName === '.') {
         const argument = node.childForFieldName('argument') ?? node.namedChildren.find((child) => child.type === 'word' || child.type === 'string' || child.type === 'concatenation')
         const target = argument ? text(argument).replace(/^['"]|['"]$/g, '').trim() : ''
-        if (target) pushImport(imports, seenImports, { module: target, names: [], char_range: rangeOf(node, offset), kind: 'source' })
+        if (target) {
+          pushImport(imports, seenImports, { module: target, names: [], char_range: rangeOf(node, offset), kind: 'source' })
+          pushBinding(bindings, seenBindings, { local: '*', imported: '*', module: target, syntax: 'source' })
+        }
       } else if (commandName && !BASH_BUILTINS.has(commandName)) {
         pushCall(calls, seenCalls, { name: commandName, char_range: rangeOf(node, offset) })
       }
@@ -652,7 +779,7 @@ function extractBash(root: CodeSyntaxNode, offset: number): ExtractResult {
     for (const child of node.namedChildren) walk(child)
   }
   walk(root)
-  return { symbols, imports, calls, types }
+  return { symbols, imports, calls, types, bindings }
 }
 
 const BASH_BUILTINS = new Set(['source', '.', 'echo', 'printf', 'cd', 'export', 'local', 'readonly', 'declare', 'typeset', 'unset', 'set', 'shift', 'test', '[', '[[', 'true', 'false', 'exit', 'return', 'read', 'eval', 'exec', 'command', 'builtin', 'trap', 'alias', 'unalias', 'umask', 'wait', 'kill', 'jobs', 'bg', 'fg', 'pwd', 'for', 'while', 'if', 'then', 'else', 'elif', 'fi', 'case', 'esac', 'do', 'done', 'function'])
