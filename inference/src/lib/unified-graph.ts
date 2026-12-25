@@ -276,9 +276,11 @@ export async function buildUnifiedKnowledgeGraph(
         .filter((node: any) => SYMBOL_TYPES.has(node.type) && node.title)
         .map((node: any) => ({ name: String(node.title), kind: String(node.type), node_id: `node:${entry.id}:${String(node.id)}` }))
       : []
-    return { id: entry.id, source: entry.source, ...(context.ext ? { ext: context.ext } : {}), assets: context.assets, ...(symbols.length ? { symbols } : {}) }
+    const bindings = Array.isArray(context.structure?.bindings) ? context.structure!.bindings : []
+    return { id: entry.id, source: entry.source, ...(context.ext ? { ext: context.ext } : {}), assets: context.assets, ...(symbols.length ? { symbols } : {}), ...(bindings.length ? { bindings } : {}) }
   })
   const lookup = createResolver(resolutionDocuments)
+  const resolutionDocumentById = new Map(resolutionDocuments.map((document) => [document.id, document]))
 
   const previousObservations = new Map<string, KnowledgeGraphObservation>()
   if (reuse && previous) {
@@ -398,7 +400,7 @@ export async function buildUnifiedKnowledgeGraph(
         // Resolve every link emitted by this observation against the selected member set.
         for (const link of spec.links) {
           const outcome = resolveGraphLink(
-            { id: entry.id, source: entry.source, ...(ext ? { ext } : {}), assets: context.assets },
+            resolutionDocumentById.get(entry.id) ?? { id: entry.id, source: entry.source, ...(ext ? { ext } : {}), assets: context.assets },
             { kind: link.kind, target: link.target, ...(link.label ? { label: link.label } : {}), ...(link.names ? { names: link.names } : {}), ...(link.syntax ? { syntax: link.syntax } : {}) },
             lookup,
           )
@@ -407,7 +409,7 @@ export async function buildUnifiedKnowledgeGraph(
           const addResolutionDiagnostic = (code: string, message: string, severity: 'error' | 'warning' | 'info' = 'warning', candidates?: string[]) => {
             const full: KnowledgeGraphDiagnostic = {
               code, message, severity, document_id: entry.id, source: entry.source, collection, adapter: spec.adapter, observation_id: obsId,
-              link: { kind: link.kind, target: link.target, ...(link.syntax ? { syntax: link.syntax } : {}), ...(link.names ? { names: link.names } : {}) },
+              link: { kind: link.kind, target: link.target, ...(link.label ? { label: link.label } : {}), ...(link.syntax ? { syntax: link.syntax } : {}), ...(link.names ? { names: link.names } : {}) },
               rule: outcome.rule, ...(candidates?.length ? { candidates } : {}),
             }
             state.diagnostics.push(full); diagnostics.push(full); state.observation.diagnostics.push(full)

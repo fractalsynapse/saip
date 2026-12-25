@@ -82,7 +82,7 @@ function derivePendingLinks(graph: KnowledgeGraph): PendingGraphLink[] {
       document_id: diagnostic.document_id,
       source: diagnostic.source,
       source_node: sourceNode,
-      link: { kind: link.kind, target: link.target, ...(link.syntax ? { syntax: link.syntax } : {}), ...(link.names ? { names: link.names } : {}) },
+      link: { kind: link.kind, target: link.target, ...(link.label ? { label: link.label } : {}), ...(link.syntax ? { syntax: link.syntax } : {}), ...(link.names ? { names: link.names } : {}) },
       code: diagnostic.code,
       ...(diagnostic.rule ? { rule: diagnostic.rule } : {}),
       first_seen_at: graph.generated_at,
