@@ -104,14 +104,38 @@ function contentDigest(graph: KnowledgeGraph): string {
   return sha256(JSON.stringify(graph, (key, value) => TIMESTAMP_FIELDS.has(key) ? undefined : value))
 }
 
-function derivePendingLinks(graph: KnowledgeGraph): PendingGraphLink[] {
+const PENDING_EDGE_TYPES = new Set(['imports', 'references', 'asset', 'calls', 'extends', 'implements'])
+
+function buildPendingEdgeLookup(edges: KnowledgeGraphEdge[]): Map<string, KnowledgeGraphEdge> {
+  const lookup = new Map<string, KnowledgeGraphEdge>()
+  for (const edge of edges) {
+    if (!edge.target || !PENDING_EDGE_TYPES.has(edge.type)) continue
+    for (const observationId of edge.observation_ids) {
+      const key = `${observationId}\u0000${edge.target}`
+      if (!lookup.has(key)) lookup.set(key, edge)
+    }
+  }
+  return lookup
+}
+
+function buildResolvedEdgeLookup(edges: KnowledgeGraphEdge[]): Map<string, KnowledgeGraphEdge> {
+  const lookup = new Map<string, KnowledgeGraphEdge>()
+  for (const edge of edges) {
+    if (!edge.target || edge.to.startsWith('external:') || !PENDING_EDGE_TYPES.has(edge.type)) continue
+    const key = `${edge.from}\u0000${edge.target}`
+    if (!lookup.has(key)) lookup.set(key, edge)
+  }
+  return lookup
+}
+
+function derivePendingLinks(
+  graph: KnowledgeGraph,
+  edgeLookup: Map<string, KnowledgeGraphEdge> = buildPendingEdgeLookup(graph.edges),
+): PendingGraphLink[] {
   const pending = new Map<string, PendingGraphLink>()
   for (const diagnostic of graph.diagnostics) {
     if (!diagnostic.link?.target) continue
-    const edge = graph.edges.find((candidate) =>
-      candidate.observation_ids.includes(diagnostic.observation_id)
-      && candidate.target === diagnostic.link!.target
-      && (candidate.type === 'imports' || candidate.type === 'references' || candidate.type === 'asset' || candidate.type === 'calls' || candidate.type === 'extends' || candidate.type === 'implements'))
+    const edge = edgeLookup.get(`${diagnostic.observation_id}\u0000${diagnostic.link.target}`)
     const sourceNode = edge?.from ?? `doc:${diagnostic.document_id}`
     const link = diagnostic.link
     const id = `pending:${diagnostic.observation_id}:${link.kind}:${link.target}:${(link.names ?? []).join(',')}`
@@ -133,12 +157,12 @@ function derivePendingLinks(graph: KnowledgeGraph): PendingGraphLink[] {
   return [...pending.values()].sort((a, b) => a.id.localeCompare(b.id))
 }
 
-function resolvedEdgeFor(graph: KnowledgeGraph, pending: PendingGraphLink): KnowledgeGraphEdge | undefined {
-  return graph.edges.find((edge) =>
-    edge.from === pending.source_node
-    && edge.target === pending.link.target
-    && !edge.to.startsWith('external:')
-    && (edge.type === 'imports' || edge.type === 'references' || edge.type === 'asset' || edge.type === 'calls' || edge.type === 'extends' || edge.type === 'implements'))
+function resolvedEdgeFor(
+  graph: KnowledgeGraph,
+  pending: PendingGraphLink,
+  edgeLookup: Map<string, KnowledgeGraphEdge> = buildResolvedEdgeLookup(graph.edges),
+): KnowledgeGraphEdge | undefined {
+  return edgeLookup.get(`${pending.source_node}\u0000${pending.link.target}`)
 }
 
 function mergePreviousGraph(
@@ -222,16 +246,19 @@ function mergePreviousGraph(
 
   const priorPending = previous.pending_links?.length ? previous.pending_links : derivePendingLinks(previous)
   const priorPendingById = new Map(priorPending.map((pending) => [pending.id, pending]))
-  const currentPending = derivePendingLinks(current).map((pending) => {
+  const currentPending = derivePendingLinks(current, buildPendingEdgeLookup(current.edges)).map((pending) => {
     const prior = priorPendingById.get(pending.id)
     return prior ? { ...pending, first_seen_at: prior.first_seen_at } : pending
   })
   const currentPendingIds = new Set(currentPending.map((pending) => pending.id))
   const reResolved: ReResolvedGraphLink[] = []
+  const resolvedEdgeLookup = priorPending.some((prior) => !currentPendingIds.has(prior.id))
+    ? buildResolvedEdgeLookup(current.edges)
+    : undefined
   for (const prior of priorPending) {
     if (currentPendingIds.has(prior.id)) continue
     if (!currentObservationIds.has(prior.observation_id)) continue
-    const edge = resolvedEdgeFor(current, prior)
+    const edge = resolvedEdgeFor(current, prior, resolvedEdgeLookup)
     if (!edge) continue
     reResolved.push({ ...prior, last_attempt_at: now.toISOString(), resolved_at: now.toISOString(), resolved_to: edge.to })
   }
