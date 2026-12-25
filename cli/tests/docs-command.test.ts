@@ -18,7 +18,7 @@ describe('saip docs command', () => {
     expect(spec).toMatchObject({ name: 'docs', positional: '<action>' })
     const flags = (spec?.options ?? []).map((option) => option.flag)
     expect(flags).toEqual(expect.arrayContaining([
-      '--comparison <path>', '--batch-size <n>', '--dry-run', '--provider <name>',
+      '--comparison <path>', '--batch-size <n>', '--dry-run', '--provider <name>', '--rebuild',
     ]))
     expect(spec?.allowUnknownOptions).toBe(true)
   })

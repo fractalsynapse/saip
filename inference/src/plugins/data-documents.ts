@@ -33,6 +33,7 @@ import {
   type LibraryDefinition,
   type LibraryIndex,
   type LibraryManifest,
+  type KnowledgeGraph,
 } from '@saip/shared'
 import type {
   ChunkerContribution,
@@ -47,6 +48,10 @@ import {
 import { extractDocumentGraph, isCodeGraphFile, rebuildDocumentStructure, summarizeDocumentStructure } from '../lib/structure-extractor.js'
 import { collectionGraphKey, rebuildCollectionGraph, type GraphDocumentEntry } from '../lib/collection-graph.js'
 import { ReprocessPreviewError, type ReprocessPreview } from '../lib/reprocess-types.js'
+import {
+  listUnifiedGraphSnapshots, materializeUnifiedKnowledgeGraph, readUnifiedGraphSnapshot,
+  readUnifiedKnowledgeGraph, type UnifiedGraphSnapshotMeta,
+} from '../lib/unified-graph-store.js'
 
 /** Filters a document's index entry against a library's selector clause. */
 function inLibrary(entry: DocIndexEntry, filter?: LibraryDefinition['filter']): boolean {
@@ -330,6 +335,7 @@ export class DataDocumentsService extends Service {
     // leaves deeper routes open). These records are what a training job reads.
     if (this.cfg.authMiddleware) (this.app as any).use('/v1/data/documents/*', this.cfg.authMiddleware)
     if (this.cfg.authMiddleware) (this.app as any).use('/v1/data/collections/*', this.cfg.authMiddleware)
+    if (this.cfg.authMiddleware) (this.app as any).use('/v1/data/graph/*', this.cfg.authMiddleware)
     this.app.post('/v1/data/documents', (c) => this.create(c))
     this.app.get('/v1/data/documents', (c) => this.list(c))
     this.app.post('/v1/data/documents/:id/render', (c) => this.renderDocument(c))
@@ -339,6 +345,11 @@ export class DataDocumentsService extends Service {
     this.app.get('/v1/data/collections/:name/status', (c) => this.collectionStatus(c))
     this.app.get('/v1/data/collections/:name/graph', (c) => this.collectionGraph(c))
     this.app.post('/v1/data/collections/:name/sync', (c) => this.syncCollection(c))
+    if (this.cfg.authMiddleware) (this.app as any).get('/v1/data/graph', this.cfg.authMiddleware, (c: any) => this.unifiedGraph(c))
+    else this.app.get('/v1/data/graph', (c) => this.unifiedGraph(c))
+    this.app.get('/v1/data/graph/snapshots', (c) => this.unifiedGraphSnapshots(c))
+    this.app.get('/v1/data/graph/snapshots/:id', (c) => this.unifiedGraphSnapshot(c))
+    this.app.post('/v1/data/graph/rebuild', (c) => this.rebuildUnifiedGraphRoute(c))
   }
 
   /**
@@ -1716,6 +1727,74 @@ export class DataDocumentsService extends Service {
       }
     } catch { /* a corrupt graph is reported as absent; training does not depend on this summary */ }
     return c.json({ ...status, ...(graph ? { graph } : {}) }, 200)
+  }
+
+  /** Materialize the unified DocLang + AST graph across knowledge collections (#506). */
+  async rebuildUnifiedGraph(
+    collections?: string[],
+    options: { snapshot?: boolean } = {},
+  ): Promise<KnowledgeGraph> {
+    const selected = collections?.length ? [...new Set(collections)] : [...this.knowledgeCollections.keys()]
+    for (const name of selected) {
+      if (!this.knowledgeCollections.has(name)) throw new Error(`unknown collection: ${name}`)
+    }
+    const index = await this.readIndex()
+    return materializeUnifiedKnowledgeGraph(
+      this.cfg.storage,
+      Object.values(index.documents) as GraphDocumentEntry[],
+      { collections: selected.sort(), ...(options.snapshot !== undefined ? { snapshot: options.snapshot } : {}) },
+    )
+  }
+
+  async unifiedGraphStatus(): Promise<{
+    materialized: boolean
+    snapshot_id?: string
+    previous_snapshot_id?: string
+    generated_at?: string
+    collections?: string[]
+    summary?: KnowledgeGraph['summary']
+    snapshots?: UnifiedGraphSnapshotMeta[]
+  }> {
+    const graph = await readUnifiedKnowledgeGraph(this.cfg.storage)
+    const snapshots = await listUnifiedGraphSnapshots(this.cfg.storage)
+    if (!graph) return { materialized: false, snapshots }
+    return {
+      materialized: true,
+      ...(graph.snapshot_id ? { snapshot_id: graph.snapshot_id } : {}),
+      ...(graph.previous_snapshot_id ? { previous_snapshot_id: graph.previous_snapshot_id } : {}),
+      generated_at: graph.generated_at,
+      collections: graph.collections,
+      summary: graph.summary,
+      snapshots,
+    }
+  }
+
+  private async unifiedGraph(c: any) {
+    const graph = await readUnifiedKnowledgeGraph(this.cfg.storage)
+    if (!graph) return c.json({ error: { message: 'unified knowledge graph has not been materialized', code: 'graph_not_materialized' } }, 404)
+    return c.json(graph)
+  }
+
+  private async unifiedGraphSnapshots(c: any) {
+    return c.json({ snapshots: await listUnifiedGraphSnapshots(this.cfg.storage) })
+  }
+
+  private async unifiedGraphSnapshot(c: any) {
+    const graph = await readUnifiedGraphSnapshot(this.cfg.storage, c.req.param('id'))
+    if (!graph) return c.json({ error: { message: 'snapshot not found', code: 'not_found' } }, 404)
+    return c.json(graph)
+  }
+
+  private async rebuildUnifiedGraphRoute(c: any) {
+    let body: any = {}
+    try { body = await c.req.json() } catch { body = {} }
+    const collections = Array.isArray(body?.collections) ? body.collections.map(String) : undefined
+    try {
+      const graph = await this.rebuildUnifiedGraph(collections, { ...(body?.snapshot !== undefined ? { snapshot: body.snapshot !== false } : {}) })
+      return c.json({ snapshot_id: graph.snapshot_id, previous_snapshot_id: graph.previous_snapshot_id, summary: graph.summary, generated_at: graph.generated_at })
+    } catch (error) {
+      return c.json({ error: { code: 'graph_rebuild_failed', message: (error as Error).message } }, 400)
+    }
   }
 
   /** Read the durable, collection-level linked graph index (#487). */

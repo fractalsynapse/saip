@@ -6,6 +6,7 @@
  * members (so imports can cross collection boundaries), and merges nodes/edges
  * while retaining an observation record per collection + adapter.
  */
+import { createHash } from 'node:crypto'
 import type { StorageProvider } from '@saip/shared'
 import type {
   KnowledgeGraph,
@@ -37,6 +38,9 @@ interface DocContext {
   assets: DocLangAsset[]
   hash?: string
   ext?: string
+  doclangHash?: string
+  structureHash?: string
+  doclangVersion?: string
 }
 
 interface ObservationState {
@@ -48,9 +52,10 @@ interface ObservationState {
 
 const SYMBOL_TYPES = new Set(['function', 'class', 'method', 'interface', 'type', 'struct', 'enum', 'const', 'macro', 'module'])
 
-function observationId(collection: string, docId: string, adapter: 'doclang' | 'code-ast', hash: string | undefined): string {
-  const digest = (hash ?? 'nohash').replace(/^sha256:/, '').slice(0, 12)
-  return `obs:${collection}:${docId}:${adapter}:${digest}`
+function observationId(collection: string, docId: string, adapter: 'doclang' | 'code-ast', contentHash: string | undefined, parserVersion: string | undefined): string {
+  const content = (contentHash ?? 'nohash').replace(/^sha256:/, '').slice(0, 12)
+  const parser = (parserVersion ?? 'noparser').replace(/[^\w.@-]/g, '_').slice(0, 24)
+  return `obs:${collection}:${docId}:${adapter}:${content}:${parser}`
 }
 
 function externalNodeId(key: string, used: Set<string>): string {
@@ -77,6 +82,7 @@ async function readContext(
     }))
   const doclangKey = typeof manifest.doclang_key === 'string' ? manifest.doclang_key : undefined
   const doclang = doclangKey ? await storage.get(doclangKey) : undefined
+  const doclangVersion = doclang ? /<doclang\b[^>]*\bversion="([^"]+)"/i.exec(doclang)?.[1] : undefined
   let structure: Record<string, any> | undefined
   if (isCodeGraphFile(ext, entry.source)) {
     try {
@@ -88,6 +94,9 @@ async function readContext(
     entry, manifest, ...(structure ? { structure } : {}), ...(doclang !== undefined ? { doclang } : {}), assets,
     ...(entry.hash ?? manifest.hash ? { hash: String(entry.hash ?? manifest.hash) } : {}),
     ...(ext ? { ext } : {}),
+    ...(doclang !== undefined ? { doclangHash: createHash('sha256').update(doclang).digest('hex') } : {}),
+    ...(structure ? { structureHash: createHash('sha256').update(JSON.stringify(structure)).digest('hex') } : {}),
+    ...(doclangVersion ? { doclangVersion } : {}),
   }
 }
 
@@ -169,21 +178,22 @@ export async function buildUnifiedKnowledgeGraph(
       const { entry } = context
       const docNodeId = `doc:${entry.id}`
       const ext = context.ext ?? entry.ext
-      const observationSpecs: Array<{ adapter: 'doclang' | 'code-ast'; parserVersion?: string; nodes: any[]; edges: any[]; links: KnowledgeGraphLink[]; diagnostics: any[] }> = []
+      const observationSpecs: Array<{ adapter: 'doclang' | 'code-ast'; parserVersion?: string; contentHash?: string; nodes: any[]; edges: any[]; links: KnowledgeGraphLink[]; diagnostics: any[] }> = []
       if (context.doclang !== undefined) {
         const adapted = adaptDocLang({ id: entry.id, source: entry.source, ...(ext ? { ext } : {}), ...(context.hash ? { hash: context.hash } : {}) }, context.doclang, context.assets)
-        observationSpecs.push({ adapter: 'doclang', parserVersion: 'doclang@0.11', ...adapted })
+        observationSpecs.push({ adapter: 'doclang', parserVersion: `doclang@${context.doclangVersion ?? '0.11'}`, contentHash: context.doclangHash, ...adapted })
       }
       if (context.structure && isCodeGraphFile(ext, entry.source)) {
         const adapted = adaptAstGraph({ id: entry.id, source: entry.source, ...(ext ? { ext } : {}), ...(context.hash ? { hash: context.hash } : {}) }, context.structure)
-        observationSpecs.push({ adapter: 'code-ast', ...(context.structure.parser_version ? { parserVersion: String(context.structure.parser_version) } : {}), ...adapted })
+        observationSpecs.push({ adapter: 'code-ast', ...(context.structure.parser_version ? { parserVersion: String(context.structure.parser_version) } : {}), contentHash: context.structureHash, ...adapted })
       }
       for (const spec of observationSpecs) {
-        const obsId = observationId(collection, entry.id, spec.adapter, context.hash)
+        const obsId = observationId(collection, entry.id, spec.adapter, spec.contentHash, spec.parserVersion)
         const state: ObservationState = {
           observation: {
             id: obsId, collection, document_id: entry.id, source: entry.source, adapter: spec.adapter,
             ...(spec.parserVersion ? { parser_version: spec.parserVersion } : {}),
+            ...(spec.contentHash ? { content_hash: spec.contentHash } : {}),
             ...(context.hash ? { document_hash: context.hash } : {}),
             observed_at: now.toISOString(), node_ids: [], edge_ids: [], diagnostics: [],
           },

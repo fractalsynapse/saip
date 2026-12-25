@@ -91,7 +91,7 @@ const spec: CommandSpec = {
   name: 'docs',
   description: 'Process document collections through a registered provider',
   positional: '<action>',
-  positionalDescription: 'process, status, backfill-structure or backfill-code-structures, verify-collection followed by collection names, or providers',
+  positionalDescription: 'process, status, backfill-structure or backfill-code-structures, graph, verify-collection followed by collection names, or providers',
   allowUnknownOptions: true,
   options: [
     { flag: '--provider <name>', description: 'Document-operation provider (default: the only registered provider)' },
@@ -120,12 +120,13 @@ const spec: CommandSpec = {
     { flag: '--json', description: 'Output the verification/status report as JSON' },
     { flag: '--out <path>', description: 'Write the verification report JSON to this path' },
     { flag: '--enforce', description: 'Exit nonzero when verification leaves unverified members' },
+    { flag: '--rebuild', description: 'For graph: materialize/update the unified knowledge graph' },
   ],
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => {
     const ui = (ctx as any).ui
     const action = positional?.[0] ?? rawArgs?.[0]
-    if (!action || !['process', 'status', 'backfill-structure', 'backfill-code-structures', 'verify-collection', 'providers'].includes(action)) {
-      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <process|status|backfill-structure|backfill-code-structures|verify-collection|providers> [options]'] })
+    if (!action || !['process', 'status', 'backfill-structure', 'backfill-code-structures', 'graph', 'verify-collection', 'providers'].includes(action)) {
+      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <process|status|backfill-structure|backfill-code-structures|graph|verify-collection|providers> [options]'] })
       return
     }
     const env: Record<string, string | undefined> = mergedShellEnv()
@@ -167,6 +168,25 @@ const spec: CommandSpec = {
       }
       ui?.show({ kind: 'raw', lines: JSON.stringify({ backfill: results }, null, 2).split('\n') })
       process.exitCode = results.some((result) => result.failures?.length) ? 2 : 0
+      return
+    }
+    if (action === 'graph') {
+      const raw = rawArgs?.length ? rawArgs : [...(positional ?? [])]
+      const parsed = parseProviderArgs(raw, { name: 'graph', options: [{ name: 'rebuild', type: 'boolean' }, { name: 'json', type: 'boolean' }] })
+      const collections = parsed.positionals.slice(1)
+      const rebuild = parsed.options.rebuild === true || options.rebuild === true
+      const json = parsed.options.json === true || options.json === true
+      if (rebuild) {
+        const graph = await dataDocuments.rebuildUnifiedGraph(collections.length ? collections : undefined)
+        const report = { snapshot_id: graph.snapshot_id, previous_snapshot_id: graph.previous_snapshot_id, collections: graph.collections, summary: graph.summary, pending_links: graph.pending_links?.length ?? 0, tombstones: graph.tombstones?.length ?? 0 }
+        if (json) ui?.show({ kind: 'raw', lines: JSON.stringify(report, null, 2).split('\n') })
+        else ui?.show({ kind: 'raw', lines: [`unified graph ${graph.snapshot_id ?? '(no snapshot)'}`, `collections: ${graph.collections.join(', ')}`, `documents=${graph.summary.documents} nodes=${graph.summary.nodes} edges=${graph.summary.edges} diagnostics=${graph.summary.diagnostics} pending=${report.pending_links} tombstones=${report.tombstones}`] })
+        return
+      }
+      const status = await dataDocuments.unifiedGraphStatus()
+      if (json) ui?.show({ kind: 'raw', lines: JSON.stringify(status, null, 2).split('\n') })
+      else if (!status.materialized) ui?.show({ kind: 'raw', lines: ['unified graph has not been materialized; run saip docs graph --rebuild'] })
+      else ui?.show({ kind: 'raw', lines: [`unified graph ${status.snapshot_id ?? '(no snapshot)'}`, `collections: ${(status.collections ?? []).join(', ')}`, `documents=${status.summary?.documents} nodes=${status.summary?.nodes} edges=${status.summary?.edges} snapshots=${status.snapshots?.length ?? 0}`] })
       return
     }
     if (action === 'verify-collection') {
