@@ -149,6 +149,9 @@ describe('Docling V2 PDF parser and formatter plugins (#489)', () => {
       { source: 'package.json', ext: '.json' },
       { source: 'feed.xml', ext: '.xml' },
       { source: 'code.py', ext: '.py' },
+      { source: 'notes.txt', ext: '.txt' },
+      { source: 'notes.text', ext: '.text' },
+      { source: 'server.log', ext: '.log' },
     ]) {
       expect(processor.accepts({ ...configured, ...meta }), meta.source).toBe(false)
     }
