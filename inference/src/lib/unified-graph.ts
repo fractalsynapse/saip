@@ -12,6 +12,7 @@ import type {
   KnowledgeGraph,
   KnowledgeGraphDiagnostic,
   KnowledgeGraphEdge,
+  KnowledgeEdgeType,
   KnowledgeGraphNode,
   KnowledgeGraphObservation,
   KnowledgeGraphLink,
@@ -76,6 +77,13 @@ interface ObservationState {
 const SYMBOL_TYPES = new Set(['function', 'class', 'method', 'interface', 'type', 'struct', 'enum', 'const', 'macro', 'module'])
 
 function sha256(value: string): string { return createHash('sha256').update(value).digest('hex') }
+
+function edgeTypeForLink(link: Pick<KnowledgeGraphLink, 'kind' | 'syntax'>): KnowledgeEdgeType {
+  if (link.kind === 'import') return 'imports'
+  if (link.kind === 'call') return 'calls'
+  if (link.kind === 'type') return link.syntax === 'implements' ? 'implements' : link.syntax === 'extends' ? 'extends' : 'references'
+  return 'references'
+}
 
 function observationId(collection: string, docId: string, adapter: 'doclang' | 'code-ast', contentHash: string | undefined, parserVersion: string | undefined): string {
   const content = (contentHash ?? 'nohash').replace(/^sha256:/, '').slice(0, 12)
@@ -259,7 +267,12 @@ export async function buildUnifiedKnowledgeGraph(
 
   const resolutionDocuments: ResolutionDocument[] = members.map((entry) => {
     const context = contexts.get(entry.id)!
-    return { id: entry.id, source: entry.source, ...(context.ext ? { ext: context.ext } : {}), assets: context.assets }
+    const symbols = context.structure && isCodeGraphFile(context.ext, entry.source)
+      ? (context.structure.nodes ?? [])
+        .filter((node: any) => SYMBOL_TYPES.has(node.type) && node.title)
+        .map((node: any) => ({ name: String(node.title), kind: String(node.type), node_id: `node:${entry.id}:${String(node.id)}` }))
+      : []
+    return { id: entry.id, source: entry.source, ...(context.ext ? { ext: context.ext } : {}), assets: context.assets, ...(symbols.length ? { symbols } : {}) }
   })
   const lookup = createResolver(resolutionDocuments)
 
@@ -387,7 +400,7 @@ export async function buildUnifiedKnowledgeGraph(
             lookup,
           )
           const sourceNode = link.id && nodeMap.has(link.id) ? link.id : docNodeId
-          const type = link.kind === 'import' ? 'imports' : 'references'
+          const type = edgeTypeForLink(link)
           const addResolutionDiagnostic = (code: string, message: string, severity: 'error' | 'warning' | 'info' = 'warning', candidates?: string[]) => {
             const full: KnowledgeGraphDiagnostic = {
               code, message, severity, document_id: entry.id, source: entry.source, collection, adapter: spec.adapter, observation_id: obsId,
@@ -422,6 +435,13 @@ export async function buildUnifiedKnowledgeGraph(
                   if (!matches.length) addResolutionDiagnostic('imported_symbol_not_found', `imported symbol ${name} was not found in ${outcome.document.source}`)
                 }
               }
+            }
+            if ((link.kind === 'call' || link.kind === 'type') && outcome.symbolId) {
+              const type = edgeTypeForLink(link)
+              ensureEdge({
+                id: stableEdgeId(sourceNode, outcome.symbolId, type, link.target, outcome.symbol), from: sourceNode, to: outcome.symbolId,
+                type, source: entry.source, target: link.target, ...(outcome.symbol ? { symbol: outcome.symbol } : {}), rule: outcome.rule, observation_ids: [],
+              })
             }
           } else if (outcome.status === 'asset' && outcome.assetKey) {
             const assetId = `node:${entry.id}:${stableNodeId('asset', `asset:${outcome.assetKey}`)}`

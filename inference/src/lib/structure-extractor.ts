@@ -67,7 +67,7 @@ export interface StructureEdge {
 
 /** A link parsed from processed content, retained for collection-level graph resolution. */
 export interface StructureLink {
-  kind: 'markdown' | 'image' | 'import' | 'reference' | 'url'
+  kind: 'markdown' | 'image' | 'import' | 'reference' | 'url' | 'call' | 'type'
   target: string
   char_range?: [number, number]
   label?: string
@@ -237,6 +237,45 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
     root.children.push(id)
     edges.push({ from: 'doc-root', to: id, type: 'imports' })
     links.push({ id, kind: 'import', target: imp.module, char_range: range, names, syntax })
+  })
+
+  const usedReferenceIds = new Set<string>()
+  const enclosingSymbol = (range: [number, number]): StructureNode | undefined => {
+    let best: StructureNode | undefined
+    let bestWidth = Infinity
+    for (let i = 0; i < symbolNodes.length; i++) {
+      const candidate = symbolNodes[i]
+      const symbolRange = result.symbols[i]?.char_range
+      if (!symbolRange || symbolRange[0] > range[0] || range[0] >= symbolRange[1]) continue
+      const width = symbolRange[1] - symbolRange[0]
+      if (!best || width < bestWidth) { best = candidate; bestWidth = width }
+    }
+    return best
+  }
+  const addReference = (id: string, title: string, target: string, range: [number, number], link: StructureLink) => {
+    const caller = enclosingSymbol(range)
+    const parent = caller?.id ?? 'doc-root'
+    const node: StructureNode = { id, type: 'reference', title, target, char_range: range, parent, children: [] }
+    nodes.push(node)
+    if (caller) {
+      caller.children.push(id)
+      edges.push({ from: caller.id, to: id, type: 'contains' })
+    } else {
+      root.children.push(id)
+      edges.push({ from: 'doc-root', to: id, type: 'contains' })
+    }
+    links.push(link)
+  }
+  result.calls.forEach((call) => {
+    const id = stableNodeId('call', `${call.receiver ? `${call.receiver}.` : ''}${call.name}:${call.char_range[0]}`, usedReferenceIds)
+    const range: [number, number] = [Math.max(0, call.char_range[0]), Math.min(text.length, call.char_range[1])]
+    const title = call.receiver ? `${call.receiver}.${call.name}` : call.name
+    addReference(id, title, call.name, range, { id, kind: 'call', target: call.name, char_range: range, ...(call.receiver ? { label: call.receiver } : {}) })
+  })
+  result.types.forEach((type) => {
+    const id = stableNodeId('type', `${type.relation ?? 'reference'}:${type.name}:${type.char_range[0]}`, usedReferenceIds)
+    const range: [number, number] = [Math.max(0, type.char_range[0]), Math.min(text.length, type.char_range[1])]
+    addReference(id, type.name, type.name, range, { id, kind: 'type', target: type.name, char_range: range, ...(type.relation ? { syntax: type.relation } : {}) })
   })
   return { version: '3.0', id_scheme: 'stable-v3', structured_by: `code-structure-extractor@2.0.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links }
 }
