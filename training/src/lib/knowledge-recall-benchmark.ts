@@ -21,10 +21,40 @@
 
 import { readFileSync } from 'node:fs'
 import type { StorageProvider } from '@saip/shared'
+import {
+  buildUnifiedGraphChunkContexts, loadUnifiedGraphContext, type LoadedGraphContext,
+} from './unified-graph-context.js'
+
+const CODE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.py', '.ex', '.exs', '.rs', '.sh', '.bash', '.go', '.java', '.rb'])
+
+async function readJson<T>(storage: StorageProvider, key: string): Promise<T | undefined> {
+  const raw = await storage.get(key)
+  if (!raw) return undefined
+  try { return JSON.parse(raw) as T } catch { return undefined }
+}
 
 // ─── Core Types ──────────────────────────────────────────────────────────────
 
 /** A recall test case derived from a source document. */
+export type RecallRepresentation = 'doclang' | 'processed' | 'code'
+export type RecallVariant = 'auto' | 'processed' | 'doclang' | 'graph_context'
+
+/** Translate benchmark params (variants/ablation) into recall arms (#506). */
+export function recallVariantsFromParams(params: Record<string, unknown>): RecallVariant[] | undefined {
+  const valid = new Set<RecallVariant>(['auto', 'processed', 'doclang', 'graph_context'])
+  if (Array.isArray(params.variants)) {
+    const variants = params.variants.map(String).filter((value): value is RecallVariant => valid.has(value as RecallVariant))
+    return variants.length ? variants : undefined
+  }
+  const ablation = typeof params.ablation === 'string' ? params.ablation : undefined
+  if (!ablation) return undefined
+  if (ablation === 'all') return ['processed', 'doclang', 'graph_context']
+  if (ablation === 'flat' || ablation === 'none' || ablation === 'processed') return ['processed']
+  if (ablation === 'doclang') return ['doclang']
+  if (ablation === 'graph_context') return ['graph_context']
+  return undefined
+}
+
 export interface RecallTestCase {
   /** Unique test ID. */
   id: string
@@ -42,6 +72,12 @@ export interface RecallTestCase {
   expectedOutput: string
   /** Category for grouping. */
   category: string
+  /** Representation the expected output was generated from (#506). */
+  representation?: RecallRepresentation
+  /** Ablation arm that produced this test (default: auto). */
+  variant?: RecallVariant
+  /** Unified graph snapshot used by a graph_context arm. */
+  snapshotId?: string
 }
 
 /** Result of one recall test. */
@@ -75,6 +111,8 @@ export interface RecallTestResult {
   probeMode: 'completion' | 'chat'
   /** The model id this result's probe REQUESTED — pinned attribution lives on the row (#314). */
   modelId: string
+  /** Unified graph snapshot used by an ablation arm, when any. */
+  graphSnapshotId?: string
 }
 
 /** Aggregate results from a full recall benchmark run. */
@@ -102,6 +140,12 @@ export interface RecallBenchmarkResult {
   scoresByCategory: Record<string, { fidelity: number; coverage: number; count: number }>
   /** Weakest sections for targeted retraining. */
   weakSpots: Array<{ testId: string; documentId: string; fidelity: number; section?: string }>
+  /** Per-variant/ablation aggregate scores (#506). */
+  scoresByVariant?: Record<string, { meanFidelity: number; meanCoverage: number; meanHallucinationRate: number; count: number; representation?: string }>
+  /** Evaluator identity recorded with durable benchmark evidence. */
+  reviewer?: string
+  /** Collections held out for this evaluation run. */
+  heldOutCollections?: string[]
 }
 
 // ─── Similarity Metrics ──────────────────────────────────────────────────────
@@ -205,50 +249,92 @@ export function structuralAccuracy(expected: string, output: string): number {
  */
 export async function generateRecallTests(
   storage: StorageProvider,
-  options: { maxTestsPerDoc?: number; minChunkChars?: number; maxSectionChars?: number } = {},
+  options: {
+    maxTestsPerDoc?: number
+    minChunkChars?: number
+    maxSectionChars?: number
+    /** Restrict generation to these document ids (held-out evaluation members). */
+    documents?: string[]
+    /** Single-arm representation alias used by older callers. */
+    representation?: 'auto' | 'doclang' | 'processed'
+    /** Ablation arms; defaults to one auto arm for compatibility. */
+    variants?: RecallVariant[]
+    /** Collections allowed when loading the unified graph for graph_context arms. */
+    graphCollections?: string[]
+  } = {},
 ): Promise<RecallTestCase[]> {
   const maxTestsPerDoc = options.maxTestsPerDoc ?? 3
   const minChunkChars = options.minChunkChars ?? 200
-  // A test whose expected output exceeds the model's generation budget is structurally unanswerable:
-  // cycle 1 measured sections up to 30k chars against a 1600-token budget, so fidelity was capped
-  // near zero no matter how well the corpus was learned. Test the OPENING of each section, bounded
-  // to roughly what the generation budget can reproduce.
   const maxSectionChars = options.maxSectionChars ?? 2400
-
-  // Read document index
   const indexRaw = await storage.get('knowledge/_index.json')
   if (!indexRaw) return []
-  const index = JSON.parse(indexRaw) as { documents: Record<string, { id: string; processed_key?: string; source_key?: string }> }
-
+  const index = JSON.parse(indexRaw) as { documents: Record<string, { id: string; processed_key?: string; source_key?: string; source?: string; ext?: string }> }
+  const allowed = options.documents ? new Set(options.documents) : undefined
+  const entries = Object.entries(index.documents).filter(([docId]) => !allowed || allowed.has(docId)).sort(([a], [b]) => a.localeCompare(b))
+  const explicitVariants = options.variants?.length ? options.variants : undefined
+  const variants: RecallVariant[] = explicitVariants ?? [options.representation === 'doclang' ? 'doclang' : options.representation === 'processed' ? 'processed' : 'auto']
+  let graphLoaded: LoadedGraphContext | undefined
+  if (variants.includes('graph_context')) {
+    graphLoaded = await loadUnifiedGraphContext(storage, {
+      ...(options.graphCollections?.length ? { collections: options.graphCollections } : {}),
+      documentIds: entries.map(([docId]) => docId),
+    })
+  }
   const tests: RecallTestCase[] = []
-
-  for (const [docId, entry] of Object.entries(index.documents)) {
-    // Read processed text
-    const textKey = entry.processed_key ?? `knowledge/${docId}/processed.md`
-    const text = await storage.get(textKey)
-    if (!text || text.length < minChunkChars) continue
-
-    // Split into sections by headings or paragraphs
-    const sections = splitIntoSections(text)
-    const selected = sections.filter((s) => s.content.length >= minChunkChars).slice(0, maxTestsPerDoc)
-
-    for (let i = 0; i < selected.length; i++) {
-      const section = selected[i]
-      const prefix = section.content.slice(0, 60)
-      const expected = section.content.slice(60, 60 + maxSectionChars)
-      if (expected.length < minChunkChars) continue
-      tests.push({
-        id: `${docId}-section-${i}`,
-        documentId: docId,
-        sectionTitle: section.title,
-        prompt: createRecallPrompt(section, entry.id, expected.length),
-        completionPrefix: prefix,
-        expectedOutput: expected,
-        category: categorizeDocument(entry.id),
-      })
+  for (const [docId, entry] of entries) {
+    const manifest = await readJson<Record<string, any>>(storage, `knowledge/${docId}/manifest.json`)
+    const source = String(manifest?.source ?? entry.source ?? entry.id)
+    const ext = String(manifest?.ext ?? entry.ext ?? source.match(/\.[^./]+$/)?.[0] ?? '').toLowerCase()
+    const codeDoc = CODE_EXTENSIONS.has(ext)
+    const processedKey = manifest?.processed_key ?? entry.processed_key ?? `knowledge/${docId}/processed.md`
+    let processedText = await storage.get(processedKey)
+    if (processedText === undefined && manifest?.source_key) processedText = await storage.get(String(manifest.source_key))
+    if (processedText === undefined && entry.source_key) processedText = await storage.get(entry.source_key)
+    const doclangText = typeof manifest?.doclang_key === 'string' ? await storage.get(manifest.doclang_key) : undefined
+    for (const variant of variants) {
+      let representation: RecallRepresentation
+      let baseText: string | undefined
+      if (variant === 'doclang') {
+        if (doclangText === undefined) continue
+        representation = 'doclang'
+        baseText = doclangText
+      } else if (variant === 'processed') {
+        representation = codeDoc ? 'code' : 'processed'
+        baseText = processedText
+      } else {
+        if (codeDoc) { representation = 'code'; baseText = processedText }
+        else if (doclangText !== undefined) { representation = 'doclang'; baseText = doclangText }
+        else { representation = 'processed'; baseText = processedText }
+      }
+      if (!baseText || baseText.length < minChunkChars) continue
+      const sections = (representation === 'doclang' ? splitDocLangSections(baseText) : splitIntoSections(baseText))
+        .filter((section) => section.content.length >= minChunkChars)
+        .slice(0, maxTestsPerDoc)
+      for (let i = 0; i < sections.length; i++) {
+        const section = sections[i]
+        const expected = section.content.slice(60, 60 + maxSectionChars)
+        if (expected.length < minChunkChars) continue
+        let header = ''
+        if (variant === 'graph_context') {
+          const context = buildUnifiedGraphChunkContexts({ loaded: graphLoaded!, documentId: docId, chunks: [{ content: section.content }], text: baseText })
+          header = context[0]?.header ?? ''
+        }
+        const prefix = header ? `${header}\n${section.content.slice(0, 60)}` : section.content.slice(0, 60)
+        const id = explicitVariants ? `${docId}-${variant}-section-${i}` : `${docId}-section-${i}`
+        const prompt = createRecallPrompt(section, entry.id, expected.length)
+        tests.push({
+          id, documentId: docId, sectionTitle: section.title,
+          prompt: header ? `${header}\n${prompt}` : prompt,
+          completionPrefix: prefix,
+          expectedOutput: expected,
+          category: categorizeDocument(source),
+          representation,
+          variant,
+          ...(variant === 'graph_context' && graphLoaded ? { snapshotId: graphLoaded.snapshotId } : {}),
+        })
+      }
     }
   }
-
   return tests
 }
 
@@ -282,6 +368,20 @@ function splitIntoSections(text: string): Section[] {
   return sections.filter((s) => s.content.length > 50)
 }
 
+function splitDocLangSections(text: string): Section[] {
+  const headings: Array<{ title: string; start: number }> = []
+  for (const match of text.matchAll(/<heading\b[^>]*>([\s\S]*?)<\/heading>/gi)) {
+    headings.push({ title: match[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim(), start: match.index ?? 0 })
+  }
+  if (!headings.length) return [{ content: text.trim() }]
+  const sections: Section[] = []
+  for (let i = 0; i < headings.length; i++) {
+    const end = i + 1 < headings.length ? headings[i + 1].start : text.length
+    sections.push({ title: headings[i].title, content: text.slice(headings[i].start, end).trim() })
+  }
+  return sections.filter((section) => section.content.length > 50)
+}
+
 function createRecallPrompt(section: Section, docSource: string, budgetChars: number): string {
   if (section.title) {
     return `Reproduce, word for word, the opening (about ${budgetChars} characters) of the section "${section.title}" from the document ${docSource}:`
@@ -291,7 +391,8 @@ function createRecallPrompt(section: Section, docSource: string, budgetChars: nu
 
 function categorizeDocument(source: string): string {
   if (source.includes('arxiv')) return 'ml-research'
-  if (source.includes('.ts') || source.includes('.py') || source.includes('.rs')) return 'code'
+  const ext = /\.[A-Za-z0-9]+$/.exec(source)?.[0]?.toLowerCase() ?? ''
+  if (CODE_EXTENSIONS.has(ext)) return 'code'
   if (source.includes('.md') || source.includes('.mdx')) return 'documentation'
   if (source.includes('.json') || source.includes('.yaml') || source.includes('.yml')) return 'config'
   return 'other'
@@ -309,6 +410,8 @@ export interface RecallBenchmarkConfig {
   completionsUrl?: string
   /** Pinned model id for the completions probe (e.g. ml-engineer@000003). Defaults to adapterId. */
   modelId?: string
+  /** Held-out collection names recorded on the result evidence. */
+  heldOutCollections?: string[]
 }
 
 /**
@@ -435,6 +538,25 @@ export async function runRecallBenchmark(
     scoresByCategory[cat].coverage /= scoresByCategory[cat].count
   }
 
+  const scoresByVariant: NonNullable<RecallBenchmarkResult['scoresByVariant']> = {}
+  const testsById = new Map(tests.map((test) => [test.id, test]))
+  for (const result of results) {
+    const test = testsById.get(result.testCaseId)
+    const variant = test?.variant ?? 'auto'
+    const bucket = scoresByVariant[variant] ?? { meanFidelity: 0, meanCoverage: 0, meanHallucinationRate: 0, count: 0, ...(test?.representation ? { representation: test.representation } : {}) }
+    bucket.meanFidelity += result.fidelityScore
+    bucket.meanCoverage += result.coverageScore
+    bucket.meanHallucinationRate += result.hallucinationRate
+    bucket.count += 1
+    scoresByVariant[variant] = bucket
+  }
+  for (const bucket of Object.values(scoresByVariant)) {
+    if (!bucket.count) continue
+    bucket.meanFidelity /= bucket.count
+    bucket.meanCoverage /= bucket.count
+    bucket.meanHallucinationRate /= bucket.count
+  }
+
   // Identify weak spots (bottom 20% by fidelity)
   const sorted = [...results].sort((a, b) => a.fidelityScore - b.fidelityScore)
   const weakThreshold = sorted[Math.floor(sorted.length * 0.2)]?.fidelityScore ?? 0.5
@@ -461,6 +583,10 @@ export async function runRecallBenchmark(
     meanHallucinationRate: mean(results.map((r) => r.hallucinationRate)),
     scoresByCategory,
     weakSpots,
+    scoresByVariant,
+    reviewer: 'recall-benchmark',
+    ...(config.heldOutCollections?.length ? { heldOutCollections: [...config.heldOutCollections].sort() } : {}),
+    ...(tests.find((test) => test.snapshotId)?.snapshotId ? { graphSnapshotId: tests.find((test) => test.snapshotId)!.snapshotId } : {}),
   }
 }
 

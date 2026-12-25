@@ -98,6 +98,16 @@ export interface BenchmarkProviderIdentity {
   testSetDigest?: string
   /** Reviewer or instrument identity, when distinct from the provider name. */
   reviewer?: string
+  /** Materialized unified graph snapshot used by this measurement (#506). */
+  snapshotId?: string
+  /** Content digest of the materialized graph snapshot. */
+  graphDigest?: string
+  /** Collections held out for this evaluation. */
+  heldOutCollections?: string[]
+  /** Evaluation representation or ablation arm (auto/doclang/processed/graph_context). */
+  representation?: string
+  /** Named ablation when multiple arms were measured. */
+  ablation?: string
 }
 
 export interface BenchmarkSample {

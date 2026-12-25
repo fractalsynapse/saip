@@ -26,6 +26,7 @@ import type { StorageProvider } from '@saip/shared'
 import {
   generateRecallTests,
   runRecallBenchmark,
+  type RecallVariant,
   generateRetrainingData,
   lcsRatio,
   tokenOverlap,
@@ -92,12 +93,18 @@ export class BenchmarkService extends Service {
    * Run a recall benchmark against an adapter.
    * Generates test cases from the knowledge store, queries the model, scores results.
    */
-  async runRecallBenchmark(adapterId: string, options?: { sampleSize?: number; maxTestsPerDoc?: number; maxTokens?: number; version?: number; documents?: string[] }): Promise<RecallBenchmarkResult> {
+  async runRecallBenchmark(adapterId: string, options?: { sampleSize?: number; maxTestsPerDoc?: number; maxTokens?: number; version?: number; documents?: string[]; representation?: 'auto' | 'doclang' | 'processed'; variants?: RecallVariant[]; graphCollections?: string[]; heldOutCollections?: string[] }): Promise<RecallBenchmarkResult> {
     const sampleSize = options?.sampleSize ?? this.sampleSize
     const maxTestsPerDoc = options?.maxTestsPerDoc ?? this.maxTestsPerDoc
 
-    // Generate test cases from knowledge store
-    let tests = await generateRecallTests(this.storage, { maxTestsPerDoc })
+    // Generate test cases from knowledge store, aligned to DocLang/code and optional ablation arms.
+    let tests = await generateRecallTests(this.storage, {
+      maxTestsPerDoc,
+      ...(options?.documents ? { documents: options.documents } : {}),
+      ...(options?.representation ? { representation: options.representation } : {}),
+      ...(options?.variants ? { variants: options.variants } : {}),
+      ...(options?.graphCollections ? { graphCollections: options.graphCollections } : {}),
+    })
     // Held-out evaluation suites restrict the probes to their evaluation collection's documents.
     if (options?.documents) {
       const allowed = new Set(options.documents)
@@ -151,6 +158,7 @@ export class BenchmarkService extends Service {
       completionsUrl: this.engineUrl,
       maxTokens: options?.maxTokens ?? 900,
       temperature: 0.1,
+      ...(options?.heldOutCollections?.length ? { heldOutCollections: options.heldOutCollections } : {}),
     })
     result.testSetDigest = createHash('sha256')
       .update(tests.map((test) => `${test.id}\n${test.prompt}\n${test.expectedOutput}`).join('\n'))
