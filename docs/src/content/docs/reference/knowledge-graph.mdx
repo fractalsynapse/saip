@@ -166,9 +166,10 @@ node tools/validate-graph-eval-evidence.mjs \
 The validator requires the materialized snapshot ID and graph digest, graph-quality and recall
 test-set digests, reviewer identities (`graph-quality`, `recall-benchmark`), recall model identity
 (`engineer-knowledge@<version>`), `engineer-knowledge-eval` held-out collection names with no
-training/held-out overlap, complete backfill totals with recorded failures, and measured `auto`
-(DocLang-aligned) and `graph_context` per-variant recall scores with non-zero test and completion
-probe counts. It exits non-zero with named errors: `evidence_missing`, `evidence_unreadable`,
+training/held-out overlap in graph-quality metrics (the materialized graph may include evaluation
+collections so the `graph_context` arm can evaluate them), complete backfill totals with recorded
+failures, and measured `auto` (DocLang-aligned) and `graph_context` per-variant recall scores with
+non-zero test and completion probe counts. It exits non-zero with named errors: `evidence_missing`, `evidence_unreadable`,
 `missing_field`, `invalid_field`, `incomplete_backfill`, `stale_snapshot`, `stale_graph_digest`,
 `stale_evidence`, `held_out_missing`, `held_out_leak`, `held_out_mismatch`, `unmeasured_arm`,
 `unmeasured_metric`, `unaligned_representation` and `inconsistent_scores`.

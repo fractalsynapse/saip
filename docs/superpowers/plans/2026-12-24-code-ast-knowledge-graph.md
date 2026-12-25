@@ -182,6 +182,18 @@ bindings (import aliases, namespace/module imports, Rust `use`, Elixir aliases, 
 resolution prefers local symbols and binding-scoped modules before global name matching, preserving
 named ambiguous/unresolved diagnostics, pending-link re-resolution and tombstones.
 
+**Live evaluation evidence (2026-12-25):** DocLang backfill completed 549/551 with the two
+documented terminal-capture `.txt` failures (`doc-20261222-839`, `doc-20261222-840`). Unified graph
+snapshot `snap:ce9c5196f380ca64` / graph digest `ce9c5196f380ca64` materialized over 4 collections
+and 1,990 documents (1,266 documents, 1,251 observations, 152,872 nodes, 156,074 edges). Engineer
+knowledge graph-quality evidence: reviewer `graph-quality`, held-out `engineer-knowledge-eval`,
+test-set digest `6ab28534f77a1a8ef211642fa1bcc7e090c7798baf9ed91eec6496cb18f533c0`, score **0.7933**
+(2 documents, 2 observations, 0 symbols/imports, 5 cross-document edges, 4 pending links).
+Engineer-knowledge recall (`engineer-knowledge@000001`, reviewer `recall-benchmark`, 8 completion-probe
+tests, test-set digest `7296ca85725269c0be056abbc152392b879402c008f623295132edf3a278475d`): `auto`
+(DocLang) fidelity **0.2341**, coverage 0.0167, hallucination 1.0; `graph_context` fidelity **0.2566**,
+coverage 0.2843, hallucination 0.9488. The checked-in validator passes on the evidence files.
+
 **Audit closures (2026-12-25):** AST extractors now emit normalized comments persisted in
 structure graphs; graph nodes/edges carry confidence and edges carry resolution status; graph status
 (service, `GET /v1/data/graph/status` and CLI) exposes parse-success, symbol, import/call/reference,
