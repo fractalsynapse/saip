@@ -89,6 +89,8 @@ import {
   createKnowledgeEvalProvider,
   createPreferenceEvalProvider,
 } from './lib/engineer-eval-benchmarks.js'
+import { recallVariantsFromParams } from './lib/knowledge-recall-benchmark.js'
+import { createGraphQualityProvider } from './lib/graph-quality-benchmark.js'
 import { CompositeMergeService } from './plugins/composite-merge.js'
 import { SCANNED_SECRET_NAMES } from './lib/secret-scan.js'
 
@@ -456,24 +458,40 @@ export async function createApp(opts: CreateAppOptions = {}) {
     inferenceUrl: evalsEnv.SAIP_INFERENCE_URL ?? 'http://localhost:8711',
     authToken: evalsEnv.SAIP_GATEWAY_TOKEN,
   }
+  const graphQualityProvider = createGraphQualityProvider({ storage, collections })
   const knowledgeEvalProvider = createKnowledgeEvalProvider({
     ...engineerEvalDeps,
     runRecall: async (target, params, members) => {
       const bench = (ctx as any).benchmarkService
       if (!bench) throw new Error('benchmark_unavailable: BenchmarkService not installed')
       const sampleSize = Number(params.sampleSize ?? params.sample_size ?? 15)
+      const variants = recallVariantsFromParams(params)
+      const collection = typeof params.collection === 'string' ? params.collection : undefined
       const r = await bench.runRecallBenchmark(target.adapter, {
         version: target.version,
         sampleSize: Number.isFinite(sampleSize) && sampleSize > 0 ? sampleSize : 15,
         documents: members,
+        ...(variants ? { variants } : {}),
+        ...(collection ? { graphCollections: [collection], heldOutCollections: [collection] } : {}),
       })
+      const primary = typeof params.primary === 'string' ? params.primary : undefined
+      const primaryBucket = primary && (r.scoresByVariant as Record<string, { meanFidelity: number; meanCoverage: number }> | undefined)?.[primary]
+      const score = primaryBucket ? primaryBucket.meanFidelity : r.meanFidelity as number
       return {
-        score: r.meanFidelity as number,
-        components: { fidelity: r.meanFidelity, coverage: r.meanCoverage },
+        score,
+        components: {
+          fidelity: score,
+          coverage: primaryBucket ? primaryBucket.meanCoverage : r.meanCoverage,
+          ...(r.scoresByVariant ? Object.fromEntries(Object.entries(r.scoresByVariant as Record<string, { meanFidelity: number }>).map(([name, bucket]) => [`fidelity_${name}`, bucket.meanFidelity])) : {}),
+        },
         identity: {
-          version: 'recall-v1',
+          version: 'knowledge-eval-v1',
           ...(r.testSetDigest ? { testSetDigest: r.testSetDigest } : {}),
           reviewer: 'recall-benchmark',
+          ...(r.graphSnapshotId ? { snapshotId: r.graphSnapshotId } : {}),
+          ...(collection ? { heldOutCollections: [collection] } : {}),
+          ...(variants ? { ablation: variants.join('+') } : {}),
+          ...(primary ? { representation: primary } : {}),
         },
       }
     },
@@ -485,6 +503,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     ['lm-eval', new ExecBenchmarkProvider('lm-eval', evalsExec, evalsArgv('saip-lm-eval.py', (p) => ['--tasks', String(p.tasks ?? 'lambada_openai'), '--limit', String(p.limit ?? 10)]), ['EVAL_GATEWAY_TOKEN'])],
     ['inspect', new ExecBenchmarkProvider('inspect', evalsExec, evalsArgv('saip-inspect-eval.py', (p) => ['--eval', String(p.eval ?? 'saip-mini')]), ['EVAL_GATEWAY_TOKEN'])],
     ['knowledge-eval', knowledgeEvalProvider],
+    ['graph-quality', graphQualityProvider],
     ['behavior-eval', behaviorEvalProvider],
     ['preference-eval', preferenceEvalProvider],
   ])

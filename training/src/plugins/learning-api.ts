@@ -18,6 +18,7 @@ import { jobTransitionHook, type MetricsLike } from '../lib/lifecycle-metrics.js
 import { clearDirtyCollection, listDirtyCollections, resolveScopes } from '@saip/shared'
 import { collectProfileLoopStatus } from '../lib/profile-loop-status.js'
 import type { TrainingStrategyPlugin } from '../lib/strategy.js'
+import { recallVariantsFromParams } from '../lib/knowledge-recall-benchmark.js'
 import {
   strategyInputFingerprint,
   newProfileRunId,
@@ -446,7 +447,15 @@ export class LearningApiService extends Service {
       const adapterId = body.adapterId ?? 'engineer'
       const sampleSize = body.sampleSize ?? 30
       try {
-        const result = await svc.runRecallBenchmark(adapterId, { sampleSize, version: body.version })
+        const variants = recallVariantsFromParams(body)
+        const result = await svc.runRecallBenchmark(adapterId, {
+          sampleSize, version: body.version,
+          ...(body.representation ? { representation: String(body.representation) } : {}),
+          ...(variants ? { variants } : {}),
+          ...(Array.isArray(body.documents) ? { documents: body.documents.map(String) } : {}),
+          ...(Array.isArray(body.graphCollections) ? { graphCollections: body.graphCollections.map(String) } : {}),
+          ...(Array.isArray(body.heldOutCollections) ? { heldOutCollections: body.heldOutCollections.map(String) } : {}),
+        })
         return c.json(result, 200)
       } catch (e: any) {
         return c.json({ error: { code: 'benchmark_failed', message: e.message } }, 500)
