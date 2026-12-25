@@ -146,11 +146,14 @@ const spec: CommandSpec = {
     }
     if (action === 'sync') {
       const raw = rawArgs?.length ? rawArgs : [...(positional ?? [])]
-      const parsed = parseProviderArgs(raw, { name: 'sync', options: [{ name: 'json', type: 'boolean' }] })
+      const parsed = parseProviderArgs(raw, { name: 'sync', options: [{ name: 'json', type: 'boolean' }, { name: 'sourceTypes', flag: 'source-types', type: 'string' }] })
       const collections = parsed.positionals.slice(1)
       if (collections.length === 0) throw new Error('sync requires one or more collection names')
+      const sourceTypes = typeof parsed.options.sourceTypes === 'string'
+        ? String(parsed.options.sourceTypes).split(',').map((value) => value.trim()).filter(Boolean)
+        : undefined
       const reports = []
-      for (const collection of collections) reports.push(await dataDocuments.syncKnowledgeCollection(collection))
+      for (const collection of collections) reports.push(await dataDocuments.syncKnowledgeCollection(collection, sourceTypes?.length ? { sourceTypes } : {}))
       if (parsed.options.json === true || options.json === true) {
         ui?.show({ kind: 'raw', lines: JSON.stringify({ sync: reports }, null, 2).split('\n') })
       } else {
