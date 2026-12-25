@@ -182,6 +182,11 @@ bindings (import aliases, namespace/module imports, Rust `use`, Elixir aliases, 
 resolution prefers local symbols and binding-scoped modules before global name matching, preserving
 named ambiguous/unresolved diagnostics, pending-link re-resolution and tombstones.
 
+**Local-variable receiver types (2026-12-25):** TypeScript, Python, Rust and Elixir extractors infer
+simple local-variable types and persist them as structure `variables`; resolver maps local receiver
+qualifiers through those type bindings before falling back to global name matching, including
+shadowed locals and duplicate names across collections.
+
 **Closeout evidence validator (2026-12-25):** `tools/validate-graph-eval-evidence.mjs` validates the
 staged graph-quality and engineer-knowledge recall evidence and prints the issue #506 summary; see the
 knowledge-graph reference for the exact post-backfill commands and expected summary format.

@@ -37,12 +37,15 @@ document and code adapters:
 
 Calls and type references resolve in scope-narrowed order. Local symbols take precedence (a local
 function shadows an imported binding; `this`/`self`/`super` and local type/module symbols narrow
-qualified receivers). Import and module bindings then narrow resolution: named imports and aliases,
-namespace imports, Python `from … import`, Rust `use`, Elixir aliases/imports and Bash `source`
-bindings are persisted in the structure graph (`bindings`) and carried by call/type links as their
-qualifier (`label`). A fully qualified module path can narrow without a local alias. Only when no
-local or imported binding applies does resolution fall back to name-based matching across selected
-collection members.
+qualified receivers). Simple local-variable receiver types are inferred from declarations—TypeScript
+`const x: Foo` / `new Foo()`, Python `x: Foo` / `Foo()`, Rust `let x: Foo` / `Foo::new()`, and Elixir
+`%B{}` / `B.new()`—persisted as structure `variables`, and a receiver variable narrows through its
+inferred type's local symbol/import/module binding before global name matching. Import and module
+bindings then narrow resolution: named imports and aliases, namespace imports, Python
+`from … import`, Rust `use`, Elixir aliases/imports and Bash `source` bindings are persisted in the
+structure graph (`bindings`) and carried by call/type links as their qualifier (`label`). A fully
+qualified module path can narrow without a local alias. Only when no local, variable-type or imported
+binding applies does resolution fall back to name-based matching across selected collection members.
 
 A unique match produces both a document-level edge (`calls`, or `references`/`extends`/`implements`
 for types) and a symbol-level edge to the target symbol node; unresolved or ambiguous targets emit
