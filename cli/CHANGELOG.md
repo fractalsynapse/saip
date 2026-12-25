@@ -7,6 +7,7 @@
 - **Profile commands and `saip awake` follow the `serviceProfiles` naming (#422).** `saip awake --profile` exports `SAIP_SERVICE_PROFILE`; `saip profiles` and `saip status` read the canonical key while accepting legacy hardware-shaped `profiles` with its migration rule.
 
 ### Added
+- **`saip docs sync --source-types` (#525).** Restricts a sync to selected source types without disabling reconciliation/parse jobs for the stored repository.
 - **`saip docs sync` lifecycle command (#525).** Runs collection import, reconciliation, durable parse jobs and graph rebuild for one or more knowledge collections and prints cleanup/parse-job counts.
 - **Config schema allows extension benchmark providers (#422).** `suites[].benchmarks[].provider` now accepts registered extension names instead of only the three built-ins; the schema check guards the open pattern.
 - **`saip config migrate` (#422).** Rewrites safe legacy hardware-profile keys (`profiles:`→`serviceProfiles:`, `profile:`→`serviceProfile:`), writing `saip.yaml.bak` first, and reports `libraries:`/legacy `adapters:` that remain readable and require a manual composition decision.

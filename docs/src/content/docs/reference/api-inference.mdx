@@ -515,6 +515,8 @@ documents. `uploads` sources are push sources and are skipped; a collection with
 returns an empty `sources` list. Unknown collections return `404 not_found`; a sync already running
 for the same collection returns `409 sync_in_progress`.
 
+Add `?source_types=git` (comma-separated) to restrict a sync to selected source implementations while preserving configured source indexes; skipped sources are not fetched and still undergo final repository reconciliation.
+
 Each Git source is cloned shallowly and **every tracked file** is selected by default (an explicit
 `allowedExtensions`/format list is the only filter) and processed through the same document pipeline
 as uploads. A repository path is represented separately even when another path has identical bytes;
