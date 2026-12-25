@@ -26,14 +26,16 @@ document and code adapters:
 
 - **DocLang adapter** projects headings, text/list paragraphs, tables, formulas, pictures/figures,
   stored assets and `href` references.
-- **Code AST adapter** projects code modules/symbols, imports, references, call references and type
-  references, assets and intra-document edges from the stored AST structure. Calls are extracted for
+- **Code AST adapter** projects code modules/symbols, imports, references, call references, type
+  references, normalized comments, assets and intra-document edges from the stored AST structure. Calls are extracted for
   TypeScript/JavaScript, Python, Elixir, Rust and Bash; type references are extracted for
   TypeScript, Python and Rust annotations/heritage clauses and Elixir typespec contexts. Each call or
   type occurrence becomes a stable `reference` node linked as a `call`/`type` link.
 - **Cross-collection builder** merges selected collections into one graph. Every node and edge carries
-  `observation_ids`; each observation records the collection, adapter, document, source,
-  content hash, parser identity, timestamp, contributed node/edge ids and diagnostics.
+  `observation_ids` and a `confidence`; edges also carry a `resolution` status (`declared`, `resolved`,
+  `external`, `unresolved`, `ambiguous` or `asset`). Each observation records the collection, adapter,
+  document, source, content hash, parser identity, timestamp, contributed node/edge ids, raw links,
+  fingerprint and diagnostics.
 
 Calls and type references resolve in scope-narrowed order. Local symbols take precedence (a local
 function shadows an imported binding; `this`/`self`/`super` and local type/module symbols narrow
@@ -94,9 +96,12 @@ Current state and snapshots are available through:
 - `GET /v1/data/graph/snapshots`
 - `GET /v1/data/graph/snapshots/:id`
 - `POST /v1/data/graph/rebuild` with optional `{ "collections": ["name"] }`
+- `GET /v1/data/graph/status` — snapshot/collections/summary plus `quality` metrics (parse success,
+  symbols, imports, calls, references, resolved/pending links, resolution rate, diagnostics and
+  parser versions)
 
-The CLI equivalent is `saip docs graph` for status and `saip docs graph --rebuild [collections...]` to
-materialize or update the graph. Materialization writes only under `graph/unified/`; it does not touch
+The CLI equivalent is `saip docs graph` for status (including the quality metrics) and
+`saip docs graph --rebuild [collections...]` to materialize or update the graph. Materialization writes only under `graph/unified/`; it does not touch
 the DocLang or structure artifacts used by a running backfill.
 
 ## Training graph context

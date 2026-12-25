@@ -40,6 +40,46 @@ export interface UnifiedGraphSnapshotMeta {
   summary: KnowledgeGraph['summary']
 }
 
+export interface UnifiedGraphQualityMetrics {
+  parse_success_rate: number
+  symbols: number
+  imports: number
+  calls: number
+  references: number
+  resolved_links: number
+  pending_links: number
+  resolution_rate: number
+  diagnostics: number
+  parser_versions: Record<string, number>
+}
+
+/** Parse/symbol/resolution quality summary derived from a materialized graph (#506). */
+export function unifiedGraphQualityMetrics(graph: KnowledgeGraph): UnifiedGraphQualityMetrics {
+  const astObservations = graph.observations.filter((observation) => observation.adapter === 'code-ast')
+  const parseErrorObservations = new Set(graph.diagnostics.filter((diagnostic) => diagnostic.code === 'ast_syntax_error' || diagnostic.code.includes('parse_error')).map((diagnostic) => diagnostic.observation_id))
+  const parseSuccessRate = astObservations.length > 0 ? Math.max(0, 1 - parseErrorObservations.size / astObservations.length) : 1
+  const parserVersions: Record<string, number> = {}
+  for (const observation of graph.observations) {
+    const key = observation.parser_version ?? 'unknown'
+    parserVersions[key] = (parserVersions[key] ?? 0) + 1
+  }
+  const linkTypes = new Set(['imports', 'references', 'calls', 'extends', 'implements'])
+  const resolvedEdges = graph.edges.filter((edge) => linkTypes.has(edge.type) && edge.rule && (!edge.resolution || edge.resolution === 'resolved' || edge.resolution === 'external' || edge.resolution === 'asset')).length
+  const pending = graph.pending_links?.length ?? 0
+  return {
+    parse_success_rate: parseSuccessRate,
+    symbols: graph.nodes.filter((node) => SYMBOL_TYPES.has(node.type)).length,
+    imports: graph.edges.filter((edge) => edge.type === 'imports').length,
+    calls: graph.edges.filter((edge) => edge.type === 'calls').length,
+    references: graph.edges.filter((edge) => edge.type === 'references').length,
+    resolved_links: resolvedEdges,
+    pending_links: pending,
+    resolution_rate: resolvedEdges + pending > 0 ? resolvedEdges / (resolvedEdges + pending) : 1,
+    diagnostics: graph.diagnostics.length,
+    parser_versions: Object.fromEntries(Object.entries(parserVersions).sort(([a], [b]) => a.localeCompare(b))),
+  }
+}
+
 export interface MaterializeUnifiedGraphOptions extends UnifiedGraphBuildOptions {
   /** Suppress snapshot creation/update while still writing current state. Default true. */
   snapshot?: boolean

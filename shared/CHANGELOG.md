@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Graph confidence and resolution fields (#506).** Added optional `confidence` to nodes/edges and `resolution` status to edges.
 - **Knowledge-graph observation fingerprints (#506).** Added optional observation `links` and `fingerprint` fields used by incremental unified-graph materialization.
 - **Docling-only collection digests (#489).** Removed PDF.js fallback provenance from `knowledgeCollectionInputDigest`; parser identity remains part of the digest.
 - **Fallback identity in collection digests (#489).** `knowledgeCollectionInputDigest` includes a fallback marker (reason, parser/formatter, Docling task id and error code), so PDF.js fallback documents are not counted as Docling-processed and changing fallback state changes the snapshot/dirty digest.

@@ -182,6 +182,11 @@ bindings (import aliases, namespace/module imports, Rust `use`, Elixir aliases, 
 resolution prefers local symbols and binding-scoped modules before global name matching, preserving
 named ambiguous/unresolved diagnostics, pending-link re-resolution and tombstones.
 
+**Audit closures (2026-12-25):** AST extractors now emit normalized comments persisted in
+structure graphs; graph nodes/edges carry confidence and edges carry resolution status; graph status
+(service, `GET /v1/data/graph/status` and CLI) exposes parse-success, symbol, import/call/reference,
+resolution-rate, pending-link, diagnostic and parser-version quality metrics.
+
 **Local-variable receiver types (2026-12-25):** TypeScript, Python, Rust and Elixir extractors infer
 simple local-variable types and persist them as structure `variables`; resolver maps local receiver
 qualifiers through those type bindings before falling back to global name matching, including

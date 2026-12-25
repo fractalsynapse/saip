@@ -640,6 +640,13 @@ describe('Data API documents — frontmatter preservation (#376 Phase 1c)', () =
     expect(after.pending_links).toHaveLength(0)
     expect(after.re_resolved_links.length).toBeGreaterThan(0)
     expect(after.edges.some((edge: any) => edge.type === 'imports' && edge.to.startsWith('doc:'))).toBe(true)
+    const statusRes = await app.request('/v1/data/graph/status')
+    expect(statusRes.status).toBe(200)
+    const status = await statusRes.json()
+    expect(status.quality).toMatchObject({ parse_success_rate: 1, pending_links: 0 })
+    expect(status.quality.symbols).toBeGreaterThan(0)
+    expect(status.quality.imports).toBeGreaterThan(0)
+    expect(status.quality.resolution_rate).toBeGreaterThan(0)
     void storage
   })
 

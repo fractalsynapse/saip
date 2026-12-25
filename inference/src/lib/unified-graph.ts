@@ -206,10 +206,11 @@ function addNode(
 ): void {
   const existing = nodes.get(node.id)
   if (!existing) {
-    nodes.set(node.id, { ...node, observation_ids: [observationId] })
+    nodes.set(node.id, { ...node, observation_ids: [observationId], confidence: node.confidence ?? 1 })
     return
   }
   if (!existing.observation_ids.includes(observationId)) existing.observation_ids.push(observationId)
+  if (existing.confidence === undefined) existing.confidence = node.confidence ?? 1
   // Fill fields that only one adapter can provide without overwriting stronger information.
   if (existing.parent === undefined && node.parent !== undefined) existing.parent = node.parent
   if (existing.children === undefined && node.children !== undefined) existing.children = node.children
@@ -226,10 +227,12 @@ function addNode(
 function addEdge(edges: Map<string, KnowledgeGraphEdge>, edge: KnowledgeGraphEdge, observationId: string): void {
   const existing = edges.get(edge.id)
   if (!existing) {
-    edges.set(edge.id, { ...edge, observation_ids: [observationId] })
+    edges.set(edge.id, { ...edge, observation_ids: [observationId], confidence: edge.confidence ?? 1, resolution: edge.resolution ?? 'declared' })
     return
   }
   if (!existing.observation_ids.includes(observationId)) existing.observation_ids.push(observationId)
+  if (existing.confidence === undefined) existing.confidence = edge.confidence ?? 1
+  if (existing.resolution === undefined) existing.resolution = edge.resolution ?? 'declared'
   if (existing.target === undefined && edge.target !== undefined) existing.target = edge.target
   if (existing.symbol === undefined && edge.symbol !== undefined) existing.symbol = edge.symbol
   if (existing.rule === undefined && edge.rule !== undefined) existing.rule = edge.rule
@@ -407,6 +410,12 @@ export async function buildUnifiedKnowledgeGraph(
           )
           const sourceNode = link.id && nodeMap.has(link.id) ? link.id : docNodeId
           const type = edgeTypeForLink(link)
+          const resolutionStatus = outcome.status
+          const confidence = resolutionStatus === 'resolved'
+            ? (outcome.rule.endsWith('-symbol') ? 0.8 : 1)
+            : resolutionStatus === 'external' || resolutionStatus === 'asset' ? 1
+              : resolutionStatus === 'ambiguous' ? 0.5 : 0.2
+          const linkEdgeFields = { confidence, resolution: resolutionStatus }
           const addResolutionDiagnostic = (code: string, message: string, severity: 'error' | 'warning' | 'info' = 'warning', candidates?: string[]) => {
             const full: KnowledgeGraphDiagnostic = {
               code, message, severity, document_id: entry.id, source: entry.source, collection, adapter: spec.adapter, observation_id: obsId,
@@ -423,7 +432,7 @@ export async function buildUnifiedKnowledgeGraph(
                 parent: null, children: [], observation_ids: [],
               })
             }
-            ensureEdge({ id: stableEdgeId(sourceNode, targetDocId, type), from: sourceNode, to: targetDocId, type, source: entry.source, target: link.target, rule: outcome.rule, observation_ids: [] })
+            ensureEdge({ id: stableEdgeId(sourceNode, targetDocId, type), from: sourceNode, to: targetDocId, type, source: entry.source, target: link.target, rule: outcome.rule, observation_ids: [], ...linkEdgeFields })
             // Additive symbol-level imports, matching the collection graph contract.
             if (link.kind === 'import' && link.names?.length) {
               const targetStructure = contexts.get(outcome.document.id)?.structure
@@ -435,7 +444,7 @@ export async function buildUnifiedKnowledgeGraph(
                     const targetNodeId = `node:${outcome.document.id}:${target.id}`
                     ensureEdge({
                       id: stableEdgeId(sourceNode, targetNodeId, 'imports', link.target, name), from: sourceNode, to: targetNodeId,
-                      type: 'imports', source: entry.source, target: link.target, symbol: name, rule: outcome.rule, observation_ids: [],
+                      type: 'imports', source: entry.source, target: link.target, symbol: name, rule: outcome.rule, observation_ids: [], ...linkEdgeFields,
                     })
                   }
                   if (!matches.length) addResolutionDiagnostic('imported_symbol_not_found', `imported symbol ${name} was not found in ${outcome.document.source}`)
@@ -446,26 +455,26 @@ export async function buildUnifiedKnowledgeGraph(
               const type = edgeTypeForLink(link)
               ensureEdge({
                 id: stableEdgeId(sourceNode, outcome.symbolId, type, link.target, outcome.symbol), from: sourceNode, to: outcome.symbolId,
-                type, source: entry.source, target: link.target, ...(outcome.symbol ? { symbol: outcome.symbol } : {}), rule: outcome.rule, observation_ids: [],
+                type, source: entry.source, target: link.target, ...(outcome.symbol ? { symbol: outcome.symbol } : {}), rule: outcome.rule, observation_ids: [], ...linkEdgeFields,
               })
             }
           } else if (outcome.status === 'asset' && outcome.assetKey) {
             const assetId = `node:${entry.id}:${stableNodeId('asset', `asset:${outcome.assetKey}`)}`
             if (nodeMap.has(assetId)) {
-              ensureEdge({ id: stableEdgeId(sourceNode, assetId, 'asset', `assets/${outcome.assetKey}`, 'stored-asset'), from: sourceNode, to: assetId, type: 'asset', source: entry.source, target: `assets/${outcome.assetKey}`, rule: outcome.rule, observation_ids: [] })
+              ensureEdge({ id: stableEdgeId(sourceNode, assetId, 'asset', `assets/${outcome.assetKey}`, 'stored-asset'), from: sourceNode, to: assetId, type: 'asset', source: entry.source, target: `assets/${outcome.assetKey}`, rule: outcome.rule, observation_ids: [], ...linkEdgeFields })
             } else {
               addResolutionDiagnostic('asset_not_found', `stored asset ${outcome.assetKey} is not in the unified graph`)
             }
           } else if (outcome.status === 'external') {
             const externalId = externalNodeId(`${link.kind}:${link.target}`, usedExternalIds)
             ensureNode({ id: externalId, type: 'external', title: link.target, doc_id: '', source: link.target, target: link.target, observation_ids: [] })
-            ensureEdge({ id: stableEdgeId(sourceNode, externalId, type, link.target), from: sourceNode, to: externalId, type, source: entry.source, target: link.target, rule: outcome.rule, observation_ids: [] })
+            ensureEdge({ id: stableEdgeId(sourceNode, externalId, type, link.target), from: sourceNode, to: externalId, type, source: entry.source, target: link.target, rule: outcome.rule, observation_ids: [], ...linkEdgeFields })
           } else {
             const code = outcome.diagnostic?.code ?? 'link_unresolved'
             const message = outcome.diagnostic?.message ?? `unresolved link ${link.target}`
             const externalId = externalNodeId(`${link.kind}:${link.target}`, usedExternalIds)
             ensureNode({ id: externalId, type: 'external', title: link.target, doc_id: '', source: link.target, target: link.target, observation_ids: [] })
-            ensureEdge({ id: stableEdgeId(sourceNode, externalId, type, link.target), from: sourceNode, to: externalId, type, source: entry.source, target: link.target, rule: outcome.rule, observation_ids: [] })
+            ensureEdge({ id: stableEdgeId(sourceNode, externalId, type, link.target), from: sourceNode, to: externalId, type, source: entry.source, target: link.target, rule: outcome.rule, observation_ids: [], ...linkEdgeFields })
             addResolutionDiagnostic(code, message, outcome.diagnostic?.severity ?? 'warning', outcome.candidates)
           }
         }
