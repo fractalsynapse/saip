@@ -44,7 +44,7 @@ import {
   BUILTIN_PROCESSORS, processorFor, type DocProcessor, type ProcessMeta,
   type ProcessedDoc, type ProcessingAttempt, type ProcessingErrorRecord,
 } from '../lib/doc-processors.js'
-import { extractDocumentGraph, rebuildDocumentStructure, summarizeDocumentStructure } from '../lib/structure-extractor.js'
+import { extractDocumentGraph, isCodeGraphFile, rebuildDocumentStructure, summarizeDocumentStructure } from '../lib/structure-extractor.js'
 import { collectionGraphKey, rebuildCollectionGraph, type GraphDocumentEntry } from '../lib/collection-graph.js'
 import { ReprocessPreviewError, type ReprocessPreview } from '../lib/reprocess-types.js'
 
@@ -1305,6 +1305,91 @@ export class DataDocumentsService extends Service {
         }
       } catch (error) {
         process.stderr.write(`[saip-inference] WARNING: could not record ${collectionName} structure backfill snapshot: ${(error as Error).message}\n`)
+      }
+    }
+    return { collection: collectionName, dryRun, selected, changed, updated, failures, documents }
+  }
+
+  /**
+   * Rebuild legacy code structure graphs into graph v3 (#506). Pure extraction over the retained
+   * processed text; dry-run by default. Existing legacy ids are mapped to `legacy_id` on matching
+   * new nodes and the collection graph is regenerated after an apply.
+   */
+  async backfillCodeStructures(
+    collectionName: string,
+    options: { dryRun?: boolean } = {},
+  ): Promise<{
+    collection: string
+    dryRun: boolean
+    selected: number
+    changed: number
+    updated: number
+    failures: Array<{ id: string; code: string; message: string }>
+    documents: Array<{ id: string; changed: boolean; summary: ReturnType<typeof summarizeDocumentStructure>; legacy_ids: number }>
+  }> {
+    const dryRun = options.dryRun !== false
+    const collection = this.knowledgeCollections.get(collectionName)
+    if (!collection) throw new Error(`unknown collection: ${collectionName}`)
+    if (!dryRun && await this.cfg.storage.exists(`reprocess/${collectionName}/apply.lock.json`)) {
+      throw new Error(`collection ${collectionName} has an active apply lock; wait for it to be released`)
+    }
+    const collectionManifestRaw = await this.cfg.storage.get(`collections/${collectionName}/manifest.json`)
+    if (!collectionManifestRaw) throw new Error(`collection ${collectionName} has no materialized manifest`)
+    const members = (JSON.parse(collectionManifestRaw)?.members ?? []) as string[]
+    const before = await readCollectionInputSnapshot(this.cfg.storage, collectionName)
+    const index = await this.readIndex()
+    const failures: Array<{ id: string; code: string; message: string }> = []
+    const documents: Array<{ id: string; changed: boolean; summary: ReturnType<typeof summarizeDocumentStructure>; legacy_ids: number }> = []
+    let selected = 0
+    let changed = 0
+    let updated = 0
+    for (const id of members) {
+      const entry = index.documents[id]
+      if (!entry || !isCodeGraphFile(entry.ext, entry.source)) continue
+      selected += 1
+      try {
+        const processedKey = entry.processed_key ?? `knowledge/${id}/processed.md`
+        const processed = await this.cfg.storage.get(processedKey)
+        if (processed === undefined) throw new Error('processed text is missing')
+        const manifestRaw = await this.cfg.storage.get(`knowledge/${id}/manifest.json`)
+        if (!manifestRaw) throw new Error('manifest.json is missing')
+        const manifest = JSON.parse(manifestRaw) as Record<string, any>
+        const oldStructureRaw = await this.cfg.storage.get(`knowledge/${id}/structure.json`)
+        const oldStructure = oldStructureRaw ? JSON.parse(oldStructureRaw) : undefined
+        const storedAssets = (Array.isArray(manifest.assets) ? manifest.assets : []).map((asset: any) => ({
+          key: String(asset.key), ...(asset.mime ? { mime: asset.mime } : {}), ...(asset.alt ? { alt: asset.alt } : {}),
+        })).filter((asset: any) => asset.key)
+        const rebuilt = rebuildDocumentStructure({ processed, ext: entry.ext ?? manifest.ext, manifest, oldStructure, storedAssets })
+        const beforeSignature = JSON.stringify({ structure: oldStructure, summary: manifest.structure_summary })
+        const afterSignature = JSON.stringify({ structure: rebuilt.structure, summary: rebuilt.manifest.structure_summary })
+        const documentChanged = beforeSignature !== afterSignature
+        if (documentChanged) changed += 1
+        if (!dryRun) {
+          await this.cfg.storage.put(`knowledge/${id}/structure.json`, JSON.stringify(rebuilt.structure, null, 2))
+          await this.cfg.storage.put(`knowledge/${id}/manifest.json`, JSON.stringify(rebuilt.manifest, null, 2))
+          index.documents[id] = rebuilt.manifest as DocIndexEntry
+          updated += 1
+        }
+        documents.push({ id, changed: documentChanged, summary: rebuilt.summary, legacy_ids: rebuilt.structure.nodes.filter((node) => node.legacy_id).length })
+      } catch (error) {
+        failures.push({ id, code: 'code_structure_rebuild_failed', message: (error as Error).message })
+      }
+    }
+    if (!dryRun) {
+      await this.writeIndex(index)
+      await this.rebuildGraph(collectionName, index)
+      try {
+        const digest = await knowledgeCollectionInputDigest(this.cfg.storage, collectionName)
+        const snapshot = await updateCollectionInputSnapshot(this.cfg.storage, {
+          collection: collectionName, kind: collection.kind, reason: 'code_structure_backfill', digest,
+        })
+        if (!before || before.digest !== snapshot.snapshot.digest) {
+          await markCollectionDirty(this.cfg.storage, {
+            collection: collectionName, kind: collection.kind, reason: 'code_structure_backfill', snapshot_id: snapshot.snapshot.id,
+          })
+        }
+      } catch (error) {
+        process.stderr.write(`[saip-inference] WARNING: could not record ${collectionName} code structure backfill snapshot: ${(error as Error).message}\n`)
       }
     }
     return { collection: collectionName, dryRun, selected, changed, updated, failures, documents }

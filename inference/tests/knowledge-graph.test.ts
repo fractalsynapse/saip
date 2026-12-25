@@ -58,7 +58,7 @@ describe('document structure graphs with assets and links (#487)', () => {
       { id: 'doc-a', source: 'proj-0/src/a.ts', ext: '.ts', hash: 'h1', collections: ['projects'], assets: [] },
       { id: 'doc-b', source: 'proj-0/src/b.ts', ext: '.ts', hash: 'h2', collections: ['projects'], assets: [{ key: 'diagram.png', mime: 'image/png' }] },
     ])
-    expect(graph.summary).toMatchObject({ documents: 2, assets: 1, links: 2, unresolved_links: 1 })
+    expect(graph.summary).toMatchObject({ documents: 2, assets: 1, links: 2, unresolved_links: 0, external_links: 1, diagnostics: 0 })
     expect(graph.nodes.some((n) => n.id === 'node:doc-b:asset-1' && n.asset_key === 'diagram.png')).toBe(true)
     expect(graph.edges.some((e) => e.from === 'doc:doc-a' && e.to === 'doc:doc-b' && e.type === 'imports')).toBe(true)
     expect(graph.edges.some((e) => e.type === 'references' && e.to.startsWith('external:'))).toBe(true)
