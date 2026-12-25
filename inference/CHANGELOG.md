@@ -53,6 +53,7 @@
 - **Arxiv saved-search collection sync (#422).** `type: arxiv` sources run each saved search (`query`, optional `categories`, `max_results`), ingest paper title/abstract/authors/categories, persist a per-search `last_published` cursor and result counts at `collections/<name>/sources/<index>-arxiv.json`, use the cursor as a `submittedDate` lower bound next time, space searches three seconds apart, and deduplicate by content hash. Arxiv is accepted at inference boot; source and search errors are recorded in the report/state. Full-text PDF extraction remains pending with the PDF processor.
 
 ### Fixed
+- **Large unified graph storage (#525).** Unified graph current/snapshot writes use compact JSON so large fully parsed repositories stay within V8 string limits and can be materialized/read.
 - **Incremental graph pending/resolution edge lookup performance (#525).** `derivePendingLinks` and `resolvedEdgeFor` now use prebuilt edge indexes, eliminating per-diagnostic and per-pending full edge scans during materialization.
 - **Incremental graph materialization performance (#525).** `mergePreviousGraph` now preindexes observation collections, document nodes and pending links; tombstone and re-resolution accounting no longer scans the whole previous graph per node.
 - **Graph global symbol resolution performance (#525).** Resolver lookups now index symbols by name for the global fallback path, eliminating the full collection/document symbol scan for unresolved call/type links while preserving order.

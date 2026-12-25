@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - observability: **Profile-loop status surface and failed-review metric (#481).** `GET /v1/learning/profiles/:name/loop-status` (and each `/v1/learning/profiles/status` entry's `loop`) reports collection freshness/sync failures, pending/failed reviews, per-leg job outcomes, and promotion decisions with the aggregate score; the inference gateway emits `saip_reviews_failed` and shares one collection runtime-status reader.
 
 ### Fixed
+- **Large unified graph storage (#525).** Current and snapshot graphs are now written as compact JSON; pretty-printing the fully parsed repository exceeded the V8 maximum string length. Compact storage preserves the same graph payload and readers.
 - **Incremental graph pending/resolution edge lookup performance (#525).** Pending links now use observation/target edge indexes and re-resolved links use a source/target index instead of scanning every edge per diagnostic/pending record.
 - **Incremental graph materialization performance (#525).** Previous-graph tombstones now use precomputed collection/document and pending-link maps instead of scanning all observations, nodes and pending links per item, removing a quadratic merge cost exposed by the fully parsed repository.
 - **Graph global symbol resolution performance (#525).** Added a symbol-name index to resolver lookups so unresolved call/type fallback no longer scans every document and symbol; ambiguous candidate order is unchanged.
