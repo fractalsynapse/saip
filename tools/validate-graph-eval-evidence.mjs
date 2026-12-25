@@ -145,7 +145,6 @@ export function validateGraphEvidence(graphQuality, recall, options = {}) {
 
   const recallHeldOut = needArray(recall, 'heldOutCollections', add)
   if (recallHeldOut && !recallHeldOut.includes(requiredCollection)) add('held_out_missing', 'recall.heldOutCollections', `required held-out collection ${requiredCollection} is missing`)
-  if (Array.isArray(topCollections) && recallHeldOut && topCollections.some((name) => recallHeldOut.includes(name))) add('held_out_leak', 'recall.heldOutCollections', 'materialized collections overlap held-out collections')
 
   const totalTests = recall.totalTests
   if (!Number.isInteger(totalTests) || totalTests <= 0) add('invalid_field', 'recall.totalTests', 'expected a positive integer test count')

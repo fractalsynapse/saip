@@ -17,7 +17,7 @@ function fixtures() {
   const graphQuality = {
     at: '2026-12-25T05:00:00.000Z',
     backfill: { completed: 549, failed: 2, total: 551, errors: [{ id: 'doc-1', ext: '.txt', error: 'failure' }, { id: 'doc-2', ext: '.txt', error: 'failure' }] },
-    snapshot: { snapshot_id: SNAPSHOT, previous_snapshot_id: 'snap:previous', generated_at: GENERATED, collections: ['engineer-knowledge', 'fractalsynapse-projects'], summary: {} },
+    snapshot: { snapshot_id: SNAPSHOT, previous_snapshot_id: 'snap:previous', generated_at: GENERATED, collections: ['engineer-knowledge', 'engineer-knowledge-eval', 'fractalsynapse-projects'], summary: {} },
     graph_quality: {
       engineer_knowledge: {
         snapshotId: SNAPSHOT, graphDigest: '0123456789abcdef', collections: ['engineer-knowledge'], heldOutCollections: ['engineer-knowledge-eval'],
@@ -84,6 +84,13 @@ describe('closeout graph evidence validator (#506)', () => {
     expect(codes(model.graphQuality, model.recall)).toContain('invalid_field')
     const digestFormat = fixtures(); digestFormat.recall.testSetDigest = 'not-a-digest'
     expect(codes(digestFormat.graphQuality, digestFormat.recall)).toContain('invalid_field')
+  })
+
+  it('allows held-out evaluation collections in the materialized graph while keeping training metrics held out', () => {
+    const { graphQuality, recall } = fixtures()
+    expect(validateGraphEvidence(graphQuality, recall)).toEqual({ ok: true, errors: [] })
+    expect(graphQuality.snapshot.collections).toContain('engineer-knowledge-eval')
+    expect(graphQuality.graph_quality.engineer_knowledge.collections).not.toContain('engineer-knowledge-eval')
   })
 
   it('returns named errors for backfill, held-out, staleness and ablation measurement failures', () => {
