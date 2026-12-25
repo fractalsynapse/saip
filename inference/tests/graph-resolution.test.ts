@@ -158,4 +158,16 @@ describe('stable ids and legacy rebuilds (#506)', () => {
     expect(outcome.candidates).toEqual(['proj/a/shared.py', 'proj/b/shared.py'])
   })
 
+  it('indexes symbols by name and preserves deterministic global fallback order', () => {
+    const entries = [
+      { ...doc('a', 'proj/a/callee1.ts'), symbols: [{ name: 'run', node_id: 'sym:a:run' }] },
+      { ...doc('b', 'proj/b/callee2.ts'), symbols: [{ name: 'run', node_id: 'sym:b:run' }, { name: 'other', node_id: 'sym:b:other' }] },
+    ]
+    const lookup = createResolver(entries)
+    expect(lookup.bySymbolName.get('run')?.map((item) => item.entry.id)).toEqual(['a', 'b'])
+    const outcome = resolveGraphLink(doc('caller', 'proj/caller.ts'), { kind: 'call', target: 'run' }, lookup)
+    expect(outcome.status).toBe('ambiguous')
+    expect(outcome.candidates).toEqual(['proj/a/callee1.ts', 'proj/b/callee2.ts'])
+  })
+
 })
