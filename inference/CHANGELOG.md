@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Graph v3 resolution and stable identity (#506).** Added language-aware graph resolution with named diagnostics, symbol-level import edges, stable semantic node IDs (`id_scheme: stable-v3`), stored-asset link resolution, external-link accounting, and v3 legacy rebuilds with `legacy_id` mappings.
 - **Tree-sitter code AST parsing (#506).** Added `web-tree-sitter` + pinned `tree-sitter-wasms` grammars and a SAIP parser module; `code-structure-extractor` now extracts TS/JS, Python, Elixir, Rust and Bash symbols/imports from ASTs, records `parser_version` and AST diagnostics, strips the processor language marker before parsing while preserving stored char ranges, and marks unsupported extensions `parser: none`.
 - **Canonical DocLang and render API (#504).** Docling responses must include `doclang_content`; `DataDocumentsService` stores `knowledge/<id>/doclang.dclg.xml` and manifest canonical fields, and `POST /v1/data/documents/:id/render` renders supported Docling content formats from stored DocLang with no VLM and returns/rehydrates linked assets.
 - **Docling all-format routing and conversion metrics (#502).** The Docling processor accepts every mapped Docling format when `SAIP_DOCLING_BASE_URL` is configured (PDFs remain fail-visible when unconfigured), and `DataDocumentsService` emits `saip_docling_conversions_total`, `saip_docling_conversion_duration_seconds` and `saip_docling_input_bytes_total` by format/outcome.

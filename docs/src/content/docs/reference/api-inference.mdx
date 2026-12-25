@@ -611,9 +611,13 @@ curl -X POST http://localhost:8000/v1/data/collections/engineer-knowledge/sync
 
 Returns the durable linked graph index for a knowledge collection (`collections/<name>/graph.json`):
 `documents` (source path, extension, content hash, revision, processor identity, assets and parsed
-links), `nodes` (documents, sections/symbols, assets, references and unresolved external targets),
-`edges` (`contains`, `references`, `imports`, `asset`) and a `summary` with document/asset/link/node/
-edge and unresolved-link counts. `404 not_found` is returned for an undeclared collection;
+links with resolution status), `nodes` (documents, sections/symbols, assets, references and external targets),
+`edges` (`contains`, `references`, `imports`, `asset`), `diagnostics` (named resolution failures and
+missing-symbol warnings) and a `summary` with document/asset/link/node/edge, resolved/unresolved and
+external-link counts. Graph v3 uses stable document and symbol ids; imports resolve with language-aware
+rules (TypeScript `.js`→`.ts` and barrels, Python relative/package imports, Elixir modules, Rust
+`crate`/`self`/`super` modules, Bash `source`), create additive symbol-level edges where targets match,
+and resolve stored `assets/` links to asset nodes instead of counting them unresolved. `404 not_found` is returned for an undeclared collection;
 `404 graph_not_materialized` means the collection has not been synced or populated yet. The
 collection status endpoint carries the same graph summary in its `graph` field.
 

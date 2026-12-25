@@ -91,7 +91,7 @@ const spec: CommandSpec = {
   name: 'docs',
   description: 'Process document collections through a registered provider',
   positional: '<action>',
-  positionalDescription: 'process, status, backfill-structure or verify-collection followed by collection names, or providers',
+  positionalDescription: 'process, status, backfill-structure or backfill-code-structures, verify-collection followed by collection names, or providers',
   allowUnknownOptions: true,
   options: [
     { flag: '--provider <name>', description: 'Document-operation provider (default: the only registered provider)' },
@@ -124,8 +124,8 @@ const spec: CommandSpec = {
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => {
     const ui = (ctx as any).ui
     const action = positional?.[0] ?? rawArgs?.[0]
-    if (!action || !['process', 'status', 'backfill-structure', 'verify-collection', 'providers'].includes(action)) {
-      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <process|status|backfill-structure|verify-collection|providers> [options]'] })
+    if (!action || !['process', 'status', 'backfill-structure', 'backfill-code-structures', 'verify-collection', 'providers'].includes(action)) {
+      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <process|status|backfill-structure|backfill-code-structures|verify-collection|providers> [options]'] })
       return
     }
     const env: Record<string, string | undefined> = mergedShellEnv()
@@ -151,6 +151,19 @@ const spec: CommandSpec = {
       const results = []
       for (const collection of collections) {
         results.push(await dataDocuments.backfillDoclingStructures(collection, { dryRun: parsed.options.apply !== true }))
+      }
+      ui?.show({ kind: 'raw', lines: JSON.stringify({ backfill: results }, null, 2).split('\n') })
+      process.exitCode = results.some((result) => result.failures?.length) ? 2 : 0
+      return
+    }
+    if (action === 'backfill-code-structures') {
+      const raw = rawArgs?.length ? rawArgs : [...(positional ?? [])]
+      const parsed = parseProviderArgs(raw, { name: 'backfill-code-structures', options: [{ name: 'apply', type: 'boolean' }] })
+      const collections = parsed.positionals.slice(1)
+      if (collections.length === 0) throw new Error('backfill-code-structures requires one or more collection names')
+      const results = []
+      for (const collection of collections) {
+        results.push(await dataDocuments.backfillCodeStructures(collection, { dryRun: parsed.options.apply !== true }))
       }
       ui?.show({ kind: 'raw', lines: JSON.stringify({ backfill: results }, null, 2).split('\n') })
       process.exitCode = results.some((result) => result.failures?.length) ? 2 : 0

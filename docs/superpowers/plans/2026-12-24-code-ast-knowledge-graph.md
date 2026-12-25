@@ -87,6 +87,11 @@ with measurable coverage.
 - **Acceptance:** resolution tests cover all six languages and asset/Markdown cases; a rebuild on
   fixtures produces expected resolved/unresolved counts; legacy readers still pass.
 
+**Status (2026-12-24): complete in the second increment.** `graph-resolution.ts` resolves TS/JS
+specifiers/barrels, Python relative/package imports, Elixir modules, Rust crate/self/super modules,
+Bash source and Markdown root-relative links; stored assets resolve to asset nodes; unresolved and
+missing-symbol cases emit named diagnostics; v3 stable IDs and legacy rebuild mappings are tested.
+
 ### Phase 3 — Unified DocLang + AST knowledge graph
 
 - Define the canonical graph contract (nodes, edges, observation records) in a shared package.

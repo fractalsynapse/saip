@@ -96,6 +96,39 @@ describe('Data API documents', () => {
     expect(updatedManifest.structure_summary).toMatchObject({ tables: 1, formulas: 1, page_markers: 1 })
   })
 
+  it('rebuilds legacy code structures into v3 stable ids with legacy mapping and regenerates the collection graph', async () => {
+    const { ctx, app, storage } = await bootAuthed()
+    const content = "import { run } from './b.js'\nexport function run() { return 1 }\n"
+    const res = await app.request('/v1/data/documents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'src/a.ts', source_type: 'repository', content }),
+    })
+    expect(res.status).toBe(201)
+    const { id } = await res.json()
+    const oldStructure = {
+      version: '2.0', structured_by: 'code-structure-extractor@1.0.0',
+      nodes: [
+        { id: 'doc-root', type: 'document', char_range: [0, content.length], parent: null, children: ['sym-1', 'imp-1'] },
+        { id: 'sym-1', type: 'function', title: 'run', char_range: [35, 67], parent: 'doc-root', children: [] },
+        { id: 'imp-1', type: 'reference', title: './b.js', target: './b.js', char_range: [0, 31], parent: 'doc-root', children: [] },
+      ],
+      edges: [], links: [{ kind: 'import', target: './b.js' }],
+    }
+    await storage.put(`knowledge/${id}/structure.json`, JSON.stringify(oldStructure))
+    const dry = await ctx.dataDocuments.backfillCodeStructures('engineer-knowledge', { dryRun: true })
+    expect(dry).toMatchObject({ dryRun: true, selected: 1, updated: 0 })
+    expect(dry.documents[0]).toMatchObject({ changed: true, legacy_ids: 2 })
+    const applied = await ctx.dataDocuments.backfillCodeStructures('engineer-knowledge', { dryRun: false })
+    expect(applied).toMatchObject({ dryRun: false, selected: 1, updated: 1 })
+    const structure = JSON.parse((await storage.get(`knowledge/${id}/structure.json`))!)
+    expect(structure.version).toBe('3.0')
+    expect(structure.nodes.find((n: any) => n.title === 'run')?.legacy_id).toBe('sym-1')
+    expect(structure.nodes.find((n: any) => n.target === './b.js')?.legacy_id).toBe('imp-1')
+    const graph = JSON.parse((await storage.get('collections/engineer-knowledge/graph.json'))!)
+    expect(graph.version).toBe('3.0')
+    expect(graph.edges.some((e: any) => e.from.startsWith(`node:${id}:imp-`) && e.type === 'imports')).toBe(true)
+  })
+
   it('verifyCollection accepts structured Docling output and recorded failures, and reports missing fields/assets and non-Docling members', async () => {
     const { ctx, storage } = await bootAuthed()
     const processed = ['# Heading', '', 'A paragraph.', '', '| a | b |', '| --- | --- |', '| 1 | 2 |', '', '$$', 'E = mc^2', '$$', '', '<!-- page: 2 -->', '', 'Figure 1: Caption.', '', '![Image](assets/figure-1.png)', ''].join('\n')
@@ -444,7 +477,7 @@ describe('Data API documents — structure sidecar (#376 Phase 1a)', () => {
     const structure = JSON.parse(structureRaw!)
 
     // Must have required fields
-    expect(structure.version).toBe('1.0')
+    expect(structure.version).toBe('3.0')
     expect(structure.structured_by).toMatch(/heading/)
     expect(Array.isArray(structure.nodes)).toBe(true)
     expect(structure.nodes.length).toBeGreaterThan(0)

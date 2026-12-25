@@ -1,4 +1,5 @@
 import { extractCodeStructure } from './code-structure-extractor.js'
+import { extensionOfSource, stableNodeId } from './graph-identity.js'
 
 /**
  * Structure extraction for knowledge documents (#376 Phase 1a).
@@ -50,6 +51,8 @@ export interface StructureNode {
   formula?: string
   /** Paragraph text for paragraph nodes. */
   text?: string
+  /** Original id from a legacy structure entry when this node was rebuilt (#506). */
+  legacy_id?: string
 }
 
 /** An edge in the document structure graph representing a relationship between nodes. */
@@ -68,12 +71,20 @@ export interface StructureLink {
   target: string
   char_range?: [number, number]
   label?: string
+  /** Stable id of the reference node that carries this link, when one exists (#506). */
+  id?: string
+  /** Imported names retained for symbol-level resolution (#506). */
+  names?: string[]
+  /** Import syntax that produced the link (import/export/require/source/use/alias). */
+  syntax?: string
 }
 
 /** The structure sidecar artifact written to knowledge/<id>/structure.json. */
 export interface StructureGraph {
   /** Schema version for forward compatibility. */
   version: string
+  /** Identity scheme used by node ids. */
+  id_scheme?: 'stable-v3'
   /** Parser identity that produced this structure. Includes version for staleness detection. */
   structured_by: string
   /** Full parser/grammar identity when the parser exposes one (#506). */
@@ -122,14 +133,15 @@ export function extractMarkdownStructure(text: string): StructureGraph {
 
   if (headings.length === 0) {
     // No headings found — return minimal structure with just the document node
-    return { version: '1.0', structured_by: 'heading-extractor@1.0.0', nodes, edges: [] }
+    return { version: '3.0', id_scheme: 'stable-v3', structured_by: 'heading-extractor@1.0.0', nodes, edges: [] }
   }
 
   // Create heading nodes and assign character ranges
   const headingNodes: StructureNode[] = []
+  const usedHeadingIds = new Set<string>()
   for (let i = 0; i < headings.length; i++) {
     const h = headings[i]
-    const id = `h${i + 1}`
+    const id = stableNodeId('h', `heading:${h.depth}:${h.title}`, usedHeadingIds)
     // Range extends from heading start to the next heading's start (or end of text)
     const end = i + 1 < headings.length ? headings[i + 1].start : text.length
     headingNodes.push({
@@ -167,10 +179,15 @@ export function extractMarkdownStructure(text: string): StructureGraph {
     }
   }
 
-  return { version: '1.0', structured_by: 'heading-extractor@1.0.0', nodes, edges }
+  return { version: '3.0', id_scheme: 'stable-v3', structured_by: 'heading-extractor@1.0.0', nodes, edges }
 }
 
 const CODE_GRAPH_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.py', '.ex', '.exs', '.rs', '.sh', '.bash', '.go', '.java', '.rb'])
+
+/** Whether a document extension/source should be rebuilt through the code structure path. */
+export function isCodeGraphFile(ext: string | undefined, source?: string): boolean {
+  return CODE_GRAPH_EXTS.has(String(ext ?? (source ? extensionOfSource(source) : '')).toLowerCase())
+}
 
 /** Code files get symbol nodes and import reference nodes (not just a document root). */
 export function extractCodeGraph(text: string, ext: string): StructureGraph {
@@ -180,9 +197,10 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
   const edges: StructureEdge[] = []
   const links: StructureLink[] = []
   const symbolNodes: StructureNode[] = []
-  for (let i = 0; i < result.symbols.length; i++) {
-    const sym = result.symbols[i]
-    const id = `sym-${i + 1}`
+  const usedSymbolIds = new Set<string>()
+  for (const sym of result.symbols) {
+    const qualified = sym.parent ? `${sym.parent}.${sym.name}` : sym.name
+    const id = stableNodeId('sym', `${sym.kind}:${qualified}`, usedSymbolIds)
     const node: StructureNode = {
       id, type: sym.kind as StructureNode['type'], title: sym.name,
       char_range: [Math.max(0, sym.char_range[0]), Math.min(text.length, sym.char_range[1])],
@@ -192,8 +210,9 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
     nodes.push(node)
   }
   // Attach symbols to a parent symbol with the same name; top-level symbols hang off the document.
-  for (const node of symbolNodes) {
-    const sym = result.symbols[Number(node.id.slice(4)) - 1]
+  for (let i = 0; i < symbolNodes.length; i++) {
+    const node = symbolNodes[i]
+    const sym = result.symbols[i]
     const parent = sym.parent ? symbolNodes.find((candidate) => candidate.title === sym.parent) : undefined
     if (parent) {
       node.parent = parent.id
@@ -205,8 +224,11 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
       edges.push({ from: 'doc-root', to: node.id, type: 'contains' })
     }
   }
-  result.imports.forEach((imp, i) => {
-    const id = `imp-${i + 1}`
+  const usedImportIds = new Set<string>()
+  result.imports.forEach((imp) => {
+    const syntax = imp.kind ?? 'import'
+    const names = [...(imp.names ?? [])].sort()
+    const id = stableNodeId('imp', `${syntax}:${imp.module}:${names.join(',')}`, usedImportIds)
     const range: [number, number] = imp.char_range
       ? [Math.max(0, imp.char_range[0]), Math.min(text.length, imp.char_range[1])]
       : (() => { const at = text.indexOf(imp.module); return at >= 0 ? [at, at + imp.module.length] : [0, 0] })()
@@ -214,9 +236,9 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
     nodes.push(node)
     root.children.push(id)
     edges.push({ from: 'doc-root', to: id, type: 'imports' })
-    links.push({ kind: 'import', target: imp.module, char_range: range })
+    links.push({ id, kind: 'import', target: imp.module, char_range: range, names, syntax })
   })
-  return { version: '2.0', structured_by: `code-structure-extractor@2.0.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links }
+  return { version: '3.0', id_scheme: 'stable-v3', structured_by: `code-structure-extractor@2.0.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links }
 }
 
 /** Attach page, table, formula and paragraph nodes derived from the canonical processed Markdown. */
@@ -231,7 +253,7 @@ function attachDocumentBlocks(graph: StructureGraph, text: string): StructureGra
   const nodes = [...graph.nodes]
   const edges = [...graph.edges]
   const root = nodes[0]
-  let sequence = 0
+  const usedIds = new Set<string>()
   const add = (node: StructureNode) => {
     nodes.push(node)
     root.children.push(node.id)
@@ -248,7 +270,7 @@ function attachDocumentBlocks(graph: StructureGraph, text: string): StructureGra
     const page = Number(pageMatch[1])
     const start = pageMatch.index
     const end = start + pageMatch[0].length
-    add({ id: `page-${++sequence}`, type: 'page', title: `Page ${page}`, page, char_range: [start, end], parent: root.id, children: [] })
+    add({ id: stableNodeId('page', `page:${page}`, usedIds), type: 'page', title: `Page ${page}`, page, char_range: [start, end], parent: root.id, children: [] })
     occupied.push([start, end])
   }
 
@@ -263,7 +285,7 @@ function attachDocumentBlocks(graph: StructureGraph, text: string): StructureGra
     if (overlaps(start, end)) continue
     const header = lines[i].trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim())
     add({
-      id: `table-${++sequence}`, type: 'table', title: header.join(' | ').slice(0, 200),
+      id: stableNodeId('table', `table:${header.join('|')}:${start}`, usedIds), type: 'table', title: header.join(' | ').slice(0, 200),
       rows: Math.max(0, endLine - (i + 2)), columns: header.length,
       char_range: [start, end], parent: root.id, children: [],
     })
@@ -280,7 +302,7 @@ function attachDocumentBlocks(graph: StructureGraph, text: string): StructureGra
     if (overlaps(start, end)) continue
     const body = formulaMatch[1].trim()
     add({
-      id: `formula-${++sequence}`, type: 'formula', title: body.replace(/\s+/g, ' ').slice(0, 160),
+      id: stableNodeId('formula', `formula:${body}`, usedIds), type: 'formula', title: body.replace(/\s+/g, ' ').slice(0, 160),
       formula: body, char_range: [start, end], parent: root.id, children: [],
     })
     occupied.push([start, end])
@@ -294,7 +316,7 @@ function attachDocumentBlocks(graph: StructureGraph, text: string): StructureGra
     const body = paraLines.join('\n').trim()
     if (body && !overlaps(paraStart, end)) {
       add({
-        id: `paragraph-${++sequence}`, type: 'paragraph',
+        id: stableNodeId('paragraph', `paragraph:${body}`, usedIds), type: 'paragraph',
         title: body.split('\n')[0].replace(/^#+\s*/, '').slice(0, 160),
         text: body, char_range: [paraStart, end], parent: root.id, children: [],
       })
@@ -406,10 +428,28 @@ export function rebuildDocumentStructure(input: {
     byKey.set(key, { ...(byKey.get(key) ?? { key }), ...asset, key })
   }
   const assets = [...byKey.values()]
-  const structure = extractDocumentGraph(input.processed, input.ext, {
+  const ext = input.ext ?? (typeof manifest.source === 'string' ? extensionOfSource(manifest.source) : undefined)
+  const structure = extractDocumentGraph(input.processed, ext, {
     ...(Array.isArray(old?.links) && old.links.length ? { links: old.links } : {}),
     ...(assets.length ? { assets: assets.map((asset) => ({ key: asset.key, ...(asset.mime ? { mime: asset.mime } : {}), ...(asset.alt ? { alt: asset.alt } : {}) })) } : {}),
   })
+  // v3 rebuilds keep a legacy_id on nodes that correspond to a pre-v3 entry so callers can
+  // migrate references without guessing from positional ids.
+  const oldNodes = Array.isArray(old?.nodes) ? old.nodes.filter((node: any) => node?.id && node.id !== 'doc-root') : []
+  const legacyKey = (node: any) => `${node.type}:${node.title ?? node.asset_key ?? node.target ?? ''}:${node.depth ?? ''}:${node.page ?? ''}`
+  const candidates = new Map<string, StructureNode[]>()
+  for (const node of structure.nodes) {
+    if (node.id === 'doc-root') continue
+    const key = legacyKey(node)
+    const list = candidates.get(key) ?? []
+    list.push(node)
+    candidates.set(key, list)
+  }
+  for (const oldNode of oldNodes) {
+    const list = candidates.get(legacyKey(oldNode))
+    const match = list?.shift()
+    if (match && oldNode.id !== match.id) match.legacy_id = String(oldNode.id)
+  }
   const summary = summarizeDocumentStructure(structure)
   for (const asset of assets) {
     const node = structure.nodes.find((candidate) => candidate.type === 'asset' && candidate.asset_key === asset.key)
@@ -443,6 +483,7 @@ function attachLinksAndAssets(
   const edges = [...graph.edges]
   const links: StructureLink[] = graph.links ? [...graph.links] : []
   const root = nodes[0]
+  const usedIds = new Set<string>(nodes.map((node) => node.id))
   const addNode = (node: StructureNode, edgeType: StructureEdge['type']) => {
     nodes.push(node)
     if (root) root.children.push(node.id)
@@ -467,7 +508,7 @@ function attachLinksAndAssets(
       caption = /^(?:Figure|Fig\.)\s+\d+\s*[:.][^\n]*/im.exec(after)?.[0].trim()
     }
     addNode({
-      id: `asset-${assetKeys.size}`, type: 'asset', title: caption ?? asset.alt ?? asset.key,
+      id: stableNodeId('asset', `asset:${asset.key}`, usedIds), type: 'asset', title: caption ?? asset.alt ?? asset.key,
       char_range: at >= 0 ? [at, Math.min(text.length, at + matched.length)] : [0, 0],
       parent: 'doc-root', children: [], asset_key: asset.key,
       ...(asset.mime ? { mime: asset.mime } : {}), ...(asset.alt ? { alt: asset.alt } : {}),
@@ -476,13 +517,12 @@ function attachLinksAndAssets(
   }
   // Captions that are not adjacent to an extracted image still belong in the structure graph.
   const attachedCaptions = new Set(nodes.filter((node) => node.type === 'asset' && node.caption).map((node) => String(node.caption)))
-  let figureSequence = 0
   for (const match of text.matchAll(/^(?:Figure|Fig\.)\s+\d+\s*[:.][^\n]*/gim)) {
     const captionText = match[0].trim()
     if (!captionText || attachedCaptions.has(captionText)) continue
     const start = match.index ?? 0
     addNode({
-      id: `figure-${++figureSequence}`, type: 'figure', title: captionText.slice(0, 200), caption: captionText,
+      id: stableNodeId('figure', `figure:${captionText}`, usedIds), type: 'figure', title: captionText.slice(0, 200), caption: captionText,
       char_range: [start, start + match[0].length], parent: 'doc-root', children: [],
     }, 'contains')
   }
@@ -538,7 +578,7 @@ export function extractDocumentGraph(
     graph = extractCodeGraph(text, ext)
   } else {
     graph = {
-      version: '2.0', structured_by: 'minimal@2.0.0',
+      version: '3.0', id_scheme: 'stable-v3', structured_by: 'minimal@2.0.0',
       nodes: [{ id: 'doc-root', type: 'document', char_range: [0, text.length], parent: null, children: [] }],
       edges: [], links: [],
     }

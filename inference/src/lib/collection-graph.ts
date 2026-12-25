@@ -1,14 +1,21 @@
 /**
- * Collection-level knowledge graph index (#487).
+ * Collection-level knowledge graph index (#487, v3 #506).
  *
- * Per-document structure graphs already record sections/symbols, assets and raw links. This module
- * joins them into one durable index for a knowledge collection: document nodes, their sections /
- * symbols / assets, and cross-document edges for markdown links and code imports resolved against
- * the collection's member paths. Training chunks consult the per-document structure plus its graph
- * context; the collection graph is the map used to reconstruct connected material across chunks.
+ * Joins per-document structure graphs into a collection index with document,
+ * section/symbol, asset and external nodes. Links are resolved by language-aware
+ * resolvers; an unresolved or ambiguous internal link is never dropped — it is
+ * recorded with a named diagnostic and resolution status.
  */
 import { posix } from 'node:path'
 import type { StorageProvider } from '@saip/shared'
+import { stableNodeId } from './graph-identity.js'
+import {
+  createResolver,
+  resolveGraphLink,
+  type ResolutionDiagnostic,
+  type ResolutionDocument,
+  type ResolutionLink,
+} from './graph-resolution.js'
 
 export interface GraphDocumentEntry {
   id: string
@@ -23,9 +30,11 @@ export interface GraphDocumentEntry {
 interface StoredStructure {
   version?: string
   structured_by?: string
-  nodes?: Array<Record<string, unknown> & { id: string; type: string; title?: string; char_range?: [number, number]; parent?: string | null; children?: string[]; asset_key?: string; target?: string }>
+  parser_version?: string
+  id_scheme?: string
+  nodes?: Array<Record<string, unknown> & { id: string; type: string; title?: string; char_range?: [number, number]; parent?: string | null; children?: string[]; asset_key?: string; target?: string; legacy_id?: string }>
   edges?: Array<{ from: string; to: string; type: string }>
-  links?: Array<{ kind: string; target: string; label?: string; char_range?: [number, number] }>
+  links?: Array<ResolutionLink & { label?: string }>
 }
 
 export interface CollectionGraphNode {
@@ -42,6 +51,7 @@ export interface CollectionGraphNode {
   char_range?: [number, number]
   asset_key?: string
   target?: string
+  legacy_id?: string
 }
 
 export interface CollectionGraphEdge {
@@ -50,6 +60,10 @@ export interface CollectionGraphEdge {
   type: string
   source?: string
   target?: string
+  /** Rule that resolved this edge, for provenance. */
+  rule?: string
+  /** Imported symbol target for symbol-level import edges. */
+  symbol?: string
 }
 
 export interface CollectionGraphDocument {
@@ -59,42 +73,53 @@ export interface CollectionGraphDocument {
   hash?: string
   revision?: string
   structured_by?: string
+  parser_version?: string
   assets: Array<{ key: string; mime?: string; alt?: string }>
-  links: Array<{ kind: string; target: string; label?: string; resolved?: string }>
+  links: Array<ResolutionLink & { label?: string; resolved?: string; resolution?: CollectionLinkResolution }>
+}
+
+export interface CollectionLinkResolution {
+  status: 'resolved' | 'external' | 'unresolved' | 'ambiguous' | 'asset'
+  rule: string
+  code?: string
+  candidates?: string[]
+}
+
+export interface GraphDiagnostic extends ResolutionDiagnostic {
+  code: string
+  document_id: string
+  source: string
+  link: { kind: string; target: string; syntax?: string; names?: string[] }
+  rule: string
+  candidates?: string[]
 }
 
 export interface CollectionGraph {
-  version: '1.0'
+  version: '3.0'
+  id_scheme: 'stable-v3'
   collection: string
   generated_at: string
-  summary: { documents: number; assets: number; links: number; nodes: number; edges: number; unresolved_links: number }
+  summary: {
+    documents: number
+    assets: number
+    links: number
+    nodes: number
+    edges: number
+    unresolved_links: number
+    external_links: number
+    diagnostics: number
+  }
   documents: Record<string, CollectionGraphDocument>
   nodes: CollectionGraphNode[]
   edges: CollectionGraphEdge[]
+  diagnostics: GraphDiagnostic[]
 }
 
 export function collectionGraphKey(collection: string): string {
   return `collections/${collection}/graph.json`
 }
 
-const EXTENSIONS = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.py', '.rs', '.json', '.md', '.mdx', '.yml', '.yaml', '.toml', '.sh', '.sql', '.css', '.html', '.astro']
-const INDEX_FILES = ['index.ts', 'index.tsx', 'index.js', 'index.mjs', '__init__.py', 'README.md']
-
-function resolveSourcePath(docSource: string, target: string): string | undefined {
-  const clean = target.split('#')[0].split('?')[0].trim()
-  if (!clean || clean.startsWith('http://') || clean.startsWith('https://') || clean.startsWith('mailto:') || clean.startsWith('data:')) return undefined
-  if (clean.startsWith('assets/')) return undefined // embedded asset, already linked by the structure graph
-  const prefix = docSource.includes('/') ? `${docSource.split('/')[0]}/` : ''
-  const baseDir = posix.dirname(docSource)
-  if (clean.startsWith('/')) return posix.normalize(`${prefix}${clean.replace(/^\/+/, '')}`)
-  return posix.normalize(posix.join(baseDir, clean))
-}
-
-function resolveImportSource(docSource: string, target: string): string | undefined {
-  const clean = target.trim()
-  if (!clean || clean.startsWith('http') || clean.startsWith('node:') || clean.startsWith('@') || (!clean.startsWith('.') && !clean.startsWith('/'))) return undefined
-  return resolveSourcePath(docSource, clean)
-}
+const SYMBOL_TYPES = new Set(['function', 'class', 'method', 'interface', 'type', 'struct', 'enum', 'const', 'macro', 'module'])
 
 export async function buildCollectionGraph(
   storage: StorageProvider,
@@ -103,22 +128,7 @@ export async function buildCollectionGraph(
   now: Date = new Date(),
 ): Promise<CollectionGraph> {
   const members = entries.filter((entry) => entry.collections?.includes(collection))
-  const bySource = new Map<string, GraphDocumentEntry>()
-  for (const entry of members) bySource.set(entry.source, entry)
-  const resolveSource = (candidate: string | undefined): GraphDocumentEntry | undefined => {
-    if (!candidate) return undefined
-    const exact = bySource.get(candidate)
-    if (exact) return exact
-    for (const suffix of EXTENSIONS.slice(1)) {
-      const found = bySource.get(`${candidate}${suffix}`)
-      if (found) return found
-    }
-    for (const index of INDEX_FILES) {
-      const found = bySource.get(posix.join(candidate, index))
-      if (found) return found
-    }
-    return undefined
-  }
+  const lookup = createResolver(members.map((entry) => ({ id: entry.id, source: entry.source, ext: entry.ext, assets: entry.assets })) as ResolutionDocument[])
 
   const structures = new Map<string, StoredStructure | undefined>()
   // Bounded concurrency: a collection may be thousands of files, and R2 is the slow side.
@@ -138,8 +148,11 @@ export async function buildCollectionGraph(
   const edges: CollectionGraphEdge[] = []
   const documents: Record<string, CollectionGraphDocument> = {}
   const externalNodes = new Map<string, string>()
+  const diagnostics: GraphDiagnostic[] = []
+  const usedExternalIds = new Set<string>()
   let assetsCount = 0
   let unresolved = 0
+  let externalLinks = 0
   let linksCount = 0
 
   for (const entry of members) {
@@ -154,10 +167,12 @@ export async function buildCollectionGraph(
     assetsCount += assets.length
     const docLinks: CollectionGraphDocument['links'] = []
     const idMap = new Map<string, string>([['doc-root', docNodeId]])
+    const assetNodeByKey = new Map<string, string>()
     for (const node of structure?.nodes ?? []) {
       if (node.id === 'doc-root') continue
       const nodeId = `node:${entry.id}:${node.id}`
       idMap.set(node.id, nodeId)
+      if (node.type === 'asset' && node.asset_key) assetNodeByKey.set(String(node.asset_key), nodeId)
       nodes.push({
         id: nodeId, type: node.type, title: node.title, doc_id: entry.id, source: entry.source,
         parent: node.parent === 'doc-root' ? docNodeId : node.parent ? `node:${entry.id}:${node.parent}` : null,
@@ -165,6 +180,7 @@ export async function buildCollectionGraph(
         ...(node.char_range ? { char_range: node.char_range } : {}),
         ...(node.asset_key ? { asset_key: node.asset_key } : {}),
         ...(node.target ? { target: node.target } : {}),
+        ...(node.legacy_id ? { legacy_id: node.legacy_id } : {}),
       })
       if (node.type === 'asset') {
         edges.push({ from: docNodeId, to: nodeId, type: 'asset', ...(node.asset_key ? { target: `assets/${node.asset_key}` } : {}) })
@@ -176,45 +192,108 @@ export async function buildCollectionGraph(
       edges.push({ from, to, type: edge.type })
     }
     const seenLinks = new Set<string>()
+    const resolutionEntry: ResolutionDocument = { id: entry.id, source: entry.source, ...(entry.ext ? { ext: entry.ext } : {}), assets }
     for (const link of structure?.links ?? []) {
       const key = `${link.kind}:${link.target}`
       if (seenLinks.has(key)) continue
       seenLinks.add(key)
       linksCount += 1
-      const resolved = link.kind === 'import'
-        ? resolveSource(resolveImportSource(entry.source, link.target))
-        : resolveSource(resolveSourcePath(entry.source, link.target))
-      if (resolved) {
-        const type = link.kind === 'import' ? 'imports' : 'references'
-        edges.push({ from: docNodeId, to: `doc:${resolved.id}`, type, target: link.target })
-        docLinks.push({ ...link, resolved: `doc:${resolved.id}` })
+      const outcome = resolveGraphLink(resolutionEntry, link, lookup)
+      const sourceNode = link.id && idMap.has(link.id) ? idMap.get(link.id)! : docNodeId
+      const resolution: CollectionLinkResolution = {
+        status: outcome.status,
+        rule: outcome.rule,
+        ...(outcome.diagnostic ? { code: outcome.diagnostic.code } : {}),
+        ...(outcome.candidates?.length ? { candidates: outcome.candidates } : {}),
+      }
+      if (outcome.status === 'resolved' && outcome.document) {
+        const targetDoc = outcome.document
+        const targetNodeId = `doc:${targetDoc.id}`
+        edges.push({ from: docNodeId, to: targetNodeId, type: link.kind === 'import' ? 'imports' : 'references', target: link.target, rule: outcome.rule })
+        docLinks.push({ ...link, resolved: targetNodeId, resolution })
+        // Symbol-level import edges are additive: the document-level edge remains for compatibility.
+        const targetStructure = structures.get(targetDoc.id)
+        const targetSymbols = (targetStructure?.nodes ?? []).filter((node) => SYMBOL_TYPES.has(node.type) && node.title)
+        if (link.kind === 'import') {
+          const names = link.names?.length ? link.names : (link.syntax && ['alias', 'use', 'import', 'require'].includes(link.syntax) ? [link.target] : [])
+          if (names.length && targetSymbols.length) {
+            for (const name of names) {
+              const matches = targetSymbols.filter((node) => node.title === name)
+              for (const target of matches) {
+                edges.push({
+                  from: sourceNode, to: `node:${targetDoc.id}:${target.id}`, type: 'imports',
+                  target: link.target, symbol: name, rule: outcome.rule,
+                })
+              }
+              if (!matches.length) {
+                diagnostics.push({
+                  code: 'imported_symbol_not_found', severity: 'warning',
+                  message: `imported symbol ${name} was not found in ${targetDoc.source}`,
+                  document_id: entry.id, source: entry.source,
+                  link: { kind: link.kind, target: link.target, ...(link.syntax ? { syntax: link.syntax } : {}), ...(link.names ? { names: link.names } : {}) },
+                  rule: outcome.rule,
+                })
+              }
+            }
+          }
+        }
+      } else if (outcome.status === 'asset') {
+        const assetNodeId = outcome.assetKey ? assetNodeByKey.get(outcome.assetKey) : undefined
+        docLinks.push({ ...link, ...(assetNodeId ? { resolved: assetNodeId } : {}), resolution })
+      } else if (outcome.status === 'external') {
+        externalLinks += 1
+        const externalId = externalNodeId(`${link.kind}:${link.target}`, externalNodes, nodes, usedExternalIds, link.target)
+        edges.push({ from: sourceNode, to: externalId, type: link.kind === 'import' ? 'imports' : 'references', target: link.target, rule: outcome.rule })
+        docLinks.push({ ...link, resolution })
       } else {
         unresolved += 1
-        const externalId = externalNodes.get(key) ?? `external:${externalNodes.size + 1}`
-        if (!externalNodes.has(key)) {
-          externalNodes.set(key, externalId)
-          nodes.push({ id: externalId, type: 'external', title: link.target, target: link.target })
-        }
-        edges.push({ from: docNodeId, to: externalId, type: link.kind === 'import' ? 'imports' : 'references', target: link.target })
-        docLinks.push({ ...link })
+        const externalId = externalNodeId(`${link.kind}:${link.target}`, externalNodes, nodes, usedExternalIds, link.target)
+        edges.push({ from: sourceNode, to: externalId, type: link.kind === 'import' ? 'imports' : 'references', target: link.target, rule: outcome.rule })
+        docLinks.push({ ...link, resolution })
+        diagnostics.push({
+          code: outcome.diagnostic?.code ?? 'link_unresolved',
+          severity: outcome.diagnostic?.severity ?? 'warning',
+          message: outcome.diagnostic?.message ?? `unresolved link ${link.target}`,
+          document_id: entry.id, source: entry.source,
+          link: { kind: link.kind, target: link.target, ...(link.syntax ? { syntax: link.syntax } : {}), ...(link.names ? { names: link.names } : {}) },
+          rule: outcome.rule,
+          ...(outcome.candidates?.length ? { candidates: outcome.candidates } : {}),
+        })
       }
     }
     documents[entry.id] = {
       id: entry.id, source: entry.source, ...(entry.ext ? { ext: entry.ext } : {}), ...(entry.hash ? { hash: entry.hash } : {}),
       ...(entry.source_revision ? { revision: entry.source_revision } : {}),
       ...(structure?.structured_by ? { structured_by: structure.structured_by } : {}),
+      ...(structure?.parser_version ? { parser_version: structure.parser_version } : {}),
       assets, links: docLinks,
     }
   }
 
   return {
-    version: '1.0', collection, generated_at: now.toISOString(),
+    version: '3.0', id_scheme: 'stable-v3', collection, generated_at: now.toISOString(),
     summary: {
       documents: members.length, assets: assetsCount, links: linksCount,
       nodes: nodes.length, edges: edges.length, unresolved_links: unresolved,
+      external_links: externalLinks, diagnostics: diagnostics.length,
     },
-    documents, nodes, edges,
+    documents, nodes, edges, diagnostics,
   }
+}
+
+function externalNodeId(
+  key: string,
+  externalNodes: Map<string, string>,
+  nodes: CollectionGraphNode[],
+  used: Set<string>,
+  target: string,
+): string {
+  const existing = externalNodes.get(key)
+  if (existing) return existing
+  const id = `external:${stableNodeId('ext', key, used).slice(4)}`
+  externalNodes.set(key, id)
+  nodes.push({ id, type: 'external', title: target, target })
+  return id
 }
 
 export async function rebuildCollectionGraph(
