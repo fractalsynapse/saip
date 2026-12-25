@@ -60,6 +60,7 @@ export default defineConfig({
             { label: 'Engineer Profile Package', slug: 'reference/engineer-profile' },
             { label: 'Hardware Profiles', slug: 'reference/hardware-profiles' },
             { label: 'R2 Bucket Layout', slug: 'reference/r2-bucket-layout' },
+            { label: 'Knowledge Graph', slug: 'reference/knowledge-graph' },
             { label: 'Inference & Data API', slug: 'reference/api-inference' },
             { label: 'Learning API', slug: 'reference/api-training' },
             { label: 'Adapter Definitions', slug: 'reference/adapter-definitions' },

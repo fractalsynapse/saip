@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Unified DocLang + AST graph projection (#506).** Added `doclang-graph.ts`, `ast-graph.ts` and `unified-graph.ts`; DocLang and AST facts merge into one schema with shared document/asset identities, per-collection/adapter observations, cross-collection link resolution and named diagnostics.
 - **Graph v3 resolution and stable identity (#506).** Added language-aware graph resolution with named diagnostics, symbol-level import edges, stable semantic node IDs (`id_scheme: stable-v3`), stored-asset link resolution, external-link accounting, and v3 legacy rebuilds with `legacy_id` mappings.
 - **Tree-sitter code AST parsing (#506).** Added `web-tree-sitter` + pinned `tree-sitter-wasms` grammars and a SAIP parser module; `code-structure-extractor` now extracts TS/JS, Python, Elixir, Rust and Bash symbols/imports from ASTs, records `parser_version` and AST diagnostics, strips the processor language marker before parsing while preserving stored char ranges, and marks unsupported extensions `parser: none`.
 - **Canonical DocLang and render API (#504).** Docling responses must include `doclang_content`; `DataDocumentsService` stores `knowledge/<id>/doclang.dclg.xml` and manifest canonical fields, and `POST /v1/data/documents/:id/render` renders supported Docling content formats from stored DocLang with no VLM and returns/rehydrates linked assets.
