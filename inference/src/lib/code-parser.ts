@@ -12,6 +12,7 @@
 import Parser from 'web-tree-sitter'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
+import { loadBashGrammarWasm } from './bash-grammar-wasm.js'
 
 export type CodeLanguage = 'typescript' | 'javascript' | 'tsx' | 'python' | 'elixir' | 'rust' | 'bash'
 export type CodeSyntaxNode = Parser.SyntaxNode
@@ -47,7 +48,10 @@ async function loadParser(language: CodeLanguage): Promise<Parser> {
   const require = createRequire(import.meta.url)
   const wasmDir = join(dirname(require.resolve('tree-sitter-wasms/package.json')), 'out')
   const Language = (Parser as any).Language
-  const grammar = await Language.load(join(wasmDir, GRAMMAR_BY_LANGUAGE[language]))
+  const wasmPath = join(wasmDir, GRAMMAR_BY_LANGUAGE[language])
+  // The pinned bash grammar imports `isalpha`; web-tree-sitter@0.22.6 exports only `iswalpha`.
+  // See bash-grammar-wasm.ts for the import-name shim.
+  const grammar = await Language.load(language === 'bash' ? loadBashGrammarWasm(wasmPath) : wasmPath)
   const parser = new Parser()
   parser.setLanguage(grammar)
   parsers.set(language, parser)
@@ -68,7 +72,7 @@ export function languageForExtension(ext: string | undefined): CodeLanguage | un
 }
 
 export function parserVersionFor(language: CodeLanguage): string {
-  return `${CODE_PARSER_VERSION} (${language})`
+  return `${CODE_PARSER_VERSION}${language === 'bash' ? '+bash-iswalpha' : ''} (${language})`
 }
 
 /** Parse UTF-8 source into a syntax tree. The caller owns the tree and may free it with delete(). */
