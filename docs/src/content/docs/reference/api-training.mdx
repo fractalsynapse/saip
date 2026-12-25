@@ -133,7 +133,26 @@ R2 (processed data) ──→ Training Strategy Plugins
 
 **Nothing is discarded.** Chunking is a formatting decision: concatenating a document's rows reproduces its source text, which the test suite asserts directly. A document whose processed text is empty is **reported** — it means the processor produced nothing, which is a data fault, not an empty corpus to train on.
 
-With `params.graph_context: true` (enabled for the engineer knowledge leg), each row begins with a compact graph envelope naming the document/source, chunk position, section/symbol path, previous/next chunk ids, image assets and links. The envelope is outside the chunk body, so concatenating rows after stripping the envelope still reproduces the source text.
+With `params.graph_context: true` (enabled for the engineer knowledge leg), the strategy loads the
+materialized unified DocLang + AST graph for its resolved training collections. Each row begins with
+a deterministic graph envelope containing the graph snapshot/digest, document id/source, chunk
+position, observation ids, parser identity, node ids, section/symbol paths, DocLang facts (headings,
+paragraphs, tables, formulas, figures, code blocks, assets, references), code symbols/imports when
+the document is source code, and cross-document relationships. The envelope is outside the chunk body,
+so stripping it still reproduces the source text.
+
+The dataset manifest records `graph_context` with the snapshot id, `graph_digest`, collections,
+coverage (requested/covered documents, nodes, edges, assets, symbols, imports, cross-document edges,
+diagnostics, pending links) and used/unused context counts. Per-chunk graph metadata is written to a
+`graph_metadata.jsonl` sidecar referenced by `graph_context.metadata_sidecar`; it carries document
+ids, node ids, observation ids, parser versions, sections and edge/symbol details. The loader filters
+observations to resolved training collections (so evaluation/held-out collections cannot leak) and
+fails explicitly with `graph_not_materialized`, `graph_unreadable`, `graph_schema_unsupported`,
+`graph_snapshot_missing` or `graph_stale` rather than emitting silently un-enriched rows.
+
+The default unified-graph materialization excludes knowledge collections marked
+`evaluation: true`; explicitly rebuilding an evaluation collection is possible through the API but
+its observations remain filtered out of training contexts.
 
 Type-aware parsing uses the registered document processors, including the `@saip/knowledge-parsers` extension and PDF/DOCX image preservation; assets are stored under `knowledge/<id>/assets/` and linked through the per-document structure graph and `collections/<name>/graph.json`.
 
