@@ -75,6 +75,8 @@ export interface ResolverLookup {
   bySource: ReadonlyMap<string, ResolutionDocument>
   /** Documents indexed by normalized path basename for O(candidates) suffix resolution. */
   byBasename: ReadonlyMap<string, ResolutionDocument[]>
+  /** Symbols indexed by name for O(candidates) global fallback resolution. */
+  bySymbolName: ReadonlyMap<string, Array<{ entry: ResolutionDocument; symbol: ResolutionSymbol }>>
   /** Original entry order, used to keep ambiguous candidates deterministic. */
   order: ReadonlyMap<ResolutionDocument, number>
   entries: ResolutionDocument[]
@@ -91,6 +93,7 @@ const BASH_EXTENSIONS = ['.sh', '.bash']
 export function createResolver(entries: ResolutionDocument[]): ResolverLookup {
   const bySource = new Map<string, ResolutionDocument>()
   const byBasename = new Map<string, ResolutionDocument[]>()
+  const bySymbolName = new Map<string, Array<{ entry: ResolutionDocument; symbol: ResolutionSymbol }>>()
   const order = new Map<ResolutionDocument, number>()
   entries.forEach((entry, index) => {
     bySource.set(entry.source, entry)
@@ -99,8 +102,13 @@ export function createResolver(entries: ResolutionDocument[]): ResolverLookup {
     const list = byBasename.get(basename) ?? []
     list.push(entry)
     byBasename.set(basename, list)
+    for (const symbol of entry.symbols ?? []) {
+      const matches = bySymbolName.get(symbol.name) ?? []
+      matches.push({ entry, symbol })
+      bySymbolName.set(symbol.name, matches)
+    }
   })
-  return { bySource, byBasename, order, entries }
+  return { bySource, byBasename, bySymbolName, order, entries }
 }
 
 function isExternalUrl(target: string): boolean {
@@ -356,6 +364,17 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
     }
     return matches
   }
+  const matchesInIndexed = (symbolName: string) => {
+    const matches: Array<{ entry: ResolutionDocument; symbol: ResolutionSymbol }> = []
+    const seen = new Set<string>()
+    for (const { entry: document, symbol } of lookup.bySymbolName.get(symbolName) ?? []) {
+      const key = `${document.id}|${symbol.node_id ?? `${symbol.kind ?? ''}:${symbol.name}`}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      matches.push({ entry: document, symbol })
+    }
+    return matches
+  }
   const resolved = (match: { entry: ResolutionDocument; symbol: ResolutionSymbol }, rule: string): ResolutionOutcome => ({
     status: 'resolved', rule, document: match.entry, symbol: match.symbol.name,
     ...(match.symbol.node_id ? { symbolId: match.symbol.node_id } : {}),
@@ -465,7 +484,7 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
     if (moduleOutcome.status === 'resolved' || moduleOutcome.status === 'ambiguous') {
       return bindingScope([{ local: qualifier, module: qualifier }], () => name, `${kind}-module-qualified`)
     }
-    return finalize(matchesIn(lookup.entries, name), name, `${kind}-symbol`)
+    return finalize(matchesInIndexed(name), name, `${kind}-symbol`)
   }
 
   const localMatches = matchesIn([entry], name)
@@ -478,7 +497,7 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
     return bindingScope(selected, (binding) => (binding.imported && binding.imported !== '*') ? binding.imported : name, `${kind}-import-binding`)
   }
 
-  return finalize(matchesIn(lookup.entries, name), name, `${kind}-symbol`)
+  return finalize(matchesInIndexed(name), name, `${kind}-symbol`)
 }
 
 /** Resolve one raw link from one document. */
