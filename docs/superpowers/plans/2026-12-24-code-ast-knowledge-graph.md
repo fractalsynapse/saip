@@ -1,0 +1,152 @@
+# Code AST + DocLang Knowledge Graph — Implementation Plan
+
+> Work record: [issue #506](https://github.com/fractalsynapse/saip/issues/506). This is the execution
+> plan for replacing heuristic code extraction with AST parsing and making the knowledge graph a
+> durable, provenance-aware, incrementally maintained index over DocLang documents and code.
+
+**Goal:** Parse TypeScript, JavaScript, Python, Elixir, Rust and Bash with a real AST; normalize AST
+facts and DocLang document facts into one knowledge-graph schema; maintain that graph incrementally
+as documents and relationships are added; and give knowledge training strategies graph-aware data
+with measurable coverage.
+
+**Current baseline (verified against `staging` before Phase 1):**
+
+- Heuristic extractor: `inference/src/lib/code-structure-extractor.ts` (regex; TS/JS/Python/Rust
+  symbols/imports; Go/Java/Ruby recognized but empty).
+- Graph assembly: `inference/src/lib/structure-extractor.ts` (`structure.json` v2) and
+  `inference/src/lib/collection-graph.ts` (`collections/<name>/graph.json`).
+- Training: `training/src/plugins/strategy-knowledge-embedding.ts` reads `structure.json`;
+  graph headers are skipped for DocLang documents; collection-graph edges are not loaded.
+- Live evaluation: 524 of 1,320 internal code imports unresolved; 210 of 331 internal Markdown
+  links unresolved; 282 legacy code documents lack manifest `ext`; 171 `.ts` documents have zero
+  extracted symbols; asset links are counted as unresolved.
+
+## Decisions
+
+1. **Parser substrate:** use `@ast-grep/napi` (tree-sitter-based, MIT, built-in language support for
+   all six required languages) behind a SAIP-owned `CodeLanguageAdapter` interface. Keep the
+   interface independent so a direct tree-sitter or SCIP provider can replace/add to it later.
+   Do not expose ast-grep's API outside the adapter layer.
+2. **Canonical formats:** DocLang XML remains the canonical document representation. Code AST facts
+   are stored as a versioned extraction artifact alongside DocLang, never forced into DocLang XML.
+3. **Unified graph:** define common `GraphNode`/`GraphEdge` contracts with stable IDs, provenance,
+   confidence, resolution status and temporal fields. DocLang and AST adapters both project into
+   that schema.
+4. **Growth over time:** graph updates are observation-based. New/changed documents emit new
+   observations keyed by content hash and parser version; relationships can be added, resolved,
+   superseded or retired without rebuilding unrelated documents. Training and evaluation consume
+   versioned graph snapshots.
+5. **Explicit uncertainty:** dynamic, macro-expanded, unresolved or external relationships are
+   recorded with status/confidence, not silently dropped or promoted to resolved facts.
+6. **Compatibility:** existing `structure.json`, `collections/*/graph.json` and training consumers
+   continue to work during migration; compatibility projections are generated from the new graph.
+
+## Ordered work
+
+### Phase 0 — Plan and acceptance
+
+- [x] Record this plan and expand issue #506 with observable acceptance.
+- [x] Create work branch from verified `origin/staging`.
+
+### Phase 1 — AST substrate and six language adapters
+
+- Add `@ast-grep/napi` as an inference runtime dependency and isolate it in a code-AST provider.
+- Define normalized code facts: definitions, imports/exports, references, comments, source ranges,
+  language, parser/grammar identity and diagnostics.
+- Implement adapters for TypeScript, JavaScript, Python, Elixir, Rust and Bash:
+  - TS/JS: functions, arrow functions, classes/methods, interfaces/types, namespaces, imports
+    (including multiline and type-only), exports/re-exports.
+  - Python: functions, classes/methods, decorators, `import` and `from ... import` forms.
+  - Elixir: `defmodule`, `def`/`defp`/`defmacro`, `alias`, `import`, `use`, `require`,
+    module attributes and calls.
+  - Rust: `mod`, `fn`, `struct`, `enum`, `trait`, `impl` methods, `use` declarations.
+  - Bash: functions, assignments, `source`/`.` commands, commands and aliases.
+- Replace the heuristic path for supported extensions, retain a clearly labelled fallback for
+  unsupported languages, and record AST error/partial-parse information.
+- Add per-language fixtures and tests proving symbols, imports, parent relationships and ranges;
+  retain existing code-graph tests as compatibility coverage.
+- **Acceptance:** the six languages return `parser: "tree-sitter"`-equivalent AST facts; fixtures
+  pass; unsupported files are labelled, not silently treated as empty ASTs; build and tests pass.
+
+**Status (2026-12-24): complete in the first AST increment.** `web-tree-sitter@0.22.6` + pinned
+`tree-sitter-wasms@0.1.13` grammars; adapters for TS/JS/TSX, Python, Elixir, Rust and Bash;
+`parser_version` and AST diagnostics in `structure.json`; 16 extractor tests and 5 graph tests pass.
+
+### Phase 2 — Resolution, stable IDs and graph v3
+
+- Replace extension-only path guessing with language-aware resolvers:
+  - TS/JS `.js`→`.ts`/`.tsx`, barrels/index files, local module paths; record unresolved externals.
+  - Python relative imports and package/`__init__` resolution.
+  - Elixir module aliases/use/import resolution; Bash `source`/`.` resolution.
+  - Markdown root-relative and relative links; do not count stored `assets/` links as unresolved.
+- Give nodes stable IDs based on document identity + qualified symbol identity; record symbol-level
+  edges where resolved (import → target symbol, not only target document).
+- Introduce structure/graph schema v3 with parser identity/version, diagnostics and provenance;
+  keep a compatibility projection for existing v2 readers.
+- Add backfill/rebuild tooling for legacy structures and regenerate collection graphs.
+- **Acceptance:** resolution tests cover all six languages and asset/Markdown cases; a rebuild on
+  fixtures produces expected resolved/unresolved counts; legacy readers still pass.
+
+### Phase 3 — Unified DocLang + AST knowledge graph
+
+- Define the canonical graph contract (nodes, edges, observation records) in a shared package.
+- Implement a DocLang graph adapter: headings, paragraphs, tables, formulas, figures/pictures,
+  assets and `href` links into the unified entity model.
+- Implement an AST graph adapter: code modules/symbols/imports/references/calls into the same
+  model, with node IDs that can be targeted by DocLang links and cross-document references.
+- Build a merged projection over collections and cross-collection links; preserve existing
+  collection-graph query shapes as compatibility views.
+- Include provenance: extractor, parser/grammar version, document hash, evidence range, observed
+  timestamp, confidence and resolution status.
+- **Acceptance:** one graph node/edge query can traverse from a DocLang heading/picture to a code
+  symbol and back; asset and code links are represented once with provenance; fixture tests prove
+  merge behaviour and deterministic IDs.
+
+### Phase 4 — Incremental and temporal graph management
+
+- Store per-document extraction observations keyed by content hash and parser version.
+- Add delta ingestion: only re-extract changed/new documents; tombstone/retire removed observations;
+  retain prior versions for audit.
+- Re-resolve unresolved relationships when new target documents arrive; infer/accept new
+  relationships as new observations with separate provenance/confidence.
+- Add graph materialization/indexing (embedded local index or indexed projections behind a
+  `GraphStore` contract) and versioned snapshots for training/evaluation.
+- Expose graph status/rebuild through the existing service/CLI boundaries; add metrics for parse
+  success, error nodes, symbol/import coverage, resolution rates and stale observations.
+- **Acceptance:** adding a document updates only that document’s observations and affected
+  resolutions; deleting it retires its edges; a snapshot can be reproduced by digest; tests cover
+  add/update/delete/re-resolution.
+
+### Phase 5 — Training data integration
+
+- Load the unified graph (including cross-document edges) into knowledge training strategies.
+- Build DocLang-aware graph context: heading path, assets/pictures, links and collection edges.
+- Include code symbol/import/reference context in graph-enriched rows; keep graph metadata in a
+  row sidecar where supported, with text compatibility.
+- Replace literal row duplication for `code_weight`/`boost_docs` with trainer-supported weighting
+  where available, or document why duplication remains.
+- Preserve graph snapshot/digest in dataset manifests so training runs are reproducible.
+- **Acceptance:** strategies emit graph context for DocLang documents, include resolved cross-
+  document edges and emit deterministic dataset digests; tests cover both strategies and export.
+
+### Phase 6 — Evaluation, rollout and documentation
+
+- Add parser/graph benchmarks: per-language symbol/import extraction, AST error rate, resolution
+  rate, graph precision/recall on fixtures and code/graph held-out tasks.
+- Align knowledge recall evaluation with the canonical training representation (DocLang); include
+  coverage/hallucination and graph-enriched vs flat ablations in reports.
+- Rebuild live structured artifacts after parser/graph changes (with backfill coordination), record
+  before/after metrics and limitations.
+- Update reference docs, bucket layout, schema docs and changelogs; close #506 only when all
+  acceptance evidence is recorded.
+
+## Checks
+
+- Targeted: `pnpm --filter @saip/inference test`, `pnpm --filter @saip/knowledge-parsers test`,
+  `pnpm --filter @saip/training test`, plus the new parser/graph test files.
+- Build: `pnpm -r build` and docs build/context-pack validation.
+- Program-level: built gateway upload + DocLang render smoke; code-file structure extraction smoke
+  on fixtures and live documents.
+- Live graph: rebuild collection graph from stored documents and record resolution/coverage metrics
+  before and after; do not mutate the live corpus while the DocLang backfill is running without
+  coordinating locks.

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Tree-sitter code AST parsing (#506).** Code files in TypeScript, JavaScript/JSX, Python, Elixir, Rust and Bash now use pinned tree-sitter WASM grammars behind a SAIP parser module; structure.json records parser identity, AST diagnostics and normalized symbols/imports, replacing the heuristic extractor for those languages.
 - **DocLang canonical storage and no-model rendering (#504).** Docling conversions now store DocLang XML as the canonical document artifact and manifest `doclang_key`/version/hash; a render route re-parses stored DocLang through Docling without the VLM and rehydrates stored image assets into Markdown/HTML; training strategies prefer DocLang with a DocLang-aware chunker.
 - **Docling all-format parsing and monitoring (#502).** Docling now accepts every format its pinned runtime advertises (Office/OpenDocument, HTML/MHTML, Markdown/plain text, CSV, images, AsciiDoc, LaTeX, VTT, EPUB, email, iWork, XML families, audio/video) and takes precedence when configured. Added gateway conversion counters/histogram and a Docling Prometheus scrape job plus a dedicated Perses dashboard.
 - **Docling-only PDF ingestion (#489).** Removed the PDF.js processor, `unpdf` dependency, automatic fallback and parser-mode selection. Docling is now the required PDF parser: missing service/URL or conversion failures reject the upload visibly, and comparison/reprocessing tooling no longer captures or scores against a PDF.js baseline.

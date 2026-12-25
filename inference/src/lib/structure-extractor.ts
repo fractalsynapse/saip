@@ -22,7 +22,7 @@ export interface StructureNode {
   /** Unique identifier within this document's structure graph. */
   id: string
   /** Node type. Sections/symbols drive chunking; assets and references link reconstruction state. */
-  type: 'document' | 'heading' | 'paragraph' | 'table' | 'formula' | 'figure' | 'page' | 'function' | 'class' | 'method' | 'interface' | 'type' | 'struct' | 'enum' | 'const' | 'asset' | 'reference'
+  type: 'document' | 'heading' | 'paragraph' | 'table' | 'formula' | 'figure' | 'page' | 'function' | 'class' | 'method' | 'interface' | 'type' | 'struct' | 'enum' | 'const' | 'macro' | 'module' | 'asset' | 'reference'
   /** Heading depth (1-6 for markdown). Undefined for document-level nodes. */
   depth?: number
   /** Heading/symbol/reference title. Undefined for document-level nodes. */
@@ -76,6 +76,10 @@ export interface StructureGraph {
   version: string
   /** Parser identity that produced this structure. Includes version for staleness detection. */
   structured_by: string
+  /** Full parser/grammar identity when the parser exposes one (#506). */
+  parser_version?: string
+  /** AST diagnostics retained so malformed source is visible in stored structure (#506). */
+  diagnostics?: { has_error: boolean; error_nodes: number }
   /** Ordered list of nodes. First node is always the document root. */
   nodes: StructureNode[]
   /** Explicit edges between nodes. */
@@ -166,7 +170,7 @@ export function extractMarkdownStructure(text: string): StructureGraph {
   return { version: '1.0', structured_by: 'heading-extractor@1.0.0', nodes, edges }
 }
 
-const CODE_GRAPH_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.py', '.rs', '.go', '.java', '.rb'])
+const CODE_GRAPH_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.py', '.ex', '.exs', '.rs', '.sh', '.bash', '.go', '.java', '.rb'])
 
 /** Code files get symbol nodes and import reference nodes (not just a document root). */
 export function extractCodeGraph(text: string, ext: string): StructureGraph {
@@ -212,7 +216,7 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
     edges.push({ from: 'doc-root', to: id, type: 'imports' })
     links.push({ kind: 'import', target: imp.module, char_range: range })
   })
-  return { version: '2.0', structured_by: `code-structure-extractor@1.0.0 (${result.parser})`, nodes, edges, links }
+  return { version: '2.0', structured_by: `code-structure-extractor@2.0.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links }
 }
 
 /** Attach page, table, formula and paragraph nodes derived from the canonical processed Markdown. */

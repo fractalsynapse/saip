@@ -64,4 +64,16 @@ describe('document structure graphs with assets and links (#487)', () => {
     expect(graph.edges.some((e) => e.type === 'references' && e.to.startsWith('external:'))).toBe(true)
     expect(graph.documents['doc-a'].links[0].resolved).toBe('doc:doc-b')
   })
+
+  it('stores AST parser identity, diagnostics and Elixir/Bash code structure (#506)', () => {
+    const elixir = extractDocumentGraph('defmodule Foo do\n  def run(x), do: x\nend\n', '.ex')
+    expect(elixir.structured_by).toContain('tree-sitter')
+    expect(elixir.parser_version).toContain('tree-sitter')
+    expect(elixir.diagnostics?.has_error).toBe(false)
+    expect(elixir.nodes.some((n) => n.type === 'module' && n.title === 'Foo')).toBe(true)
+    expect(elixir.nodes.some((n) => n.type === 'function' && n.title === 'run')).toBe(true)
+    const bash = extractDocumentGraph('source ./lib.sh\nhello() { echo hi; }\n', '.sh')
+    expect(bash.nodes.some((n) => n.type === 'function' && n.title === 'hello')).toBe(true)
+    expect(bash.links?.some((l) => l.kind === 'import' && l.target === './lib.sh')).toBe(true)
+  })
 })

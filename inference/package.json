@@ -1,7 +1,7 @@
 {
   "name": "@saip/inference",
   "version": "0.8.2",
-  "description": "SAIP Inference Gateway \u2014 vLLM + Hono + Cordis",
+  "description": "SAIP Inference Gateway — vLLM + Hono + Cordis",
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
@@ -20,6 +20,8 @@
     "dotenv": "^16.4.0",
     "hono": "^4.7.0",
     "mammoth": "1.13.1",
+    "tree-sitter-wasms": "0.1.13",
+    "web-tree-sitter": "0.22.6",
     "yaml": "^2.6.0"
   },
   "devDependencies": {
