@@ -2239,7 +2239,7 @@ export class DataDocumentsService extends Service {
   }
 
   /** Public seam used by the HTTP route, CLI and jobs. */
-  async syncKnowledgeCollection(name: string): Promise<CollectionSyncReport> {
+  async syncKnowledgeCollection(name: string, options: { sourceTypes?: string[] } = {}): Promise<CollectionSyncReport> {
     const collection = this.knowledgeCollections.get(name)
     if (!collection) throw Object.assign(new Error(`unknown collection: ${name}`), { code: 'not_found' })
     if (this.syncing.has(name)) throw Object.assign(new Error(`sync already running for collection: ${name}`), { code: 'sync_in_progress' })
@@ -2247,7 +2247,7 @@ export class DataDocumentsService extends Service {
     try {
       const before = await readCollectionInputSnapshot(this.cfg.storage, name)
       const batch: IngestionBatch = { index: await this.readIndex(), changed: new Map() }
-      const report = await this.runCollectionSync(collection, batch)
+      const report = await this.runCollectionSync(collection, batch, options)
       await this.finalizeCollectionMutation(name, batch, report, 'collection_sync')
       this.cfg.metrics?.counter('saip_collection_syncs_total', { collection: name, status: report.failed > 0 ? 'failed' : 'success' })
       this.cfg.metrics?.gauge('saip_collection_last_sync_timestamp_seconds', { collection: name }, Date.now() / 1000)
@@ -2277,8 +2277,11 @@ export class DataDocumentsService extends Service {
 
   private async syncCollection(c: any) {
     const name = c.req.param('name')
+    const sourceTypes = typeof c.req.query?.('source_types') === 'string'
+      ? String(c.req.query('source_types')).split(',').map((value: string) => value.trim()).filter(Boolean)
+      : undefined
     try {
-      return c.json(await this.syncKnowledgeCollection(name))
+      return c.json(await this.syncKnowledgeCollection(name, sourceTypes?.length ? { sourceTypes } : {}))
     } catch (error: any) {
       if (error?.code === 'not_found') return c.json({ error: { message: error.message, code: 'not_found' } }, 404)
       if (error?.code === 'sync_in_progress') return c.json({ error: { message: error.message, code: 'sync_in_progress' } }, 409)
@@ -2286,7 +2289,7 @@ export class DataDocumentsService extends Service {
     }
   }
 
-  private async runCollectionSync(collection: CollectionDefinition, batch: IngestionBatch): Promise<CollectionSyncReport> {
+  private async runCollectionSync(collection: CollectionDefinition, batch: IngestionBatch, options: { sourceTypes?: string[] } = {}): Promise<CollectionSyncReport> {
     const report: CollectionSyncReport = {
       collection: collection.name,
       sources: [],
@@ -2298,6 +2301,7 @@ export class DataDocumentsService extends Service {
     for (let index = 0; index < sources.length; index++) {
       const source = sources[index]
       if (source.type === 'uploads') continue
+      if (options.sourceTypes?.length && !options.sourceTypes.includes(String(source.type))) continue
       if (source.type === 'git') {
         const result = await this.syncGitSource(collection, source as GitCollectionSource, index, batch)
         report.sources.push(result)
