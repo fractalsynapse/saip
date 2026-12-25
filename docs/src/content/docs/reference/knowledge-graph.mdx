@@ -1,0 +1,42 @@
+---
+title: Knowledge Graph
+description: Graph v3 structure, collection and unified DocLang + AST projections.
+---
+
+SAIP maintains three graph views over knowledge documents.
+
+## 1. Per-document structure graph
+
+`knowledge/<id>/structure.json` (`version: "3.0"`, `id_scheme: "stable-v3"`) is derived from the
+retained processed text. It contains document/section/symbol/asset/reference nodes, explicit edges
+and parsed links. Node ids are deterministic semantic hashes; rebuilt legacy entries carry their
+old id as `legacy_id`. See [R2 Bucket Layout](/saip/reference/r2-bucket-layout/).
+
+## 2. Collection graph
+
+`collections/<name>/graph.json` joins member structures and resolves links within that collection
+using language-aware rules. It contains `documents`, `nodes`, `edges`, `diagnostics` and a summary
+including `unresolved_links`, `external_links` and `diagnostics`. Unresolved/ambiguous internal
+links and missing imported symbols are recorded as named diagnostics rather than dropped.
+
+## 3. Unified DocLang + AST projection
+
+The shared schema (`@saip/shared/knowledge-graph`) defines one node/edge contract used by both
+document and code adapters:
+
+- **DocLang adapter** projects headings, text/list paragraphs, tables, formulas, pictures/figures,
+  stored assets and `href` references.
+- **Code AST adapter** projects code modules/symbols, imports, references, assets and intra-document
+  edges from the stored AST structure.
+- **Cross-collection builder** merges selected collections into one graph. Every node and edge carries
+  `observation_ids`; each observation records the collection, adapter, document, source,
+  content hash, parser identity, timestamp, contributed node/edge ids and diagnostics.
+
+The document node (`doc:<id>`) and canonical asset nodes are shared by both adapters, so overlap is
+visible as multiple observations on one node. A document that belongs to several collections has one
+observation per collection and adapter. Nodes, edges, observations and diagnostics are sorted by
+stable identity, making a rerun with the same inputs and timestamp deterministic.
+
+This projection is currently an inference library (`buildUnifiedKnowledgeGraph`); materializing
+incremental/temporal graph snapshots and exposing them through storage/API is Phase 4 of issue
+[#506](https://github.com/fractalsynapse/saip/issues/506).

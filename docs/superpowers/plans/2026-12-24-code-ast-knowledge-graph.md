@@ -107,6 +107,11 @@ missing-symbol cases emit named diagnostics; v3 stable IDs and legacy rebuild ma
   symbol and back; asset and code links are represented once with provenance; fixture tests prove
   merge behaviour and deterministic IDs.
 
+**Status (2026-12-24): complete in the third increment.** Shared `@saip/shared/knowledge-graph`
+schema, DocLang adapter (headings, paragraphs, tables, formulas, figures, assets, hrefs), AST adapter
+on the same schema, and deterministic cross-collection builder with per-collection/adapter
+observations. Materialization/incremental storage remains Phase 4.
+
 ### Phase 4 — Incremental and temporal graph management
 
 - Store per-document extraction observations keyed by content hash and parser version.
