@@ -22,6 +22,11 @@ export interface ResolutionBinding {
   syntax?: string
 }
 
+export interface ResolutionVariable {
+  name: string
+  type: string
+}
+
 export interface ResolutionDocument {
   id: string
   source: string
@@ -31,6 +36,8 @@ export interface ResolutionDocument {
   symbols?: ResolutionSymbol[]
   /** Import/module bindings for qualified call/type resolution (#506). */
   bindings?: ResolutionBinding[]
+  /** Simple local-variable receiver types (#506). */
+  variables?: ResolutionVariable[]
 }
 
 export interface ResolutionLink {
@@ -380,8 +387,54 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
     return finalize([], name, rule)
   }
 
-  // Local receivers/symbols shadow imports and global names.
+  const resolveVariableType = (typeText: string): ResolutionOutcome => {
+    const rule = `${kind}-variable-type`
+    const clean = typeText.trim().replace(/^[&*]+/, '').replace(/<.*$/, '').replace(/\[\]$/, '').replace(/\?$/, '')
+    const separator = clean.includes('::') ? '::' : '.'
+    const parts = clean.split(separator).filter(Boolean)
+    const typeName = parts.pop() ?? clean
+    const typeQualifier = parts.join(separator)
+    const docsForQualifier = (qualifierName: string): { documents: ResolutionDocument[]; candidates?: string[]; applied: boolean } => {
+      if (['this', 'self', 'super'].includes(qualifierName) || (entry.symbols ?? []).some((symbol) => symbol.name === qualifierName)) {
+        return { documents: [entry], applied: true }
+      }
+      const binding = (entry.bindings ?? []).find((candidate) => candidate.local === qualifierName)
+      if (binding) return { ...moduleDocuments(binding), applied: true }
+      const moduleOutcome = resolveGraphLink(entry, { kind: 'import', target: qualifierName }, lookup)
+      if (moduleOutcome.status === 'resolved' && moduleOutcome.document) return { documents: [moduleOutcome.document], applied: true }
+      if (moduleOutcome.status === 'ambiguous') return { documents: [], ...(moduleOutcome.candidates ? { candidates: moduleOutcome.candidates } : {}), applied: true }
+      return { documents: [], applied: false }
+    }
+    let documents: ResolutionDocument[] = []
+    let candidates: string[] = []
+    if (typeQualifier) {
+      const qualified = docsForQualifier(typeQualifier)
+      if (!qualified.applied) {
+        return { status: 'unresolved', rule, diagnostic: { code: targetCode, severity: 'warning', message: `${kind} target ${name} has unresolved type ${typeText} for receiver variable` } }
+      }
+      documents = qualified.documents
+      candidates = qualified.candidates ?? []
+    } else if ((entry.symbols ?? []).some((symbol) => symbol.name === typeName)) {
+      documents = [entry]
+    } else {
+      const binding = (entry.bindings ?? []).find((candidate) => candidate.local === typeName)
+      if (binding) {
+        const module = moduleDocuments(binding)
+        documents = module.documents
+        candidates = module.candidates ?? []
+      }
+    }
+    if (documents.length) return finalize(documents.flatMap((document) => matchesIn([document], name)), name, rule)
+    if (candidates.length) {
+      return { status: 'ambiguous', rule, candidates: [...new Set(candidates)].sort(), diagnostic: { code: ambiguousCode, severity: 'warning', message: `${kind} target ${name} has ambiguous type ${typeText} for receiver variable` } }
+    }
+    return { status: 'unresolved', rule, diagnostic: { code: targetCode, severity: 'warning', message: `${kind} target ${name} has unresolved type ${typeText} for receiver variable` } }
+  }
+
+  // Local variable types narrow before local symbols/module bindings can be shadowed by variables.
   if (qualifier) {
+    const variable = (entry.variables ?? []).find((candidate) => candidate.name === qualifier)
+    if (variable) return resolveVariableType(variable.type)
     const localQualifier = ['this', 'self', 'super'].includes(qualifier)
       || (entry.symbols ?? []).some((symbol) => symbol.name === qualifier)
     if (localQualifier) {
