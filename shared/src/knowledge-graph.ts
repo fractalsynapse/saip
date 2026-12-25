@@ -44,6 +44,8 @@ export type KnowledgeEdgeType =
   | 'extends'
   | 'documents'
 
+export type KnowledgeResolutionStatus = 'declared' | 'resolved' | 'external' | 'unresolved' | 'ambiguous' | 'asset'
+
 export interface KnowledgeGraphNode {
   /** Stable global id (document id / document-local stable node id). */
   id: string
@@ -60,6 +62,8 @@ export interface KnowledgeGraphNode {
   target?: string
   legacy_id?: string
   attributes?: Record<string, unknown>
+  /** Extraction confidence (adapter facts default to 1). */
+  confidence?: number
   /** Observation ids that asserted this node (one per collection/adapter). */
   observation_ids: string[]
 }
@@ -74,6 +78,10 @@ export interface KnowledgeGraphEdge {
   target?: string
   rule?: string
   symbol?: string
+  /** Resolution quality for link-derived edges (declared adapter edges are confidence 1). */
+  confidence?: number
+  /** Whether this edge is declared by an adapter or resolved/external/unresolved/ambiguous/asset. */
+  resolution?: KnowledgeResolutionStatus
   /** Observation ids that asserted this edge. */
   observation_ids: string[]
 }

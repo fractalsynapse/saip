@@ -186,7 +186,7 @@ const spec: CommandSpec = {
       const status = await dataDocuments.unifiedGraphStatus()
       if (json) ui?.show({ kind: 'raw', lines: JSON.stringify(status, null, 2).split('\n') })
       else if (!status.materialized) ui?.show({ kind: 'raw', lines: ['unified graph has not been materialized; run saip docs graph --rebuild'] })
-      else ui?.show({ kind: 'raw', lines: [`unified graph ${status.snapshot_id ?? '(no snapshot)'}`, `collections: ${(status.collections ?? []).join(', ')}`, `documents=${status.summary?.documents} nodes=${status.summary?.nodes} edges=${status.summary?.edges} snapshots=${status.snapshots?.length ?? 0}`] })
+      else ui?.show({ kind: 'raw', lines: [`unified graph ${status.snapshot_id ?? '(no snapshot)'}`, `collections: ${(status.collections ?? []).join(', ')}`, `documents=${status.summary?.documents} nodes=${status.summary?.nodes} edges=${status.summary?.edges} snapshots=${status.snapshots?.length ?? 0}`, ...(status.quality ? [`quality: parse_success=${status.quality.parse_success_rate} symbols=${status.quality.symbols} imports=${status.quality.imports} calls=${status.quality.calls} resolution_rate=${status.quality.resolution_rate} pending=${status.quality.pending_links} diagnostics=${status.quality.diagnostics}`] : [])] })
       return
     }
     if (action === 'verify-collection') {

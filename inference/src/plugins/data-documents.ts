@@ -50,7 +50,7 @@ import { collectionGraphKey, rebuildCollectionGraph, type GraphDocumentEntry } f
 import { ReprocessPreviewError, type ReprocessPreview } from '../lib/reprocess-types.js'
 import {
   listUnifiedGraphSnapshots, materializeUnifiedKnowledgeGraph, readUnifiedGraphSnapshot,
-  readUnifiedKnowledgeGraph, type UnifiedGraphSnapshotMeta,
+  readUnifiedKnowledgeGraph, unifiedGraphQualityMetrics, type UnifiedGraphQualityMetrics, type UnifiedGraphSnapshotMeta,
 } from '../lib/unified-graph-store.js'
 
 /** Filters a document's index entry against a library's selector clause. */
@@ -347,6 +347,7 @@ export class DataDocumentsService extends Service {
     this.app.post('/v1/data/collections/:name/sync', (c) => this.syncCollection(c))
     if (this.cfg.authMiddleware) (this.app as any).get('/v1/data/graph', this.cfg.authMiddleware, (c: any) => this.unifiedGraph(c))
     else this.app.get('/v1/data/graph', (c) => this.unifiedGraph(c))
+    this.app.get('/v1/data/graph/status', (c) => this.unifiedGraphStatusRoute(c))
     this.app.get('/v1/data/graph/snapshots', (c) => this.unifiedGraphSnapshots(c))
     this.app.get('/v1/data/graph/snapshots/:id', (c) => this.unifiedGraphSnapshot(c))
     this.app.post('/v1/data/graph/rebuild', (c) => this.rebuildUnifiedGraphRoute(c))
@@ -1755,6 +1756,7 @@ export class DataDocumentsService extends Service {
     generated_at?: string
     collections?: string[]
     summary?: KnowledgeGraph['summary']
+    quality?: UnifiedGraphQualityMetrics
     snapshots?: UnifiedGraphSnapshotMeta[]
   }> {
     const graph = await readUnifiedKnowledgeGraph(this.cfg.storage)
@@ -1767,8 +1769,13 @@ export class DataDocumentsService extends Service {
       generated_at: graph.generated_at,
       collections: graph.collections,
       summary: graph.summary,
+      quality: unifiedGraphQualityMetrics(graph),
       snapshots,
     }
+  }
+
+  private async unifiedGraphStatusRoute(c: any) {
+    return c.json(await this.unifiedGraphStatus(), 200)
   }
 
   private async unifiedGraph(c: any) {

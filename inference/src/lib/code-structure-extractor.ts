@@ -53,6 +53,15 @@ export interface ImportBinding {
   syntax?: string
 }
 
+export interface CodeComment {
+  /** Normalized comment text (trimmed, including its delimiters). */
+  text: string
+  /** Line, block or documentation comment. */
+  kind: 'line' | 'block' | 'doc'
+  /** Character range [start, end) within the processed text. */
+  char_range: [number, number]
+}
+
 export interface LocalVariableType {
   /** Local variable identifier. */
   name: string
@@ -95,6 +104,8 @@ export interface CodeStructureResult {
   bindings: ImportBinding[]
   /** Simple local-variable receiver types (#506). */
   variables: LocalVariableType[]
+  /** Normalized comments from the AST (#506). */
+  comments: CodeComment[]
   /** Parser type used: 'tree-sitter' for AST, 'none' for unsupported. */
   parser: 'heuristic' | 'tree-sitter' | 'none'
   /** Detected language. */
@@ -199,6 +210,22 @@ function lastSegment(value: string): string {
   return value.split('.').pop()?.trim() ?? ''
 }
 
+function collectComments(root: CodeSyntaxNode, types: string[], offset: number): CodeComment[] {
+  const comments: CodeComment[] = []
+  const seen = new Set<string>()
+  for (const node of root.descendantsOfType(types)) {
+    const raw = text(node).trim()
+    if (!raw) continue
+    const range = rangeOf(node, offset)
+    const key = `${range[0]}:${range[1]}:${raw}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const kind: CodeComment['kind'] = raw.startsWith('/**') || raw.startsWith('///') || raw.startsWith('//!') ? 'doc' : raw.startsWith('/*') ? 'block' : 'line'
+    comments.push({ text: raw, kind, char_range: range })
+  }
+  return comments.sort((a, b) => a.char_range[0] - b.char_range[0] || a.text.localeCompare(b.text))
+}
+
 function pushVariable(variables: LocalVariableType[], seen: Set<string>, variable: LocalVariableType): void {
   if (!variable.name || !variable.type) return
   const key = `${variable.name}:${variable.type}`
@@ -241,7 +268,7 @@ function stripLanguageMarker(source: string): { source: string; offset: number }
 
 export function extractCodeStructure(source: string, ext: string): CodeStructureResult {
   const language = languageForExtension(ext)
-  if (!language) return { symbols: [], imports: [], calls: [], types: [], bindings: [], variables: [], parser: 'none', language: 'unknown' }
+  if (!language) return { symbols: [], imports: [], calls: [], types: [], bindings: [], variables: [], comments: [], parser: 'none', language: 'unknown' }
 
   const { source: body, offset } = stripLanguageMarker(source)
   const tree = parseCode(language, body)
@@ -253,6 +280,7 @@ export function extractCodeStructure(source: string, ext: string): CodeStructure
   else if (language === 'rust') result = extractRust(root, offset)
   else result = extractBash(root, offset)
 
+  const comments = collectComments(root, language === 'rust' ? ['line_comment', 'block_comment'] : ['comment'], offset)
   const errorNodes = countErrorNodes(root)
   const diagnostics = { has_error: root.hasError || errorNodes > 0, error_nodes: errorNodes }
   // Callers may retain the tree briefly; free the WASM allocation after extraction.
@@ -266,6 +294,7 @@ export function extractCodeStructure(source: string, ext: string): CodeStructure
     types: (result.types ?? []).sort((a, b) => a.char_range[0] - b.char_range[0] || a.name.localeCompare(b.name)),
     bindings: result.bindings ?? [],
     variables: result.variables ?? [],
+    comments,
     parser: 'tree-sitter',
     language: name,
     parser_version: parserVersionFor(language),
