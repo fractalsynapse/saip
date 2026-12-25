@@ -13,9 +13,10 @@ registration manifest; every parser and formatter owns its own plugin file:
 
 Docling is the primary document parser whenever `SAIP_DOCLING_BASE_URL` is configured:
 
-- It accepts every format the pinned Docling runtime advertises: PDF, Office/OpenDocument,
-  HTML/MHTML, Markdown/plain text, CSV, images, AsciiDoc, LaTeX, VTT, EPUB, email, iWork, supported
-  XML families, audio and video. Extension mapping lives in `lib/docling-formats.js`; generic
+- It accepts every layout/document format the pinned Docling runtime advertises: PDF, Office/OpenDocument,
+  HTML/MHTML, Markdown, CSV, images, AsciiDoc, LaTeX, VTT, EPUB, email, iWork, supported
+  XML families, audio and video. Plain text and logs (`.txt`, `.text`, `.log`) stay on the local
+  plain-text processor and are not Docling formats. Extension mapping lives in `lib/docling-formats.js`; generic
   `.json`, `.xml` and `.tar.gz` remain with local parsers unless an explicit Docling suffix is used.
 - Without a configured URL, non-PDF formats use local parsers while PDFs fail visibly; when
   configured, conversion failures fail visibly with no fallback.

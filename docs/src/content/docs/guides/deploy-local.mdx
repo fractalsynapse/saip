@@ -197,8 +197,9 @@ SAIP_DOCLING_BASE_URL=http://docling:5001 docker compose -f inference/docker-com
 
 Wait for the sidecar's `/ready` health check (the first run downloads the model into the
 `saip-docling-cache` volume). When connected with `SAIP_DOCLING_BASE_URL`, Docling is the primary
-parser for every format it supports: PDF, Office/OpenDocument, HTML/MHTML, Markdown/plain text, CSV,
-images, AsciiDoc, LaTeX, VTT, EPUB, email, iWork, supported XML families and audio/video. If the
+parser for every layout/document format it supports: PDF, Office/OpenDocument, HTML/MHTML, Markdown, CSV,
+images, AsciiDoc, LaTeX, VTT, EPUB, email, iWork, supported XML families and audio/video. Plain text and
+logs (`.txt`, `.text`, `.log`) stay with the local plain-text parser. If the
 service is unavailable or a task fails/times out, ingestion fails visibly with the named Docling
 error and attempt timings; there is no fallback for a configured Docling. Without a Docling URL,
 non-PDF formats use the local parsers and PDFs fail visibly. For the 2B open model set

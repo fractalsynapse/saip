@@ -390,8 +390,10 @@ as its only model definition.
 Docling document conversion is handled by the `pdf-docling-processor` (priority 50; the historical
 name is retained for compatibility with existing document manifests). When `SAIP_DOCLING_BASE_URL`
 is configured it takes precedence over the local parsers for every format the pinned Docling runtime
-supports: PDF, Word/Office/OpenDocument, HTML/MHTML, Markdown/plain text, CSV, images, AsciiDoc,
-LaTeX, VTT, EPUB, email, iWork, supported XML families, audio and video. The formatter converts the
+supports: PDF, Word/Office/OpenDocument, HTML/MHTML, Markdown, CSV, images, AsciiDoc,
+LaTeX, VTT, EPUB, email, iWork, supported XML families, audio and video. Plain text and logs
+(`.txt`, `.text`, `.log`) are intentionally excluded from Docling and always use the local
+`plain-text-processor`. The formatter converts the
 structured response to a derived Markdown view, extracts embedded images as assets, and stores the
 canonical DocLang XML (`doclang_key`). The Docling service can re-parse that DocLang into other
 content formats without the model. PDFs are always
@@ -415,7 +417,7 @@ Docling extension groups (case-insensitive):
 |---|---|
 | PDF | `.pdf` |
 | Word / Office / OpenDocument | `.docx`, `.dotx`, `.docm`, `.dotm`, `.doc`, `.dot`, `.rtf`, `.pptx`, `.potx`, `.ppsx`, `.pptm`, `.potm`, `.ppsm`, `.ppt`, `.pot`, `.pps`, `.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xls`, `.xlt`, `.odt`, `.ott`, `.ods`, `.ots`, `.odp`, `.otp` |
-| Web / text / markup | `.html`, `.htm`, `.xhtml`, `.mhtml`, `.mht`, `.md`, `.markdown`, `.txt`, `.text`, `.qmd`, `.rmd`, `.adoc`, `.asciidoc`, `.asc`, `.csv`, `.vtt`, `.tex`, `.latex`, `.epub`, `.eml`, `.msg` |
+| Web / markup | `.html`, `.htm`, `.xhtml`, `.mhtml`, `.mht`, `.md`, `.markdown`, `.qmd`, `.rmd`, `.adoc`, `.asciidoc`, `.asc`, `.csv`, `.vtt`, `.tex`, `.latex`, `.epub`, `.eml`, `.msg` |
 | Images | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.tif`, `.tiff` |
 | Docling/XML containers | `.jats`, `.nxml`, `.xbrl`, `.dclg`, `.dclg.xml`, `.uspto.xml`, `.dclx`, `.docling.json`, `.mets.tar.gz`, `.wiki`, `.wikitext`, `.wiki.gz`, `.wikitext.gz` |
 | iWork / legacy | `.pages`, `.key`, `.numbers`, `.ebc`, `.ebcdic`, `.afp`, `.ics`, `.ical`, `.icalendar`, `.ifb`, `.boxnote` |
