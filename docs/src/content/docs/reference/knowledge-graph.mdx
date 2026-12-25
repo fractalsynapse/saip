@@ -71,3 +71,15 @@ training collections. It emits deterministic per-chunk graph envelopes and a `gr
 sidecar, and records snapshot id, graph digest, coverage and used/unused context counts in the dataset
 manifest. Evaluation collections are filtered out, and missing/stale graph state produces a named
 error instead of an un-enriched or silently partial dataset.
+
+## Graph-aware evaluation
+
+- The `graph-quality` benchmark provider reports parser and graph metrics over the materialized graph
+  (document/observation counts, DocLang/AST coverage, symbols, imports, cross-document edges, parse
+  errors, pending/resolved links, diagnostics and parser versions). Evaluation collections declared
+  with `evaluation: true` are excluded and listed in `identity.heldOutCollections`.
+- Recall tests align to training representations: DocLang XML for DocLang-backed documents, processed
+  code for source code, processed text otherwise. Ablation arms (`processed`, `doclang`,
+  `graph_context`) can run on the same corpus and report `scoresByVariant`.
+- Evaluation evidence carries `snapshotId`/`graphDigest`, `testSetDigest`, `reviewer` and
+  `heldOutCollections` on provider/suite identities and durable recall/graph-quality result records.
