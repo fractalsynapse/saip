@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Knowledge-graph observation fingerprints (#506).** Added optional observation `links` and `fingerprint` fields used by incremental unified-graph materialization.
 - **Docling-only collection digests (#489).** Removed PDF.js fallback provenance from `knowledgeCollectionInputDigest`; parser identity remains part of the digest.
 - **Fallback identity in collection digests (#489).** `knowledgeCollectionInputDigest` includes a fallback marker (reason, parser/formatter, Docling task id and error code), so PDF.js fallback documents are not counted as Docling-processed and changing fallback state changes the snapshot/dirty digest.
 - **Collection input digest includes processing parser identity (#489).** `knowledgeCollectionInputDigest` now includes each member's `processed_by`, so re-processing a collection with a different parser changes the input snapshot and dirty signal instead of looking unchanged.

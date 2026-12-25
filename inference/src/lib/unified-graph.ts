@@ -28,6 +28,12 @@ export interface UnifiedGraphBuildOptions {
   collections?: string[]
   /** Fixed timestamp for deterministic tests/reruns. */
   now?: Date
+  /** Previous materialized graph whose observations can seed adapter reuse (#506). */
+  previous?: KnowledgeGraph
+  /** Disable adapter reuse (always re-run adapters); mainly for byte-identical verification. */
+  reuse?: boolean
+  /** Observe actual adapter invocations (tests/metrics). */
+  onAdapter?: (event: { adapter: 'doclang' | 'code-ast'; documentId: string }) => void
 }
 
 interface DocContext {
@@ -41,6 +47,23 @@ interface DocContext {
   doclangHash?: string
   structureHash?: string
   doclangVersion?: string
+  doclangLoaded?: boolean
+  structureLoaded?: boolean
+}
+
+interface AdapterFacts {
+  parserVersion?: string
+  contentHash?: string
+  nodes: any[]
+  edges: any[]
+  links: KnowledgeGraphLink[]
+  diagnostics: any[]
+}
+
+interface AdapterPlan {
+  fingerprintByCollection: Map<string, string>
+  facts?: AdapterFacts
+  cachedByCollection: Map<string, AdapterFacts & { fingerprint: string }>
 }
 
 interface ObservationState {
@@ -52,6 +75,8 @@ interface ObservationState {
 
 const SYMBOL_TYPES = new Set(['function', 'class', 'method', 'interface', 'type', 'struct', 'enum', 'const', 'macro', 'module'])
 
+function sha256(value: string): string { return createHash('sha256').update(value).digest('hex') }
+
 function observationId(collection: string, docId: string, adapter: 'doclang' | 'code-ast', contentHash: string | undefined, parserVersion: string | undefined): string {
   const content = (contentHash ?? 'nohash').replace(/^sha256:/, '').slice(0, 12)
   const parser = (parserVersion ?? 'noparser').replace(/[^\w.@-]/g, '_').slice(0, 24)
@@ -62,10 +87,7 @@ function externalNodeId(key: string, used: Set<string>): string {
   return `external:${stableNodeId('ext', key, used).slice(4)}`
 }
 
-async function readContext(
-  storage: StorageProvider,
-  entry: GraphDocumentEntry,
-): Promise<DocContext> {
+async function readContextBase(storage: StorageProvider, entry: GraphDocumentEntry): Promise<DocContext> {
   let manifest: Record<string, any> = {}
   try {
     const raw = await storage.get(`knowledge/${entry.id}/manifest.json`)
@@ -80,23 +102,90 @@ async function readContext(
       ...(asset.alt ? { alt: String(asset.alt) } : {}),
       ...(asset.caption ? { caption: String(asset.caption) } : {}),
     }))
-  const doclangKey = typeof manifest.doclang_key === 'string' ? manifest.doclang_key : undefined
-  const doclang = doclangKey ? await storage.get(doclangKey) : undefined
-  const doclangVersion = doclang ? /<doclang\b[^>]*\bversion="([^"]+)"/i.exec(doclang)?.[1] : undefined
-  let structure: Record<string, any> | undefined
-  if (isCodeGraphFile(ext, entry.source)) {
-    try {
-      const raw = await storage.get(`knowledge/${entry.id}/structure.json`)
-      if (raw) structure = JSON.parse(raw)
-    } catch { structure = undefined }
-  }
   return {
-    entry, manifest, ...(structure ? { structure } : {}), ...(doclang !== undefined ? { doclang } : {}), assets,
+    entry, manifest, assets,
     ...(entry.hash ?? manifest.hash ? { hash: String(entry.hash ?? manifest.hash) } : {}),
     ...(ext ? { ext } : {}),
-    ...(doclang !== undefined ? { doclangHash: createHash('sha256').update(doclang).digest('hex') } : {}),
-    ...(structure ? { structureHash: createHash('sha256').update(JSON.stringify(structure)).digest('hex') } : {}),
-    ...(doclangVersion ? { doclangVersion } : {}),
+  }
+}
+
+async function loadDoclang(storage: StorageProvider, context: DocContext): Promise<void> {
+  if (context.doclangLoaded) return
+  context.doclangLoaded = true
+  const key = typeof context.manifest.doclang_key === 'string' ? context.manifest.doclang_key : undefined
+  if (!key) return
+  const doclang = await storage.get(key)
+  if (doclang === undefined) return
+  context.doclang = doclang
+  context.doclangHash = createHash('sha256').update(doclang).digest('hex')
+  const version = /<doclang\b[^>]*\bversion="([^"]+)"/i.exec(doclang)?.[1]
+  if (version) context.doclangVersion = version
+}
+
+async function loadStructure(storage: StorageProvider, context: DocContext): Promise<void> {
+  if (context.structureLoaded) return
+  context.structureLoaded = true
+  if (!isCodeGraphFile(context.ext, context.entry.source)) return
+  try {
+    const raw = await storage.get(`knowledge/${context.entry.id}/structure.json`)
+    if (raw) context.structure = JSON.parse(raw)
+  } catch { context.structure = undefined }
+  if (context.structure) context.structureHash = createHash('sha256').update(JSON.stringify(context.structure)).digest('hex')
+}
+
+/** Read the complete adapter inputs (non-incremental path). */
+async function readContext(storage: StorageProvider, entry: GraphDocumentEntry): Promise<DocContext> {
+  const context = await readContextBase(storage, entry)
+  const doclangKey = typeof context.manifest.doclang_key === 'string' ? context.manifest.doclang_key : undefined
+  if (doclangKey) await loadDoclang(storage, context)
+  await loadStructure(storage, context)
+  return context
+}
+
+function normalizedAssets(context: DocContext): Array<Record<string, string>> {
+  return context.assets.map((asset) => ({
+    key: asset.key,
+    ...(asset.mime ? { mime: asset.mime } : {}),
+    ...(asset.alt ? { alt: asset.alt } : {}),
+    ...(asset.caption ? { caption: asset.caption } : {}),
+  }))
+}
+
+function contextFingerprint(adapter: 'doclang' | 'code-ast', collection: string, context: DocContext, contentHash: string | undefined, parserVersion: string | undefined): string {
+  return sha256(JSON.stringify({
+    version: 1, adapter, collection, document_id: context.entry.id, source: context.entry.source,
+    ...(context.ext ? { ext: context.ext } : {}),
+    ...(context.hash ? { document_hash: context.hash } : {}),
+    ...(contentHash ? { content_hash: contentHash } : {}),
+    ...(parserVersion ? { parser_version: parserVersion } : {}),
+    ...(adapter === 'doclang' ? { assets: normalizedAssets(context) } : {}),
+  }))
+}
+
+function previousObservationKey(collection: string, docId: string, adapter: 'doclang' | 'code-ast'): string {
+  return `${collection}|${docId}|${adapter}`
+}
+
+/** Reuse an unchanged observation without invoking its adapter: own nodes/edges + raw links are sufficient. */
+function cachedAdapterFacts(previous: KnowledgeGraph, observation: KnowledgeGraphObservation, context: DocContext): AdapterFacts & { fingerprint: string } | undefined {
+  if (!observation.fingerprint || !Array.isArray(observation.links)) return undefined
+  const docId = context.entry.id
+  const ownDocNode = `doc:${docId}`
+  const ownNodePrefix = `node:${docId}:`
+  const nodeIds = new Set(observation.node_ids)
+  const nodes = previous.nodes
+    .filter((node) => nodeIds.has(node.id) && node.observation_ids.includes(observation.id) && node.type !== 'external'
+      && (node.id === ownDocNode || node.id.startsWith(ownNodePrefix)))
+    .map((node) => ({ ...node, observation_ids: [] as string[] }))
+  const edgeIds = new Set(observation.edge_ids)
+  const edges = previous.edges
+    .filter((edge) => edgeIds.has(edge.id) && edge.observation_ids.includes(observation.id) && !(edge as any).rule)
+    .map((edge) => ({ ...edge, observation_ids: [] as string[] }))
+  const diagnostics = previous.diagnostics.filter((diagnostic) => diagnostic.observation_id === observation.id && !diagnostic.link)
+  return {
+    ...(observation.parser_version ? { parserVersion: observation.parser_version } : {}),
+    ...(observation.content_hash ? { contentHash: observation.content_hash } : {}),
+    nodes, edges, links: observation.links, diagnostics, fingerprint: observation.fingerprint,
   }
 }
 
@@ -150,20 +239,92 @@ export async function buildUnifiedKnowledgeGraph(
   const selected = new Set(selectedCollections)
   const members = entries.filter((entry) => (entry.collections ?? []).some((collection) => selected.has(collection)))
   const contexts = new Map<string, DocContext>()
-  let cursor = 0
-  const workers = Array.from({ length: Math.min(16, Math.max(1, members.length)) }, async () => {
-    while (cursor < members.length) {
-      const entry = members[cursor++]
-      contexts.set(entry.id, await readContext(storage, entry))
+  const previous = options.previous
+  const reuse = Boolean(previous) && options.reuse !== false
+  await Promise.all(members.map(async (entry) => {
+    const context = await readContextBase(storage, entry)
+    const hasManifestDoclangHash = reuse && typeof context.manifest.doclang_sha256 === 'string'
+      && typeof context.manifest.doclang_version === 'string'
+    if (context.manifest.doclang_key) {
+      if (hasManifestDoclangHash) {
+        context.doclangHash = String(context.manifest.doclang_sha256).replace(/^sha256:/, '')
+        context.doclangVersion = String(context.manifest.doclang_version)
+      } else {
+        await loadDoclang(storage, context)
+      }
     }
-  })
-  await Promise.all(workers)
+    await loadStructure(storage, context)
+    contexts.set(entry.id, context)
+  }))
 
   const resolutionDocuments: ResolutionDocument[] = members.map((entry) => {
     const context = contexts.get(entry.id)!
     return { id: entry.id, source: entry.source, ...(context.ext ? { ext: context.ext } : {}), assets: context.assets }
   })
   const lookup = createResolver(resolutionDocuments)
+
+  const previousObservations = new Map<string, KnowledgeGraphObservation>()
+  if (reuse && previous) {
+    for (const observation of previous.observations) {
+      previousObservations.set(previousObservationKey(observation.collection, observation.document_id, observation.adapter), observation)
+    }
+  }
+
+  const plans = new Map<string, { doclang?: AdapterPlan; ast?: AdapterPlan }>()
+  for (const entry of members) {
+    const context = contexts.get(entry.id)!
+    const docCollections = selectedCollections.filter((collection) => entry.collections?.includes(collection))
+    const plan: { doclang?: AdapterPlan; ast?: AdapterPlan } = {}
+    const doclangCandidate = context.doclang !== undefined
+      || (reuse && typeof context.manifest.doclang_sha256 === 'string' && typeof context.manifest.doclang_version === 'string')
+    if (context.manifest.doclang_key && doclangCandidate) {
+      const fingerprintByCollection = new Map<string, string>()
+      const cachedByCollection = new Map<string, AdapterFacts & { fingerprint: string }>()
+      let needsAdapt = !reuse
+      for (const collection of docCollections) {
+        const fingerprint = contextFingerprint('doclang', collection, context, context.doclangHash, `doclang@${context.doclangVersion ?? '0.11'}`)
+        fingerprintByCollection.set(collection, fingerprint)
+        const prior = previousObservations.get(previousObservationKey(collection, entry.id, 'doclang'))
+        const cached = reuse && previous && prior ? cachedAdapterFacts(previous, prior, context) : undefined
+        if (cached && cached.fingerprint === fingerprint) cachedByCollection.set(collection, cached)
+        else needsAdapt = true
+      }
+      if (needsAdapt) {
+        await loadDoclang(storage, context)
+        if (context.doclang !== undefined) {
+          const parserVersion = `doclang@${context.doclangVersion ?? '0.11'}`
+          for (const collection of docCollections) fingerprintByCollection.set(collection, contextFingerprint('doclang', collection, context, context.doclangHash, parserVersion))
+          options.onAdapter?.({ adapter: 'doclang', documentId: entry.id })
+          const adapted = adaptDocLang({ id: entry.id, source: entry.source, ...(context.ext ? { ext: context.ext } : {}), ...(context.hash ? { hash: context.hash } : {}) }, context.doclang, context.assets)
+          plan.doclang = { fingerprintByCollection, facts: { ...adapted, parserVersion, contentHash: context.doclangHash }, cachedByCollection: new Map() }
+        }
+      } else {
+        plan.doclang = { fingerprintByCollection, cachedByCollection }
+      }
+    }
+    if (context.structure && isCodeGraphFile(context.ext, entry.source)) {
+      const parserVersion = context.structure.parser_version ? String(context.structure.parser_version) : undefined
+      const fingerprintByCollection = new Map<string, string>()
+      const cachedByCollection = new Map<string, AdapterFacts & { fingerprint: string }>()
+      let needsAdapt = !reuse
+      for (const collection of docCollections) {
+        const fingerprint = contextFingerprint('code-ast', collection, context, context.structureHash, parserVersion)
+        fingerprintByCollection.set(collection, fingerprint)
+        const prior = previousObservations.get(previousObservationKey(collection, entry.id, 'code-ast'))
+        const cached = reuse && previous && prior ? cachedAdapterFacts(previous, prior, context) : undefined
+        if (cached && cached.fingerprint === fingerprint) cachedByCollection.set(collection, cached)
+        else needsAdapt = true
+      }
+      if (needsAdapt) {
+        options.onAdapter?.({ adapter: 'code-ast', documentId: entry.id })
+        const adapted = adaptAstGraph({ id: entry.id, source: entry.source, ...(context.ext ? { ext: context.ext } : {}), ...(context.hash ? { hash: context.hash } : {}) }, context.structure)
+        plan.ast = { fingerprintByCollection, facts: { ...adapted, ...(parserVersion ? { parserVersion } : {}), contentHash: context.structureHash }, cachedByCollection: new Map() }
+      } else {
+        plan.ast = { fingerprintByCollection, cachedByCollection }
+      }
+    }
+    plans.set(entry.id, plan)
+  }
 
   const nodeMap = new Map<string, KnowledgeGraphNode>()
   const edgeMap = new Map<string, KnowledgeGraphEdge>()
@@ -178,14 +339,20 @@ export async function buildUnifiedKnowledgeGraph(
       const { entry } = context
       const docNodeId = `doc:${entry.id}`
       const ext = context.ext ?? entry.ext
-      const observationSpecs: Array<{ adapter: 'doclang' | 'code-ast'; parserVersion?: string; contentHash?: string; nodes: any[]; edges: any[]; links: KnowledgeGraphLink[]; diagnostics: any[] }> = []
-      if (context.doclang !== undefined) {
-        const adapted = adaptDocLang({ id: entry.id, source: entry.source, ...(ext ? { ext } : {}), ...(context.hash ? { hash: context.hash } : {}) }, context.doclang, context.assets)
-        observationSpecs.push({ adapter: 'doclang', parserVersion: `doclang@${context.doclangVersion ?? '0.11'}`, contentHash: context.doclangHash, ...adapted })
-      }
-      if (context.structure && isCodeGraphFile(ext, entry.source)) {
-        const adapted = adaptAstGraph({ id: entry.id, source: entry.source, ...(ext ? { ext } : {}), ...(context.hash ? { hash: context.hash } : {}) }, context.structure)
-        observationSpecs.push({ adapter: 'code-ast', ...(context.structure.parser_version ? { parserVersion: String(context.structure.parser_version) } : {}), contentHash: context.structureHash, ...adapted })
+      const observationSpecs: Array<{ adapter: 'doclang' | 'code-ast'; parserVersion?: string; contentHash?: string; nodes: any[]; edges: any[]; links: KnowledgeGraphLink[]; diagnostics: any[]; fingerprint?: string }> = []
+      const plan = plans.get(id)!
+      for (const adapter of ['doclang', 'code-ast'] as const) {
+        const adapterPlan = adapter === 'doclang' ? plan.doclang : plan.ast
+        if (!adapterPlan) continue
+        const facts = adapterPlan.cachedByCollection.get(collection) ?? adapterPlan.facts
+        if (!facts) continue
+        observationSpecs.push({
+          adapter,
+          ...(facts.parserVersion ? { parserVersion: facts.parserVersion } : {}),
+          ...(facts.contentHash ? { contentHash: facts.contentHash } : {}),
+          nodes: facts.nodes, edges: facts.edges, links: facts.links, diagnostics: facts.diagnostics,
+          ...(adapterPlan.fingerprintByCollection.get(collection) ? { fingerprint: adapterPlan.fingerprintByCollection.get(collection) } : {}),
+        })
       }
       for (const spec of observationSpecs) {
         const obsId = observationId(collection, entry.id, spec.adapter, spec.contentHash, spec.parserVersion)
@@ -196,6 +363,8 @@ export async function buildUnifiedKnowledgeGraph(
             ...(spec.contentHash ? { content_hash: spec.contentHash } : {}),
             ...(context.hash ? { document_hash: context.hash } : {}),
             observed_at: now.toISOString(), node_ids: [], edge_ids: [], diagnostics: [],
+            links: spec.links,
+            ...(spec.fingerprint ? { fingerprint: spec.fingerprint } : {}),
           },
           diagnostics: [], nodeIds: new Set(), edgeIds: new Set(),
         }
