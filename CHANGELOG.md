@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Validator held-out materialization fix (#506).** The evidence validator no longer flags evaluation collections present in the materialized graph as a leak when graph-quality training metrics exclude them; held-out recall needs those observations for the graph-context arm.
 - **AST comments and graph confidence/resolution status (#506).** Added normalized comment extraction across supported languages and structure persistence; graph nodes/edges now carry confidence and link edges carry resolution status, exposed with graph quality metrics through graph status API/CLI.
 - **Local-variable receiver type inference (#506).** TypeScript, Python, Rust and Elixir extractors infer simple receiver variable types and persist them in structure graphs; call/type resolution maps local receiver variables through type bindings (local/import/module qualifier path) before global fallback, preserving shadowed/duplicate-name behavior, incremental reuse and pending-link re-resolution.
 - **Module-qualified call/type resolution (#506).** Calls and type references now carry qualifiers and import/module bindings, preferring local symbols and binding-scoped modules before global name fallback; duplicate names resolve through imports, bound scopes preserve named ambiguous/unresolved diagnostics, and the binding data survives incremental reuse, pending-link re-resolution and tombstones.
