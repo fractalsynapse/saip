@@ -141,10 +141,6 @@ function resolvedEdgeFor(graph: KnowledgeGraph, pending: PendingGraphLink): Know
     && (edge.type === 'imports' || edge.type === 'references' || edge.type === 'asset' || edge.type === 'calls' || edge.type === 'extends' || edge.type === 'implements'))
 }
 
-function collectionForDoc(graph: KnowledgeGraph, docId: string): string | undefined {
-  return graph.observations.find((observation) => observation.document_id === docId)?.collection
-}
-
 function mergePreviousGraph(
   previous: KnowledgeGraph | undefined,
   current: KnowledgeGraph,
@@ -167,6 +163,10 @@ function mergePreviousGraph(
   }
   const currentObservationIds = new Set(current.observations.map((observation) => observation.id))
   const currentByKey = new Map(current.observations.map((observation) => [observationKey(observation), observation]))
+  const priorCollectionByDoc = new Map<string, string>()
+  for (const observation of previous.observations) {
+    if (!priorCollectionByDoc.has(observation.document_id)) priorCollectionByDoc.set(observation.document_id, observation.collection)
+  }
   for (const prior of previous.observations) {
     const replacement = currentByKey.get(observationKey(prior))
     const unchanged = replacement && replacement.id === prior.id && sameObservation(replacement, prior)
@@ -181,42 +181,49 @@ function mergePreviousGraph(
 
   const currentNodes = new Map(current.nodes.map((node) => [node.id, node]))
   const currentDocIds = new Set(current.nodes.filter((node) => node.type === 'document').map((node) => node.doc_id))
+  const priorDocNodes = new Map<string, KnowledgeGraphNode>()
+  for (const node of previous.nodes) {
+    if (node.type === 'document' && !priorDocNodes.has(node.doc_id)) priorDocNodes.set(node.doc_id, node)
+  }
+  const retiredDocs = new Set<string>()
   for (const node of previous.nodes) {
     if (currentNodes.has(node.id)) continue
+    const collection = priorCollectionByDoc.get(node.doc_id)
     if (node.type === 'document') {
       tombstones.push({
         entity_type: 'document', entity_id: node.id, retired_at: retiredAt, reason: 'document_removed',
-        ...(collectionForDoc(previous, node.doc_id) ? { collection: collectionForDoc(previous, node.doc_id) } : {}),
+        ...(collection ? { collection } : {}),
         document_id: node.doc_id, source: node.source, title: node.title,
         ...(priorSnapshotId ? { previous_snapshot_id: priorSnapshotId } : {}),
       })
+      retiredDocs.add(node.doc_id)
       continue
     }
     const symbol = SYMBOL_TYPES.has(node.type)
     tombstones.push({
       entity_type: symbol ? 'symbol' : 'node', entity_id: node.id, retired_at: retiredAt,
       reason: symbol ? 'symbol_removed' : 'node_removed',
-      ...(collectionForDoc(previous, node.doc_id) ? { collection: collectionForDoc(previous, node.doc_id) } : {}),
+      ...(collection ? { collection } : {}),
       document_id: node.doc_id, source: node.source, ...(node.title ? { title: node.title } : {}),
       ...(priorSnapshotId ? { previous_snapshot_id: priorSnapshotId } : {}),
     })
   }
   // Removed documents also retire nodes from those documents that may have been omitted in current.
-  for (const docId of new Set(previous.nodes.filter((node) => node.type === 'document').map((node) => node.doc_id))) {
-    if (currentDocIds.has(docId)) continue
-    if (tombstones.some((stone) => stone.entity_type === 'document' && stone.document_id === docId)) continue
-    const priorDoc = previous.nodes.find((node) => node.type === 'document' && node.doc_id === docId)
-    if (priorDoc) tombstones.push({
+  for (const [docId, priorDoc] of priorDocNodes) {
+    if (currentDocIds.has(docId) || retiredDocs.has(docId)) continue
+    const collection = priorCollectionByDoc.get(docId)
+    tombstones.push({
       entity_type: 'document', entity_id: priorDoc.id, retired_at: retiredAt, reason: 'document_removed',
-      ...(collectionForDoc(previous, docId) ? { collection: collectionForDoc(previous, docId) } : {}),
+      ...(collection ? { collection } : {}),
       document_id: docId, source: priorDoc.source, title: priorDoc.title,
       ...(priorSnapshotId ? { previous_snapshot_id: priorSnapshotId } : {}),
     })
   }
 
   const priorPending = previous.pending_links?.length ? previous.pending_links : derivePendingLinks(previous)
+  const priorPendingById = new Map(priorPending.map((pending) => [pending.id, pending]))
   const currentPending = derivePendingLinks(current).map((pending) => {
-    const prior = priorPending.find((candidate) => candidate.id === pending.id)
+    const prior = priorPendingById.get(pending.id)
     return prior ? { ...pending, first_seen_at: prior.first_seen_at } : pending
   })
   const currentPendingIds = new Set(currentPending.map((pending) => pending.id))
@@ -229,7 +236,8 @@ function mergePreviousGraph(
     reResolved.push({ ...prior, last_attempt_at: now.toISOString(), resolved_at: now.toISOString(), resolved_to: edge.to })
   }
   const history = [...(previous.re_resolved_links ?? [])]
-  for (const resolved of reResolved) if (!history.some((entry) => entry.id === resolved.id)) history.push(resolved)
+  const historyIds = new Set(history.map((entry) => entry.id))
+  for (const resolved of reResolved) if (!historyIds.has(resolved.id)) { history.push(resolved); historyIds.add(resolved.id) }
 
   const seenTombstones = new Set<string>()
   const dedupedTombstones = tombstones.filter((stone) => {
