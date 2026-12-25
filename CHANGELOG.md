@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Live evaluation runner compose-port defaults (#506).** `tools/run-graph-eval.mjs` now derives the gateway/engine URLs from the compose project's `inference/.env` port settings (with explicit env overrides), matching the actual local stack instead of assuming 8000/8081.
 - **Validator held-out materialization fix (#506).** The evidence validator no longer flags evaluation collections present in the materialized graph as a leak when graph-quality training metrics exclude them; held-out recall needs those observations for the graph-context arm.
 - **AST comments and graph confidence/resolution status (#506).** Added normalized comment extraction across supported languages and structure persistence; graph nodes/edges now carry confidence and link edges carry resolution status, exposed with graph quality metrics through graph status API/CLI.
 - **Local-variable receiver type inference (#506).** TypeScript, Python, Rust and Elixir extractors infer simple receiver variable types and persist them in structure graphs; call/type resolution maps local receiver variables through type bindings (local/import/module qualifier path) before global fallback, preserving shadowed/duplicate-name behavior, incremental reuse and pending-link re-resolution.

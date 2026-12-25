@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { invokeValidator, parseRunGraphEvalArgs, runLiveEvaluation } from '../../tools/run-graph-eval.mjs'
+import { invokeValidator, parseRunGraphEvalArgs, resolveServingEndpoints, runLiveEvaluation } from '../../tools/run-graph-eval.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../../tools/run-graph-eval.mjs', import.meta.url))
 const VALIDATOR = fileURLToPath(new URL('../../tools/validate-graph-eval-evidence.mjs', import.meta.url))
@@ -45,6 +45,16 @@ function validEvidence() {
 }
 
 describe('live graph evaluation command (#506)', () => {
+  it('derives serving endpoints from inference/.env ports and honors explicit overrides', () => {
+    expect(resolveServingEndpoints({}, { SAIP_INFERENCE_PORT: '8711', SAIP_VLLM_PORT: '8733' })).toEqual({
+      gateway: 'http://127.0.0.1:8711', engine: 'http://127.0.0.1:8733/v1',
+    })
+    expect(resolveServingEndpoints({ SAIP_LIVE_GATEWAY: 'http://gw:9000', SAIP_LIVE_ENGINE: 'http://eng:9001/v1' }, { SAIP_INFERENCE_PORT: '8711' })).toEqual({
+      gateway: 'http://gw:9000', engine: 'http://eng:9001/v1',
+    })
+    expect(resolveServingEndpoints({}, {})).toEqual({ gateway: 'http://127.0.0.1:8000', engine: 'http://127.0.0.1:8081/v1' })
+  })
+
   it('returns a side-effect-free dry-run plan without touching dependencies', async () => {
     const opts = options({ dryRun: true, graphQuality: '/tmp/graph.json', recall: '/tmp/recall.json' })
     const plan = await runLiveEvaluation(opts, null)

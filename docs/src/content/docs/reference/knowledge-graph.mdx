@@ -132,7 +132,9 @@ graph-quality evidence for `engineer-knowledge` and all training collections, ru
 `engineer-knowledge` recall over `engineer-knowledge-eval` with the DocLang-aligned `auto` and
 `graph_context` arms, writes both evidence files, and invokes the validator with `--markdown`. It
 never starts the GPU or serving stack; it fails with `backfill_incomplete` or `serving_unavailable`
-instead of running against partial or unserved state:
+instead of running against partial or unserved state. Gateway/engine ports are derived from the compose
+project's `inference/.env` (`SAIP_INFERENCE_PORT`/`SAIP_VLLM_PORT`, falling back to `8000`/`8081`);
+override them with `SAIP_LIVE_GATEWAY` and `SAIP_LIVE_ENGINE` when needed:
 
 ```bash
 # show the plan without reading storage, calling a model, writing files or invoking the validator
