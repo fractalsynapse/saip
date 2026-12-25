@@ -50,6 +50,8 @@ interface DocContext {
   doclangVersion?: string
   doclangLoaded?: boolean
   structureLoaded?: boolean
+  /** Manifest doclang_sha256/doclang_version disagree with the stored DocLang artifact (#506). */
+  doclangManifestMismatch?: boolean
 }
 
 interface AdapterFacts {
@@ -251,14 +253,16 @@ export async function buildUnifiedKnowledgeGraph(
   const reuse = Boolean(previous) && options.reuse !== false
   await Promise.all(members.map(async (entry) => {
     const context = await readContextBase(storage, entry)
-    const hasManifestDoclangHash = reuse && typeof context.manifest.doclang_sha256 === 'string'
-      && typeof context.manifest.doclang_version === 'string'
     if (context.manifest.doclang_key) {
-      if (hasManifestDoclangHash) {
-        context.doclangHash = String(context.manifest.doclang_sha256).replace(/^sha256:/, '')
-        context.doclangVersion = String(context.manifest.doclang_version)
-      } else {
-        await loadDoclang(storage, context)
+      // Always read the stored artifact so manifest identity can be checked against it. A stale
+      // manifest must not license skipping the DocLang adapter (#506).
+      await loadDoclang(storage, context)
+      const manifestHash = typeof context.manifest.doclang_sha256 === 'string'
+        ? String(context.manifest.doclang_sha256).replace(/^sha256:/, '') : undefined
+      const manifestVersion = typeof context.manifest.doclang_version === 'string' ? String(context.manifest.doclang_version) : undefined
+      if ((manifestHash !== undefined && manifestHash !== context.doclangHash)
+        || (manifestVersion !== undefined && manifestVersion !== context.doclangVersion)) {
+        context.doclangManifestMismatch = true
       }
     }
     await loadStructure(storage, context)
@@ -289,11 +293,10 @@ export async function buildUnifiedKnowledgeGraph(
     const docCollections = selectedCollections.filter((collection) => entry.collections?.includes(collection))
     const plan: { doclang?: AdapterPlan; ast?: AdapterPlan } = {}
     const doclangCandidate = context.doclang !== undefined
-      || (reuse && typeof context.manifest.doclang_sha256 === 'string' && typeof context.manifest.doclang_version === 'string')
     if (context.manifest.doclang_key && doclangCandidate) {
       const fingerprintByCollection = new Map<string, string>()
       const cachedByCollection = new Map<string, AdapterFacts & { fingerprint: string }>()
-      let needsAdapt = !reuse
+      let needsAdapt = !reuse || context.doclangManifestMismatch === true
       for (const collection of docCollections) {
         const fingerprint = contextFingerprint('doclang', collection, context, context.doclangHash, `doclang@${context.doclangVersion ?? '0.11'}`)
         fingerprintByCollection.set(collection, fingerprint)

@@ -141,8 +141,9 @@ pending/re-resolved link tracking, document/symbol/observation tombstones, Data 
 **Incremental adapter-skip optimization (2026-12-25):** observations now carry manifest/artifact
 `fingerprint` values and raw `links`. Rebuilds reuse unchanged adapter facts without invoking DocLang
 or AST adapters (or re-reading DocLang when the manifest has its hash), while re-resolving links,
-preserving pending re-resolution, tombstones and snapshot dedup; a `reuse: false` path proves byte
-identity in tests.
+preserving pending re-resolution, tombstones and snapshot dedup; the stored DocLang artifact is
+validated against manifest `doclang_sha256`/`doclang_version` and disagreements force re-adaptation;
+a `reuse: false` path proves byte identity in tests.
 
 ### Phase 5 — Training data integration
 

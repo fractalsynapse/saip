@@ -36,7 +36,7 @@ const collect = () => {
 }
 
 describe('incremental unified graph adapter reuse (#506)', () => {
-  it('skips both adapters for unchanged documents and does not re-read DocLang payloads', async () => {
+  it('skips both adapters for unchanged documents while validating stored DocLang against the manifest', async () => {
     const storage = new MemoryStorage()
     await putCode(storage, 'a', 'src/a.ts', 'export function a() { return 1 }\n')
     await putCode(storage, 'b', 'src/b.ts', 'export function b() { return 2 }\n')
@@ -49,7 +49,7 @@ describe('incremental unified graph adapter reuse (#506)', () => {
     const secondEvents = collect()
     const second = await materializeUnifiedKnowledgeGraph(storage, entries, { now: new Date('2026-01-02T00:00:00Z'), onAdapter: secondEvents.onAdapter } as any)
     expect(secondEvents.events).toEqual([])
-    expect(getSpy.mock.calls.some(([key]) => String(key).endsWith('/doclang.dclg.xml'))).toBe(false)
+    expect(getSpy.mock.calls.some(([key]) => String(key).endsWith('/doclang.dclg.xml'))).toBe(true)
     expect(second.snapshot_id).toBe(first.snapshot_id)
     expect(second.observations.map((observation) => [observation.document_id, observation.observed_at])).toEqual(
       first.observations.map((observation) => [observation.document_id, observation.observed_at]),
@@ -123,4 +123,41 @@ describe('incremental unified graph adapter reuse (#506)', () => {
     const full = await materializeUnifiedKnowledgeGraph(storage, nextEntries, { now, snapshot: false, reuse: false } as any)
     expect(JSON.stringify(incremental)).toBe(JSON.stringify(full))
   })
+  it('re-adapts a changed DocLang artifact under an unchanged manifest hash and matches forced full adaptation', async () => {
+    const storage = new MemoryStorage()
+    await putDoclang(storage, 'd', 'docs/d.md', DOCLANG)
+    const entries = entriesFor([{ id: 'd', source: 'docs/d.md' }])
+    await materializeUnifiedKnowledgeGraph(storage, entries, { now: new Date('2026-01-01T00:00:00Z') })
+    const prior = await storage.get('graph/unified/current.json')
+    const changedText = DOCLANG.replace('Long guide body', 'Changed guide body')
+    await storage.put('knowledge/d/doclang.dclg.xml', changedText)
+    const events = collect()
+    const now = new Date('2026-01-02T00:00:00Z')
+    const incremental = await materializeUnifiedKnowledgeGraph(storage, entries, { now, snapshot: false, onAdapter: events.onAdapter } as any)
+    expect(events.events.map((event) => `${event.adapter}:${event.documentId}`)).toEqual(['doclang:d'])
+    expect(incremental.observations[0].content_hash).toBe(createHash('sha256').update(changedText).digest('hex'))
+    await storage.put('graph/unified/current.json', prior!)
+    const full = await materializeUnifiedKnowledgeGraph(storage, entries, { now, snapshot: false, reuse: false } as any)
+    expect(JSON.stringify(incremental)).toBe(JSON.stringify(full))
+  })
+
+  it('re-adapts when manifest doclang_sha256/version disagree with an unchanged artifact and matches forced full adaptation', async () => {
+    const storage = new MemoryStorage()
+    await putDoclang(storage, 'd', 'docs/d.md', DOCLANG)
+    const entries = entriesFor([{ id: 'd', source: 'docs/d.md' }])
+    await materializeUnifiedKnowledgeGraph(storage, entries, { now: new Date('2026-01-01T00:00:00Z') })
+    const prior = await storage.get('graph/unified/current.json')
+    const manifest = JSON.parse((await storage.get('knowledge/d/manifest.json'))!)
+    manifest.doclang_sha256 = 'f'.repeat(64)
+    manifest.doclang_version = '9.9'
+    await storage.put('knowledge/d/manifest.json', JSON.stringify(manifest))
+    const events = collect()
+    const now = new Date('2026-01-02T00:00:00Z')
+    const incremental = await materializeUnifiedKnowledgeGraph(storage, entries, { now, snapshot: false, onAdapter: events.onAdapter } as any)
+    expect(events.events.map((event) => `${event.adapter}:${event.documentId}`)).toEqual(['doclang:d'])
+    await storage.put('graph/unified/current.json', prior!)
+    const full = await materializeUnifiedKnowledgeGraph(storage, entries, { now, snapshot: false, reuse: false } as any)
+    expect(JSON.stringify(incremental)).toBe(JSON.stringify(full))
+  })
+
 })

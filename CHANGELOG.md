@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **DocLang manifest validation during incremental reuse (#506).** Unified-graph rebuilds now validate the stored DocLang artifact against manifest `doclang_sha256`/`doclang_version` and force re-adaptation on disagreement, preventing stale manifests from licensing an unchanged fingerprint; tests cover both mismatch directions and byte-identical forced full adaptation.
 - **Live graph evidence validator (#506).** Added `tools/validate-graph-eval-evidence.mjs` to validate staged unified graph-quality and engineer-knowledge recall evidence (snapshot, graph/test-set digests, reviewer/model identities, held-out collections, backfill totals and measured `auto`/`graph_context` arms) with named errors and an issue-ready summary.
 - **AST call and type semantic facts (#506).** Tree-sitter extraction now records call references for TypeScript/JavaScript, Python, Elixir, Rust and Bash and type references for TypeScript, Python, Rust and Elixir typespecs; the unified graph resolves them to document- and symbol-level edges with named unresolved/ambiguous diagnostics, pending-link re-resolution and tombstones.
 - **Incremental unified-graph adapter reuse (#506).** Rebuilds fingerprint documents from manifests and prior observations and reuse unchanged adapter facts and raw links, skipping DocLang/AST adapter execution and DocLang reads while preserving re-resolution, tombstones and snapshot dedup; tests prove adapter call counts and byte-identical output.
