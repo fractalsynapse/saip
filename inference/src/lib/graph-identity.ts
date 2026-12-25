@@ -33,3 +33,8 @@ export function sourceRootPrefix(source: string): string {
 export function sourceDirectory(source: string): string {
   return posix.dirname(source)
 }
+
+/** Deterministic edge id from endpoints, type and target/symbol detail. */
+export function stableEdgeId(from: string, to: string, type: string, target?: string, symbol?: string): string {
+  return stableNodeId('edge', `${from}|${type}|${to}|${target ?? ''}|${symbol ?? ''}`)
+}

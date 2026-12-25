@@ -21,7 +21,8 @@
     "./storage": "./dist/storage.js",
     "./r2-client": "./dist/r2-client.js",
     "./testing": "./dist/testing/index.js",
-    "./scopes": "./dist/scopes.js"
+    "./scopes": "./dist/scopes.js",
+    "./knowledge-graph": "./dist/knowledge-graph.js"
   },
   "scripts": {
     "build": "tsc",
