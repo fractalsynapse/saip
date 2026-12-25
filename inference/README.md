@@ -23,7 +23,7 @@ The inference gateway is a Cordis application composed of focused plugins. Statu
 | `data-documents` | ✅ | Data API `/v1/data/documents` — validate, dedup by hash, process, store |
 | `data-sessions` | ✅ | Data API `/v1/data/sessions` — uploaded conversation history |
 | `data-feedback` | ✅ | Data API `/v1/data/feedback` — reward validation within configured range |
-| doc processors | ✅ | `markdown`/`code`/`jsonl`/`docx`; when configured, Docling handles every format its runtime supports (PDF, Office, HTML, Markdown, images, media, …), with local Word/Markdown parsers for unconfigured deployments |
+| doc processors | ✅ | `markdown`/`code`/`jsonl`/`docx`; when configured, Docling handles every layout/document format its runtime supports (PDF, Office, HTML, Markdown, images, media, …); plain text and logs use the local plain-text parser, with local Word/Markdown parsers for unconfigured deployments |
 | `server` | ✅ | Composes all sub-apps into one Hono app; `startServer(port)` on direct run |
 
 Plugins communicate through Cordis events:

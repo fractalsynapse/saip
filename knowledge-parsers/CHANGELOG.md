@@ -1,5 +1,8 @@
 # Changelog — @saip/knowledge-parsers
 
+### Fixed
+- **Plain text and logs stay local instead of going to Docling (#523).** Removed `.txt`/`.text` from the Docling extension map, removed `.txt` from `extra-code-processor` ownership, and extended `plain-text-processor` to own `.txt`, `.text` and `.log`.
+
 ### Added
 - **DocLang output from the Docling parser (#504).** Requested `doclang` alongside derived Markdown/JSON, returned canonical DocLang, and added `renderDocLang` for no-model re-rendering with stored-asset rehydration in Markdown/HTML.
 - **Docling all-format input mapping (#502).** Added `lib/docling-formats.js` mirroring the pinned Docling 1.43.0 InputFormat/extension table; the Docling processor now parses all mapped formats and sends the corresponding `from_formats` value. Generic JSON/XML/tar.gz remain local unless an explicit Docling suffix is used.

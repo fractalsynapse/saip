@@ -47,6 +47,21 @@ describe('@saip/knowledge-parsers processors (#487)', () => {
     expect(byName('extra-code-processor').accepts({ sourceType: 'repository', source: 'Dockerfile' })).toBe(true)
   })
 
+  it('routes plain text and logs to the local plain-text processor', async () => {
+    for (const [source, ext, language] of [
+      ['notes.txt', '.txt', 'txt'],
+      ['notes.text', '.text', 'text'],
+      ['server.log', '.log', 'log'],
+    ] as const) {
+      expect(byName('plain-text-processor').accepts({ sourceType: 'document', source, ext })).toBe(true)
+      expect(byName('extra-code-processor').accepts({ sourceType: 'document', source, ext })).toBe(false)
+      const out = await byName('plain-text-processor').process(bytes('line one\nline two\n'), { sourceType: 'document', source, ext })
+      expect(out.processedBy).toBe('plain-text-processor')
+      expect(out.intermediate).toContain(`# language: ${language}`)
+      expect(out.intermediate).toContain('line one')
+    }
+  })
+
   it('preserves image bytes and SVG markup as assets', async () => {
     const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex')
     const image = await byName('image-processor').process(png, { sourceType: 'repository', source: 'docs/logo.png', ext: '.png' })

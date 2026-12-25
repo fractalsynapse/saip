@@ -37,8 +37,8 @@ export const DOCLING_EXTENSION_FORMATS = {
   odp: 'odp', otp: 'odp',
   // PDF
   pdf: 'pdf',
-  // Markup / text / structured documents
-  md: 'md', markdown: 'md', txt: 'md', text: 'md', qmd: 'md', rmd: 'md',
+  // Markup / structured documents. Plain text and logs (.txt/.text/.log) are local formats.
+  md: 'md', markdown: 'md', qmd: 'md', rmd: 'md',
   html: 'html', htm: 'html', xhtml: 'html',
   mhtml: 'mhtml', mht: 'mhtml',
   adoc: 'asciidoc', asciidoc: 'asciidoc', asc: 'asciidoc',

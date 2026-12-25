@@ -52,6 +52,29 @@ describe('Docling V2 parser through the loaded extension (#489)', () => {
     expect(String(fetchMock.mock.calls[0][0])).toBe('http://docling.test:5001/v1/convert/file/async')
   })
 
+  it('keeps plain text and logs on the local plain-text parser when Docling is configured', async () => {
+    const fetchMock = vi.fn()
+    globalThis.fetch = fetchMock as any
+    const { app, storage } = await bootAuthed({
+      env: { SAIP_DOCLING_BASE_URL: 'http://docling.test:5001' },
+    })
+    for (const [name, language] of [['notes.txt', 'txt'], ['notes.text', 'text'], ['server.log', 'log']] as const) {
+      const form = new FormData()
+      form.append('source', name)
+      form.append('source_type', 'document')
+      form.append('collection', 'engineer-knowledge')
+      form.append('file', new Blob([`plain text sample from ${name}\n`], { type: 'text/plain' }), name)
+      const res = await app.request('/v1/data/documents?multipart=1', { method: 'POST', body: form })
+      expect(res.status).toBe(201)
+      const body = await res.json()
+      expect(body.processed_by).toBe('plain-text-processor')
+      const processed = await storage.get(`knowledge/${body.id}/processed.md`)
+      expect(processed).toContain(`# language: ${language}`)
+      expect(processed).toContain(`plain text sample from ${name}`)
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('takes precedence for a configured non-PDF Docling format (DOCX)', async () => {
     const docx = readFileSync(new URL('./fixtures/sample.docx', import.meta.url))
     const fetchMock = vi.fn()
