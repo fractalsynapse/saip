@@ -111,10 +111,9 @@ export function invokeValidator(validatorPath, graphQualityPath, recallPath) {
   return { ok: run.status === 0, stdout: run.stdout ?? '', stderr: run.stderr ?? '', status: run.status }
 }
 
-function loadEnv() {
+function readDotEnv(path) {
+  if (!existsSync(path)) return {}
   const env = {}
-  const path = resolve(REPO, '.env')
-  if (!existsSync(path)) return env
   for (const line of readFileSync(path, 'utf8').split('\n')) {
     const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line.trim())
     if (!match) continue
@@ -123,6 +122,20 @@ function loadEnv() {
     env[match[1]] = value
   }
   return env
+}
+
+function loadEnv() {
+  return readDotEnv(resolve(REPO, '.env'))
+}
+
+/** Resolve serving endpoints from explicit env overrides or the compose project's inference/.env ports. */
+export function resolveServingEndpoints(env = {}, portsEnv = {}) {
+  const gatewayPort = portsEnv.SAIP_INFERENCE_PORT || '8000'
+  const enginePort = portsEnv.SAIP_VLLM_PORT || '8081'
+  return {
+    gateway: env.SAIP_LIVE_GATEWAY || `http://127.0.0.1:${gatewayPort}`,
+    engine: env.SAIP_LIVE_ENGINE || `http://127.0.0.1:${enginePort}/v1`,
+  }
 }
 
 function readBackfillProgress(path) {
@@ -178,8 +191,8 @@ async function main(argv = process.argv.slice(2)) {
     return 1
   }
 
-  const gateway = process.env.SAIP_LIVE_GATEWAY || 'http://127.0.0.1:8000'
-  const engine = process.env.SAIP_LIVE_ENGINE || 'http://127.0.0.1:8081/v1'
+  const portsEnv = readDotEnv(resolve(REPO, 'inference/.env'))
+  const { gateway, engine } = resolveServingEndpoints(process.env, portsEnv)
   const authToken = env.SAIP_GATEWAY_TOKEN || ''
   const health = async (url) => {
     try { const res = await fetch(url, { signal: AbortSignal.timeout(5000) }); return res.ok } catch { return false }
