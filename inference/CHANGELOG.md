@@ -53,6 +53,7 @@
 - **Arxiv saved-search collection sync (#422).** `type: arxiv` sources run each saved search (`query`, optional `categories`, `max_results`), ingest paper title/abstract/authors/categories, persist a per-search `last_published` cursor and result counts at `collections/<name>/sources/<index>-arxiv.json`, use the cursor as a `submittedDate` lower bound next time, space searches three seconds apart, and deduplicate by content hash. Arxiv is accepted at inference boot; source and search errors are recorded in the report/state. Full-text PDF extraction remains pending with the PDF processor.
 
 ### Fixed
+- **Bash `case` AST parsing fix (#525).** Added a WASM import shim for tree-sitter-bash (`isalpha` → runtime-exported `iswalpha`) and a bash-specific parser-version suffix so shell scripts containing `case` parse instead of failing parse jobs.
 - **Source-filtered knowledge sync (#525).** Added optional `sourceTypes` filtering to collection sync so expensive sources can be deferred while still reconciling and reparsing the stored repository.
 - **Self-maintaining knowledge sync with durable parse jobs (#525).** Git source sync retires deleted/superseded paths and reconciles legacy docs/unreferenced assets; sync enqueues and drains `processor`/`doclang`/`code-ast` parse jobs before rebuilding graphs, with parse failures surfaced in the report.
 - **Plain text and logs stay local instead of going to Docling (#523).** Removed `.txt`/`.text` from Docling format mapping; `.txt`, `.text` and `.log` route to `plain-text-processor` even when Docling is configured.
