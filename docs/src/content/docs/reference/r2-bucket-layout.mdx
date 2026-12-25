@@ -166,6 +166,8 @@ fall back to it, and no re-ingestion migration is required. New writes use `sour
 | `origin`     | `'upload' \| 'source'?`       | Whether the bytes arrived through the Data API or a collection source. |
 | `source_revision` | `string?`                | Source revision for provenance: Git commit or versioned arxiv id. |
 | `processed_by` | `string`                    | Processor identity (parser, or `parser+formatter` for a formatter pipeline) that produced `processed.md`. |
+| `parser_version` | `string?`                 | Full parser/grammar identity recorded in `structure.json` (for example tree-sitter WASM/runtime versions for code ASTs). |
+| `diagnostics` | `object?`                    | AST diagnostics in `structure.json`: `has_error` and `error_nodes`; malformed source remains visible instead of looking like an empty graph. |
 | `parser` / `formatter` | `string?`             | Parser and formatter identity that produced `processed.md` (for example `pdf-docling-processor` / `docling-markdown-formatter`). |
 | `pages`      | `number?`                     | Physical page count derived from persisted page-provenance markers. |
 | `structure_summary` | `object?`             | Counts of persisted structure elements: `headings`, `paragraphs`, `tables`, `formulas`, `figures`, `assets`, `page_markers`, `pages`. |
@@ -180,7 +182,8 @@ Canonical DocLang XML for Docling-processed documents. Stored from the initial c
 
 The derived document structure graph: `version`, `structured_by`, `nodes`, `edges` and `links`.
 Node types include `document`, `heading`, `paragraph`, `table`, `formula`, `page`, `asset`, `figure` and
-`reference` (code documents also have symbol nodes). Table nodes carry `rows` and `columns`, formula
+`reference`; code documents also have AST symbol nodes (`function`, `class`, `method`, `interface`,
+`type`, `struct`, `enum`, `const`, `macro`, `module`) and import reference links. Table nodes carry `rows` and `columns`, formula
 nodes carry the LaTeX `formula`, page nodes carry the 1-based `page`, asset nodes carry their
 `asset_key`, and asset or standalone `figure` nodes carry a captured `caption` when the processed
 Markdown contains one. Only referenced stored images enter the Docling asset manifest; unreferenced
