@@ -518,7 +518,19 @@ for the same collection returns `409 sync_in_progress`.
 Each Git source is cloned shallowly and **every tracked file** is selected by default (an explicit
 `allowedExtensions`/format list is the only filter) and processed through the same document pipeline
 as uploads. A repository path is represented separately even when another path has identical bytes;
-repeating the same path/content is idempotent. Each arxiv source runs its saved searches in order,
+repeating the same path/content is idempotent. A successful Git poll is treated as a full snapshot:
+paths removed from the repository, superseded versions of modified paths, documents that belong to
+no declared collection, and stored assets no longer referenced by the current manifest/structure/
+processed text are removed from the index and their storage objects are deleted. Per-file ingest
+failures retain the previous copy until a later sync succeeds.
+
+After reconciliation, sync submits durable parse jobs for changed documents and for any document whose
+stored form is stale (for example a heuristic code structure or a document still carrying Docling
+output after its format moved to a local processor). Jobs are stored under
+`parse/jobs/<collection>/<document>/<kind>.json`, drained before the collection graph is rebuilt, and
+reported as `parse_jobs: { queued, processed, parsed, noop, failed }`. Job failures count in the
+sync `failed` total. The report also carries `removed`, `cleanup`, and the existing per-source
+fields. Each arxiv source runs its saved searches in order,
 spacing them three seconds apart, and ingests each paper's title, abstract, authors and categories;
 saved searches support `from_date`/`to_date` submittedDate bounds and `max_file_bytes`, and report
 `total_results` beside `fetched` (a short page records `arxiv_result_truncated`). A search with

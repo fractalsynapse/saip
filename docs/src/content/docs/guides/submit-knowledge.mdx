@@ -132,6 +132,26 @@ binary assets under `knowledge/<id>/assets/`; the collection graph is rebuilt at
 `collections/<name>/graph.json` and exposed at `GET /v1/data/collections/:name/graph`. Embedded
 images in PDFs/DOCX and repository image files are preserved and linked rather than dropped.
 
+### Automatic parse lifecycle and reconciliation
+
+Collection sync is the maintenance boundary for imported knowledge:
+
+- A successful Git sync reconciles the full tracked-file snapshot. Removed paths and superseded
+  versions of modified paths lose their index entries and all storage objects; legacy documents
+  that belong to no declared collection and stored assets no longer referenced by the current
+  manifest, structure graph or processed text are removed from local/remote storage. Rejected
+  uploads under `knowledge/_rejected/` remain as audit records.
+- Added/modified documents and documents whose stored parse form is stale submit durable parse jobs
+  under `parse/jobs/<collection>/<document>/<kind>.json`. Kinds are `processor` (current local
+  processor), `doclang` (Docling conversion when Docling is configured) and `code-ast` (tree-sitter
+  structure for supported code extensions). Sync drains queued jobs before rebuilding the collection
+  graph and reports `parse_jobs` plus cleanup/removal counts.
+- A parser upgrade or routing change is picked up on the next sync; the `backfill-*` commands remain
+  explicit repair tools rather than the normal maintenance path.
+
+Run a collection sync with `saip docs sync <collection...>` or
+`POST /v1/data/collections/<name>/sync`.
+
 ### Sync Arxiv Saved Searches
 
 Declare saved searches on a knowledge collection:

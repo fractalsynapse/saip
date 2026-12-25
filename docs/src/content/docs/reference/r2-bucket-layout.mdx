@@ -23,6 +23,9 @@ SAIP uses a single Cloudflare R2 bucket (configured via `storage.r2` in `saip.ya
 │       ├── processed.md          # processor intermediate text
 │       ├── content.<ext>         # legacy: pre-#198 processed text
 │       └── manifest.json
+├── parse/
+│   └── jobs/
+│       └── <collection>/<knowledge-id>/<kind>.json
 ├── collections/
 │   ├── <name>/
 │   │   ├── manifest.json
@@ -198,6 +201,20 @@ Markdown contains one. Only referenced stored images enter the Docling asset man
 legacy image objects are not imported by backfill. The graph is derived
 from the retained `processed.md` and can be recomputed without re-running the parser; rebuilding a legacy
 entry takes the extension from the manifest or source path and records legacy-id mappings.
+
+### parse/jobs/\<collection\>/\<knowledge-id\>/\<kind\>.json
+
+Durable knowledge parse jobs written by collection sync (`kind`: `processor`, `doclang`, `code-ast`).
+Each record holds `id`, `collection`, `document_id`, `kind`, `target`, `source_hash`, `status`
+(`queued`/`running`/`done`/`failed`), `reason`, `attempts`, optional `result` (`parsed`/`noop`) and
+`error`, with created/updated/started/finished timestamps. Sync creates or resets jobs for changed
+documents and stale parse forms, drains them before rebuilding the collection graph, and reports the
+outcome. Records are deterministic per collection/document/kind so repeated syncs dedupe work.
+
+Sync also reconciles `knowledge/`: removed or superseded Git paths, documents with no declared
+collection membership and unreferenced `assets/` objects are deleted from storage together with their
+source/processed/structure/DocLang/manifest artifacts. `knowledge/_rejected/` retains rejected
+attempt records and is not part of this pruning.
 
 ### knowledge/_rejected/\<hash\>/
 

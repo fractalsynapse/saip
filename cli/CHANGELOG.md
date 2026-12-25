@@ -7,6 +7,7 @@
 - **Profile commands and `saip awake` follow the `serviceProfiles` naming (#422).** `saip awake --profile` exports `SAIP_SERVICE_PROFILE`; `saip profiles` and `saip status` read the canonical key while accepting legacy hardware-shaped `profiles` with its migration rule.
 
 ### Added
+- **`saip docs sync` lifecycle command (#525).** Runs collection import, reconciliation, durable parse jobs and graph rebuild for one or more knowledge collections and prints cleanup/parse-job counts.
 - **Config schema allows extension benchmark providers (#422).** `suites[].benchmarks[].provider` now accepts registered extension names instead of only the three built-ins; the schema check guards the open pattern.
 - **`saip config migrate` (#422).** Rewrites safe legacy hardware-profile keys (`profiles:`→`serviceProfiles:`, `profile:`→`serviceProfile:`), writing `saip.yaml.bak` first, and reports `libraries:`/legacy `adapters:` that remain readable and require a manual composition decision.
 - **Engineer defaults and profile-aware status (#422).** `saip bridge`/`dsh` and `saip benchmark` default to `engineer`; `saip status` loads configured extension definitions and compiles them so adapter count/registry validation reports the engineer profile and its legs even though the shipped `saip.yaml` no longer declares a legacy `adapters:` block.
