@@ -46,7 +46,15 @@ The unified projection is materialized durably under:
 - `graph/unified/snapshots/_index.json` — snapshot index
 
 Materialization compares observations by collection, document, adapter, content hash and parser
-version. Unchanged observations keep their original `observed_at`; changed or removed observations,
+version. Each observation also records a `fingerprint` (manifest hash/assets plus the adapter artifact
+hash and parser version) and its raw `links`. On a rebuild, documents whose fingerprints still match
+reuse their prior adapter nodes/edges and raw links: the DocLang and AST adapters are not invoked and
+the DocLang payload is not re-read when the manifest carries `doclang_sha256`/`doclang_version`. The
+builder still re-runs link resolution against the current member set, so added, removed or changed
+targets update cross-document edges, pending links and pending-link re-resolution exactly as the full
+path does; the reused materialization is byte-identical to a forced full re-adaptation. Structure
+documents are read for their stored parser version/hash so parser-version changes still re-adapt.
+Unchanged observations keep their original `observed_at`; changed or removed observations,
 documents and symbols are retired into `tombstones`. Unresolved/ambiguous links are retained in
 `pending_links` and re-resolved on later materializations; links that resolve when new target
 documents arrive are recorded in `re_resolved_links`. A snapshot identity is derived from graph content
