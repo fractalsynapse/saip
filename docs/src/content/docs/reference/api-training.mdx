@@ -137,8 +137,8 @@ With `params.graph_context: true` (enabled for the engineer knowledge leg), the 
 materialized unified DocLang + AST graph for its resolved training collections. Each row begins with
 a deterministic graph envelope containing the graph snapshot/digest, document id/source, chunk
 position, observation ids, parser identity, node ids, section/symbol paths, DocLang facts (headings,
-paragraphs, tables, formulas, figures, code blocks, assets, references), code symbols/imports when
-the document is source code, and cross-document relationships. The envelope is outside the chunk body,
+paragraphs, tables, formulas, figures, code blocks, assets, references), code symbols/imports and
+resolved call/type references when the document is source code, and cross-document relationships. The envelope is outside the chunk body,
 so stripping it still reproduces the source text.
 
 The dataset manifest records `graph_context` with the snapshot id, `graph_digest`, collections,

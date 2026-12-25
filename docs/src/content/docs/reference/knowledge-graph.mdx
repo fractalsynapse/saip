@@ -26,11 +26,21 @@ document and code adapters:
 
 - **DocLang adapter** projects headings, text/list paragraphs, tables, formulas, pictures/figures,
   stored assets and `href` references.
-- **Code AST adapter** projects code modules/symbols, imports, references, assets and intra-document
-  edges from the stored AST structure.
+- **Code AST adapter** projects code modules/symbols, imports, references, call references and type
+  references, assets and intra-document edges from the stored AST structure. Calls are extracted for
+  TypeScript/JavaScript, Python, Elixir, Rust and Bash; type references are extracted for
+  TypeScript, Python and Rust annotations/heritage clauses and Elixir typespec contexts. Each call or
+  type occurrence becomes a stable `reference` node linked as a `call`/`type` link.
 - **Cross-collection builder** merges selected collections into one graph. Every node and edge carries
   `observation_ids`; each observation records the collection, adapter, document, source,
   content hash, parser identity, timestamp, contributed node/edge ids and diagnostics.
+
+Calls and type references resolve by target symbol name across the selected collection members.
+A unique match produces both a document-level edge (`calls`, or `references`/`extends`/`implements`
+for types) and a symbol-level edge to the target symbol node; unresolved or ambiguous targets emit
+named diagnostics (`call_target_not_found`, `type_target_not_found`, `ambiguous_call_target`,
+`ambiguous_type_target`) and a pending link. Pending call/type links re-resolve when a target symbol
+arrives, just like imports.
 
 The document node (`doc:<id>`) and canonical asset nodes are shared by both adapters, so overlap is
 visible as multiple observations on one node. A document that belongs to several collections has one

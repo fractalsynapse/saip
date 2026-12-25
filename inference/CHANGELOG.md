@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **AST call/type semantic facts (#506).** Added normalized call and type-reference extraction across supported grammars, stable structure reference nodes/links, cross-document symbol resolution with document/symbol edges, named unresolved/ambiguous diagnostics and incremental pending-link re-resolution.
 - **Incremental unified-graph adapter reuse (#506).** Materialization now stores observation fingerprints/raw links and skips unchanged DocLang/AST adapter execution, re-resolving links against current members; add/change/remove/parser-version tests and a byte-identical full-path comparison cover the optimization.
 - **Incremental unified graph materialization and snapshots (#506).** Added `unified-graph-store.ts` with content-addressed snapshots, observation reuse, pending/re-resolved link tracking, document/symbol/observation tombstones, unified graph API routes and rebuild service method.\n- **Unified DocLang + AST graph projection (#506).** Added `doclang-graph.ts`, `ast-graph.ts` and `unified-graph.ts`; DocLang and AST facts merge into one schema with shared document/asset identities, per-collection/adapter observations, cross-collection link resolution and named diagnostics.
 - **Graph v3 resolution and stable identity (#506).** Added language-aware graph resolution with named diagnostics, symbol-level import edges, stable semantic node IDs (`id_scheme: stable-v3`), stored-asset link resolution, external-link accounting, and v3 legacy rebuilds with `legacy_id` mappings.

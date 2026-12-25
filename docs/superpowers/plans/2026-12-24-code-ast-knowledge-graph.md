@@ -112,6 +112,12 @@ schema, DocLang adapter (headings, paragraphs, tables, formulas, figures, assets
 on the same schema, and deterministic cross-collection builder with per-collection/adapter
 observations. Materialization/incremental storage remains Phase 4.
 
+**Semantic facts extension (2026-12-25):** AST extraction now also records call references
+(TS/JS, Python, Elixir, Rust, Bash) and type references (TS, Python, Rust, Elixir typespecs) as
+stable reference nodes and `call`/`type` links. Unified resolution produces document- and
+symbol-level `calls`/`references`/`extends`/`implements` edges, named unresolved/ambiguous
+diagnostics, pending links and tombstones; incremental reuse re-resolves them when targets arrive.
+
 ### Phase 4 — Incremental and temporal graph management
 
 - Store per-document extraction observations keyed by content hash and parser version.
