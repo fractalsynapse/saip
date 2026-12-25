@@ -27,9 +27,12 @@
  */
 import { Service } from 'cordis'
 import { resolveScopes, type StorageProvider } from '@saip/shared'
-import { readJson, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
+import { readJson, type StrategyBuildResult, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
 import { chunkText, paragraphChunker, type Chunker } from '../lib/chunker.js'
-import { buildChunkGraphContext, type GraphContextStructure } from '../lib/graph-context.js'
+import {
+  buildUnifiedGraphChunkContexts, chartAvailableIds, countGraphEntities, graphContextCoverage,
+  loadUnifiedGraphContext, type GraphEntityCounts, type LoadedGraphContext,
+} from '../lib/unified-graph-context.js'
 
 /** Characters per record. Sized to the profile's `sequence_len` at the call site; this is the default. */
 const DEFAULT_CHUNK_CHARS = 1800
@@ -85,10 +88,28 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     super(ctx, 'knowledgeEmbedding')
   }
 
-  async build({ storage, job }: StrategyInput): Promise<StrategyRow[]> {
+  async build(input: StrategyInput): Promise<StrategyRow[]> {
+    return (await this.buildData(input)).rows
+  }
+
+  async buildWithMetadata(input: StrategyInput): Promise<StrategyBuildResult> {
+    return this.buildData(input)
+  }
+
+  private async buildData({ storage, job }: StrategyInput): Promise<StrategyBuildResult> {
     const resolution = await resolveScopes(job, storage)
     if (!resolution.ok) throw new Error(`${this.name}: ${resolution.error.message}`)
-    const keys = (resolution.scopes.find((s) => s.kind === 'documents')?.keys ?? [])
+    const documentScopes = resolution.scopes.filter((scope) => scope.kind === 'documents')
+    const keys = [...new Set(documentScopes.flatMap((scope) => scope.keys))].sort()
+    const resolvedCollections = [...new Set(documentScopes.map((scope) => scope.collection).filter((name): name is string => Boolean(name)))].sort()
+    const graphContextEnabled = job.params?.graph_context === true
+    let loadedGraph: LoadedGraphContext | undefined
+    if (graphContextEnabled) {
+      loadedGraph = await loadUnifiedGraphContext(storage, {
+        ...(resolvedCollections.length ? { collections: resolvedCollections } : {}),
+        documentIds: [...new Set(keys.map(docId))].sort(),
+      })
+    }
 
     // The scope resolver hands back ONE object per document (selectKnowledgeObject). Read the manifest so
     // the *processed* text is used when it exists — that is the normalized form the processors produce —
@@ -96,6 +117,10 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     const rows: StrategyRow[] = []
     const empty: string[] = []
     const perDoc = new Map<string, number>()
+    const graphRows: Array<Record<string, unknown>> = []
+    const graphRowKeys = new Set<string>()
+    const usedNodeIds = new Set<string>()
+    const usedEdgeIds = new Set<string>()
     for (const key of keys) {
       const id = docId(key)
       const manifest = await readJson<KnowledgeManifest>(storage, `knowledge/${id}/manifest.json`)
@@ -144,18 +169,20 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       }
       const chunks = chunkText(text, { maxChars, sequenceLen: Math.ceil(maxChars / 2) }, chunkerMeta)
       perDoc.set(id, chunks.length)
-      const graphContext = job.params?.graph_context === true && !usesDoclang
-        ? buildChunkGraphContext({
-          docId: id,
-          source: String(manifest?.source ?? key),
-          structure: structure as GraphContextStructure | undefined,
-          chunks,
-          text,
-        })
+      const graphContexts = graphContextEnabled && loadedGraph
+        ? buildUnifiedGraphChunkContexts({ loaded: loadedGraph, documentId: id, chunks, text })
         : []
+      for (const context of graphContexts) {
+        for (const nodeId of context.nodeIds) usedNodeIds.add(nodeId)
+        for (const edgeId of context.edgeIds) usedEdgeIds.add(edgeId)
+        if (!graphRowKeys.has(String(context.metadata.row_key))) {
+          graphRowKeys.add(String(context.metadata.row_key))
+          graphRows.push(context.metadata)
+        }
+      }
       chunks.forEach((c, chunkIndex) => {
         // Duplicate rows for weighted sampling (simple oversampling)
-        const rowContent = graphContext[chunkIndex] ? `${graphContext[chunkIndex]}\n${c.content}` : c.content
+        const rowContent = graphContexts[chunkIndex] ? `${graphContexts[chunkIndex].header}\n${c.content}` : c.content
         for (let w = 0; w < sampleWeight; w++) {
           rows.push({
             role: 'assistant',
@@ -177,7 +204,31 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     if (empty.length) {
       this.ctx.logger?.warn?.(`${this.name}: skipped ${empty.length} empty document(s): ${empty.slice(0, 5).join(', ')}`)
     }
-    return rows
+    if (!graphContextEnabled || !loadedGraph) return { rows }
+    const documentIds = [...new Set(keys.map(docId))].sort()
+    const available = chartAvailableIds(loadedGraph, documentIds)
+    const availableCounts = countGraphEntities(loadedGraph, available.nodeIds, available.edgeIds, documentIds)
+    const usedCounts = countGraphEntities(loadedGraph, usedNodeIds, usedEdgeIds, documentIds)
+    const unusedCounts = Object.fromEntries(Object.keys(availableCounts).map((key) => {
+      const name = key as keyof GraphEntityCounts
+      return [key, Math.max(0, availableCounts[name] - usedCounts[name])]
+    })) as unknown as GraphEntityCounts
+    const graphRowsSorted = graphRows.sort((a, b) => String(a.row_key).localeCompare(String(b.row_key)))
+    const coverage = graphContextCoverage(loadedGraph)
+    const metadata = {
+      graph_context: {
+        snapshot_id: loadedGraph.snapshotId,
+        ...(loadedGraph.graph.previous_snapshot_id ? { previous_snapshot_id: loadedGraph.graph.previous_snapshot_id } : {}),
+        graph_digest: loadedGraph.digest,
+        collections: loadedGraph.collections,
+        coverage: { ...coverage, documents_requested: documentIds.length, documents_covered: loadedGraph.documents.size, documents_missing: 0 },
+        available: availableCounts,
+        used: { ...usedCounts, documents: loadedGraph.documents.size, observations: coverage.observations, chunks: graphRowsSorted.length, emitted_rows: rows.length },
+        unused: unusedCounts,
+      },
+      graph_rows: graphRowsSorted,
+    }
+    return { rows, metadata }
   }
 }
 

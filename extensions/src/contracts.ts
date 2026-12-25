@@ -58,9 +58,20 @@ export interface StrategyInput {
   job: LearningJobRecord
 }
 
+/** Optional structured build metadata (for example graph-context coverage and sidecar rows). */
+export interface StrategyBuildMetadata {
+  [key: string]: unknown
+}
+
+/** Result of a strategy build that also reports dataset-level metadata. */
+export interface StrategyBuildResult {
+  rows: StrategyRow[]
+  metadata?: StrategyBuildMetadata
+}
+
 /** A training strategy contributed by an extension package. */
 export interface TrainingStrategyPlugin {
-  /** Canonical snake_case, matched against the adapter's `training.strategy`. */
+  /** Canonical snake_case, matched against an adapter's `training.strategy`. */
   readonly name: string
   /** Human-readable facts about what the build ignored, filled during `build()`. */
   notes?: string[]
@@ -69,6 +80,8 @@ export interface TrainingStrategyPlugin {
   /** Dataset format recorded in the job manifest. */
   readonly format: string
   build(input: StrategyInput): Promise<StrategyRow[]>
+  /** Optional build+metadata path; dataset export writes metadata sidecars and manifest fields. */
+  buildWithMetadata?(input: StrategyInput): Promise<StrategyBuildResult>
 }
 
 /** The artifact under measurement: a pinned adapter version. */

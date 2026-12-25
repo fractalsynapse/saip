@@ -63,3 +63,11 @@ Current state and snapshots are available through:
 The CLI equivalent is `saip docs graph` for status and `saip docs graph --rebuild [collections...]` to
 materialize or update the graph. Materialization writes only under `graph/unified/`; it does not touch
 the DocLang or structure artifacts used by a running backfill.
+
+## Training graph context
+
+`knowledge_embedding` with `params.graph_context: true` loads this materialized graph for its resolved
+training collections. It emits deterministic per-chunk graph envelopes and a `graph_metadata.jsonl`
+sidecar, and records snapshot id, graph digest, coverage and used/unused context counts in the dataset
+manifest. Evaluation collections are filtered out, and missing/stale graph state produces a named
+error instead of an un-enriched or silently partial dataset.

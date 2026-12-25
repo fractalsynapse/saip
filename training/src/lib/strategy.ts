@@ -14,7 +14,7 @@
 import type { StorageProvider } from '@saip/shared'
 import type { StrategyReview, StrategyRow, StrategyInput, TrainingStrategyPlugin } from '@saip/extensions'
 
-export type { StrategyReview, StrategyRow, StrategyInput, TrainingStrategyPlugin } from '@saip/extensions'
+export type { StrategyReview, StrategyRow, StrategyInput, TrainingStrategyPlugin, StrategyBuildMetadata, StrategyBuildResult } from '@saip/extensions'
 
 /**
  * Detects the correction sequence a downvote/upvote pair implies, structurally (#350).

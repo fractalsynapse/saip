@@ -144,6 +144,11 @@ pending/re-resolved link tracking, document/symbol/observation tombstones, Data 
 - **Acceptance:** strategies emit graph context for DocLang documents, include resolved cross-
   document edges and emit deterministic dataset digests; tests cover both strategies and export.
 
+**Status (2026-12-24): complete in the fifth increment.** `knowledge_embedding` loads the materialized
+unified graph for resolved training collections, emits deterministic DocLang/code/cross-document
+context envelopes, writes `graph_metadata.jsonl` sidecars, records snapshot/coverage/used/unused fields
+in the dataset manifest, filters held-out collections, and raises named stale/missing graph errors.
+
 ### Phase 6 — Evaluation, rollout and documentation
 
 - Add parser/graph benchmarks: per-language symbol/import extraction, AST error rate, resolution

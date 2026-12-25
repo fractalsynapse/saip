@@ -1734,7 +1734,9 @@ export class DataDocumentsService extends Service {
     collections?: string[],
     options: { snapshot?: boolean } = {},
   ): Promise<KnowledgeGraph> {
-    const selected = collections?.length ? [...new Set(collections)] : [...this.knowledgeCollections.keys()]
+    const selected = collections?.length
+      ? [...new Set(collections)]
+      : [...this.knowledgeCollections.entries()].filter(([, definition]) => definition.evaluation !== true).map(([name]) => name)
     for (const name of selected) {
       if (!this.knowledgeCollections.has(name)) throw new Error(`unknown collection: ${name}`)
     }
