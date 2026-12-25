@@ -45,6 +45,38 @@ const FIXTURES: Fixture[] = [
       c: { source: 'lib/foo/c.ex', text: 'defmodule Foo.C do\n  @type t :: float()\n  def run(x), do: x\nend\n' },
     },
   },
+  {
+    name: 'TypeScript local variable receiver', ext: '.ts', typeTarget: 'Foo',
+    docs: {
+      a: { source: 'src/a.ts', text: "import { Foo } from './b.js'\nfunction make(): Foo { return new Foo() }\nconst x: Foo = make()\nexport function run() { return 0 }\nexport function caller() { x.run() }\n" },
+      b: { source: 'src/b.ts', text: 'export class Foo { run() { return 1 } }\n' },
+      c: { source: 'src/c.ts', text: 'export class Foo { run() { return 2 } }\n' },
+    },
+  },
+  {
+    name: 'Python local variable receiver', ext: '.py', typeTarget: 'Foo',
+    docs: {
+      a: { source: 'src/a.py', text: 'from modb import Foo\ndef make():\n    return None\nx: Foo = make()\ndef run():\n    return 0\ndef caller():\n    return x.run()\n' },
+      b: { source: 'modb.py', text: 'class Foo:\n    def run(self):\n        return 1\n' },
+      c: { source: 'modc.py', text: 'class Foo:\n    def run(self):\n        return 2\n' },
+    },
+  },
+  {
+    name: 'Rust local variable receiver', ext: '.rs', typeTarget: 'Foo',
+    docs: {
+      a: { source: 'src/a.rs', text: 'use crate::b::Foo;\nfn make() -> Foo { loop {} }\nfn run() {}\nfn caller() { let x: Foo = make(); x.run(); }\n' },
+      b: { source: 'src/b.rs', text: 'pub struct Foo { value: i32 }\nimpl Foo { pub fn run(&self) -> i32 { self.value } }\n' },
+      c: { source: 'src/c.rs', text: 'pub struct Foo { value: i64 }\nimpl Foo { pub fn run(&self) -> i64 { self.value } }\n' },
+    },
+  },
+  {
+    name: 'Elixir local variable receiver', ext: '.ex', typeTarget: 't',
+    docs: {
+      a: { source: 'lib/foo/a.ex', text: 'defmodule Foo.A do\n  alias Foo.B\n  @spec caller() :: B.t()\n  def run, do: 0\n  def caller do\n    x = %B{}\n    x.run()\n  end\nend\n' },
+      b: { source: 'lib/foo/b.ex', text: 'defmodule Foo.B do\n  @type t :: integer()\n  def run, do: 1\nend\n' },
+      c: { source: 'lib/foo/c.ex', text: 'defmodule Foo.C do\n  @type t :: float()\n  def run, do: 2\nend\n' },
+    },
+  },
 ]
 
 async function putDoc(storage: MemoryStorage, fixture: Fixture, id: 'a' | 'b' | 'c'): Promise<GraphDocumentEntry> {
@@ -86,6 +118,7 @@ describe('module-qualified call/type resolution (#506)', () => {
       expect(edges.some((edge) => ['references', 'extends', 'implements'].includes(edge.type) && edge.target === fixture.typeTarget && edge.to === 'doc:b')).toBe(true)
       expect(edges.some((edge) => ['references', 'extends', 'implements'].includes(edge.type) && edge.to.startsWith('node:b:') && edge.symbol === fixture.typeTarget)).toBe(true)
       expect(edges.some((edge) => /(?:^|:)c(?::|$)/.test(edge.to) || edge.to === 'doc:c')).toBe(false)
+      expect(edges.some((edge) => edge.type === 'calls' && edge.target === 'run' && (edge.to === 'doc:a' || edge.to.startsWith('node:a:')))).toBe(false)
       expect(incremental.pending_links.some((link) => link.document_id === 'a' && (link.code === 'call_target_not_found' || link.code === 'type_target_not_found'))).toBe(false)
 
       const removal = collect()

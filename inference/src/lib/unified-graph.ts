@@ -277,7 +277,8 @@ export async function buildUnifiedKnowledgeGraph(
         .map((node: any) => ({ name: String(node.title), kind: String(node.type), node_id: `node:${entry.id}:${String(node.id)}` }))
       : []
     const bindings = Array.isArray(context.structure?.bindings) ? context.structure!.bindings : []
-    return { id: entry.id, source: entry.source, ...(context.ext ? { ext: context.ext } : {}), assets: context.assets, ...(symbols.length ? { symbols } : {}), ...(bindings.length ? { bindings } : {}) }
+    const variables = Array.isArray(context.structure?.variables) ? context.structure!.variables : []
+    return { id: entry.id, source: entry.source, ...(context.ext ? { ext: context.ext } : {}), assets: context.assets, ...(symbols.length ? { symbols } : {}), ...(bindings.length ? { bindings } : {}), ...(variables.length ? { variables } : {}) }
   })
   const lookup = createResolver(resolutionDocuments)
   const resolutionDocumentById = new Map(resolutionDocuments.map((document) => [document.id, document]))

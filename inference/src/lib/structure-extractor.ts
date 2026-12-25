@@ -1,4 +1,4 @@
-import { extractCodeStructure, type ImportBinding } from './code-structure-extractor.js'
+import { extractCodeStructure, type ImportBinding, type LocalVariableType } from './code-structure-extractor.js'
 import { extensionOfSource, stableNodeId } from './graph-identity.js'
 
 /**
@@ -99,6 +99,8 @@ export interface StructureGraph {
   links?: StructureLink[]
   /** Local import/module bindings used to narrow qualified symbol resolution (#506). */
   bindings?: ImportBinding[]
+  /** Simple local-variable receiver types used for qualified resolution (#506). */
+  variables?: LocalVariableType[]
 }
 
 /**
@@ -280,7 +282,7 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
     const title = type.qualifier ? `${type.qualifier}.${type.name}` : type.name
     addReference(id, title, type.name, range, { id, kind: 'type', target: type.name, char_range: range, ...(type.qualifier ? { label: type.qualifier } : {}), ...(type.relation ? { syntax: type.relation } : {}) })
   })
-  return { version: '3.0', id_scheme: 'stable-v3', structured_by: `code-structure-extractor@2.0.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links, ...(result.bindings.length ? { bindings: result.bindings } : {}) }
+  return { version: '3.0', id_scheme: 'stable-v3', structured_by: `code-structure-extractor@2.0.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links, ...(result.bindings.length ? { bindings: result.bindings } : {}), ...(result.variables.length ? { variables: result.variables } : {}) }
 }
 
 /** Attach page, table, formula and paragraph nodes derived from the canonical processed Markdown. */
