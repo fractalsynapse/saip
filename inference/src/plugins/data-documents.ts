@@ -46,6 +46,12 @@ import {
   type ProcessedDoc, type ProcessingAttempt, type ProcessingErrorRecord,
 } from '../lib/doc-processors.js'
 import { extractDocumentGraph, isCodeGraphFile, rebuildDocumentStructure, summarizeDocumentStructure } from '../lib/structure-extractor.js'
+import { languageForExtension, parserVersionFor } from '../lib/code-parser.js'
+import {
+  enqueueParseJob, listParseJobs, summarizeParseJobs, writeParseJob,
+  type ParseJob, type ParseJobDrainReport, type ParseJobKind,
+} from '../lib/parse-jobs.js'
+import { gitSourceStaleIds, legacyDocumentIds, referencedAssetKeys } from '../lib/knowledge-reconcile.js'
 import { collectionGraphKey, rebuildCollectionGraph, type GraphDocumentEntry } from '../lib/collection-graph.js'
 import { ReprocessPreviewError, type ReprocessPreview } from '../lib/reprocess-types.js'
 import {
@@ -69,6 +75,22 @@ const splitProcessedBy = (value: string): { parser: string; formatter?: string }
   const [parser, ...rest] = String(value).split('+')
   return { parser: parser || String(value), ...(rest.length ? { formatter: rest.join('+') } : {}) }
 }
+
+let doclingFormatsPromise: Promise<{ doclingFormatFor: (meta: { source?: string; ext?: string }) => string | null }> | undefined
+async function doclingFormatForMeta(meta: { source?: string; ext?: string }): Promise<string | null> {
+  const module = await (doclingFormatsPromise ??= import(
+    // @ts-expect-error sibling package helper has no declaration emit
+    '../../../knowledge-parsers/lib/docling-formats.js'
+  ) as Promise<{ doclingFormatFor: (meta: { source?: string; ext?: string }) => string | null }>)
+  return module.doclingFormatFor(meta)
+}
+
+function manifestExt(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  try { const ext = JSON.parse(raw)?.ext; return typeof ext === 'string' ? ext : undefined } catch { return undefined }
+}
+
+const doclingConfigured = (meta: ProcessMeta): boolean => Boolean(String(meta.env?.SAIP_DOCLING_BASE_URL ?? '').trim())
 
 const formatterForProcessor = (name: string): string | undefined => (
   name === 'pdf-docling-processor' ? 'docling-markdown-formatter' : undefined
@@ -181,6 +203,13 @@ interface DocIndexEntry {
 /** One sync's in-memory index; flushed once instead of rewriting the growing index per document. */
 interface IngestionBatch {
   index: { documents: Record<string, DocIndexEntry> }
+  /** Documents added or modified by this batch, for parse-job submission. */
+  changed?: Map<string, 'document_added' | 'document_modified'>
+}
+
+interface ParseRequirement {
+  kind: ParseJobKind
+  target: string
 }
 
 interface IngestInput {
@@ -251,6 +280,7 @@ interface CollectionSourceSyncResult {
   skipped: Array<{ path: string; reason: string }>
   errors: Array<{ source?: string; code: string; message: string; rejection_key?: string }>
   last_synced_at: string
+  removed?: number
   searches?: ArxivSearchSyncResult[]
   state?: unknown
 }
@@ -277,6 +307,9 @@ interface CollectionSyncReport {
   ingested: number
   duplicates: number
   failed: number
+  removed?: number
+  cleanup?: { legacy_removed: number; orphan_assets_removed: number; orphan_objects_removed: number }
+  parse_jobs?: { queued: number; processed: number; parsed: number; noop: number; failed: number }
 }
 
 const MAX_BYTES = 10 * 1024 * 1024 // 10 MB text guard (MVP)
@@ -369,7 +402,7 @@ export class DataDocumentsService extends Service {
     this.syncing.add(collectionName)
     try {
       const before = await readCollectionInputSnapshot(this.cfg.storage, collectionName)
-      const batch: IngestionBatch = { index: await this.readIndex() }
+      const batch: IngestionBatch = { index: await this.readIndex(), changed: new Map() }
       const report: CollectionSyncReport = {
         collection: collection.name, sources: [], ingested: 0, duplicates: 0, failed: 0,
       }
@@ -400,8 +433,7 @@ export class DataDocumentsService extends Service {
           report.failed += 1
         }
       }
-      await this.flushIngestionBatch(collectionName, batch)
-      await this.rebuildGraph(collectionName)
+      await this.finalizeCollectionMutation(collectionName, batch, report, 'collection_import')
       try {
         const digest = await knowledgeCollectionInputDigest(this.cfg.storage, collectionName)
         const updated = await updateCollectionInputSnapshot(this.cfg.storage, {
@@ -926,6 +958,7 @@ export class DataDocumentsService extends Service {
       return { ok: true, entry: existing, duplicate: true }
     }
 
+    const priorSourceVersion = input.origin === 'source' && Object.values(index.documents).some((entry) => entry.source === input.source)
     this.ctx.emit('document/uploaded', { source: input.source, source_type: input.source_type })
     const attempts: ProcessingAttempt[] = []
     let processed!: ProcessedDoc
@@ -1081,6 +1114,7 @@ export class DataDocumentsService extends Service {
     await Promise.all(writes)
     await this.cfg.storage.put(`knowledge/${id}/manifest.json`, JSON.stringify(entry, null, 2))
     index.documents[id] = entry
+    if (batch?.changed) batch.changed.set(id, priorSourceVersion ? 'document_modified' : 'document_added')
     if (!batch) {
       await this.writeIndex(index)
       await this.materializeLibraries()
@@ -1205,6 +1239,383 @@ export class DataDocumentsService extends Service {
   async rebuildCollectionGraph(name: string): Promise<void> {
     if (!this.knowledgeCollections.has(name)) throw new Error(`unknown knowledge collection: ${name}`)
     await this.rebuildGraph(name)
+  }
+
+  private parseMeta(entry: DocIndexEntry): ProcessMeta {
+    return {
+      sourceType: entry.source_type as ProcessMeta['sourceType'],
+      ext: entry.ext ?? this.extOf(entry.source),
+      source: entry.source,
+      ...(this.cfg.env ? { env: this.cfg.env } : {}),
+    }
+  }
+
+  /** Current-form requirements for one stored document. */
+  private async parseRequirements(entry: DocIndexEntry): Promise<ParseRequirement[]> {
+    const meta = this.parseMeta(entry)
+    const doclingFormat = await doclingFormatForMeta({ source: meta.source, ext: meta.ext })
+    const requirements: ParseRequirement[] = []
+    if (doclingFormat) {
+      let valid = false
+      if (entry.doclang_key) {
+        const doclang = await this.cfg.storage.get(entry.doclang_key)
+        if (doclang !== undefined && (!entry.doclang_sha256 || createHash('sha256').update(doclang).digest('hex') === entry.doclang_sha256)) valid = true
+      }
+      if (!valid && doclingConfigured(meta)) {
+        requirements.push({ kind: 'doclang', target: DOCLING_PROCESSOR_NAME })
+      } else if (!valid) {
+        // Docling is not configured: current policy falls back to the local processor. If the stored
+        // parser differs from that fallback, schedule a local reparse; when Docling is configured
+        // later, a sync will detect the missing DocLang and enqueue a docling job.
+        const processor = processorFor(meta, this.processors)
+        const storedParser = entry.parser ?? splitProcessedBy(entry.processed_by ?? '').parser
+        if (processor && storedParser !== processor.name) requirements.push({ kind: 'processor', target: processor.name })
+      }
+    } else {
+      const processor = processorFor(meta, this.processors)
+      const storedParser = entry.parser ?? splitProcessedBy(entry.processed_by ?? '').parser
+      if (processor && (storedParser !== processor.name || Boolean(entry.doclang_key))) {
+        requirements.push({ kind: 'processor', target: processor.name })
+      }
+    }
+    const language = languageForExtension(meta.ext)
+    if (language) {
+      const target = parserVersionFor(language)
+      let current = false
+      const raw = await this.cfg.storage.get(`knowledge/${entry.id}/structure.json`)
+      if (raw) {
+        try { current = JSON.parse(raw)?.parser_version === target } catch { /* malformed structure needs a job */ }
+      }
+      if (!current) requirements.push({ kind: 'code-ast', target })
+    }
+    return requirements
+  }
+
+  /** Jobs to submit for a document whose bytes were just added or changed by an importer. */
+  private async changedParseRequirements(entry: DocIndexEntry): Promise<ParseRequirement[]> {
+    const meta = this.parseMeta(entry)
+    const requirements: ParseRequirement[] = []
+    if (await doclingFormatForMeta({ source: meta.source, ext: meta.ext }) && doclingConfigured(meta)) {
+      requirements.push({ kind: 'doclang', target: DOCLING_PROCESSOR_NAME })
+      return requirements
+    }
+    const language = languageForExtension(meta.ext)
+    if (language) requirements.push({ kind: 'code-ast', target: parserVersionFor(language) })
+    const processor = processorFor(meta, this.processors)
+    if (processor) requirements.push({ kind: 'processor', target: processor.name })
+    return requirements
+  }
+
+  private async enqueueParseJobsForCollection(
+    collectionName: string,
+    index: { documents: Record<string, DocIndexEntry> },
+    changed: Map<string, 'document_added' | 'document_modified'>,
+  ): Promise<number> {
+    let queued = 0
+    const now = new Date().toISOString()
+    for (const entry of Object.values(index.documents)) {
+      if (!(entry.collections ?? []).includes(collectionName)) continue
+      const changedReason = changed.get(entry.id)
+      const required = await this.parseRequirements(entry)
+      const jobs = new Map<ParseJobKind, { target: string; reason: ParseJob['reason'] }>()
+      for (const requirement of required) {
+        jobs.set(requirement.kind, { target: requirement.target, reason: changedReason ?? 'parse_stale' })
+      }
+      if (changedReason) {
+        for (const requirement of await this.changedParseRequirements(entry)) {
+          if (!jobs.has(requirement.kind)) jobs.set(requirement.kind, { target: requirement.target, reason: changedReason })
+        }
+      }
+      for (const [kind, job] of jobs) {
+        await enqueueParseJob(this.cfg.storage, {
+          collection: collectionName,
+          document_id: entry.id,
+          kind,
+          target: job.target,
+          source_hash: entry.hash ?? '',
+          reason: job.reason,
+          now,
+        })
+        queued += 1
+      }
+    }
+    return queued
+  }
+
+  private async deleteDocumentObjects(id: string): Promise<number> {
+    const keys = await this.cfg.storage.list(`knowledge/${id}/`)
+    for (const key of keys) await this.cfg.storage.delete(key)
+    return keys.length
+  }
+
+  private async retireDocumentFromCollection(
+    id: string,
+    collectionName: string,
+    index: { documents: Record<string, DocIndexEntry> },
+  ): Promise<'deleted' | 'unlinked'> {
+    const entry = index.documents[id]
+    if (!entry) return 'deleted'
+    const remaining = (entry.collections ?? []).filter((name) => name !== collectionName && this.knowledgeCollections.has(name))
+    if (remaining.length > 0) {
+      entry.collections = remaining
+      index.documents[id] = entry
+      return 'unlinked'
+    }
+    await this.deleteDocumentObjects(id)
+    delete index.documents[id]
+    return 'deleted'
+  }
+
+  private async pruneGitSourceDocuments(
+    collectionName: string,
+    sourceIndex: number,
+    current: Array<{ source: string; hash: string }>,
+    index: { documents: Record<string, DocIndexEntry> },
+  ): Promise<number> {
+    const stale = gitSourceStaleIds(Object.values(index.documents), collectionName, sourceIndex, current)
+    for (const id of stale) await this.retireDocumentFromCollection(id, collectionName, index)
+    return stale.length
+  }
+
+  private async pruneLegacyDocuments(index: { documents: Record<string, DocIndexEntry> }): Promise<number> {
+    const legacy = legacyDocumentIds(Object.values(index.documents), this.knowledgeCollections.keys())
+    for (const id of legacy) await this.deleteDocumentObjects(id)
+    for (const id of legacy) delete index.documents[id]
+    return legacy.length
+  }
+
+  private async pruneOrphanKnowledgeObjects(index: { documents: Record<string, DocIndexEntry> }): Promise<number> {
+    const keys = await this.cfg.storage.list('knowledge/')
+    const orphans = new Map<string, string[]>()
+    for (const key of keys) {
+      const match = /^knowledge\/(doc-[^/]+)\//.exec(key)
+      if (!match || index.documents[match[1]]) continue
+      const list = orphans.get(match[1]) ?? []
+      list.push(key)
+      orphans.set(match[1], list)
+    }
+    for (const list of orphans.values()) for (const key of list) await this.cfg.storage.delete(key)
+    return [...orphans.values()].reduce((sum, list) => sum + list.length, 0)
+  }
+
+  private async pruneUnreferencedAssets(index: { documents: Record<string, DocIndexEntry> }): Promise<number> {
+    const keys = await this.cfg.storage.list('knowledge/')
+    const byDoc = new Map<string, string[]>()
+    for (const key of keys) {
+      const match = /^knowledge\/(doc-[^/]+)\/assets\/(.+)$/.exec(key)
+      if (!match) continue
+      const list = byDoc.get(match[1]) ?? []
+      list.push(match[2])
+      byDoc.set(match[1], list)
+    }
+    let removed = 0
+    for (const [id, stored] of byDoc) {
+      const entry = index.documents[id]
+      if (!entry) continue
+      const manifestRaw = await this.cfg.storage.get(`knowledge/${id}/manifest.json`)
+      let manifest: any = {}
+      try { manifest = manifestRaw ? JSON.parse(manifestRaw) : {} } catch { manifest = {} }
+      const structureRaw = await this.cfg.storage.get(`knowledge/${id}/structure.json`)
+      let structure: any
+      try { structure = structureRaw ? JSON.parse(structureRaw) : undefined } catch { structure = undefined }
+      const processedKey = entry.processed_key ?? manifest.processed_key ?? `knowledge/${id}/processed.md`
+      const processed = await this.cfg.storage.get(processedKey)
+      const referenced = referencedAssetKeys(manifest, structure, processed)
+      for (const key of stored) {
+        if (referenced.has(key)) continue
+        await this.cfg.storage.delete(`knowledge/${id}/assets/${key}`)
+        removed += 1
+      }
+    }
+    return removed
+  }
+
+  private async reconcileKnowledgeRepository(index: { documents: Record<string, DocIndexEntry> }): Promise<{
+    legacy_removed: number
+    orphan_assets_removed: number
+    orphan_objects_removed: number
+  }> {
+    const legacy_removed = await this.pruneLegacyDocuments(index)
+    const orphan_objects_removed = await this.pruneOrphanKnowledgeObjects(index)
+    const orphan_assets_removed = await this.pruneUnreferencedAssets(index)
+    return { legacy_removed, orphan_assets_removed, orphan_objects_removed }
+  }
+
+  private async executeCodeAstJob(
+    id: string,
+    index: { documents: Record<string, DocIndexEntry> },
+    target: string,
+  ): Promise<'parsed' | 'noop'> {
+    const entry = index.documents[id]
+    if (!entry) return 'noop'
+    const ext = entry.ext ?? manifestExt(await this.cfg.storage.get(`knowledge/${id}/manifest.json`)) ?? this.extOf(entry.source)
+    const language = languageForExtension(ext)
+    if (!language) throw Object.assign(new Error(`document ${id} has no tree-sitter language for ${ext}`), { code: 'no_code_language' })
+    const expected = target || parserVersionFor(language)
+    const structureRaw = await this.cfg.storage.get(`knowledge/${id}/structure.json`)
+    let oldStructure: any
+    try { oldStructure = structureRaw ? JSON.parse(structureRaw) : undefined } catch { oldStructure = undefined }
+    if (oldStructure?.parser_version === expected) return 'noop'
+    const processedKey = entry.processed_key ?? `knowledge/${id}/processed.md`
+    const processed = await this.cfg.storage.get(processedKey)
+    if (processed === undefined) throw Object.assign(new Error(`processed text is missing for ${id}`), { code: 'processed_missing' })
+    const manifestRaw = await this.cfg.storage.get(`knowledge/${id}/manifest.json`)
+    let manifest: Record<string, any>
+    try { manifest = manifestRaw ? JSON.parse(manifestRaw) : { ...entry } } catch { manifest = { ...entry } }
+    const storedAssets = (Array.isArray(manifest.assets) ? manifest.assets : []).map((asset: any) => ({
+      key: String(asset.key), ...(asset.mime ? { mime: asset.mime } : {}), ...(asset.alt ? { alt: asset.alt } : {}),
+    })).filter((asset: any) => asset.key)
+    const rebuilt = rebuildDocumentStructure({ processed, ext, manifest, oldStructure, storedAssets })
+    await this.cfg.storage.put(`knowledge/${id}/structure.json`, JSON.stringify(rebuilt.structure, null, 2))
+    await this.cfg.storage.put(`knowledge/${id}/manifest.json`, JSON.stringify(rebuilt.manifest, null, 2))
+    index.documents[id] = rebuilt.manifest as DocIndexEntry
+    return 'parsed'
+  }
+
+  private async applyReprocessPreview(
+    entry: DocIndexEntry,
+    preview: ReprocessPreview,
+    index: { documents: Record<string, DocIndexEntry> },
+  ): Promise<void> {
+    const id = entry.id
+    const keys = new Set<string>()
+    const writes: Array<Promise<void>> = []
+    for (const asset of preview.assets ?? []) {
+      const key = String(asset.key)
+      keys.add(key)
+      writes.push(this.cfg.storage.put(`knowledge/${id}/assets/${key}`, asset.data))
+    }
+    const processedKey = entry.processed_key ?? `knowledge/${id}/processed.md`
+    writes.push(this.cfg.storage.put(processedKey, preview.intermediate))
+    const doclangKey = `knowledge/${id}/doclang.dclg.xml`
+    if (preview.doclang) writes.push(this.cfg.storage.put(doclangKey, preview.doclang))
+    writes.push(this.cfg.storage.put(`knowledge/${id}/structure.json`, JSON.stringify(preview.structure, null, 2)))
+    writes.push(this.cfg.storage.put(`knowledge/${id}/manifest.json`, JSON.stringify(preview.manifest, null, 2)))
+    await Promise.all(writes)
+    const storedAssets = await this.cfg.storage.list(`knowledge/${id}/assets/`)
+    for (const key of storedAssets) {
+      const name = key.slice(`knowledge/${id}/assets/`.length)
+      if (!keys.has(name)) await this.cfg.storage.delete(key)
+    }
+    if (!preview.doclang && entry.doclang_key) await this.cfg.storage.delete(entry.doclang_key)
+    if (preview.doclang && entry.doclang_key && entry.doclang_key !== doclangKey) await this.cfg.storage.delete(entry.doclang_key)
+    index.documents[id] = preview.manifest as DocIndexEntry
+  }
+
+  private async executeProcessorJob(
+    id: string,
+    index: { documents: Record<string, DocIndexEntry> },
+    kind: 'processor' | 'doclang',
+    target: string,
+  ): Promise<'parsed' | 'noop'> {
+    const entry = index.documents[id]
+    if (!entry) return 'noop'
+    const meta = this.parseMeta(entry)
+    if (kind === 'doclang') {
+      if (!await doclingFormatForMeta({ source: meta.source, ext: meta.ext })) return 'noop'
+      if (entry.doclang_key) {
+        const doclang = await this.cfg.storage.get(entry.doclang_key)
+        if (doclang !== undefined && (!entry.doclang_sha256 || createHash('sha256').update(doclang).digest('hex') === entry.doclang_sha256)) return 'noop'
+      }
+      const preview = await this.previewReprocessDocument(id, { expectedProcessor: DOCLING_PROCESSOR_NAME })
+      if (!preview.processedBy.startsWith(DOCLING_PROCESSOR_NAME) || !preview.doclang) {
+        throw Object.assign(new Error(`Docling produced no DocLang for ${id}`), { code: 'doclang_missing' })
+      }
+      await this.applyReprocessPreview(entry, preview, index)
+      return 'parsed'
+    }
+    const selected = processorFor(meta, this.processors)
+    if (!selected) throw Object.assign(new Error(`no processor accepts ${entry.source}`), { code: 'no_processor' })
+    if (selected.name !== target) {
+      throw Object.assign(new Error(`selected processor ${selected.name} does not match job target ${target}`), { code: 'parser_not_selected' })
+    }
+    const storedParser = entry.parser ?? splitProcessedBy(entry.processed_by ?? '').parser
+    if (storedParser === target && !entry.doclang_key) return 'noop'
+    const preview = await this.previewReprocessDocument(id, { expectedProcessor: target })
+    await this.applyReprocessPreview(entry, preview, index)
+    return 'parsed'
+  }
+
+  /**
+   * Drain queued parse jobs. Sync calls this after reconciliation and before graph rebuild so the
+   * graph only observes current-form AST/DocLang/plain-text artifacts.
+   */
+  async drainParseJobs(options: { collection?: string; limit?: number } = {}): Promise<ParseJobDrainReport> {
+    const all = await listParseJobs(this.cfg.storage, options.collection)
+    const candidates = all.filter((job) => job.status === 'queued').slice(0, options.limit ?? Number.POSITIVE_INFINITY)
+    if (candidates.length === 0) return { queued: 0, processed: 0, parsed: 0, noop: 0, failed: 0, jobs: [] }
+    const index = await this.readIndex()
+    let indexDirty = false
+    let processed = 0
+    let parsed = 0
+    let noop = 0
+    let failed = 0
+    const results: ParseJobDrainReport['jobs'] = []
+    let pendingDone: ParseJob[] = []
+    const flushIndexAndJobs = async (): Promise<void> => {
+      if (indexDirty) {
+        await this.writeIndex(index)
+        indexDirty = false
+      }
+      for (const done of pendingDone) {
+        await writeParseJob(this.cfg.storage, done)
+        results.push({ id: done.id, document_id: done.document_id, kind: done.kind, status: done.status, ...(done.result ? { result: done.result } : {}), ...(done.error ? { error: done.error } : {}) })
+      }
+      pendingDone = []
+    }
+    for (const job of candidates) {
+      const now = new Date().toISOString()
+      job.status = 'running'
+      job.attempts += 1
+      job.started_at = now
+      job.updated_at = now
+      await writeParseJob(this.cfg.storage, job)
+      try {
+        const result = job.kind === 'code-ast'
+          ? await this.executeCodeAstJob(job.document_id, index, job.target)
+          : await this.executeProcessorJob(job.document_id, index, job.kind, job.target)
+        job.status = 'done'
+        job.result = result
+        job.updated_at = new Date().toISOString()
+        job.finished_at = job.updated_at
+        processed += 1
+        if (result === 'parsed') { parsed += 1; indexDirty = true } else noop += 1
+        pendingDone.push(job)
+        if (pendingDone.length >= 20) await flushIndexAndJobs()
+      } catch (error: any) {
+        job.status = 'failed'
+        job.error = { code: String(error?.code ?? 'parse_job_failed'), message: error instanceof Error ? error.message : String(error) }
+        job.updated_at = new Date().toISOString()
+        job.finished_at = job.updated_at
+        await writeParseJob(this.cfg.storage, job)
+        failed += 1
+        processed += 1
+        results.push({ id: job.id, document_id: job.document_id, kind: job.kind, status: job.status, error: job.error })
+      }
+    }
+    await flushIndexAndJobs()
+    return { queued: candidates.length, processed, parsed, noop, failed, jobs: results }
+  }
+
+  async listParseJobs(): Promise<ParseJob[]> {
+    return listParseJobs(this.cfg.storage)
+  }
+
+  private async finalizeCollectionMutation(
+    collectionName: string,
+    batch: IngestionBatch,
+    report: CollectionSyncReport,
+    reason: string,
+  ): Promise<void> {
+    report.cleanup = await this.reconcileKnowledgeRepository(batch.index)
+    const queued = await this.enqueueParseJobsForCollection(collectionName, batch.index, batch.changed ?? new Map())
+    await this.flushIngestionBatch(collectionName, batch)
+    const drained = await this.drainParseJobs({ collection: collectionName })
+    report.parse_jobs = { queued, processed: drained.processed, parsed: drained.parsed, noop: drained.noop, failed: drained.failed }
+    report.failed += drained.failed
+    const afterIndex = await this.readIndex()
+    await this.writeCollectionManifest(collectionName, afterIndex, undefined, reason)
+    await this.rebuildGraph(collectionName, afterIndex)
   }
 
   /**
@@ -1827,22 +2238,17 @@ export class DataDocumentsService extends Service {
     await rebuildCollectionGraph(this.cfg.storage, collection, Object.values(current.documents) as GraphDocumentEntry[])
   }
 
-  private async syncCollection(c: any) {
-    const name = c.req.param('name')
+  /** Public seam used by the HTTP route, CLI and jobs. */
+  async syncKnowledgeCollection(name: string): Promise<CollectionSyncReport> {
     const collection = this.knowledgeCollections.get(name)
-    if (!collection) {
-      return c.json({ error: { message: `unknown collection: ${name}`, code: 'not_found' } }, 404)
-    }
-    if (this.syncing.has(name)) {
-      return c.json({ error: { message: `sync already running for collection: ${name}`, code: 'sync_in_progress' } }, 409)
-    }
+    if (!collection) throw Object.assign(new Error(`unknown collection: ${name}`), { code: 'not_found' })
+    if (this.syncing.has(name)) throw Object.assign(new Error(`sync already running for collection: ${name}`), { code: 'sync_in_progress' })
     this.syncing.add(name)
     try {
       const before = await readCollectionInputSnapshot(this.cfg.storage, name)
-      const batch: IngestionBatch = { index: await this.readIndex() }
+      const batch: IngestionBatch = { index: await this.readIndex(), changed: new Map() }
       const report = await this.runCollectionSync(collection, batch)
-      await this.flushIngestionBatch(name, batch)
-      await this.rebuildGraph(name)
+      await this.finalizeCollectionMutation(name, batch, report, 'collection_sync')
       this.cfg.metrics?.counter('saip_collection_syncs_total', { collection: name, status: report.failed > 0 ? 'failed' : 'success' })
       this.cfg.metrics?.gauge('saip_collection_last_sync_timestamp_seconds', { collection: name }, Date.now() / 1000)
       try {
@@ -1860,12 +2266,23 @@ export class DataDocumentsService extends Service {
       } catch (error) {
         process.stderr.write(`[saip-inference] WARNING: could not record collection ${name} sync snapshot: ${(error as Error).message}\n`)
       }
-      return c.json(report)
+      return report
     } catch (error) {
       this.cfg.metrics?.counter('saip_collection_syncs_total', { collection: name, status: 'failed' })
       throw error
     } finally {
       this.syncing.delete(name)
+    }
+  }
+
+  private async syncCollection(c: any) {
+    const name = c.req.param('name')
+    try {
+      return c.json(await this.syncKnowledgeCollection(name))
+    } catch (error: any) {
+      if (error?.code === 'not_found') return c.json({ error: { message: error.message, code: 'not_found' } }, 404)
+      if (error?.code === 'sync_in_progress') return c.json({ error: { message: error.message, code: 'sync_in_progress' } }, 409)
+      throw error
     }
   }
 
@@ -1887,6 +2304,7 @@ export class DataDocumentsService extends Service {
         report.ingested += result.ingested
         report.duplicates += result.duplicates
         report.failed += this.sourceErrorCount(result)
+        report.removed = (report.removed ?? 0) + (result.removed ?? 0)
         await this.cfg.storage.put(
           `collections/${collection.name}/sources/${index}-git.json`,
           JSON.stringify(result, null, 2),
@@ -1899,6 +2317,7 @@ export class DataDocumentsService extends Service {
         report.ingested += result.ingested
         report.duplicates += result.duplicates
         report.failed += this.sourceErrorCount(result)
+        report.removed = (report.removed ?? 0) + (result.removed ?? 0)
         await this.cfg.storage.put(
           `collections/${collection.name}/sources/${index}-arxiv.json`,
           JSON.stringify(result, null, 2),
@@ -2060,6 +2479,13 @@ export class DataDocumentsService extends Service {
           result.errors.push({ source: doc.source, code: 'ingest_failed', message: (error as Error).message })
         }
       }
+      // Git is a full snapshot of tracked paths. Retire removed paths and superseded versions of
+      // modified paths only after the poll succeeded; per-file ingest failures keep their old copy.
+      const current = batch.documents.map((doc) => ({
+        source: doc.source,
+        hash: 'sha256:' + createHash('sha256').update(doc.content).digest('hex'),
+      }))
+      result.removed = await this.pruneGitSourceDocuments(collection.name, index, current, ingestionBatch.index)
     } catch (error) {
       result.errors.push({ code: 'source_failed', message: (error as Error).message })
     }

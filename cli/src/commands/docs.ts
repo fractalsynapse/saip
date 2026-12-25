@@ -91,7 +91,7 @@ const spec: CommandSpec = {
   name: 'docs',
   description: 'Process document collections through a registered provider',
   positional: '<action>',
-  positionalDescription: 'process, status, backfill-structure or backfill-code-structures, graph, verify-collection followed by collection names, or providers',
+  positionalDescription: 'sync, process, status, backfill-structure or backfill-code-structures, graph, verify-collection followed by collection names, or providers',
   allowUnknownOptions: true,
   options: [
     { flag: '--provider <name>', description: 'Document-operation provider (default: the only registered provider)' },
@@ -125,8 +125,8 @@ const spec: CommandSpec = {
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => {
     const ui = (ctx as any).ui
     const action = positional?.[0] ?? rawArgs?.[0]
-    if (!action || !['process', 'status', 'backfill-structure', 'backfill-code-structures', 'graph', 'verify-collection', 'providers'].includes(action)) {
-      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <process|status|backfill-structure|backfill-code-structures|graph|verify-collection|providers> [options]'] })
+    if (!action || !['sync', 'process', 'status', 'backfill-structure', 'backfill-code-structures', 'graph', 'verify-collection', 'providers'].includes(action)) {
+      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <sync|process|status|backfill-structure|backfill-code-structures|graph|verify-collection|providers> [options]'] })
       return
     }
     const env: Record<string, string | undefined> = mergedShellEnv()
@@ -142,6 +142,25 @@ const spec: CommandSpec = {
             ...(provider.options?.length ? [`  options: ${provider.options.map((option: any) => `--${option.flag ?? String(option.name).replace(/[A-Z]/g, (c: string) => `-${c.toLowerCase()}`)} <${option.type}>`).join(', ')}`] : []),
           ])
         : ['no document-operation providers registered'] })
+      return
+    }
+    if (action === 'sync') {
+      const raw = rawArgs?.length ? rawArgs : [...(positional ?? [])]
+      const parsed = parseProviderArgs(raw, { name: 'sync', options: [{ name: 'json', type: 'boolean' }] })
+      const collections = parsed.positionals.slice(1)
+      if (collections.length === 0) throw new Error('sync requires one or more collection names')
+      const reports = []
+      for (const collection of collections) reports.push(await dataDocuments.syncKnowledgeCollection(collection))
+      if (parsed.options.json === true || options.json === true) {
+        ui?.show({ kind: 'raw', lines: JSON.stringify({ sync: reports }, null, 2).split('\n') })
+      } else {
+        ui?.show({ kind: 'raw', lines: reports.flatMap((report: any) => [
+          `collection ${report.collection}: ingested=${report.ingested} duplicates=${report.duplicates} failed=${report.failed} removed=${report.removed ?? 0}`,
+          `  cleanup: ${JSON.stringify(report.cleanup ?? {})}`,
+          `  parse_jobs: ${JSON.stringify(report.parse_jobs ?? {})}`,
+        ]) })
+      }
+      process.exitCode = reports.some((report: any) => report.failed > 0 || report.parse_jobs?.failed > 0) ? 2 : 0
       return
     }
     if (action === 'backfill-structure') {
