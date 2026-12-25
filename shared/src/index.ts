@@ -21,6 +21,7 @@ export * from './dirty.js'
 export * from './collection-status.js'
 export * from './input-snapshots.js'
 export * from './knowledge-graph.js'
+export * from './unified-graph-storage.js'
 // Services require a Cordis runtime; import from '@saip/shared/services'.
 export {
   AdapterRegistryService, ADAPTER_REGISTRY_SERVICE,

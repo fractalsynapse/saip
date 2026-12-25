@@ -18,6 +18,7 @@ import type {
   PendingGraphLink,
   StorageProvider,
 } from '@saip/shared'
+import { readStoredKnowledgeGraph } from '@saip/shared'
 
 export const UNIFIED_GRAPH_TRAINING_KEY = 'graph/unified/current.json'
 
@@ -108,15 +109,14 @@ export async function loadUnifiedGraphContext(
   storage: StorageProvider,
   options: { collections?: string[]; documentIds: string[] },
 ): Promise<LoadedGraphContext> {
-  const raw = await storage.get(UNIFIED_GRAPH_TRAINING_KEY)
-  if (!raw) {
-    throw new GraphContextError('graph_not_materialized', 'graph_context requested but no materialized unified graph exists at graph/unified/current.json; run POST /v1/data/graph/rebuild or saip docs graph --rebuild')
-  }
-  let graph: KnowledgeGraph
+  let graph: KnowledgeGraph | undefined
   try {
-    graph = JSON.parse(raw) as KnowledgeGraph
+    graph = await readStoredKnowledgeGraph(storage, UNIFIED_GRAPH_TRAINING_KEY)
   } catch {
     throw new GraphContextError('graph_unreadable', 'graph/unified/current.json is not readable JSON')
+  }
+  if (!graph) {
+    throw new GraphContextError('graph_not_materialized', 'graph_context requested but no materialized unified graph exists at graph/unified/current.json; run POST /v1/data/graph/rebuild or saip docs graph --rebuild')
   }
   if (graph?.version !== '3.0' || graph?.kind !== 'unified' || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges) || !Array.isArray(graph.observations)) {
     throw new GraphContextError('graph_schema_unsupported', `unified graph schema is not supported (version=${String(graph?.version)}, kind=${String(graph?.kind)})`)

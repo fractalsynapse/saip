@@ -7,6 +7,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { CollectionDefinition, KnowledgeGraph, KnowledgeGraphDiagnostic, KnowledgeGraphEdge, KnowledgeGraphNode, KnowledgeGraphObservation, StorageProvider } from '@saip/shared'
+import { readStoredKnowledgeGraph } from '@saip/shared'
 import { GraphContextError, UNIFIED_GRAPH_TRAINING_KEY } from './unified-graph-context.js'
 
 const SYMBOL_TYPES = new Set(['function', 'class', 'method', 'interface', 'type', 'struct', 'enum', 'const', 'macro', 'module'])
@@ -76,10 +77,9 @@ export async function evaluateGraphQuality(
   storage: StorageProvider,
   options: { collections?: string[]; heldOutCollections?: string[]; now?: Date } = {},
 ): Promise<GraphQualityReport> {
-  const raw = await storage.get(UNIFIED_GRAPH_TRAINING_KEY)
-  if (!raw) throw new GraphContextError('graph_not_materialized', 'graph-quality evaluation requires graph/unified/current.json; run POST /v1/data/graph/rebuild or saip docs graph --rebuild')
-  let graph: KnowledgeGraph
-  try { graph = JSON.parse(raw) as KnowledgeGraph } catch { throw new GraphContextError('graph_unreadable', 'graph/unified/current.json is not readable JSON') }
+  let graph: KnowledgeGraph | undefined
+  try { graph = await readStoredKnowledgeGraph(storage, UNIFIED_GRAPH_TRAINING_KEY) } catch { throw new GraphContextError('graph_unreadable', 'graph/unified/current.json is not readable JSON') }
+  if (!graph) throw new GraphContextError('graph_not_materialized', 'graph-quality evaluation requires graph/unified/current.json; run POST /v1/data/graph/rebuild or saip docs graph --rebuild')
   if (graph?.version !== '3.0' || graph?.kind !== 'unified' || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges) || !Array.isArray(graph.observations)) {
     throw new GraphContextError('graph_schema_unsupported', `unified graph schema is not supported (version=${String(graph?.version)}, kind=${String(graph?.kind)})`)
   }
