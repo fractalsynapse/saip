@@ -9,7 +9,7 @@ export const codeLanguages = {
   '.erl': 'erlang', '.hs': 'haskell', '.ml': 'ocaml', '.clj': 'clojure', '.pl': 'perl',
   '.nim': 'nim', '.zig': 'zig', '.asm': 'assembly', '.s': 'assembly', '.sol': 'solidity',
   '.c': 'c', '.cpp': 'cpp', '.h': 'c', '.hpp': 'cpp', '.css': 'css', '.scss': 'scss',
-  '.less': 'less', '.txt': 'text', '.rst': 'rst', '.csv': 'csv', '.tsv': 'tsv',
+  '.less': 'less', '.rst': 'rst', '.csv': 'csv', '.tsv': 'tsv',
 }
 
 export const specialCodeNames = new Map([
