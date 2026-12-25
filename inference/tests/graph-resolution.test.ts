@@ -149,4 +149,13 @@ describe('stable ids and legacy rebuilds (#506)', () => {
     const again = rebuildDocumentStructure({ processed, manifest, oldStructure: rebuilt.structure })
     expect(again.structure.nodes.map((n) => n.id)).toEqual(rebuilt.structure.nodes.map((n) => n.id))
   })
+  it('indexes members by basename while preserving deterministic suffix ambiguity order', () => {
+    const entries = [doc('a', 'proj/a/shared.py'), doc('b', 'proj/b/shared.py'), doc('c', 'proj/c/other.py')]
+    const lookup = createResolver(entries)
+    expect(lookup.byBasename.get('shared.py')?.map((entry) => entry.id)).toEqual(['a', 'b'])
+    const outcome = resolveGraphLink(doc('caller', 'proj/caller.py'), { kind: 'import', target: 'shared', syntax: 'import' }, lookup)
+    expect(outcome.status).toBe('ambiguous')
+    expect(outcome.candidates).toEqual(['proj/a/shared.py', 'proj/b/shared.py'])
+  })
+
 })
