@@ -334,4 +334,17 @@ describe('Git collection sync', () => {
     const jobs = await Promise.all((await storage.list(`parse/jobs/synced-knowledge/${legacyId}/`)).map(async (key) => JSON.parse((await storage.get(key))!)))
     expect(jobs).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'processor', target: 'plain-text-processor', status: 'done', result: 'parsed' })]))
   })
+  it('can restrict a sync to selected source types without touching skipped sources', async () => {
+    const storage = new MemoryStorage()
+    const { app } = await bootAuthed({ configPath: configWithGitCollection(), storage })
+    installGitStub()
+    const skipped = await app.request('/v1/data/collections/synced-knowledge/sync?source_types=arxiv', { method: 'POST' })
+    expect(skipped.status).toBe(200)
+    expect((await skipped.json()).sources).toEqual([])
+    expect(await storage.list('knowledge/doc-')).toEqual([])
+    const all = await app.request('/v1/data/collections/synced-knowledge/sync', { method: 'POST' })
+    expect(all.status).toBe(200)
+    expect((await all.json()).ingested).toBe(2)
+  })
+
 })
