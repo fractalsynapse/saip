@@ -1,0 +1,123 @@
+/** Checked-in live graph evaluation runner (#506). */
+import { afterEach, describe, expect, it } from 'vitest'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { invokeValidator, parseRunGraphEvalArgs, runLiveEvaluation } from '../../tools/run-graph-eval.mjs'
+
+const SCRIPT = fileURLToPath(new URL('../../tools/run-graph-eval.mjs', import.meta.url))
+const VALIDATOR = fileURLToPath(new URL('../../tools/validate-graph-eval-evidence.mjs', import.meta.url))
+const tempDirs: string[] = []
+afterEach(() => { for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+
+function tempDir(): string { const dir = mkdtempSync(join(tmpdir(), 'saip-run-eval-')); tempDirs.push(dir); return dir }
+
+function options(overrides: Record<string, unknown> = {}) {
+  return { dryRun: false, graphQuality: '/tmp/graph.json', recall: '/tmp/recall.json', backfillProgress: '/tmp/progress.json', validator: '/tmp/validator.mjs', ...overrides }
+}
+
+function validEvidence() {
+  const snapshot = 'snap:0123456789abcdef'; const generated = '2026-12-25T04:00:00.000Z'; const digest = 'a'.repeat(64); const testSet = 'b'.repeat(64)
+  const graphQuality = {
+    at: '2026-12-25T05:00:00.000Z',
+    backfill: { completed: 549, failed: 2, total: 551, errors: [{ id: 'doc-1', ext: '.txt', error: 'failure' }, { id: 'doc-2', ext: '.txt', error: 'failure' }] },
+    snapshot: { snapshot_id: snapshot, generated_at: generated, collections: ['engineer-knowledge', 'fractalsynapse-projects'] },
+    graph_quality: { engineer_knowledge: {
+      snapshotId: snapshot, graphDigest: '0123456789abcdef', collections: ['engineer-knowledge'], heldOutCollections: ['engineer-knowledge-eval'],
+      metrics: { documents: 2, observations: 4 }, score: 0.92,
+      identity: { version: 'graph-quality-v1', reviewer: 'graph-quality', snapshotId: snapshot, graphDigest: '0123456789abcdef', testSetDigest: digest, heldOutCollections: ['engineer-knowledge-eval'] },
+    } },
+  }
+  const recall = {
+    at: '2026-12-25T05:30:00.000Z', adapter: 'engineer-knowledge', version: 1, modelId: 'engineer-knowledge@000001',
+    snapshotId: snapshot, snapshotGeneratedAt: generated, testSetDigest: testSet, reviewer: 'recall-benchmark',
+    heldOutCollections: ['engineer-knowledge-eval'], totalTests: 4, testCount: 4, completionProbeCount: 4,
+    meanFidelity: 0.8, meanCoverage: 0.75, meanHallucinationRate: 0.1,
+    scoresByVariant: {
+      auto: { meanFidelity: 0.82, meanCoverage: 0.76, meanHallucinationRate: 0.1, count: 2, representation: 'doclang' },
+      graph_context: { meanFidelity: 0.78, meanCoverage: 0.74, meanHallucinationRate: 0.1, count: 2, representation: 'doclang' },
+    },
+    variants: ['auto', 'graph_context'], representations: ['doclang'], resultId: 'recall-x', resultKey: 'benchmarks/engineer-knowledge/recall-x.json',
+  }
+  return { graphQuality, recall }
+}
+
+describe('live graph evaluation command (#506)', () => {
+  it('returns a side-effect-free dry-run plan without touching dependencies', async () => {
+    const opts = options({ dryRun: true, graphQuality: '/tmp/graph.json', recall: '/tmp/recall.json' })
+    const plan = await runLiveEvaluation(opts, null)
+    expect(plan).toMatchObject({ dryRun: true, graphQualityPath: '/tmp/graph.json', recallPath: '/tmp/recall.json' })
+    expect(plan.steps.map((step: any) => step.step)).toEqual(['precondition', 'materialize', 'graph-quality', 'recall', 'write', 'validate'])
+    expect(plan.steps.find((step: any) => step.step === 'recall').description).toContain('never started by this command')
+    expect(parseRunGraphEvalArgs(['--dry-run', '--graph-quality', 'g.json'])).toMatchObject({ dryRun: true, graphQuality: 'g.json' })
+  })
+
+  it('refuses to evaluate until the backfill has finished', async () => {
+    const order: string[] = []
+    const deps = {
+      readBackfill: async () => { order.push('read'); return { completed: 300, failed: 2, total: 551, finishedAt: null } },
+      evaluateGraph: async () => { order.push('graph'); return {} },
+      evaluateRecall: async () => { order.push('recall'); return {} },
+      writeJson: async () => { order.push('write') },
+      validate: async () => { order.push('validate'); return { ok: true } },
+    }
+    await expect(runLiveEvaluation(options(), deps)).rejects.toMatchObject({ code: 'backfill_incomplete' })
+    expect(order).toEqual(['read'])
+  })
+
+  it('runs graph-quality, recall, writes evidence, then invokes the validator', async () => {
+    const order: string[] = []
+    const deps = {
+      readBackfill: async () => { order.push('read'); return { completed: 549, failed: 2, total: 551, finishedAt: '2026-12-25T04:00:00.000Z' } },
+      evaluateGraph: async () => { order.push('graph'); return { snapshot: { snapshot_id: 'snap:x' } } },
+      evaluateRecall: async () => { order.push('recall'); return { testSetDigest: 'x' } },
+      writeJson: async (path: string) => { order.push(`write:${path}`) },
+      validate: async (graphPath: string, recallPath: string) => { order.push(`validate:${graphPath}:${recallPath}`); return { ok: true, stdout: 'summary', stderr: '' } },
+    }
+    const result = await runLiveEvaluation(options(), deps)
+    expect(result).toMatchObject({ dryRun: false, validation: { ok: true, stdout: 'summary' } })
+    expect(order).toEqual(['read', 'graph', 'write:/tmp/graph.json', 'recall', 'write:/tmp/recall.json', 'validate:/tmp/graph.json:/tmp/recall.json'])
+  })
+
+  it('surfaces validator rejection as a named failure after writing evidence', async () => {
+    const order: string[] = []
+    const deps = {
+      readBackfill: async () => ({ completed: 549, failed: 2, total: 551, finishedAt: '2026-12-25T04:00:00.000Z' }),
+      evaluateGraph: async () => ({ snapshot: {} }),
+      evaluateRecall: async () => ({ testSetDigest: 'x' }),
+      writeJson: async (path: string) => { order.push(`write:${path}`) },
+      validate: async () => { order.push('validate'); return { ok: false, stderr: '[stale_snapshot] recall.snapshotId: stale', stdout: '' } },
+    }
+    await expect(runLiveEvaluation(options(), deps)).rejects.toMatchObject({ code: 'evidence_validation_failed', details: { stderr: expect.stringContaining('[stale_snapshot]') } })
+    expect(order).toEqual(['write:/tmp/graph.json', 'write:/tmp/recall.json', 'validate'])
+  })
+
+  it('invokes the real validator on completion and reports named errors', () => {
+    const dir = tempDir()
+    const { graphQuality, recall } = validEvidence()
+    const graphPath = join(dir, 'graph.json'); const recallPath = join(dir, 'recall.json')
+    writeFileSync(graphPath, JSON.stringify(graphQuality)); writeFileSync(recallPath, JSON.stringify(recall))
+    const ok = invokeValidator(VALIDATOR, graphPath, recallPath)
+    expect(ok.ok).toBe(true)
+    expect(ok.stdout).toContain('Issue #506 — live unified graph evaluation evidence')
+    const stale = JSON.parse(JSON.stringify(recall)); stale.snapshotId = 'snap:stale'
+    writeFileSync(recallPath, JSON.stringify(stale))
+    const failed = invokeValidator(VALIDATOR, graphPath, recallPath)
+    expect(failed.ok).toBe(false)
+    expect(failed.stderr).toContain('[stale_snapshot]')
+  })
+
+  it('CLI --dry-run prints the plan without creating evidence files', () => {
+    const dir = tempDir()
+    const graphPath = join(dir, 'graph.json'); const recallPath = join(dir, 'recall.json')
+    const run = spawnSync(process.execPath, [SCRIPT, '--dry-run', '--graph-quality', graphPath, '--recall', recallPath, '--backfill-progress', join(dir, 'progress.json'), '--validator', VALIDATOR], { encoding: 'utf8' })
+    expect(run.status, run.stderr).toBe(0)
+    const plan = JSON.parse(run.stdout)
+    expect(plan.dryRun).toBe(true)
+    expect(plan.steps.some((step: any) => step.step === 'validate')).toBe(true)
+    expect(existsSync(graphPath)).toBe(false)
+    expect(existsSync(recallPath)).toBe(false)
+  })
+})
