@@ -87,7 +87,6 @@
       "pre_label": "correct",
       "pre_rule": "call-local",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-044:sym-28d6f5af7a55cea5",
       "post_resolution": "resolved",
       "post_rule": "call-local",
       "pending": false
@@ -98,7 +97,6 @@
       "pre_label": "correct",
       "pre_rule": "call-local",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-120",
       "post_resolution": "resolved",
       "post_rule": "call-local",
       "pending": false
@@ -109,7 +107,6 @@
       "pre_label": "correct",
       "pre_rule": "call-local",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-140:sym-c51154b1172eef27",
       "post_resolution": "resolved",
       "post_rule": "call-local",
       "pending": false
@@ -120,7 +117,6 @@
       "pre_label": "correct",
       "pre_rule": "call-local",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-044",
       "post_resolution": "resolved",
       "post_rule": "call-local",
       "pending": false
@@ -131,7 +127,6 @@
       "pre_label": "correct",
       "pre_rule": "call-local",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-118",
       "post_resolution": "resolved",
       "post_rule": "call-local",
       "pending": false
@@ -178,7 +173,6 @@
       "pre_label": "correct",
       "pre_rule": "call-symbol",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-246:sym-5a969075db097b17",
       "post_resolution": "resolved",
       "post_rule": "call-symbol",
       "pending": false
@@ -189,7 +183,6 @@
       "pre_label": "correct",
       "pre_rule": "call-import-binding",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-752:sym-e18e27006f108c33",
       "post_resolution": "resolved",
       "post_rule": "call-import-binding",
       "pending": false
@@ -200,7 +193,6 @@
       "pre_label": "correct",
       "pre_rule": "call-local",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-1160:sym-f583c61a40c09d3b",
       "post_resolution": "resolved",
       "post_rule": "call-local",
       "pending": false
@@ -235,7 +227,6 @@
       "pre_label": "correct",
       "pre_rule": "call-symbol",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-1165:sym-ab32aaa0e9a4cdf2",
       "post_resolution": "resolved",
       "post_rule": "call-member-imported",
       "pending": false
@@ -258,7 +249,6 @@
       "pre_label": "correct",
       "pre_rule": "call-local",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-684",
       "post_resolution": "resolved",
       "post_rule": "call-local",
       "pending": false
@@ -269,7 +259,6 @@
       "pre_label": "correct",
       "pre_rule": "call-local",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-591",
       "post_resolution": "resolved",
       "post_rule": "call-local",
       "pending": false
@@ -280,7 +269,6 @@
       "pre_label": "correct",
       "pre_rule": "call-import-binding",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-227",
       "post_resolution": "resolved",
       "post_rule": "call-import-binding",
       "pending": false
@@ -291,7 +279,6 @@
       "pre_label": "correct",
       "pre_rule": "call-import-binding",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-203",
       "post_resolution": "resolved",
       "post_rule": "call-import-binding",
       "pending": false
@@ -302,7 +289,6 @@
       "pre_label": "correct",
       "pre_rule": "call-local",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-639",
       "post_resolution": "resolved",
       "post_rule": "call-local",
       "pending": false
@@ -313,7 +299,6 @@
       "pre_label": "correct",
       "pre_rule": "type-import-binding",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261225-614:sym-36c945f908e30558",
       "post_resolution": "resolved",
       "post_rule": "type-import-binding",
       "pending": false
@@ -324,7 +309,6 @@
       "pre_label": "correct",
       "pre_rule": "type-import-binding",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-268:sym-2ea897be68e14330",
       "post_resolution": "resolved",
       "post_rule": "type-import-binding",
       "pending": false
@@ -335,7 +319,6 @@
       "pre_label": "correct",
       "pre_rule": "type-local",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-1099",
       "post_resolution": "resolved",
       "post_rule": "type-local",
       "pending": false
@@ -346,7 +329,6 @@
       "pre_label": "correct",
       "pre_rule": "type-import-binding",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-220",
       "post_resolution": "resolved",
       "post_rule": "type-import-binding",
       "pending": false
@@ -357,7 +339,6 @@
       "pre_label": "correct",
       "pre_rule": "type-local",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-228",
       "post_resolution": "resolved",
       "post_rule": "type-local",
       "pending": false
@@ -368,7 +349,6 @@
       "pre_label": "correct",
       "pre_rule": "type-local",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-1094",
       "post_resolution": "resolved",
       "post_rule": "type-local",
       "pending": false
@@ -379,7 +359,6 @@
       "pre_label": "correct",
       "pre_rule": "type-import-binding",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-1091:sym-4bf9f22889042493",
       "post_resolution": "resolved",
       "post_rule": "type-import-binding",
       "pending": false
@@ -390,7 +369,6 @@
       "pre_label": "correct",
       "pre_rule": "type-import-binding",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-195:sym-49e7aa2ba52d8c60",
       "post_resolution": "resolved",
       "post_rule": "type-import-binding",
       "pending": false
@@ -401,7 +379,6 @@
       "pre_label": "correct",
       "pre_rule": "type-import-binding",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-1101:sym-85ee4076a7302b04",
       "post_resolution": "resolved",
       "post_rule": "type-import-binding",
       "pending": false
@@ -412,7 +389,6 @@
       "pre_label": "correct",
       "pre_rule": "type-import-binding",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-782",
       "post_resolution": "resolved",
       "post_rule": "type-import-binding",
       "pending": false
@@ -423,7 +399,6 @@
       "pre_label": "correct",
       "pre_rule": "external-ts-package",
       "outcome": "correct_retained",
-      "post_to": "npm:node:path",
       "post_resolution": "external",
       "post_rule": "external-ts-package",
       "pending": false
@@ -434,7 +409,6 @@
       "pre_label": "correct",
       "pre_rule": "external-ts-package",
       "outcome": "correct_retained",
-      "post_to": "npm:node:child_process",
       "post_resolution": "external",
       "post_rule": "external-ts-package",
       "pending": false
@@ -445,7 +419,6 @@
       "pre_label": "correct",
       "pre_rule": "ts-relative",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-752:sym-020a00e45f8b0310",
       "post_resolution": "resolved",
       "post_rule": "ts-relative",
       "pending": false
@@ -456,7 +429,6 @@
       "pre_label": "correct",
       "pre_rule": "external-ts-package",
       "outcome": "correct_retained",
-      "post_to": "npm:node:fs",
       "post_resolution": "external",
       "post_rule": "external-ts-package",
       "pending": false
@@ -467,7 +439,6 @@
       "pre_label": "correct",
       "pre_rule": "external-ts-package",
       "outcome": "correct_retained",
-      "post_to": "npm:node:path",
       "post_resolution": "external",
       "post_rule": "external-ts-package",
       "pending": false
@@ -478,7 +449,6 @@
       "pre_label": "correct",
       "pre_rule": "python-package-suffix",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-1165",
       "post_resolution": "resolved",
       "post_rule": "python-package-suffix",
       "pending": false
@@ -489,7 +459,6 @@
       "pre_label": "correct",
       "pre_rule": "python-package-suffix",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-1165",
       "post_resolution": "resolved",
       "post_rule": "python-package-suffix",
       "pending": false
@@ -500,7 +469,6 @@
       "pre_label": "incorrect",
       "pre_rule": "external-ts-package",
       "outcome": "corrected_resolved",
-      "post_to": "node:doc-20261222-1099:sym-e2f5c7d3bc939a24",
       "post_resolution": "resolved",
       "post_rule": "workspace-package",
       "pending": false
@@ -511,7 +479,6 @@
       "pre_label": "correct",
       "pre_rule": "ts-relative",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-1199:sym-84f06c79f63ff695",
       "post_resolution": "resolved",
       "post_rule": "ts-relative",
       "pending": false
@@ -522,7 +489,6 @@
       "pre_label": "correct",
       "pre_rule": "ts-relative",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-305:sym-f72d4efbb31e7472",
       "post_resolution": "resolved",
       "post_rule": "ts-relative",
       "diagnostic": "imported_symbol_not_found",
@@ -537,7 +503,6 @@
       "pre_label": "correct",
       "pre_rule": "ts-relative",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261225-614:sym-c87db272d7de37b1",
       "post_resolution": "resolved",
       "post_rule": "ts-relative",
       "pending": false
@@ -548,7 +513,6 @@
       "pre_label": "correct",
       "pre_rule": "external-ts-package",
       "outcome": "correct_retained",
-      "post_to": "npm:vitest",
       "post_resolution": "external",
       "post_rule": "external-ts-package",
       "pending": false
@@ -559,7 +523,6 @@
       "pre_label": "correct",
       "pre_rule": "markdown-relative",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261225-568",
       "post_resolution": "resolved",
       "post_rule": "markdown-relative",
       "pending": false
@@ -570,7 +533,6 @@
       "pre_label": "correct",
       "pre_rule": "external-url",
       "outcome": "correct_retained",
-      "post_to": "url:https://github.com/fractalsynapse/dsh-chapters/blob/main/dev/install/sdk-embedding-analysis.md",
       "post_resolution": "external",
       "post_rule": "external-url",
       "pending": false
@@ -581,7 +543,6 @@
       "pre_label": "correct",
       "pre_rule": "external-url",
       "outcome": "correct_retained",
-      "post_to": "url:https://github.com/fractalsynapse/scaffold",
       "post_resolution": "external",
       "post_rule": "external-url",
       "pending": false
@@ -592,7 +553,6 @@
       "pre_label": "correct",
       "pre_rule": "external-url",
       "outcome": "correct_retained",
-      "post_to": "url:https://fractalsynapse.github.io/dsh-chapters/evidence/comparison/",
       "post_resolution": "external",
       "post_rule": "external-url",
       "pending": false
@@ -603,7 +563,6 @@
       "pre_label": "correct",
       "pre_rule": "markdown-relative",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-958",
       "post_resolution": "resolved",
       "post_rule": "markdown-relative",
       "pending": false
@@ -614,7 +573,6 @@
       "pre_label": "correct",
       "pre_rule": "type-local",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-212:sym-8b9e496a5026156c",
       "post_resolution": "resolved",
       "post_rule": "type-local",
       "pending": false
@@ -625,7 +583,6 @@
       "pre_label": "correct",
       "pre_rule": "type-local",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-489:sym-a797e6dc2343befa",
       "post_resolution": "resolved",
       "post_rule": "type-local",
       "pending": false
@@ -636,7 +593,6 @@
       "pre_label": "correct",
       "pre_rule": "type-import-binding",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-266:sym-8022941ebb23bfb3",
       "post_resolution": "resolved",
       "post_rule": "type-import-binding",
       "pending": false
@@ -647,7 +603,6 @@
       "pre_label": "correct",
       "pre_rule": "type-import-binding",
       "outcome": "correct_retained",
-      "post_to": "node:doc-20261222-787:sym-03118ca531ec2501",
       "post_resolution": "resolved",
       "post_rule": "type-import-binding",
       "pending": false
@@ -658,7 +613,6 @@
       "pre_label": "correct",
       "pre_rule": "type-local",
       "outcome": "correct_retained",
-      "post_to": "doc:doc-20261222-212",
       "post_resolution": "resolved",
       "post_rule": "type-local",
       "pending": false
