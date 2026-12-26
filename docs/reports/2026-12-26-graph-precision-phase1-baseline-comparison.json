@@ -1,0 +1,23 @@
+{
+  "issue": 547,
+  "snapshot_id": "snap:459922dbef3ba0f7",
+  "previous_snapshot_id": "snap:142845c00d55a96e",
+  "baseline_snapshot_id": "snap:770255b32c005c49",
+  "baseline_precision": { "correct": 45, "total": 52, "rate": 0.8653846153846154 },
+  "phase1_equivalent_sample_precision": { "correct": 46, "total": 52, "rate": 0.8846153846153846 },
+  "summary": { "same_equivalent_target": 51, "corrected": 1, "missing": 0, "post_correct": 46, "post_incorrect": 6 },
+  "corrected": [
+    {
+      "sample_id": "P0-038",
+      "cell": "imports|typescript",
+      "pre_label": "incorrect",
+      "post_label": "correct",
+      "pre_resolution": "external",
+      "pre_rule": "external-ts-package",
+      "post_resolution": "resolved",
+      "post_rule": "workspace-package"
+    }
+  ],
+  "remaining_incorrect": ["P0-006", "P0-007", "P0-008", "P0-012", "P0-013", "P0-015"],
+  "method": "Each committed baseline sample was mapped from its pre-change source document, relation, target string and symbol to equivalent Phase 1 edges. P0-038 is corrected when its import resolves to the internal module target and no canonical external placeholder remains."
+}
