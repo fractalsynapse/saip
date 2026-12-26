@@ -54,6 +54,29 @@ case "$cmd" in
 esac
 `
 
+const GIT_STUB_DELEGATED = `#!/bin/sh
+set -e
+cmd="$1"
+shift
+case "$cmd" in
+  clone)
+    for last in "$@"; do :; done
+    printf 'node_modules\\n' > "$last/.gitignore"
+    printf '<svg xmlns="http://www.w3.org/2000/svg"></svg>\\n' > "$last/logo.svg"
+    ;;
+  rev-parse)
+    printf 'delegated123\\n'
+    ;;
+  ls-files)
+    printf '.gitignore\\nlogo.svg\\n'
+    ;;
+  *)
+    echo "unexpected git command: $cmd" >&2
+    exit 1
+    ;;
+esac
+`
+
 const BIG_GIT_STUB = GIT_STUB.replace(
   'printf \'export function synced() { return true }\\n\' > "$last/src/main.ts"\n',
   'printf \'export function synced() { return true }\\n\' > "$last/src/main.ts"\n    head -c 10485761 /dev/zero | tr "\\0" "a" > "$last/big.txt"\n',
@@ -246,6 +269,26 @@ describe('Git collection sync', () => {
     const thirdReport = await third.json()
     expect(thirdReport).toMatchObject({ ingested: 0, duplicates: 2, removed: 0 })
     expect(thirdReport.parse_jobs.queued).toBe(0)
+  })
+
+  it('does not re-queue parse jobs for delegated processor results on an unchanged sync', async () => {
+    const storage = new MemoryStorage()
+    const { app } = await bootAuthed({ configPath: configWithGitCollection(), storage })
+    installGitStub(GIT_STUB_DELEGATED)
+    const first = await app.request('/v1/data/collections/synced-knowledge/sync', { method: 'POST' })
+    expect(first.status).toBe(200)
+    const firstReport = await first.json()
+    expect(firstReport.failed).toBe(0)
+    const index = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    const docs = Object.values(index.documents) as any[]
+    expect(docs.find((doc) => doc.source.endsWith('/.gitignore'))?.processed_by).toBe('plain-text-processor')
+    expect(docs.find((doc) => doc.source.endsWith('/logo.svg'))?.processed_by).toBe('svg-processor')
+
+    const second = await app.request('/v1/data/collections/synced-knowledge/sync', { method: 'POST' })
+    const secondReport = await second.json()
+    expect(second).toHaveProperty('status', 200)
+    expect(secondReport).toMatchObject({ ingested: 0, duplicates: 2 })
+    expect(secondReport.parse_jobs).toMatchObject({ queued: 0, processed: 0, failed: 0 })
   })
 
   it('removes legacy uncollected documents and unreferenced assets automatically', async () => {
