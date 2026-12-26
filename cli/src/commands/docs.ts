@@ -91,7 +91,7 @@ const spec: CommandSpec = {
   name: 'docs',
   description: 'Process document collections through a registered provider',
   positional: '<action>',
-  positionalDescription: 'sync, process, status, backfill-structure or backfill-code-structures, graph, verify-collection followed by collection names, or providers',
+  positionalDescription: 'sync, process, status, backfill-structure or backfill-code-structures, graph, verify-collection, repair followed by collection names, or providers',
   allowUnknownOptions: true,
   options: [
     { flag: '--provider <name>', description: 'Document-operation provider (default: the only registered provider)' },
@@ -125,8 +125,8 @@ const spec: CommandSpec = {
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => {
     const ui = (ctx as any).ui
     const action = positional?.[0] ?? rawArgs?.[0]
-    if (!action || !['sync', 'process', 'status', 'backfill-structure', 'backfill-code-structures', 'graph', 'verify-collection', 'providers'].includes(action)) {
-      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <sync|process|status|backfill-structure|backfill-code-structures|graph|verify-collection|providers> [options]'] })
+    if (!action || !['sync', 'process', 'status', 'repair', 'backfill-structure', 'backfill-code-structures', 'graph', 'verify-collection', 'providers'].includes(action)) {
+      ui?.show({ kind: 'raw', lines: ['Usage: saip docs <sync|process|status|repair|backfill-structure|backfill-code-structures|graph|verify-collection|providers> [options]'] })
       return
     }
     const env: Record<string, string | undefined> = mergedShellEnv()
@@ -164,6 +164,25 @@ const spec: CommandSpec = {
         ]) })
       }
       process.exitCode = reports.some((report: any) => report.failed > 0 || report.parse_jobs?.failed > 0) ? 2 : 0
+      return
+    }
+    if (action === 'repair') {
+      const raw = rawArgs?.length ? rawArgs : [...(positional ?? [])]
+      const parsed = parseProviderArgs(raw, { name: 'repair', options: [{ name: 'json', type: 'boolean' }] })
+      const collections = parsed.positionals.slice(1)
+      if (collections.length === 0) throw new Error('repair requires one or more collection names')
+      const reports = []
+      for (const collection of collections) reports.push(await dataDocuments.repairKnowledgeCollection(collection))
+      if (parsed.options.json === true || options.json === true) {
+        ui?.show({ kind: 'raw', lines: JSON.stringify({ repair: reports }, null, 2).split('\n') })
+      } else {
+        ui?.show({ kind: 'raw', lines: reports.flatMap((report: any) => [
+          `collection ${report.collection}: rejected_repaired=${report.rejected?.repaired ?? 0} rejected_failed=${report.rejected?.failed ?? 0} rejected_skipped=${report.rejected?.skipped ?? 0}`,
+          `  parse_jobs: ${JSON.stringify(report.parse_jobs ?? {})}`,
+          `  cleanup: ${JSON.stringify(report.cleanup ?? {})}`,
+        ]) })
+      }
+      process.exitCode = reports.some((report: any) => (report.rejected?.failed ?? 0) > 0 || (report.parse_jobs?.failed ?? 0) > 0) ? 2 : 0
       return
     }
     if (action === 'backfill-structure') {
