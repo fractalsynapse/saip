@@ -19,9 +19,10 @@ import type {
 } from '@saip/shared'
 import { adaptDocLang, type DocLangAsset } from './doclang-graph.js'
 import { adaptAstGraph } from './ast-graph.js'
-import { createResolver, resolveGraphLink, type ResolutionDocument } from './graph-resolution.js'
+import { createResolver, resolveGraphLink, type ResolutionDocument, type ResolutionExport } from './graph-resolution.js'
 import { canonicalExternalIdentity, stableEdgeId, stableNodeId } from './graph-identity.js'
 import { isCodeGraphFile } from './structure-extractor.js'
+import { buildModuleIndex } from './module-index.js'
 import type { GraphDocumentEntry } from './collection-graph.js'
 
 export interface UnifiedGraphBuildOptions {
@@ -235,6 +236,44 @@ function addEdge(edges: Map<string, KnowledgeGraphEdge>, edge: KnowledgeGraphEdg
 }
 
 /**
+ * Build the module export table for a code document. New structures persist
+ * explicit export facts; older structures fall back to top-level symbols and
+ * the `syntax: export` links already retained for re-exports.
+ */
+function resolutionExports(structure: any, docId: string): ResolutionExport[] | undefined {
+  if (Array.isArray(structure?.exports)) {
+    return structure.exports
+      .filter((fact: any) => typeof fact?.name === 'string' && ['symbol', 'reexport', 'star', 'namespace'].includes(fact.kind))
+      .map((fact: any) => ({
+        name: fact.name, kind: fact.kind,
+        ...(typeof fact.imported === 'string' ? { imported: fact.imported } : {}),
+        ...(typeof fact.module === 'string' ? { module: fact.module } : {}),
+        ...(typeof fact.node_id === 'string' ? { node_id: `node:${docId}:${fact.node_id}` } : {}),
+      }))
+  }
+  const links = Array.isArray(structure?.links)
+    ? structure.links.filter((link: any) => link?.syntax === 'export' && typeof link.target === 'string')
+    : []
+  const topLevelSymbols = Array.isArray(structure?.nodes)
+    ? structure.nodes.filter((node: any) => SYMBOL_TYPES.has(node.type) && typeof node.title === 'string' && node.title && node.parent === 'doc-root')
+    : []
+  if (!links.length && !topLevelSymbols.length) return undefined
+  const facts: ResolutionExport[] = []
+  for (const node of topLevelSymbols) {
+    facts.push({ name: node.title, kind: 'symbol', imported: node.title, node_id: `node:${docId}:${node.id}` })
+  }
+  for (const link of links) {
+    const names = Array.isArray(link.names) ? link.names.filter((name: unknown): name is string => typeof name === 'string' && name.length > 0) : []
+    if (names.length) {
+      for (const name of names) facts.push({ name, kind: 'reexport', imported: name, module: link.target })
+    } else {
+      facts.push({ name: '*', kind: 'star', module: link.target })
+    }
+  }
+  return facts.length ? facts : undefined
+}
+
+/**
  * Build a merged graph over the selected collections. Documents in multiple
  * collections appear once with one observation per collection and adapter.
  */
@@ -277,9 +316,21 @@ export async function buildUnifiedKnowledgeGraph(
       : []
     const bindings = Array.isArray(context.structure?.bindings) ? context.structure!.bindings : []
     const variables = Array.isArray(context.structure?.variables) ? context.structure!.variables : []
-    return { id: entry.id, source: entry.source, ...(context.ext ? { ext: context.ext } : {}), assets: context.assets, ...(symbols.length ? { symbols } : {}), ...(bindings.length ? { bindings } : {}), ...(variables.length ? { variables } : {}) }
+    const ext = (context.ext ?? entry.ext ?? '').toLowerCase()
+    const isTypeScriptLike = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'].includes(ext)
+    const exports = context.structure && isCodeGraphFile(context.ext, entry.source) && isTypeScriptLike
+      ? resolutionExports(context.structure, entry.id)
+      : undefined
+    return {
+      id: entry.id, source: entry.source, ...(context.ext ? { ext: context.ext } : {}), assets: context.assets,
+      ...(symbols.length ? { symbols } : {}),
+      ...(bindings.length ? { bindings } : {}),
+      ...(variables.length ? { variables } : {}),
+      ...(exports !== undefined ? { exports } : {}),
+    }
   })
-  const lookup = createResolver(resolutionDocuments)
+  const moduleIndex = await buildModuleIndex(storage, members)
+  const lookup = createResolver(resolutionDocuments, moduleIndex)
   const resolutionDocumentById = new Map(resolutionDocuments.map((document) => [document.id, document]))
 
   const previousObservations = new Map<string, KnowledgeGraphObservation>()
@@ -400,7 +451,7 @@ export async function buildUnifiedKnowledgeGraph(
         for (const link of spec.links) {
           const outcome = resolveGraphLink(
             resolutionDocumentById.get(entry.id) ?? { id: entry.id, source: entry.source, ...(ext ? { ext } : {}), assets: context.assets },
-            { kind: link.kind, target: link.target, ...(link.label ? { label: link.label } : {}), ...(link.names ? { names: link.names } : {}), ...(link.syntax ? { syntax: link.syntax } : {}) },
+            { kind: link.kind, target: link.target, ...(link.label ? { label: link.label } : {}), ...(link.names ? { names: link.names } : {}), ...(link.syntax ? { syntax: link.syntax } : {}), ...(link.char_range ? { char_range: link.char_range } : {}) },
             lookup,
           )
           const sourceNode = link.id && nodeMap.has(link.id) ? link.id : docNodeId
@@ -417,9 +468,10 @@ export async function buildUnifiedKnowledgeGraph(
             message: string,
             severity: 'error' | 'warning' | 'info' = 'warning',
             candidates?: string[],
+            resolutionOverride?: 'unresolved' | 'ambiguous',
           ) => {
-            const resolution = resolutionStatus === 'unresolved' || resolutionStatus === 'ambiguous'
-              ? resolutionStatus : undefined
+            const resolution = resolutionOverride
+              ?? (resolutionStatus === 'unresolved' || resolutionStatus === 'ambiguous' ? resolutionStatus : undefined)
             const full: KnowledgeGraphDiagnostic = {
               code, message, severity, document_id: entry.id, source: entry.source, collection, adapter: spec.adapter, observation_id: obsId,
               source_node: sourceNode,
@@ -448,19 +500,40 @@ export async function buildUnifiedKnowledgeGraph(
             ensureEdge({ id: stableEdgeId(sourceNode, targetDocId, type), from: sourceNode, to: targetDocId, type, source: entry.source, target: link.target, rule: outcome.rule, observation_ids: [], ...linkEdgeFields })
             // Additive symbol-level imports, matching the collection graph contract.
             if (link.kind === 'import' && link.names?.length) {
-              const targetStructure = contexts.get(outcome.document.id)?.structure
-              const targetNodes: Array<Record<string, any>> = (targetStructure?.nodes ?? []).filter((node: any) => SYMBOL_TYPES.has(node.type) && node.title)
-              if (targetNodes.length) {
+              if (outcome.exports !== undefined) {
                 for (const name of link.names) {
-                  const matches = targetNodes.filter((node) => node.title === name)
-                  for (const target of matches) {
-                    const targetNodeId = `node:${outcome.document.id}:${target.id}`
+                  const targets = outcome.exports.filter((target) => target.name === name)
+                  for (const target of targets) {
+                    if (!target.symbolId) continue
                     ensureEdge({
-                      id: stableEdgeId(sourceNode, targetNodeId, 'imports', link.target, name), from: sourceNode, to: targetNodeId,
+                      id: stableEdgeId(sourceNode, target.symbolId, 'imports', link.target, name), from: sourceNode, to: target.symbolId,
                       type: 'imports', source: entry.source, target: link.target, symbol: name, rule: outcome.rule, observation_ids: [], ...linkEdgeFields,
                     })
                   }
-                  if (!matches.length) addResolutionDiagnostic('imported_symbol_not_found', `imported symbol ${name} was not found in ${outcome.document.source}`)
+                  if (!targets.length) {
+                    const failure = outcome.exportFailures?.find((item) => item.name === name)
+                    if (failure) {
+                      addResolutionDiagnostic(failure.code, failure.message, 'warning', failure.candidates, failure.resolution)
+                    } else {
+                      addResolutionDiagnostic('imported_symbol_not_found', `imported symbol ${name} was not found in ${outcome.document.source}`, 'warning', undefined, 'unresolved')
+                    }
+                  }
+                }
+              } else {
+                const targetStructure = contexts.get(outcome.document.id)?.structure
+                const targetNodes: Array<Record<string, any>> = (targetStructure?.nodes ?? []).filter((node: any) => SYMBOL_TYPES.has(node.type) && node.title)
+                if (targetNodes.length) {
+                  for (const name of link.names) {
+                    const matches = targetNodes.filter((node) => node.title === name)
+                    for (const target of matches) {
+                      const targetNodeId = `node:${outcome.document.id}:${target.id}`
+                      ensureEdge({
+                        id: stableEdgeId(sourceNode, targetNodeId, 'imports', link.target, name), from: sourceNode, to: targetNodeId,
+                        type: 'imports', source: entry.source, target: link.target, symbol: name, rule: outcome.rule, observation_ids: [], ...linkEdgeFields,
+                      })
+                    }
+                    if (!matches.length) addResolutionDiagnostic('imported_symbol_not_found', `imported symbol ${name} was not found in ${outcome.document.source}`, 'warning', undefined, 'unresolved')
+                  }
                 }
               }
             }

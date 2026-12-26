@@ -71,6 +71,35 @@ external URLs, and `cargo:` for Rust crate targets. Existing external edges ther
 target node instead of an opaque `external:<hash>` placeholder; unresolved/ambiguous links produce no
 external placeholder node at all.
 
+### Module and export index (#547)
+
+TypeScript/JavaScript imports first consult a module/export index built from the selected corpus's
+`package.json` and `tsconfig*.json` documents. Bare specifiers resolve in this order:
+
+1. **tsconfig `paths` aliases** (`rule: tsconfig-path`) relative to the effective `baseUrl` (or the
+   tsconfig directory when no `baseUrl` is present); ancestor tsconfigs and local `extends` chains are
+   honored.
+2. **tsconfig `baseUrl` paths** (`rule: tsconfig-base-url`) for bare specifiers that name a source
+   file under the project's base directory.
+3. **Internal workspace packages** (`rule: workspace-package`): package names and subpath export maps
+   from `package.json` resolve to real corpus source modules. Build-output targets (`dist/`, `lib/`,
+   `build/`) are mapped to `src/` when the compiled file is not itself a corpus member; conventional
+   `src/index.*` entry points are used when a package has no export map.
+4. **Canonical external npm targets** (`npm:`, `rule: external-ts-package`) when no internal package
+   or alias owns the specifier.
+
+A matched alias or workspace package that has no resolvable source target is an unresolved
+diagnostic, not an external fallback. Export targets are resolved through persisted export facts:
+direct exported symbols, local export lists, named re-exports with aliases (`export { run as execute }
+from`) and `export * from` chains. Exports are resolved transitively across barrels;
+direct exports shadow star exports and duplicate star targets are ambiguous. Relative module imports
+use the same export table, including `.js` specifiers pointing at `.ts` sources. Missing exports emit
+`imported_symbol_not_found`; ambiguous or cyclic barrel chains emit `ambiguous_export_target` or
+`cyclic_reexport`. All unresolved/ambiguous cases stay on the Phase 0 diagnostic + pending-link path and
+are never published as edges. Older structure artifacts without persisted exports fall back to
+top-level symbols plus recorded `export` links, so an incremental rebuild works before structure
+backfill.
+
 The document node (`doc:<id>`) and canonical asset nodes are shared by both adapters, so overlap is
 visible as multiple observations on one node. A document that belongs to several collections has one
 observation per collection and adapter. Nodes, edges, observations and diagnostics are sorted by
@@ -136,8 +165,10 @@ The pre-change precision baseline for the high-precision edge contract is record
 `docs/reports/2026-12-26-graph-precision-phase0-labeled-edges.json`. It sampled published resolved/external
 semantic edges by relation type and language from `snap:770255b32c005c49` (45/52 correct; 86.5%).
 The post-change snapshot accounting is in `docs/reports/2026-12-26-graph-precision-phase0-rollout.md`.
-The older live recall evidence predates this snapshot and tested only four cases over two held-out
-documents; it is not used to validate Phase 0.
+Phase 1 module/export resolution and its snapshot accounting are recorded in
+`docs/reports/2026-12-26-graph-precision-phase1-module-index.md`. The older live recall evidence
+predates these snapshots and tested only four cases over two held-out documents; it is not used to
+validate Phase 0 or Phase 1.
 
 ## Graph-aware evaluation
 

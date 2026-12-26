@@ -53,6 +53,17 @@ export interface ImportBinding {
   syntax?: string
 }
 
+export interface CodeExport {
+  /** Exported name, or '*' for a star re-export. */
+  name: string
+  /** Direct/local symbol, named re-export, star or namespace re-export. */
+  kind: 'symbol' | 'reexport' | 'star' | 'namespace'
+  /** Original/local symbol name for symbol/reexport facts. */
+  imported?: string
+  /** Module specifier for re-export facts. */
+  module?: string
+}
+
 export interface CodeComment {
   /** Normalized comment text (trimmed, including its delimiters). */
   text: string
@@ -106,6 +117,8 @@ export interface CodeStructureResult {
   variables: LocalVariableType[]
   /** Normalized comments from the AST (#506). */
   comments: CodeComment[]
+  /** Module export facts extracted from the source (#547). */
+  exports: CodeExport[]
   /** Parser type used: 'tree-sitter' for AST, 'none' for unsupported. */
   parser: 'heuristic' | 'tree-sitter' | 'none'
   /** Detected language. */
@@ -123,6 +136,7 @@ interface ExtractResult {
   types?: CodeTypeReference[]
   bindings?: ImportBinding[]
   variables?: LocalVariableType[]
+  exports?: CodeExport[]
 }
 
 const TS_LANGS = new Set<CodeLanguage>(['typescript', 'javascript', 'tsx'])
@@ -249,6 +263,13 @@ function pushBinding(bindings: ImportBinding[], seen: Set<string>, binding: Impo
   bindings.push(binding)
 }
 
+function pushExport(exports: CodeExport[], seen: Set<string>, fact: CodeExport): void {
+  const key = `${fact.name}:${fact.kind}:${fact.imported ?? ''}:${fact.module ?? ''}`
+  if (!fact.name || seen.has(key)) return
+  seen.add(key)
+  exports.push(fact)
+}
+
 function countErrorNodes(node: CodeSyntaxNode): number {
   let count = 0
   for (const child of node.children) {
@@ -268,7 +289,7 @@ function stripLanguageMarker(source: string): { source: string; offset: number }
 
 export function extractCodeStructure(source: string, ext: string): CodeStructureResult {
   const language = languageForExtension(ext)
-  if (!language) return { symbols: [], imports: [], calls: [], types: [], bindings: [], variables: [], comments: [], parser: 'none', language: 'unknown' }
+  if (!language) return { symbols: [], imports: [], calls: [], types: [], bindings: [], variables: [], comments: [], exports: [], parser: 'none', language: 'unknown' }
 
   const { source: body, offset } = stripLanguageMarker(source)
   const tree = parseCode(language, body)
@@ -295,6 +316,7 @@ export function extractCodeStructure(source: string, ext: string): CodeStructure
     bindings: result.bindings ?? [],
     variables: result.variables ?? [],
     comments,
+    exports: result.exports ?? [],
     parser: 'tree-sitter',
     language: name,
     parser_version: parserVersionFor(language),
@@ -311,12 +333,14 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
   const types: CodeTypeReference[] = []
   const bindings: ImportBinding[] = []
   const variables: LocalVariableType[] = []
+  const exports: CodeExport[] = []
   const seenSymbols = new Set<string>()
   const seenImports = new Set<string>()
   const seenCalls = new Set<string>()
   const seenTypes = new Set<string>()
   const seenBindings = new Set<string>()
   const seenVariables = new Set<string>()
+  const seenExports = new Set<string>()
 
   const symbolParentFor = (node: CodeSyntaxNode): string | undefined =>
     nearestSymbolAncestor(node.parent, ['class_declaration', 'class', 'class_expression', 'function_declaration', 'function_expression', 'arrow_function'])
@@ -359,7 +383,34 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
     } else if (node.type === 'export_statement') {
       const source = field(node, 'source')
       const moduleName = source ? text(source).replace(/^['"]|['"]$/g, '') : ''
-      if (moduleName) pushImport(imports, seenImports, { module: moduleName, names: tsExportNames(node), char_range: rangeOf(node, offset), kind: 'export' })
+      const statementText = text(node).trim()
+      if (moduleName) {
+        pushImport(imports, seenImports, { module: moduleName, names: tsExportNames(node), char_range: rangeOf(node, offset), kind: 'export' })
+        const starAs = /^export\s*\*\s*as\s+([A-Za-z_$][\w$]*)\b/.exec(statementText)
+        if (starAs) {
+          pushExport(exports, seenExports, { name: starAs[1], kind: 'namespace', module: moduleName })
+        } else if (/^export\s*\*/.test(statementText)) {
+          pushExport(exports, seenExports, { name: '*', kind: 'star', module: moduleName })
+        } else {
+          for (const spec of descendants(node, ['export_specifier'])) {
+            const imported = field(spec, 'name') ?? spec.namedChildren[0]
+            const alias = field(spec, 'alias')
+            if (!imported) continue
+            const importedName = text(imported).trim()
+            const exportedName = alias ? text(alias).trim() : importedName
+            pushExport(exports, seenExports, { name: exportedName, kind: 'reexport', imported: importedName, module: moduleName })
+          }
+        }
+      } else {
+        for (const spec of descendants(node, ['export_specifier'])) {
+          const local = field(spec, 'name') ?? spec.namedChildren[0]
+          const alias = field(spec, 'alias')
+          if (!local) continue
+          const localName = text(local).trim()
+          const exportedName = alias ? text(alias).trim() : localName
+          pushExport(exports, seenExports, { name: exportedName, kind: 'symbol', imported: localName })
+        }
+      }
     } else if (node.type === 'call_expression') {
       const fn = field(node, 'function')
       const args = field(node, 'arguments')
@@ -416,7 +467,11 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
   }
   walk(root)
 
-  return { symbols, imports, calls, types, bindings, variables }
+  for (const symbol of symbols) {
+    if (!symbol.exported || symbol.parent) continue
+    pushExport(exports, seenExports, { name: symbol.name, kind: 'symbol', imported: symbol.name })
+  }
+  return { symbols, imports, calls, types, bindings, variables, exports }
 }
 
 function tsImportBindings(node: CodeSyntaxNode, moduleName: string): ImportBinding[] {

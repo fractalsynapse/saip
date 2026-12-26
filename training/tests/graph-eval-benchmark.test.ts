@@ -108,6 +108,18 @@ describe('graph-quality metrics and evidence (#506)', () => {
     expect(JSON.parse((await storage.get(evidence[0]))!)).toMatchObject({ snapshotId: 'snap:phase6graph', identity: { reviewer: 'graph-quality', heldOutCollections: ['eval'] } })
   })
 
+  it('counts workspace-package resolved module targets and preserves gated diagnostics', async () => {
+    const storage = new MemoryStorage()
+    const fixture = graphFixture()
+    fixture.edges.push({ id: 'edge:b-to-c-workspace', from: 'node:b:ref', to: 'doc:c', type: 'imports', target: '@app/c', source: 'src/b.ts', rule: 'workspace-package', resolution: 'resolved', observation_ids: ['obs:train:b:code-ast:cb:parser-v1'] })
+    await storage.put('graph/unified/current.json', JSON.stringify(fixture))
+    const report = await evaluateGraphQuality(storage, { collections: ['train'], heldOutCollections: ['eval'], now: new Date('2026-02-01T00:00:00Z') })
+    expect(report.metrics).toMatchObject({
+      imports: 2, resolved_links: 2, pending_links: 1, unresolved_links: 1, ambiguous_links: 1,
+      link_resolution_rate: 2 / 3, diagnostic_counts: { ambiguous_call_target: 1, ast_syntax_error: 1, module_not_found: 1 },
+    })
+  })
+
   it('fails explicitly when no graph is materialized', async () => {
     await expect(evaluateGraphQuality(new MemoryStorage())).rejects.toMatchObject({ code: 'graph_not_materialized' })
   })

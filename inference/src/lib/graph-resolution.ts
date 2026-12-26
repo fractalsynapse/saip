@@ -7,6 +7,7 @@
  */
 import { posix } from 'node:path'
 import { extensionOfSource, sourceDirectory, sourceRootPrefix } from './graph-identity.js'
+import type { ModuleIndex } from './module-index.js'
 
 export interface ResolutionSymbol {
   name: string
@@ -27,6 +28,19 @@ export interface ResolutionVariable {
   type: string
 }
 
+export interface ResolutionExport {
+  /** Exported name, or '*' for a star re-export. */
+  name: string
+  /** Direct/local symbol, named re-export, star or namespace re-export. */
+  kind: 'symbol' | 'reexport' | 'star' | 'namespace'
+  /** Original/local symbol name for symbol/reexport facts. */
+  imported?: string
+  /** Module specifier for re-export facts. */
+  module?: string
+  /** Global graph node id of a direct symbol export when known. */
+  node_id?: string
+}
+
 export interface ResolutionDocument {
   id: string
   source: string
@@ -38,6 +52,8 @@ export interface ResolutionDocument {
   bindings?: ResolutionBinding[]
   /** Simple local-variable receiver types (#506). */
   variables?: ResolutionVariable[]
+  /** Module export table (#547). Undefined keeps the legacy all-symbols fallback. */
+  exports?: ResolutionExport[]
 }
 
 export interface ResolutionLink {
@@ -67,7 +83,26 @@ export interface ResolutionOutcome {
   symbol?: string
   /** Global graph node id of the resolved target symbol. */
   symbolId?: string
+  /** Resolved export targets for import links with names (#547). */
+  exports?: ResolvedExport[]
+  /** Imported names whose export target was missing or ambiguous (#547). */
+  exportFailures?: ExportResolutionFailure[]
   diagnostic?: ResolutionDiagnostic
+  candidates?: string[]
+}
+
+export interface ResolvedExport {
+  name: string
+  document: ResolutionDocument
+  symbol?: ResolutionSymbol
+  symbolId?: string
+}
+
+export interface ExportResolutionFailure {
+  name: string
+  code: string
+  message: string
+  resolution: 'unresolved' | 'ambiguous'
   candidates?: string[]
 }
 
@@ -80,6 +115,8 @@ export interface ResolverLookup {
   /** Original entry order, used to keep ambiguous candidates deterministic. */
   order: ReadonlyMap<ResolutionDocument, number>
   entries: ResolutionDocument[]
+  /** Workspace/package/tsconfig module resolution facts (#547). */
+  moduleIndex?: ModuleIndex
 }
 
 const TS_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
@@ -90,7 +127,7 @@ const ELIXIR_EXTENSIONS = ['.ex', '.exs']
 const RUST_EXTENSIONS = ['.rs']
 const BASH_EXTENSIONS = ['.sh', '.bash']
 
-export function createResolver(entries: ResolutionDocument[]): ResolverLookup {
+export function createResolver(entries: ResolutionDocument[], moduleIndex?: ModuleIndex): ResolverLookup {
   const bySource = new Map<string, ResolutionDocument>()
   const byBasename = new Map<string, ResolutionDocument[]>()
   const bySymbolName = new Map<string, Array<{ entry: ResolutionDocument; symbol: ResolutionSymbol }>>()
@@ -108,7 +145,7 @@ export function createResolver(entries: ResolutionDocument[]): ResolverLookup {
       bySymbolName.set(symbol.name, matches)
     }
   })
-  return { bySource, byBasename, bySymbolName, order, entries }
+  return { bySource, byBasename, bySymbolName, order, entries, ...(moduleIndex ? { moduleIndex } : {}) }
 }
 
 function isExternalUrl(target: string): boolean {
@@ -199,6 +236,25 @@ function resolveAsset(entry: ResolutionDocument, target: string): ResolutionOutc
 function resolveTypeScript(entry: ResolutionDocument, link: ResolutionLink, lookup: ResolverLookup): ResolutionOutcome {
   const target = cleanTarget(link.target)
   if (target.startsWith('node:') || target.startsWith('@') || (!target.startsWith('.') && !target.startsWith('/'))) {
+    const indexed = lookup.moduleIndex?.resolve(entry, target)
+    if (indexed) {
+      if (indexed.status === 'resolved') {
+        const document = lookup.bySource.get(indexed.source)
+        if (document) return { status: 'resolved', rule: indexed.rule, document }
+        return unresolved('module_not_found', indexed.rule, `module ${target} resolved to ${indexed.source} but that document is not in the graph`)
+      }
+      if (indexed.status === 'ambiguous') {
+        return {
+          status: 'ambiguous', rule: indexed.rule, candidates: indexed.candidates,
+          diagnostic: indexed.diagnostic,
+        }
+      }
+      return {
+        status: 'unresolved', rule: indexed.rule,
+        ...(indexed.candidates ? { candidates: indexed.candidates } : {}),
+        diagnostic: indexed.diagnostic,
+      }
+    }
     return external('external-ts-package')
   }
   const base = target.startsWith('/') ? rootRelativePath(entry.source, target) : relativePath(entry.source, target)
@@ -344,6 +400,175 @@ function resolveGeneric(entry: ResolutionDocument, link: ResolutionLink, lookup:
 }
 
 
+interface ExportMatch {
+  entry: ResolutionDocument
+  symbol: ResolutionSymbol
+}
+
+interface ExportMatchResult {
+  status: 'resolved' | 'unresolved' | 'ambiguous'
+  matches: ExportMatch[]
+  candidates?: string[]
+  code?: string
+  message?: string
+}
+
+function dedupeExportMatches(matches: ExportMatch[]): ExportMatch[] {
+  const out: ExportMatch[] = []
+  const seen = new Set<string>()
+  for (const match of matches) {
+    const key = `${match.entry.id}|${match.symbol.node_id ?? `${match.symbol.kind ?? ''}:${match.symbol.name}`}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(match)
+  }
+  return out
+}
+
+function exportSymbolMatches(document: ResolutionDocument, exportName: string, facts: ResolutionExport[]): ExportMatch[] {
+  const matches: ExportMatch[] = []
+  for (const fact of facts) {
+    const symbols = document.symbols ?? []
+    if (fact.node_id) {
+      const byId = symbols.filter((symbol) => symbol.node_id === fact.node_id)
+      if (byId.length) { for (const symbol of byId) matches.push({ entry: document, symbol }); continue }
+    }
+    const name = fact.imported ?? exportName
+    for (const symbol of symbols) {
+      if (symbol.name === name) matches.push({ entry: document, symbol })
+    }
+  }
+  return dedupeExportMatches(matches)
+}
+
+/**
+ * Resolve an imported/exported name through a module export table, including
+ * named re-exports, barrels (`export * from`) and local export lists. Direct
+ * exports shadow star exports, matching TypeScript/ES module semantics.
+ */
+function resolveExportMatches(
+  document: ResolutionDocument,
+  exportName: string,
+  lookup: ResolverLookup,
+  seen: Set<string> = new Set(),
+): ExportMatchResult {
+  const key = `${document.id}:${exportName}`
+  if (seen.has(key)) {
+    return { status: 'unresolved', matches: [], code: 'cyclic_reexport', message: `cyclic re-export while resolving ${exportName} from ${document.source}` }
+  }
+  const facts = document.exports
+  if (facts === undefined) {
+    const matches = dedupeExportMatches((document.symbols ?? []).filter((symbol) => symbol.name === exportName).map((symbol) => ({ entry: document, symbol })))
+    if (matches.length === 1) return { status: 'resolved', matches }
+    if (matches.length > 1) return { status: 'ambiguous', matches, candidates: [document.source], code: 'ambiguous_export_target', message: `exported symbol ${exportName} has multiple definitions in ${document.source}` }
+    return { status: 'unresolved', matches, code: 'imported_symbol_not_found', message: `exported symbol ${exportName} was not found in ${document.source}` }
+  }
+  const nextSeen = new Set(seen); nextSeen.add(key)
+
+  const directFacts = facts.filter((fact) => fact.name === exportName && fact.kind === 'symbol')
+  if (directFacts.length) {
+    const matches = exportSymbolMatches(document, exportName, directFacts)
+    if (matches.length === 1) return { status: 'resolved', matches }
+    if (matches.length > 1) return { status: 'ambiguous', matches, candidates: [document.source], code: 'ambiguous_export_target', message: `exported symbol ${exportName} has multiple definitions in ${document.source}` }
+    return { status: 'unresolved', matches, code: 'imported_symbol_not_found', message: `exported symbol ${exportName} was not found in ${document.source}` }
+  }
+
+  const targetFacts = [
+    ...facts.filter((fact) => fact.name === exportName && fact.kind === 'reexport'),
+    ...facts.filter((fact) => fact.kind === 'star'),
+  ]
+  const matches: ExportMatch[] = []
+  const candidates: string[] = []
+  let ambiguous = false
+  let firstError: { code: string; message: string } | undefined
+  for (const fact of targetFacts) {
+    if (!fact.module) continue
+    const moduleOutcome = resolveGraphLink(document, { kind: 'import', target: fact.module, syntax: 'export' }, lookup)
+    if (moduleOutcome.status === 'ambiguous') {
+      ambiguous = true
+      if (moduleOutcome.candidates) candidates.push(...moduleOutcome.candidates)
+      if (!firstError && moduleOutcome.diagnostic) firstError = moduleOutcome.diagnostic
+      continue
+    }
+    if (moduleOutcome.status !== 'resolved' || !moduleOutcome.document) {
+      if (!firstError && moduleOutcome.diagnostic) firstError = moduleOutcome.diagnostic
+      continue
+    }
+    const wanted = fact.kind === 'reexport' ? (fact.imported ?? exportName) : exportName
+    const child = resolveExportMatches(moduleOutcome.document, wanted, lookup, nextSeen)
+    if (child.matches.length) matches.push(...child.matches)
+    if (child.status === 'ambiguous') {
+      ambiguous = true
+      if (child.candidates) candidates.push(...child.candidates)
+    }
+    if (child.status === 'unresolved' && child.code && child.code !== 'imported_symbol_not_found' && !firstError) {
+      firstError = { code: child.code, message: child.message ?? `exported symbol ${exportName} could not be resolved` }
+    }
+  }
+  const unique = dedupeExportMatches(matches)
+  if (unique.length === 1) return { status: 'resolved', matches: unique }
+  if (unique.length > 1) {
+    return {
+      status: 'ambiguous', matches: unique,
+      candidates: [...new Set([...candidates, ...unique.map((match) => match.entry.source)])].sort(),
+      code: 'ambiguous_export_target', message: `exported target ${exportName} is ambiguous`,
+    }
+  }
+  if (ambiguous || candidates.length) {
+    return {
+      status: 'ambiguous', matches: [],
+      candidates: [...new Set(candidates)].sort(),
+      code: 'ambiguous_export_target', message: `exported target ${exportName} is ambiguous`,
+    }
+  }
+  return {
+    status: 'unresolved', matches: [],
+    code: firstError?.code ?? 'imported_symbol_not_found',
+    message: firstError?.message ?? `exported symbol ${exportName} was not found in ${document.source}`,
+  }
+}
+
+function withImportExports(
+  entry: ResolutionDocument,
+  link: ResolutionLink,
+  outcome: ResolutionOutcome,
+  lookup: ResolverLookup,
+): ResolutionOutcome {
+  if (outcome.status !== 'resolved' || !outcome.document || !link.names?.length) return outcome
+  const exports: ResolvedExport[] = []
+  const exportFailures: ExportResolutionFailure[] = []
+  for (const name of [...new Set(link.names)]) {
+    const result = resolveExportMatches(outcome.document, name, lookup)
+    if (result.status === 'ambiguous') {
+      exportFailures.push({
+        name, code: result.code ?? 'ambiguous_export_target',
+        message: result.message ?? `exported target ${name} is ambiguous`,
+        resolution: 'ambiguous', ...(result.candidates?.length ? { candidates: result.candidates } : {}),
+      })
+      continue
+    }
+    if (result.matches.length) {
+      for (const match of result.matches) {
+        exports.push({
+          name, document: match.entry, symbol: match.symbol,
+          ...(match.symbol.node_id ? { symbolId: match.symbol.node_id } : {}),
+        })
+      }
+    } else {
+      exportFailures.push({
+        name, code: result.code ?? 'imported_symbol_not_found',
+        message: result.message ?? `exported symbol ${name} was not found in ${outcome.document.source}`,
+        resolution: 'unresolved', ...(result.candidates?.length ? { candidates: result.candidates } : {}),
+      })
+    }
+  }
+  return {
+    ...outcome,
+    exports,
+    ...(exportFailures.length ? { exportFailures } : {}),
+  }
+}
+
 function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink, lookup: ResolverLookup): ResolutionOutcome {
   const kind = link.kind
   const name = cleanTarget(link.target)
@@ -404,10 +629,14 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
       const module = moduleDocuments(binding)
       resolvedDocuments += module.documents.length
       if (module.candidates) moduleCandidates.push(...module.candidates)
-      for (const document of module.documents) matches.push(...matchesIn([document], symbolNameFor(binding)))
+      for (const document of module.documents) {
+        const exported = resolveExportMatches(document, symbolNameFor(binding), lookup)
+        if (exported.matches.length) matches.push(...exported.matches)
+        if (exported.status === 'ambiguous' && exported.candidates) moduleCandidates.push(...exported.candidates)
+      }
     }
     if (matches.length) return finalize(matches, name, rule)
-    if (!resolvedDocuments && moduleCandidates.length) {
+    if (moduleCandidates.length) {
       return {
         status: 'ambiguous', rule, candidates: [...new Set(moduleCandidates)].sort(),
         diagnostic: { code: ambiguousCode, severity: 'warning', message: `${kind} target ${name} matches multiple imported module candidates` },
@@ -510,13 +739,21 @@ export function resolveGraphLink(
   const asset = resolveAsset(entry, link.target)
   if (asset) return asset
   const ext = (entry.ext ?? extensionOfSource(entry.source) ?? '').toLowerCase()
+  let outcome: ResolutionOutcome
   if (link.kind === 'import' || link.syntax) {
-    if (['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'].includes(ext)) return resolveTypeScript(entry, link, lookup)
-    if (ext === '.py') return resolvePython(entry, link, lookup)
-    if (ext === '.ex' || ext === '.exs') return resolveElixir(entry, link, lookup)
-    if (ext === '.rs') return resolveRust(entry, link, lookup)
-    if (ext === '.sh' || ext === '.bash') return resolveBash(entry, link, lookup)
-    return resolveGeneric(entry, link, lookup)
+    if (['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'].includes(ext)) outcome = resolveTypeScript(entry, link, lookup)
+    else if (ext === '.py') outcome = resolvePython(entry, link, lookup)
+    else if (ext === '.ex' || ext === '.exs') outcome = resolveElixir(entry, link, lookup)
+    else if (ext === '.rs') outcome = resolveRust(entry, link, lookup)
+    else if (ext === '.sh' || ext === '.bash') outcome = resolveBash(entry, link, lookup)
+    else outcome = resolveGeneric(entry, link, lookup)
+  } else {
+    outcome = resolveMarkdown(entry, link, lookup)
   }
-  return resolveMarkdown(entry, link, lookup)
+  if ((link.kind === 'import' || link.syntax)
+    && ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'].includes(ext)
+    && link.names?.length) {
+    return withImportExports(entry, link, outcome, lookup)
+  }
+  return outcome
 }

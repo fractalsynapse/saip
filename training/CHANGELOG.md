@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- **Graph context records edge resolution (#547).** Per-chunk context edge summaries now include `resolution` and confidence alongside rule/symbol/provenance, so workspace/alias/barrel-resolved targets are distinguishable in training context.
 - **Graph context and quality read link diagnostics (#545).** Per-chunk graph context includes `link_diagnostics` and unresolved/ambiguous coverage counts; graph-quality metrics read unresolved/ambiguous links from diagnostics and treat canonical external targets as external/cross-document.
 ### Added
 - **Sharded unified graph readers (#525).** Training graph-context and graph-quality loaders use the shared sharded reader, preserving single-JSON support.

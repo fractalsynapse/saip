@@ -148,6 +148,8 @@ describe('stable ids and legacy rebuilds (#506)', () => {
     expect(imp?.legacy_id).toBe('imp-1')
     const again = rebuildDocumentStructure({ processed, manifest, oldStructure: rebuilt.structure })
     expect(again.structure.nodes.map((n) => n.id)).toEqual(rebuilt.structure.nodes.map((n) => n.id))
+    expect(again.structure.links?.length).toBe(rebuilt.structure.links?.length)
+    expect(again.structure.exports).toEqual(rebuilt.structure.exports)
   })
   it('indexes members by basename while preserving deterministic suffix ambiguity order', () => {
     const entries = [doc('a', 'proj/a/shared.py'), doc('b', 'proj/b/shared.py'), doc('c', 'proj/c/other.py')]

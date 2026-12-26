@@ -104,28 +104,32 @@ describe('Phase 0 high-precision semantic gating', () => {
     expect(pending?.candidates).toEqual(expect.arrayContaining(['pkg1/index.ts', 'pkg2/index.ts']))
   })
 
-  it('gates calls through barrel re-exports and tsconfig path aliases when the target symbol is unresolved', async () => {
+  it('gates calls through barrel re-exports and tsconfig path aliases when the exported target is missing', async () => {
     const storage = new MemoryStorage()
     const impl = await putCode(storage, 'impl', 'src/impl.ts', 'export function run() { return 1 }\n')
     const barrel = await putCode(storage, 'barrel', 'src/barrel.ts', "export { run } from './impl.js'\n")
-    const a = await putCode(storage, 'a', 'src/a.ts', "import { run } from './barrel.js'\nexport function caller() { return run() }\n")
-    const alias = await putCode(storage, 'alias', 'src/alias.ts', "import { run as aliased } from '@app/lib/barrel.js'\nexport function aliasCaller() { return aliased() }\n")
-    await storage.put('knowledge/tsconfig/manifest.json', JSON.stringify({ id: 'tsconfig', source: 'tsconfig.json', ext: '.json', hash: 'h-tsconfig', assets: [] }))
-    await storage.put('knowledge/tsconfig/structure.json', JSON.stringify(extractDocumentGraph('{ "compilerOptions": { "baseUrl": ".", "paths": { "@app/lib/*": ["src/*"] } } }', '.json')))
+    const a = await putCode(storage, 'a', 'src/a.ts', "import { missing } from './barrel.js'\nexport function caller() { return missing() }\n")
+    const alias = await putCode(storage, 'alias', 'src/alias.ts', "import { missing as aliased } from '@app/lib/barrel.js'\nexport function aliasCaller() { return aliased() }\n")
+    const tsconfigText = '{ "compilerOptions": { "baseUrl": ".", "paths": { "@app/lib/*": ["src/*"] } } }'
+    await storage.put('knowledge/tsconfig/manifest.json', JSON.stringify({ id: 'tsconfig', source: 'tsconfig.json', ext: '.json', hash: 'h-tsconfig', assets: [], processed_key: 'knowledge/tsconfig/processed.md' }))
+    await storage.put('knowledge/tsconfig/processed.md', tsconfigText)
+    await storage.put('knowledge/tsconfig/structure.json', JSON.stringify(extractDocumentGraph(tsconfigText, '.json')))
     const tsconfig: GraphDocumentEntry = { id: 'tsconfig', source: 'tsconfig.json', ext: '.json', hash: 'h-tsconfig', collections: ['g'], assets: [] }
     const graph = await materializeUnifiedKnowledgeGraph(storage, [impl, barrel, a, alias, tsconfig], { now: new Date('2026-01-01T00:00:00Z') })
     noGatedEdges(graph)
     expect(graph.edges.some((edge) => edge.type === 'calls')).toBe(false)
+    expect(graph.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'imports', to: 'doc:barrel', resolution: 'resolved', rule: 'ts-relative' }),
+      expect.objectContaining({ type: 'imports', to: 'doc:barrel', resolution: 'resolved', rule: 'tsconfig-path', source: 'src/alias.ts' }),
+    ]))
 
-    const relativeDiagnostic = graph.diagnostics.find((item) => item.document_id === 'a' && item.link?.kind === 'call')
-    expect(relativeDiagnostic).toMatchObject({ resolution: 'unresolved', rule: 'call-import-binding', code: 'call_target_not_found' })
-    expect(graph.pending_links?.some((item) => item.document_id === 'a' && item.link.kind === 'call' && item.resolution === 'unresolved')).toBe(true)
-
-    // Phase 0 keeps path-alias imports classified as external (Phase 1 adds a module/export index);
-    // the call through the unresolved alias must still be gated and retained as a diagnostic.
-    const aliasDiagnostic = graph.diagnostics.find((item) => item.document_id === 'alias' && item.link?.kind === 'call')
-    expect(aliasDiagnostic).toMatchObject({ resolution: 'unresolved', rule: 'call-import-binding', code: 'call_target_not_found' })
-    expect(graph.pending_links?.some((item) => item.document_id === 'alias' && item.link.kind === 'call' && item.resolution === 'unresolved')).toBe(true)
+    for (const documentId of ['a', 'alias']) {
+      const diagnostic = graph.diagnostics.find((item) => item.document_id === documentId && item.link?.kind === 'call')
+      expect(diagnostic).toMatchObject({ resolution: 'unresolved', rule: 'call-import-binding', code: 'call_target_not_found' })
+      expect(graph.pending_links?.some((item) => item.document_id === documentId && item.link.kind === 'call' && item.resolution === 'unresolved')).toBe(true)
+      const importDiagnostic = graph.diagnostics.find((item) => item.document_id === documentId && item.link?.kind === 'import')
+      expect(importDiagnostic).toMatchObject({ code: 'imported_symbol_not_found', resolution: 'unresolved' })
+    }
   })
 
   it('resolves directory and anchored Markdown links and gates missing directory/anchor links', async () => {

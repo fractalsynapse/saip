@@ -79,6 +79,20 @@ export interface StructureLink {
   syntax?: string
 }
 
+/** A module export fact retained for the module/export index (#547). */
+export interface StructureExport {
+  /** Exported name, or '*' for a star re-export. */
+  name: string
+  /** Direct/local symbol, named re-export, star or namespace re-export. */
+  kind: 'symbol' | 'reexport' | 'star' | 'namespace'
+  /** Original/local symbol name for symbol/reexport facts. */
+  imported?: string
+  /** Module specifier for re-export facts. */
+  module?: string
+  /** Structure node id for direct symbol exports. */
+  node_id?: string
+}
+
 /** The structure sidecar artifact written to knowledge/<id>/structure.json. */
 export interface StructureGraph {
   /** Schema version for forward compatibility. */
@@ -103,6 +117,8 @@ export interface StructureGraph {
   variables?: LocalVariableType[]
   /** Normalized AST comments from the code extractor (#506). */
   comments?: CodeComment[]
+  /** Module export facts for TypeScript/JavaScript code (#547). */
+  exports?: StructureExport[]
 }
 
 /**
@@ -284,7 +300,22 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
     const title = type.qualifier ? `${type.qualifier}.${type.name}` : type.name
     addReference(id, title, type.name, range, { id, kind: 'type', target: type.name, char_range: range, ...(type.qualifier ? { label: type.qualifier } : {}), ...(type.relation ? { syntax: type.relation } : {}) })
   })
-  return { version: '3.0', id_scheme: 'stable-v3', structured_by: `code-structure-extractor@2.0.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links, ...(result.bindings.length ? { bindings: result.bindings } : {}), ...(result.variables.length ? { variables: result.variables } : {}), ...(result.comments.length ? { comments: result.comments } : {}) }
+  const structureExports: StructureExport[] = []
+  for (const fact of result.exports ?? []) {
+    let nodeId: string | undefined
+    if (fact.kind === 'symbol' && fact.imported) {
+      const index = result.symbols.findIndex((symbol) => symbol.name === fact.imported && !symbol.parent)
+      if (index >= 0) nodeId = symbolNodes[index]?.id
+    }
+    structureExports.push({
+      name: fact.name, kind: fact.kind,
+      ...(fact.imported ? { imported: fact.imported } : {}),
+      ...(fact.module ? { module: fact.module } : {}),
+      ...(nodeId ? { node_id: nodeId } : {}),
+    })
+  }
+  const includeExports = result.language === 'typescript' || result.language === 'javascript'
+  return { version: '3.0', id_scheme: 'stable-v3', structured_by: `code-structure-extractor@2.0.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links, ...(result.bindings.length ? { bindings: result.bindings } : {}), ...(result.variables.length ? { variables: result.variables } : {}), ...(result.comments.length ? { comments: result.comments } : {}), ...(includeExports ? { exports: structureExports } : {}) }
 }
 
 /** Attach page, table, formula and paragraph nodes derived from the canonical processed Markdown. */
@@ -572,8 +603,9 @@ function attachLinksAndAssets(
       char_range: [start, start + match[0].length], parent: 'doc-root', children: [],
     }, 'contains')
   }
-  // Deduplicate links by kind+target; asset placeholder links already have an asset node.
-  const seen = new Set<string>()
+  // Deduplicate against links already extracted by the caller (for example on a v3 rebuild),
+  // then against the incoming option links; asset placeholder links already have an asset node.
+  const seen = new Set<string>(links.map((link) => `${link.kind}:${link.target}`))
   for (const link of options.links ?? []) {
     const key = `${link.kind}:${link.target}`
     if (seen.has(key)) continue
