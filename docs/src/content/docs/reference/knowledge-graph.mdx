@@ -202,7 +202,11 @@ resolution, the re-scored 52-edge baseline, and the fresh held-out recall runs a
 `docs/reports/2026-12-26-graph-precision-phase2-baseline-comparison.json` and
 `docs/reports/2026-12-26-graph-precision-phase2-recall-comparison.json`. The older live recall evidence
 predates these snapshots and tested only four cases over two held-out documents; the fresh Phase 2 runs
-re-evaluate the same two-document held-out set on the rebuilt snapshot.
+re-evaluate the same two-document held-out set on the rebuilt snapshot. The held-out expansion
+(#551; sources in `docs/reports/2026-12-26-heldout-recall-expansion-sources.json`, scope evidence
+in `docs/reports/2026-12-26-heldout-recall-expansion-scope-verification.json`) adds four new
+DocLang-backed documents to `engineer-knowledge-eval` and evaluates 24 tests over six held-out
+documents on `snap:9d6b7e57c7047e7b`, while training collections and scopes exclude them.
 
 ## Graph-aware evaluation
 

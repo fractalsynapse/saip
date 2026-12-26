@@ -372,7 +372,8 @@ notification, the object in storage is the truth.
 :::note[A refusal is still a record]
 Queueing resolves the adapter's `data_scopes` or selected collections against storage **before** accepting the job, so a typo
 in a scope or collection name or an empty corpus is a `422` at the boundary instead of a training run that reports
-success after un-learning behavior. The refusal is still written to `jobs/<id>.json` with
+success after un-learning behavior. Evaluation-collection members are subtracted from named training collections and
+from wide `documents`/`sessions`/`feedback` and `library:` scopes alike; a scope left empty by that subtraction fails. The refusal is still written to `jobs/<id>.json` with
 `status: 'failed'` and the structured error, and it appears in the list routes: an operator asking
 "why is there no job for that attempt" gets an answer. Nothing is emitted on
 `learning/job-queued` for a refused job, and no configuration is materialized.

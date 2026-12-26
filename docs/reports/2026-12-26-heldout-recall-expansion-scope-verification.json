@@ -1,0 +1,80 @@
+{
+  "checkedAt": "2026-12-26T18:59:22.947Z",
+  "newDocIds": [
+    "doc-20261226-024",
+    "doc-20261226-025",
+    "doc-20261226-026",
+    "doc-20261226-027"
+  ],
+  "newDocCollections": {
+    "doc-20261226-024": [
+      "engineer-knowledge-eval"
+    ],
+    "doc-20261226-025": [
+      "engineer-knowledge-eval"
+    ],
+    "doc-20261226-026": [
+      "engineer-knowledge-eval"
+    ],
+    "doc-20261226-027": [
+      "engineer-knowledge-eval"
+    ]
+  },
+  "evalCollectionMembers": true,
+  "evalCollectionMemberCount": 6,
+  "collections": {
+    "engineer-knowledge-eval": {
+      "kind": "knowledge",
+      "evaluation": true,
+      "memberCount": 6,
+      "overlap": [
+        "doc-20261226-024",
+        "doc-20261226-025",
+        "doc-20261226-026",
+        "doc-20261226-027"
+      ]
+    },
+    "fractalsynapse-projects": {
+      "kind": "knowledge",
+      "evaluation": false,
+      "memberCount": 1327,
+      "overlap": []
+    },
+    "machine-learning": {
+      "kind": "knowledge",
+      "evaluation": false,
+      "memberCount": 309,
+      "overlap": []
+    }
+  },
+  "trainingKnowledgeScope": {
+    "collections": [
+      "machine-learning",
+      "fractalsynapse-projects"
+    ],
+    "ok": true,
+    "resolvedCollectionCounts": [
+      {
+        "collection": "machine-learning",
+        "kind": "documents",
+        "keys": 309
+      },
+      {
+        "collection": "fractalsynapse-projects",
+        "kind": "documents",
+        "keys": 1327
+      }
+    ],
+    "containsNewDocKeys": false
+  },
+  "wideDocumentsScope": {
+    "ok": true,
+    "totalKeys": 1636,
+    "containsNewDocKeys": false,
+    "containsAnyEvalKey": false
+  },
+  "allTrainingCollectionsOverlap": {
+    "fractalsynapse-projects": [],
+    "machine-learning": []
+  }
+}
