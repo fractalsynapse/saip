@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Sharded unified graph storage helpers (#525).** Added `readStoredKnowledgeGraph`, `writeStoredKnowledgeGraph` and incremental `unifiedGraphContentDigest` with backward-compatible small-graph JSON.
 - **Graph confidence and resolution fields (#506).** Added optional `confidence` to nodes/edges and `resolution` status to edges.
 - **Knowledge-graph observation fingerprints (#506).** Added optional observation `links` and `fingerprint` fields used by incremental unified-graph materialization.
 - **Docling-only collection digests (#489).** Removed PDF.js fallback provenance from `knowledgeCollectionInputDigest`; parser identity remains part of the digest.

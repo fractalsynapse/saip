@@ -185,6 +185,12 @@ and `snapshots/_index.json`. Observations record `content_hash`, `parser_version
 re-resolved links and tombstones preserve incremental/temporal history. Materialization writes only
 under this prefix and does not modify document artifacts.
 
+For larger graphs, `current.json` and snapshot files are compact manifests
+(`format: "saip-sharded-knowledge-graph-v1"`) with top-level arrays written as chunk objects under
+`current.chunks/` or `snapshots/<snapshot-id>.chunks/`; readers reassemble the same graph shape. Small
+graphs remain single compact JSON. Chunked storage avoids V8's single-string limit while keeping all
+existing graph readers/APIs transparent.
+
 ### knowledge/\<id\>/doclang.dclg.xml
 
 Canonical DocLang XML for Docling-processed documents. Stored from the initial conversion; the Docling service can re-parse it with `from_formats=xml_doclang` to produce Markdown, JSON, HTML, text, DocTags or DocLang without invoking the VLM. Image bytes are not embedded in DocLang, so extracted images remain in `knowledge/<id>/assets/`.

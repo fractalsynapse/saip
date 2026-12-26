@@ -12,7 +12,7 @@
  * that become resolved when new targets arrive, and writes a new immutable
  * snapshot only when graph content changes.
  */
-import { createHash } from 'node:crypto'
+import { readStoredKnowledgeGraph, unifiedGraphContentDigest, writeStoredKnowledgeGraph } from '@saip/shared'
 import type { StorageProvider } from '@saip/shared'
 import type {
   GraphTombstone,
@@ -86,22 +86,12 @@ export interface MaterializeUnifiedGraphOptions extends UnifiedGraphBuildOptions
 }
 
 const SYMBOL_TYPES = new Set(['function', 'class', 'method', 'interface', 'type', 'struct', 'enum', 'const', 'macro', 'module'])
-const TIMESTAMP_FIELDS = new Set(['generated_at', 'snapshot_id', 'previous_snapshot_id', 'observed_at', 'first_seen_at', 'last_attempt_at', 'resolved_at', 'retired_at'])
-
-function sha256(value: string): string {
-  return createHash('sha256').update(value).digest('hex')
-}
-
 function observationKey(observation: Pick<KnowledgeGraphObservation, 'collection' | 'document_id' | 'adapter'>): string {
   return `${observation.collection}|${observation.document_id}|${observation.adapter}`
 }
 
 function sameObservation(a: KnowledgeGraphObservation, b: KnowledgeGraphObservation): boolean {
   return a.content_hash === b.content_hash && a.parser_version === b.parser_version && a.document_hash === b.document_hash && a.source === b.source
-}
-
-function contentDigest(graph: KnowledgeGraph): string {
-  return sha256(JSON.stringify(graph, (key, value) => TIMESTAMP_FIELDS.has(key) ? undefined : value))
 }
 
 const PENDING_EDGE_TYPES = new Set(['imports', 'references', 'asset', 'calls', 'extends', 'implements'])
@@ -283,9 +273,7 @@ function mergePreviousGraph(
 }
 
 export async function readUnifiedKnowledgeGraph(storage: StorageProvider): Promise<KnowledgeGraph | undefined> {
-  const raw = await storage.get(UNIFIED_GRAPH_CURRENT_KEY)
-  if (!raw) return undefined
-  try { return JSON.parse(raw) as KnowledgeGraph } catch { return undefined }
+  try { return await readStoredKnowledgeGraph(storage, UNIFIED_GRAPH_CURRENT_KEY) } catch { return undefined }
 }
 
 export async function listUnifiedGraphSnapshots(storage: StorageProvider): Promise<UnifiedGraphSnapshotMeta[]> {
@@ -298,9 +286,7 @@ export async function listUnifiedGraphSnapshots(storage: StorageProvider): Promi
 }
 
 export async function readUnifiedGraphSnapshot(storage: StorageProvider, id: string): Promise<KnowledgeGraph | undefined> {
-  const raw = await storage.get(`${UNIFIED_GRAPH_SNAPSHOT_PREFIX}${id}.json`)
-  if (!raw) return undefined
-  try { return JSON.parse(raw) as KnowledgeGraph } catch { return undefined }
+  try { return await readStoredKnowledgeGraph(storage, `${UNIFIED_GRAPH_SNAPSHOT_PREFIX}${id}.json`) } catch { return undefined }
 }
 
 /**
@@ -318,7 +304,7 @@ export async function materializeUnifiedKnowledgeGraph(
   const previous = await readUnifiedKnowledgeGraph(storage)
   const built = await buildUnifiedKnowledgeGraph(storage, entries, { ...options, now, ...(previous ? { previous } : {}) })
   const merged = mergePreviousGraph(previous, built, now)
-  const digest = contentDigest(merged)
+  const digest = unifiedGraphContentDigest(merged)
   const snapshotId = `snap:${digest.slice(0, 16)}`
   const unchanged = previous?.snapshot_id === snapshotId
   const previousSnapshotId = unchanged ? previous?.previous_snapshot_id : previous?.snapshot_id
@@ -334,7 +320,7 @@ export async function materializeUnifiedKnowledgeGraph(
     const existing = await storage.get(snapshotKey)
     if (!existing) {
       const snapshot: KnowledgeGraph = { ...graph, previous_snapshot_id: previous?.snapshot_id }
-      await storage.put(snapshotKey, JSON.stringify(snapshot))
+      await writeStoredKnowledgeGraph(storage, snapshotKey, snapshot)
       const index = await listUnifiedGraphSnapshots(storage)
       if (!index.some((entry) => entry.id === snapshotId)) {
         index.push({
@@ -347,6 +333,6 @@ export async function materializeUnifiedKnowledgeGraph(
       }
     }
   }
-  await storage.put(UNIFIED_GRAPH_CURRENT_KEY, JSON.stringify(graph))
+  await writeStoredKnowledgeGraph(storage, UNIFIED_GRAPH_CURRENT_KEY, graph)
   return graph
 }
