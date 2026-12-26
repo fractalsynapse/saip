@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- **Local repair for retained rejections (#539).** Rejected uploads and over-limit arxiv PDFs now retain bytes and rejection metadata; `repairKnowledgeCollection` retries them locally, drains stale/failed parse jobs, and rebuilds the collection graph without contacting sources.
 - **50 MB file-size limit (#537).** `MAX_BYTES` and the default Git/arxiv source limit are now 50 MiB (configurable per source above that); documentation and regression tests cover the new default.
 ### Added
 - **Sharded unified graph storage (#525).** Unified graph current/snapshot reads and writes now use shared sharded storage with streaming digesting; existing small single-JSON graphs remain readable.

@@ -1,6 +1,8 @@
 # Changelog — @saip/cli
 
 ## [Unreleased]
+### Changed
+- **`saip docs repair` (#539).** Retries retained rejection payloads and stale/failed parse jobs locally for named knowledge collections without fetching sources.
 - **`saip bridge dsh` reports a session that ended in error (#329).** `turn/end` was counted as a skipped event and its reason discarded, so a transcript truncated by a harness failure (`flush on a closed handle`, dsh 0.2.2-rc.5, after 53 steps) exported with the ordinary success line and could train on a turn that never finished. The bridge now captures `{ kind, message?, code?, turn? }`, returns `terminal`/`incomplete`, sends `terminal` with the session POST so the stored record says the same thing, and prints `session … is PARTIAL: …` with the reason — while still exporting, because a partial transcript is real evidence that must not be hidden, only labelled.
 
 ### Changed

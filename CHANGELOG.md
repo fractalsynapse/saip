@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Changed
+- **Local repair for retained rejections (#539).** Oversized uploads and over-limit arxiv PDFs retain their rejected bytes; `POST /v1/data/collections/:name/repair` and `saip docs repair <collection>` retry retained rejections from stored bytes and requeue stale/failed parse jobs without source access or cursor changes.
 - **50 MB file-size limit (#537).** The upload guard and default Git/arxiv per-file limit are now 50 MiB, and the engineer-knowledge Git source no longer has a 512 KiB override; larger books and PDFs are accepted up to 50 MiB.
 ### Added
 - **Sharded unified graph storage (#525).** Large unified graphs are stored as a manifest plus array chunks with a streaming content digest; small graphs keep the single-JSON format and inference/training readers transparently reassemble both. This keeps fully parsed repositories materializable past V8's single-string limit.

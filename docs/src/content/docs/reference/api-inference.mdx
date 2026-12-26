@@ -419,7 +419,9 @@ curl -X POST http://localhost:8000/v1/data/documents \
 When processing fails, the response is `422` with `error.code: "processing_failed"` and
 `error.rejection` naming the retained `manifest_key` and `source_key`. The document is not added to
 `knowledge/_index.json` or any collection. An upload above the 50 MB limit returns `413` with
-`error.code: "too_large"` and records a metadata-only rejection (`bytes_retained: false`).
+`error.code: "too_large"`; its bytes are retained under `knowledge/_rejected/<hash>/` with
+`bytes_retained: true` and a `source_key`, so it can be retried locally after the limit or
+processor changes.
 
 ## GET /v1/data/documents
 
@@ -619,6 +621,42 @@ An arxiv source's result adds a `searches` list. Each search carries its query/c
 
 ```bash
 curl -X POST http://localhost:8000/v1/data/collections/engineer-knowledge/sync
+```
+
+## POST /v1/data/collections/:name/repair
+
+Retries local ingestion errors without contacting any source or changing source state/cursors.
+
+For the named collection, repair:
+
+- re-runs retained rejection manifests (`knowledge/_rejected/.../manifest.json`) whose
+  `bytes_retained` is true, using only the stored `source_key` bytes;
+- enqueues and drains current stale/failed parse jobs for the collection;
+- reconciles storage and rebuilds the collection manifest and graph.
+
+A successful repair marks the rejection manifest with `repaired_at` and
+`repaired_document_id`, sets `bytes_retained: false`, and removes the retained source copy.
+Failures remain in the manifest and are reported; the command exits nonzero in CLI mode when
+any retained rejection or parse job still fails.
+
+```json
+{
+  "collection": "engineer-knowledge",
+  "rejected": {
+    "repaired": 1,
+    "failed": 0,
+    "skipped": 0,
+    "items": [
+      { "manifest_key": "knowledge/_rejected/.../manifest.json", "source": "books/large.pdf", "status": "repaired", "document_id": "doc-..." }
+    ]
+  },
+  "parse_jobs": { "queued": 0, "processed": 0, "parsed": 0, "noop": 0, "failed": 0 },
+  "cleanup": { "legacy_removed": 0, "orphan_assets_removed": 0, "orphan_objects_removed": 0 }
+}
+```
+
+```bash
+curl -X POST http://localhost:8000/v1/data/collections/engineer-knowledge/repair
 ```
 
 ## GET /v1/data/collections/:name/graph
