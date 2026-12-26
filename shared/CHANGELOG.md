@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- **Phase 3 graph schema support (#555).** Added `table_row` and `table_cell` node types and optional citation candidates on graph links/diagnostic links; graph consumers include the new DocLang node types.
 - **Evaluation membership guard for named and wide scopes (#553).** Named training collections now subtract manifest-only evaluation memberships as well as declaration-backed ones, and `resolveEvaluationMemberKeys` is exported for the config-wide verifier.
 - **Evaluation holdout exclusion for wide training scopes (#551).** `resolveScopes` now removes evaluation-collection member keys from wide `documents`/`sessions`/`feedback` and `library:` scopes, not only named training collections; empty-after-exclusion scopes fail instead of silently training.
 - **Member-call link marker (#549).** `KnowledgeGraphLink` retains the optional `member` marker used to distinguish member-access calls without a simple receiver path.

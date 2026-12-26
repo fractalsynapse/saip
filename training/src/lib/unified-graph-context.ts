@@ -86,7 +86,7 @@ export interface GraphEntityCounts {
 }
 
 const SYMBOL_TYPES = new Set(['function', 'class', 'method', 'interface', 'type', 'struct', 'enum', 'const', 'macro', 'module'])
-const DOCLANG_TYPES = new Set(['heading', 'paragraph', 'table', 'formula', 'figure', 'code', 'asset', 'reference'])
+const DOCLANG_TYPES = new Set(['heading', 'paragraph', 'table', 'table_row', 'table_cell', 'formula', 'figure', 'code', 'asset', 'reference'])
 const CODE_DOC_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.py', '.ex', '.exs', '.rs', '.sh', '.bash', '.go', '.java', '.rb'])
 
 function hash(value: string): string {

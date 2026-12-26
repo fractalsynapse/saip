@@ -166,12 +166,278 @@ function tableShape(node: XmlNode): { rows: number; columns: number } {
   let columns = 0
   let current = 0
   for (const child of node.children) {
-    if (['ched', 'fcel', 'lcel', 'ucel', 'ecel'].includes(child.name)) current += 1
+    if (TABLE_CELL_MARKERS.has(child.name)) current += 1
     if (child.name === 'nl') { rows += 1; columns = Math.max(columns, current); current = 0 }
   }
   columns = Math.max(columns, current)
   if (columns > 0 && rows === 0) rows = 1
   return { rows, columns }
+}
+
+
+const TABLE_CELL_MARKERS = new Set(['ched', 'fcel', 'lcel', 'ucel', 'ecel', 'rhed', 'srow'])
+const REFERENCE_HEADING = /^(?:references|bibliography|works cited|literature cited|references and notes)$/i
+const CITATION_STOPWORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'been', 'being', 'between', 'both', 'but', 'by',
+  'can', 'could', 'data', 'dataset', 'did', 'do', 'does', 'during', 'each', 'either', 'eq', 'eqs',
+  'equation', 'equations', 'every', 'fig', 'figure', 'first', 'for', 'from', 'had', 'has', 'have',
+  'however', 'if', 'in', 'is', 'it', 'its', 'least', 'less', 'may', 'method', 'methods', 'model',
+  'models', 'more', 'most', 'neither', 'new', 'no', 'nor', 'not', 'of', 'on', 'one', 'or', 'other',
+  'our', 'over', 'page', 'result', 'results', 'second', 'section', 'since', 'so', 'some', 'such',
+  'system', 'systems', 'table', 'than', 'that', 'the', 'their', 'them', 'then', 'these', 'they',
+  'third', 'this', 'those', 'three', 'to', 'too', 'two', 'under', 'used', 'using', 'very', 'via',
+  'was', 'we', 'were', 'when', 'where', 'which', 'while', 'will', 'with', 'within', 'without', 'would',
+])
+
+interface CitationKey {
+  key: string
+  label?: string
+  surname?: string
+  year?: string
+}
+
+interface CitationMarker {
+  start: number
+  end: number
+  raw: string
+  kind: 'numeric' | 'author-year'
+  keys: CitationKey[]
+  numericLabels?: Set<string>
+}
+
+interface ParsedReferenceEntry {
+  index: number
+  text: string
+  label?: string
+  surnames: string[]
+  years: Set<string>
+  identifiers: string[]
+}
+
+interface ReferenceEntryInfo extends ParsedReferenceEntry {
+  node: AdaptedNode
+}
+
+interface ParsedTableCell {
+  marker: string
+  text: string
+  citationText: string
+  char_range: [number, number]
+}
+
+interface ParsedTableRow {
+  cells: ParsedTableCell[]
+  char_range: [number, number]
+}
+
+interface TextScope {
+  node: AdaptedNode
+  text: string
+  range: [number, number]
+}
+
+function stripCitationPunctuation(raw: string): string {
+  let value = raw.trim()
+  while (/[.,;:]+$/.test(value)) value = value.replace(/[.,;:]+$/, '').trimEnd()
+  const pairs: Record<string, string> = { ')': '(', ']': '[', '}': '{' }
+  while (value.length > 0 && pairs[value[value.length - 1]]) {
+    const close = value[value.length - 1]
+    const open = pairs[close]
+    const openCount = value.split(open).length - 1
+    const closeCount = value.split(close).length - 1
+    if (closeCount > openCount) value = value.slice(0, -1).trimEnd()
+    else break
+  }
+  return value
+}
+
+function normalizeArxivId(raw: string): string {
+  return raw.trim().replace(/^arxiv:\s*/i, '').replace(/^arXiv\./i, '').replace(/\.pdf$/i, '').replace(/v\d+$/i, '')
+}
+
+function normalizeDoi(raw: string): string {
+  const clean = raw.trim().replace(/^doi:\s*/i, '').replace(/[.,;:]+$/, '')
+  if (/^10\.48550\/arXiv\./i.test(clean)) return `arxiv:${normalizeArxivId(clean.slice('10.48550/arXiv.'.length))}`
+  return `doi:${clean.toLowerCase()}`
+}
+
+function canonicalCitationUrl(raw: string): string | undefined {
+  const url = stripCitationPunctuation(raw)
+  if (!/^https?:\/\//i.test(url)) return undefined
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+    if (!parsed.hostname.includes('.') && parsed.pathname.replace(/\//g, '') === '') return undefined
+    if (/^(?:dx\.)?doi\.org$/i.test(parsed.hostname) && parsed.pathname.replace(/\//g, '') === '') return undefined
+    if (/^arxiv\.org$/i.test(parsed.hostname) && parsed.pathname.replace(/\//g, '') === '') return undefined
+  } catch { return undefined }
+  const doi = /^https?:\/\/(?:dx\.)?doi\.org\/(10\.\d{4,9}\/.+)$/i.exec(url)
+  if (doi) return normalizeDoi(doi[1])
+  const arxiv = /^https?:\/\/arxiv\.org\/(?:abs|pdf|html)\/(.+)$/i.exec(url)
+  if (arxiv) {
+    const id = normalizeArxivId(arxiv[1].replace(/\.pdf$/i, ''))
+    if (/^(?:[a-z-]+(?:\.[A-Za-z]{2})?\/\d{7}|\d{4}\.\d{4,5})$/i.test(id)) return `arxiv:${id}`
+  }
+  return url
+}
+
+function extractCitationIdentifiers(text: string): string[] {
+  const targets = new Set<string>()
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"']+/g)) {
+    const canonical = canonicalCitationUrl(match[0])
+    if (canonical) targets.add(canonical)
+  }
+  for (const match of text.matchAll(/\b10\.\d{4,9}\/[^\s<>"']+/g)) {
+    const canonical = normalizeDoi(match[0])
+    if (canonical) targets.add(canonical)
+  }
+  for (const match of text.matchAll(/\barXiv(?::|\.)\s*([A-Za-z-]+(?:\.[A-Za-z]{2})?\/\d{7}|\d{4}\.\d{4,5})(v\d+)?/gi)) {
+    targets.add(`arxiv:${normalizeArxivId(match[1])}`)
+  }
+  return [...targets].sort()
+}
+
+function referenceSurnames(body: string): string[] {
+  const cleaned = body.replace(/^\s*\[[^\]]+\]\s*/, '').replace(/^\s*\d+[.)]\s+/, '').trim()
+  const surnameFirst = /^([A-Z][\p{L}'’\-]+),\s*(?:[A-Z]\.|et\s+al)/u.exec(cleaned)
+  if (surnameFirst) return [surnameFirst[1].toLowerCase()]
+  const initialsFirst = /^(?:(?:[A-Z]\.\s*)+)([A-Z][\p{L}'’\-]+)/u.exec(cleaned)
+  if (initialsFirst) return [initialsFirst[1].toLowerCase()]
+  const firstWord = /^([A-Z][\p{L}'’\-]+)/u.exec(cleaned)
+  return firstWord ? [firstWord[1].toLowerCase()] : []
+}
+
+function parseReferenceEntry(raw: string, index: number): ParsedReferenceEntry | undefined {
+  const text = normalize(raw)
+  if (text.length < 25 || /^(?:continued on next page|legend:|source:|note:)/i.test(text)) return undefined
+  if (!/[A-Za-z]/.test(text)) return undefined
+  const numeric = /^\s*\[(\d+)\]\s*/.exec(text) ?? /^\s*(\d+)[.)]\s+/.exec(text)
+  const label = numeric?.[1]
+  const body = text.replace(/^\s*\[(\d+)\]\s*/, '').replace(/^\s*(\d+)[.)]\s+/, '')
+  const identifiers = extractCitationIdentifiers(body)
+  const yearSource = body
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/\b10\.\d{4,9}\/\S+/g, ' ')
+    .replace(/\barXiv[:.]\s*\S+/gi, ' ')
+  const years = new Set([...yearSource.matchAll(/\b(?:19|20)\d{2}\b/g)].map((match) => match[0]))
+  return { index, text, ...(label ? { label } : {}), surnames: referenceSurnames(body), years, identifiers }
+}
+
+function citationText(element: XmlNode): string {
+  return normalize(textContent(element, { skip: new Set([...METADATA, 'formula']) }))
+}
+
+function citationKeyFor(name: string, year: string): string {
+  return `${name.toLowerCase()}|${year.toLowerCase().slice(0, 4)}`
+}
+
+function extractCitationMarkers(text: string, numericLabels: Set<string>): CitationMarker[] {
+  const candidates: CitationMarker[] = []
+  if (numericLabels.size > 0) {
+    for (const match of text.matchAll(/\[([0-9][0-9\s,–-]*)\]/g)) {
+      const labels: string[] = []
+      for (const part of match[1].split(',').map((item) => item.trim()).filter(Boolean)) {
+        const range = /^(\d+)\s*[-–]\s*(\d+)$/.exec(part)
+        if (range) {
+          const start = Number(range[1]); const end = Number(range[2])
+          if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && end >= start && end - start <= 50) {
+            for (let value = start; value <= end; value += 1) labels.push(String(value))
+          } else { labels.push(range[1], range[2]) }
+        } else if (/^\d+$/.test(part)) labels.push(part)
+      }
+      if (labels.length) {
+        candidates.push({
+          start: match.index ?? 0, end: (match.index ?? 0) + match[0].length, raw: match[0], kind: 'numeric',
+          keys: labels.map((label) => ({ key: `label:${label}`, label })), numericLabels,
+        })
+      }
+    }
+  }
+  const authorPatterns = [
+    /\b([A-Z][\p{L}'’.-]+)\s+et\s+al\.?,?\s*\(?((?:19|20)\d{2}[a-z]?)\)?/gu,
+    /\b([A-Z][\p{L}'’.-]+)\s+(?:and|&)\s+[A-Z][\p{L}'’.-]+,?\s*\(?((?:19|20)\d{2}[a-z]?)\)?/gu,
+    /\b([A-Z][\p{L}'’.-]+),\s*\(?((?:19|20)\d{2}[a-z]?)\)?/gu,
+    /\b([A-Z][\p{L}'’.-]+)\s+\(((?:19|20)\d{2}[a-z]?)\)/gu,
+  ]
+  for (const pattern of authorPatterns) {
+    for (const match of text.matchAll(pattern)) {
+      const surname = String(match[1]).toLowerCase()
+      const year = String(match[2]).toLowerCase().slice(0, 4)
+      if (surname.length < 2 || CITATION_STOPWORDS.has(surname)) continue
+      candidates.push({
+        start: match.index ?? 0, end: (match.index ?? 0) + match[0].length, raw: match[0], kind: 'author-year',
+        keys: [{ key: citationKeyFor(surname, year), surname, year }],
+      })
+    }
+  }
+  candidates.sort((a, b) => (a.start - b.start) || (b.end - b.start) - (a.end - a.start))
+  const markers: CitationMarker[] = []
+  let lastEnd = -1
+  for (const candidate of candidates) {
+    if (candidate.start < lastEnd) continue
+    markers.push(candidate); lastEnd = candidate.end
+  }
+  return markers
+}
+
+function parseEquationReferences(text: string): Array<{ label: string; raw: string; start: number; end: number }> {
+  const out: Array<{ label: string; raw: string; start: number; end: number }> = []
+  const pattern = /\b(?:Equations?|Eqs?)\.?\s*\(?\s*([A-Za-z]?\d+(?:\.\d+)?[a-z]?)\s*\)?(?:\s*[-–]\s*\(?\s*([A-Za-z]?\d+(?:\.\d+)?[a-z]?)\s*\)?)?/g
+  for (const match of text.matchAll(pattern)) {
+    const raw = match[0]
+    const start = match.index ?? 0
+    const end = start + raw.length
+    const first = String(match[1])
+    const second = match[2] !== undefined ? String(match[2]) : undefined
+    const labels = [first]
+    if (second) {
+      const firstNum = /^(\d+)$/.exec(first); const secondNum = /^(\d+)$/.exec(second)
+      if (firstNum && secondNum && Number(secondNum[1]) >= Number(firstNum[1]) && Number(secondNum[1]) - Number(firstNum[1]) <= 50) {
+        for (let value = Number(firstNum[1]); value <= Number(secondNum[1]); value += 1) labels.push(String(value))
+      } else labels.push(second)
+    }
+    for (const label of [...new Set(labels)]) out.push({ label, raw, start, end })
+  }
+  return out
+}
+
+function parseTableRows(table: XmlNode): ParsedTableRow[] {
+  const rows: ParsedTableRow[] = []
+  let row: { cells: ParsedTableCell[]; boundary: number } | undefined
+  let cell: { marker: string; start: number; parts: string[]; citationParts: string[] } | undefined
+  const flushCell = (end: number) => {
+    if (!row || !cell) return
+    row.cells.push({
+      marker: cell.marker, text: normalize(cell.parts.join('')),
+      citationText: normalize(cell.citationParts.join('')), char_range: [cell.start, end],
+    })
+    cell = undefined
+  }
+  const flushRow = (end: number) => {
+    flushCell(end)
+    if (row && row.cells.length) rows.push({ cells: row.cells, char_range: [row.cells[0].char_range[0], end] })
+    row = undefined
+  }
+  for (const child of table.children) {
+    if (child.name === 'nl') { flushRow(child.end); continue }
+    if (TABLE_CELL_MARKERS.has(child.name)) {
+      if (!row) row = { cells: [], boundary: child.start }
+      flushCell(child.start)
+      cell = {
+        marker: child.name, start: child.start,
+        parts: [textContent(child, { skip: METADATA })],
+        citationParts: [textContent(child, { skip: new Set([...METADATA, 'formula']) })],
+      }
+      continue
+    }
+    if (child.name === 'caption' || METADATA.has(child.name)) continue
+    if (cell) {
+      cell.parts.push(textContent(child, { skip: METADATA }))
+      cell.citationParts.push(textContent(child, { skip: new Set([...METADATA, 'formula']) }))
+    }
+  }
+  flushRow(table.end)
+  return rows
 }
 
 interface PendingNode extends AdaptedNode {
@@ -193,13 +459,25 @@ export function adaptDocLang(
   const nodeMap = new Map<string, PendingNode>(nodes.map((node) => [node.id, node]))
   const usedIds = new Set<string>()
   const assetNodes = new Map<string, string>()
+  const formulaByLabel = new Map<string, string[]>()
+  const referenceEntries: ReferenceEntryInfo[] = []
+  const textScopes: TextScope[] = []
+  const seenCitationLinks = new Set<string>()
   const rootNode = nodeMap.get(`doc:${doc.id}`)!
+  let referenceSectionLevel: number | null = null
 
   const childOf = (parent: AdaptedNode, child: AdaptedNode, type: AdaptedEdge['type'] = 'contains') => {
     if (!parent.children) parent.children = []
     if (!parent.children.includes(child.id)) parent.children.push(child.id)
     if (child.parent === undefined) child.parent = parent.id
     edges.push({ id: stableEdgeId(parent.id, child.id, type), from: parent.id, to: child.id, type, source: doc.source })
+  }
+
+  const pushCitationLink = (link: KnowledgeGraphLink) => {
+    const key = `${link.id ?? ''}|${link.kind}|${link.target}|${link.syntax ?? ''}|${link.label ?? ''}`
+    if (seenCitationLinks.has(key)) return
+    seenCitationLinks.add(key)
+    links.push(link)
   }
 
   // Assets are first-class nodes so a DocLang picture and an AST structure asset can share one identity.
@@ -235,17 +513,48 @@ export function adaptDocLang(
       links.push({ id: node.id, kind: 'markdown', target, ...(label ? { label } : {}), char_range: [href.start, href.end] })
     }
   }
-  const addFormulas = (container: XmlNode, parent: AdaptedNode) => {
-    for (const formula of descendants(container, 'formula')) {
-      const body = normalize(textContent(formula, { skip: METADATA }))
-      if (!body) continue
-      const local = stableNodeId('formula', `formula:${body}`, usedIds)
-      const node = adapterNode(doc, local, 'formula', {
-        title: body.slice(0, 160), char_range: [formula.start, formula.end], parent: parent.id, children: [],
-        attributes: { formula: body },
-      })
-      nodes.push(node); nodeMap.set(node.id, node); childOf(parent, node, 'contains')
+
+  const formulaDetails = (formula: XmlNode) => {
+    const body = normalize(textContent(formula, { skip: METADATA }))
+    const labels = new Set<string>()
+    for (const match of body.matchAll(/\\(?:tag|label)\{([^}]+)\}/g)) {
+      const value = match[1].trim()
+      if (value) labels.add(value)
     }
+    for (const key of ['label', 'id', 'name']) {
+      const value = formula.attrs[key]
+      if (value && value.trim()) labels.add(value.trim())
+    }
+    for (const label of descendants(formula, 'label')) {
+      const value = label.attrs.value
+      if (value && value.trim()) labels.add(value.trim())
+    }
+    return { body, labels: [...labels] }
+  }
+
+  const addFormulaNode = (formula: XmlNode, parent: AdaptedNode, display: boolean): AdaptedNode | undefined => {
+    const { body, labels } = formulaDetails(formula)
+    if (!body) return undefined
+    const local = stableNodeId('formula', `formula:${body}`, usedIds)
+    const node = adapterNode(doc, local, 'formula', {
+      title: body.slice(0, 160), char_range: [formula.start, formula.end], parent: parent.id, children: [],
+      attributes: {
+        formula: body, display, inline: !display, labelled: labels.length > 0,
+        ...(labels.length ? { label: labels[0], ...(labels.length > 1 ? { labels } : {}) } : {}),
+      },
+    })
+    nodes.push(node); nodeMap.set(node.id, node); childOf(parent, node, 'contains')
+    for (const label of labels) {
+      const key = label.toLowerCase()
+      const existing = formulaByLabel.get(key) ?? []
+      existing.push(node.id)
+      formulaByLabel.set(key, existing)
+    }
+    return node
+  }
+
+  const addFormulas = (container: XmlNode, parent: AdaptedNode) => {
+    for (const formula of descendants(container, 'formula')) addFormulaNode(formula, parent, false)
   }
 
   const top = doclang?.children ?? []
@@ -254,6 +563,7 @@ export function adaptDocLang(
     if (element.name === 'heading') {
       const level = Math.max(1, Math.min(6, Number(element.attrs.level ?? '1') || 1))
       const title = normalize(textContent(element, { skip: METADATA }))
+      if (referenceSectionLevel !== null && level <= referenceSectionLevel) referenceSectionLevel = null
       while (headingStack.length && headingStack[headingStack.length - 1].level >= level) headingStack.pop()
       const parentId = headingStack.length ? headingStack[headingStack.length - 1].id : rootNode.id
       const local = stableNodeId('h', `heading:${level}:${title}`, usedIds)
@@ -265,11 +575,30 @@ export function adaptDocLang(
       childOf(parent, node)
       headingStack.push({ level, id: node.id })
       currentSection = node
+      if (REFERENCE_HEADING.test(title.replace(/[.:]\s*$/, ''))) referenceSectionLevel = level
       addHrefs(element, node)
       addFormulas(element, node)
       continue
     }
     if (['text', 'list'].includes(element.name)) {
+      if (referenceSectionLevel !== null) {
+        const parsed = parseReferenceEntry(normalize(textContent(element, { skip: METADATA })), referenceEntries.length + 1)
+        if (!parsed) continue
+        const local = stableNodeId('ref', `reference-entry:${parsed.label ?? parsed.index}:${parsed.text.slice(0, 120)}`, usedIds)
+        const node = adapterNode(doc, local, 'reference', {
+          title: parsed.text.slice(0, 160), char_range: [element.start, element.end], parent: currentSection.id, children: [],
+          ...(parsed.identifiers.length === 1 ? { target: parsed.identifiers[0] } : {}),
+          attributes: {
+            role: 'reference-entry', entry_index: parsed.index, text: parsed.text,
+            ...(parsed.label ? { label: parsed.label } : {}),
+            ...(parsed.identifiers.length ? { identifiers: parsed.identifiers } : {}),
+            ...(parsed.identifiers.length === 1 ? { canonical_target: parsed.identifiers[0] } : {}),
+          },
+        })
+        nodes.push(node); nodeMap.set(node.id, node); childOf(currentSection, node)
+        referenceEntries.push({ ...parsed, node })
+        continue
+      }
       const paragraphText = normalize(textContent(element, { skip: METADATA }))
       if (!paragraphText) continue
       const local = stableNodeId('paragraph', `paragraph:${paragraphText}`, usedIds)
@@ -280,30 +609,52 @@ export function adaptDocLang(
       nodes.push(node); nodeMap.set(node.id, node); childOf(currentSection, node)
       addHrefs(element, node)
       addFormulas(element, node)
+      textScopes.push({ node, text: citationText(element), range: [element.start, element.end] })
       continue
     }
     if (element.name === 'table') {
       const caption = normalize(textContent(descendants(element, 'caption')[0] ?? { name: '#empty', attrs: {}, children: [], start: 0, end: 0 }, { skip: METADATA }))
-      const shape = tableShape(element)
+      const rows = parseTableRows(element)
+      const shape = rows.length
+        ? { rows: rows.length, columns: rows.reduce((max, row) => Math.max(max, row.cells.length), 0) }
+        : tableShape(element)
       const body = normalize(textContent(element, { skip: new Set([...METADATA, 'caption']) }))
-      const local = stableNodeId('table', `table:${caption || body.slice(0, 120)}`, usedIds)
+      const tableKey = caption || body.slice(0, 120)
+      const local = stableNodeId('table', `table:${tableKey}`, usedIds)
       const node = adapterNode(doc, local, 'table', {
         title: caption || body.slice(0, 160), char_range: [element.start, element.end], parent: currentSection.id, children: [],
         attributes: { rows: shape.rows, columns: shape.columns, ...(caption ? { caption } : {}), ...(body ? { text: body } : {}) },
       })
       nodes.push(node); nodeMap.set(node.id, node); childOf(currentSection, node)
+      rows.forEach((rowInfo, rowIndex) => {
+        const rowLocal = stableNodeId('table_row', `table-row:${local}:${rowIndex}`, usedIds)
+        const rowNode = adapterNode(doc, rowLocal, 'table_row', {
+          title: `Row ${rowIndex + 1}`, char_range: rowInfo.char_range, parent: node.id, children: [],
+          attributes: { row: rowIndex, columns: rowInfo.cells.length },
+        })
+        nodes.push(rowNode); nodeMap.set(rowNode.id, rowNode); childOf(node, rowNode)
+        rowInfo.cells.forEach((cellInfo, columnIndex) => {
+          const cellLocal = stableNodeId('table_cell', `table-cell:${local}:${rowIndex}:${columnIndex}:${cellInfo.marker}`, usedIds)
+          const cellNode = adapterNode(doc, cellLocal, 'table_cell', {
+            title: cellInfo.text.slice(0, 160) || `${cellInfo.marker} r${rowIndex + 1}c${columnIndex + 1}`,
+            char_range: cellInfo.char_range, parent: rowNode.id, children: [],
+            attributes: {
+              marker: cellInfo.marker, row: rowIndex, column: columnIndex,
+              header: cellInfo.marker === 'ched' || cellInfo.marker === 'rhed',
+              ...(cellInfo.text ? { text: cellInfo.text } : {}),
+              ...(cellInfo.marker === 'lcel' || cellInfo.marker === 'ucel' ? { continuation: true } : {}),
+              ...(cellInfo.marker === 'ecel' ? { empty: true } : {}),
+            },
+          })
+          nodes.push(cellNode); nodeMap.set(cellNode.id, cellNode); childOf(rowNode, cellNode)
+          if (cellInfo.citationText) textScopes.push({ node: cellNode, text: cellInfo.citationText, range: cellInfo.char_range })
+        })
+      })
       addHrefs(element, node); addFormulas(element, node)
       continue
     }
     if (element.name === 'formula') {
-      const body = normalize(textContent(element, { skip: METADATA }))
-      if (!body) continue
-      const local = stableNodeId('formula', `formula:${body}`, usedIds)
-      const node = adapterNode(doc, local, 'formula', {
-        title: body.slice(0, 160), char_range: [element.start, element.end], parent: currentSection.id, children: [],
-        attributes: { formula: body },
-      })
-      nodes.push(node); nodeMap.set(node.id, node); childOf(currentSection, node)
+      addFormulaNode(element, currentSection, true)
       continue
     }
     if (element.name === 'code') {
@@ -337,6 +688,91 @@ export function adaptDocLang(
       continue
     }
     // page_header/page_footer/page_break and unknown structural wrappers are not graph entities here.
+  }
+
+  // Reference-entry nodes resolve to canonical external identities when they carry exactly one.
+  for (const entry of referenceEntries) {
+    const label = entry.label ? `[${entry.label}]` : `reference ${entry.index}`
+    if (entry.identifiers.length === 1) {
+      pushCitationLink({
+        id: entry.node.id, kind: 'citation', target: entry.identifiers[0], label,
+        syntax: 'reference-entry', char_range: entry.node.char_range,
+      })
+    } else if (entry.identifiers.length > 1) {
+      pushCitationLink({
+        id: entry.node.id, kind: 'citation', target: `reference:${entry.label ?? entry.index}`, label,
+        syntax: 'reference-entry-ambiguous', candidates: entry.identifiers, char_range: entry.node.char_range,
+      })
+    }
+  }
+
+  const numericLabels = new Set(referenceEntries.map((entry) => entry.label).filter((label): label is string => Boolean(label)))
+  for (const scope of textScopes) {
+    if (!scope.text) continue
+    for (const marker of extractCitationMarkers(scope.text, numericLabels)) {
+      const pendingTarget = (key: CitationKey) => marker.kind === 'numeric' ? `[${key.label}]` : `${key.surname}, ${key.year}`
+      const resolutions = marker.keys.map((key) => {
+        const matches = marker.kind === 'numeric'
+          ? referenceEntries.filter((entry) => entry.label === key.label)
+          : referenceEntries.filter((entry) => entry.surnames.includes(key.surname ?? '') && key.year !== undefined && entry.years.has(key.year))
+        if (matches.length === 0) return { key, target: pendingTarget(key), syntax: 'unmatched', candidates: [] as string[], canonical: undefined as string | undefined, entryIds: [] as string[] }
+        if (matches.length > 1) {
+          return {
+            key, target: pendingTarget(key), syntax: 'ambiguous',
+            candidates: matches.map((entry) => `reference:${entry.label ?? entry.index}`),
+            canonical: undefined as string | undefined, entryIds: matches.map((entry) => entry.node.id),
+          }
+        }
+        const entry = matches[0]
+        if (entry.identifiers.length === 1) return { key, target: entry.identifiers[0], syntax: 'in-text', candidates: [] as string[], canonical: entry.identifiers[0], entryIds: [entry.node.id] }
+        if (entry.identifiers.length > 1) {
+          return {
+            key, target: pendingTarget(key), syntax: 'ambiguous', candidates: entry.identifiers,
+            canonical: undefined as string | undefined, entryIds: [entry.node.id],
+          }
+        }
+        return { key, target: pendingTarget(key), syntax: 'missing-identifier', candidates: [] as string[], canonical: undefined as string | undefined, entryIds: [entry.node.id] }
+      })
+      const canonicalTargets = resolutions.map((item) => item.canonical).filter((value): value is string => Boolean(value))
+      const entryIds = [...new Set(resolutions.flatMap((item) => item.entryIds))]
+      const local = stableNodeId('citation', `citation:${scope.node.id}:${marker.kind}:${marker.raw}:${marker.start}`, usedIds)
+      const node = adapterNode(doc, local, 'reference', {
+        title: marker.raw, char_range: scope.range, parent: scope.node.id, children: [],
+        attributes: {
+          role: 'citation-occurrence', citation_kind: marker.kind, marker: marker.raw,
+          citation_keys: marker.keys.map((key) => key.label ?? `${key.surname}, ${key.year}`),
+          ...(canonicalTargets.length ? { canonical_targets: canonicalTargets } : {}),
+          ...(entryIds.length ? { reference_entry_ids: entryIds } : {}),
+        },
+      })
+      nodes.push(node); nodeMap.set(node.id, node); childOf(scope.node, node, 'references')
+      for (const resolution of resolutions) {
+        pushCitationLink({
+          id: node.id, kind: 'citation', target: resolution.target, label: marker.raw, syntax: resolution.syntax,
+          ...(resolution.candidates.length ? { candidates: resolution.candidates } : {}), char_range: scope.range,
+        })
+      }
+    }
+
+    for (const reference of parseEquationReferences(scope.text)) {
+      const targets = formulaByLabel.get(reference.label.toLowerCase()) ?? []
+      if (targets.length === 1) {
+        pushCitationLink({
+          id: scope.node.id, kind: 'equation', target: targets[0], label: reference.label,
+          syntax: 'resolved', char_range: scope.range,
+        })
+      } else if (targets.length > 1) {
+        pushCitationLink({
+          id: scope.node.id, kind: 'equation', target: `equation:${reference.label}`, label: reference.label,
+          syntax: 'ambiguous', candidates: targets, char_range: scope.range,
+        })
+      } else {
+        pushCitationLink({
+          id: scope.node.id, kind: 'equation', target: `equation:${reference.label}`, label: reference.label,
+          syntax: 'unmatched', char_range: scope.range,
+        })
+      }
+    }
   }
 
   // Ensure asset nodes that were not referenced by a picture are still attached to the document.

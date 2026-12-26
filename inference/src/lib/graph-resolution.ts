@@ -94,6 +94,8 @@ export interface ResolutionLink {
   syntax?: string
   /** True when the link is a member access without a simple receiver path (#549). */
   member?: boolean
+  /** Adapter-supplied candidate targets for ambiguous citations/equations (#555). */
+  candidates?: string[]
   char_range?: [number, number]
 }
 
@@ -114,6 +116,8 @@ export interface ResolutionOutcome {
   symbol?: string
   /** Global graph node id of the resolved target symbol. */
   symbolId?: string
+  /** Resolved same-document target node id (for example an equation formula node, #555). */
+  nodeId?: string
   /** Resolved export targets for import links with names (#547). */
   exports?: ResolvedExport[]
   /** Imported names whose export target was missing or ambiguous (#547). */
@@ -1123,12 +1127,46 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
 }
 
 /** Resolve one raw link from one document. */
+function resolveCitation(link: ResolutionLink): ResolutionOutcome {
+  const target = String(link.target ?? '').trim()
+  if (/^arxiv:/i.test(target)) return external('citation-arxiv')
+  if (/^doi:/i.test(target)) return external('citation-doi')
+  if (isExternalUrl(target)) return external('citation-url')
+  const rule = String(link.syntax ?? '').startsWith('reference-entry') ? 'citation-reference-entry' : 'citation-intext'
+  const label = link.label ?? target
+  if (String(link.syntax ?? '').includes('ambiguous')) {
+    return {
+      status: 'ambiguous', rule, ...(link.candidates?.length ? { candidates: link.candidates } : {}),
+      diagnostic: { code: 'ambiguous_citation', severity: 'warning', message: `citation ${label} has multiple matching reference targets` },
+    }
+  }
+  if (String(link.syntax ?? '').includes('missing-identifier')) {
+    return unresolved('citation_identifier_missing', rule, `citation ${label} matches a reference entry without a unique canonical identifier`, link.candidates)
+  }
+  return unresolved('citation_unmatched', rule, `citation ${label} has no matching reference entry`, link.candidates)
+}
+
+function resolveEquationReference(link: ResolutionLink): ResolutionOutcome {
+  const target = String(link.target ?? '').trim()
+  if (link.syntax === 'resolved' && target) return { status: 'resolved', rule: 'equation-label', nodeId: target }
+  const label = link.label ?? target
+  if (link.syntax === 'ambiguous') {
+    return {
+      status: 'ambiguous', rule: 'equation-label', ...(link.candidates?.length ? { candidates: link.candidates } : {}),
+      diagnostic: { code: 'ambiguous_equation_reference', severity: 'warning', message: `equation reference ${label} matches multiple labelled display formulas` },
+    }
+  }
+  return unresolved('equation_label_not_found', 'equation-label', `equation reference ${label} has no matching labelled display formula`, link.candidates)
+}
+
 export function resolveGraphLink(
   entry: ResolutionDocument,
   link: ResolutionLink,
   lookup: ResolverLookup,
 ): ResolutionOutcome {
   if (link.kind === 'call' || link.kind === 'type') return resolveSymbolReference(entry, link, lookup)
+  if (link.kind === 'citation') return resolveCitation(link)
+  if (link.kind === 'equation') return resolveEquationReference(link)
   const asset = resolveAsset(entry, link.target)
   if (asset) return asset
   const ext = (entry.ext ?? extensionOfSource(entry.source) ?? '').toLowerCase()

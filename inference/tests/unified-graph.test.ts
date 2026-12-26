@@ -7,7 +7,7 @@ import { buildUnifiedKnowledgeGraph } from '../src/lib/unified-graph.js'
 import { extractDocumentGraph } from '../src/lib/structure-extractor.js'
 import type { KnowledgeGraph } from '@saip/shared'
 
-const allowedNodeTypes = new Set(['document', 'heading', 'paragraph', 'code', 'table', 'formula', 'figure', 'page', 'asset', 'reference', 'external', 'function', 'class', 'method', 'interface', 'type', 'struct', 'enum', 'const', 'macro', 'module'])
+const allowedNodeTypes = new Set(['document', 'heading', 'paragraph', 'code', 'table', 'table_row', 'table_cell', 'formula', 'figure', 'page', 'asset', 'reference', 'external', 'function', 'class', 'method', 'interface', 'type', 'struct', 'enum', 'const', 'macro', 'module'])
 const allowedEdgeTypes = new Set(['contains', 'references', 'imports', 'asset', 'cites', 'previous', 'next', 'defines', 'calls', 'implements', 'extends', 'documents'])
 
 const DOCLANG = `<doclang version="0.11">

@@ -11,7 +11,7 @@ import { diagnosticLinkResolution, readStoredKnowledgeGraph } from '@saip/shared
 import { GraphContextError, UNIFIED_GRAPH_TRAINING_KEY } from './unified-graph-context.js'
 
 const SYMBOL_TYPES = new Set(['function', 'class', 'method', 'interface', 'type', 'struct', 'enum', 'const', 'macro', 'module'])
-const DOCLANG_TYPES = new Set(['heading', 'paragraph', 'table', 'formula', 'figure', 'code', 'asset', 'reference'])
+const DOCLANG_TYPES = new Set(['heading', 'paragraph', 'table', 'table_row', 'table_cell', 'formula', 'figure', 'code', 'asset', 'reference'])
 
 export interface GraphQualityMetrics {
   documents: number

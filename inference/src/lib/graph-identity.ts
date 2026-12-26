@@ -39,7 +39,7 @@ export function stableEdgeId(from: string, to: string, type: string, target?: st
   return stableNodeId('edge', `${from}|${type}|${to}|${target ?? ''}|${symbol ?? ''}`)
 }
 
-export type ExternalIdentityScheme = 'npm' | 'python' | 'url' | 'cargo' | 'external'
+export type ExternalIdentityScheme = 'npm' | 'python' | 'url' | 'cargo' | 'arxiv' | 'doi' | 'external'
 
 export interface CanonicalExternalIdentity {
   id: string
@@ -55,7 +55,9 @@ export interface CanonicalExternalIdentity {
 export function canonicalExternalIdentity(rule: string, target: string): CanonicalExternalIdentity {
   if (rule === 'external-ts-package') return { id: `npm:${target}`, scheme: 'npm' }
   if (rule === 'external-python-package' || rule === 'python-package') return { id: `python:${target}`, scheme: 'python' }
-  if (rule === 'external-url') return { id: `url:${target}`, scheme: 'url' }
+  if (rule === 'external-url' || rule === 'citation-url') return { id: `url:${target.replace(/^url:/i, '')}`, scheme: 'url' }
   if (rule === 'external-rust-crate') return { id: `cargo:${target}`, scheme: 'cargo' }
+  if (rule === 'citation-arxiv' || rule === 'external-arxiv') return { id: `arxiv:${target.replace(/^arxiv:/i, '')}`, scheme: 'arxiv' }
+  if (rule === 'citation-doi' || rule === 'external-doi') return { id: `doi:${target.replace(/^doi:/i, '')}`, scheme: 'doi' }
   return { id: `external:${rule}:${target}`, scheme: 'external' }
 }

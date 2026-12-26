@@ -1,0 +1,24 @@
+<!-- Phase 3 equation fixture: real DocLang excerpts from doc-20261222-004 (2603.11249v4). Inline formulas, a display formula labelled tag{1}, a resolved reference and an unmatched label S14 are preserved. -->
+<doclang version="0.11">
+<text>
+    <location value="60"/>
+    <location value="60"/>
+    <location value="452"/>
+    <location value="82"/>
+    Phase equilibrium thermodynamics is fundamentally probabilistic [50]: any macroscopic observable <formula>\mathcal{O}</formula> at equilibrium corresponds to an ensemble average over a large number of accessible microscopic states <formula>i</formula> . Under conditions of constant temperature <formula>T</formula> , this average is given by the Boltzmann distribution in Eq. (1):
+  </text>
+<formula>
+    <location value="177"/>
+    <location value="88"/>
+    <location value="452"/>
+    <location value="112"/>
+    \langle\mathcal{O}\rangle=\sum_{i}\mathcal{O}(E_{i})p(E_{i})=\frac{\sum_{i}\mathcal{O}(E_{i})e^{-\frac{E_{i}}{k_{B}T}}}{\sum_{j}e^{-\frac{E_{j}}{k_{B}T}}}\tag{1}
+  </formula>
+<text>
+    <location value="60"/>
+    <location value="365"/>
+    <location value="452"/>
+    <location value="410"/>
+    Figure S4 shows the effect of using different temperature parameters <formula>\tau</formula> on the accuracy of the model in reconstructing the <formula>\Delta g^{mix}</formula> curve and on the accuracy of the calculated LLE. The calculations are performed using 100 discretization points using the three temperature parameters <formula>\tau=-0.0005,0.005</formula> and 0.05, which correspond, respectively, to the blue, cyan blue and pale blue curves. Each curve is calculated, for a given feed concentration <formula>z</formula> , as mean-average of the <formula>\Delta g^{mix}</formula> of each state according to Eq. (S14) by varying the feed concentration between <formula>z=0</formula> (pure methanol) and <formula>z=1</formula> (pure cyclohexane).
+  </text>
+</doclang>

@@ -1,0 +1,622 @@
+{
+  "issue": 555,
+  "snapshot_id": "snap:fa6ced24dcf798ad",
+  "previous_snapshot_id": "snap:9d6b7e57c7047e7b",
+  "baseline_snapshot_id": "snap:770255b32c005c49",
+  "baseline_precision": {
+    "correct": 45,
+    "total": 52,
+    "rate": 0.8653846153846154
+  },
+  "phase3_outcomes": {
+    "correct_retained": 45,
+    "corrected_resolved": 1,
+    "corrected_gated": 6,
+    "regressions": 0,
+    "missing": 0,
+    "incorrect_published": 0
+  },
+  "equivalent_published_precision": {
+    "correct": 46,
+    "total": 46,
+    "rate": 1
+  },
+  "corrected_resolved": [
+    {
+      "sample_id": "P0-038",
+      "cell": "imports|typescript",
+      "pre_label": "incorrect",
+      "post_rule": "workspace-package",
+      "post_resolution": "resolved"
+    }
+  ],
+  "corrected_gated": [
+    {
+      "sample_id": "P0-006",
+      "cell": "calls|javascript",
+      "rule": "call-member",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": true
+    },
+    {
+      "sample_id": "P0-007",
+      "cell": "calls|javascript",
+      "rule": "call-member",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": true
+    },
+    {
+      "sample_id": "P0-008",
+      "cell": "calls|javascript",
+      "rule": "call-member",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": true
+    },
+    {
+      "sample_id": "P0-012",
+      "cell": "calls|python",
+      "rule": "call-local-qualified",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": true
+    },
+    {
+      "sample_id": "P0-013",
+      "cell": "calls|python",
+      "rule": "call-member-imported",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": true
+    },
+    {
+      "sample_id": "P0-015",
+      "cell": "calls|python",
+      "rule": "call-local-qualified",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": true
+    }
+  ],
+  "rows": [
+    {
+      "sample_id": "P0-001",
+      "cell": "calls|bash",
+      "pre_label": "correct",
+      "pre_rule": "call-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "call-local",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-002",
+      "cell": "calls|bash",
+      "pre_label": "correct",
+      "pre_rule": "call-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "call-local",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-003",
+      "cell": "calls|bash",
+      "pre_label": "correct",
+      "pre_rule": "call-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "call-local",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-004",
+      "cell": "calls|bash",
+      "pre_label": "correct",
+      "pre_rule": "call-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "call-local",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-005",
+      "cell": "calls|bash",
+      "pre_label": "correct",
+      "pre_rule": "call-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "call-local",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-006",
+      "cell": "calls|javascript",
+      "pre_label": "incorrect",
+      "pre_rule": "call-symbol",
+      "outcome": "corrected_gated",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "rule": "call-member",
+      "candidates": 0,
+      "pending": true
+    },
+    {
+      "sample_id": "P0-007",
+      "cell": "calls|javascript",
+      "pre_label": "incorrect",
+      "pre_rule": "call-symbol",
+      "outcome": "corrected_gated",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "rule": "call-member",
+      "candidates": 0,
+      "pending": true
+    },
+    {
+      "sample_id": "P0-008",
+      "cell": "calls|javascript",
+      "pre_label": "incorrect",
+      "pre_rule": "call-symbol",
+      "outcome": "corrected_gated",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "rule": "call-member",
+      "candidates": 0,
+      "pending": true
+    },
+    {
+      "sample_id": "P0-009",
+      "cell": "calls|javascript",
+      "pre_label": "correct",
+      "pre_rule": "call-symbol",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "call-symbol",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-010",
+      "cell": "calls|javascript",
+      "pre_label": "correct",
+      "pre_rule": "call-import-binding",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "call-import-binding",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-011",
+      "cell": "calls|python",
+      "pre_label": "correct",
+      "pre_rule": "call-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "call-local",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-012",
+      "cell": "calls|python",
+      "pre_label": "incorrect",
+      "pre_rule": "call-symbol",
+      "outcome": "corrected_gated",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "rule": "call-local-qualified",
+      "candidates": 0,
+      "pending": true
+    },
+    {
+      "sample_id": "P0-013",
+      "cell": "calls|python",
+      "pre_label": "incorrect",
+      "pre_rule": "call-symbol",
+      "outcome": "corrected_gated",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "rule": "call-member-imported",
+      "candidates": 0,
+      "pending": true
+    },
+    {
+      "sample_id": "P0-014",
+      "cell": "calls|python",
+      "pre_label": "correct",
+      "pre_rule": "call-symbol",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "call-member-imported",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-015",
+      "cell": "calls|python",
+      "pre_label": "incorrect",
+      "pre_rule": "call-symbol",
+      "outcome": "corrected_gated",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "rule": "call-local-qualified",
+      "candidates": 0,
+      "pending": true
+    },
+    {
+      "sample_id": "P0-016",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "pre_rule": "call-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "call-local",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-017",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "pre_rule": "call-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "call-local",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-018",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "pre_rule": "call-import-binding",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "call-import-binding",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-019",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "pre_rule": "call-import-binding",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "call-import-binding",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-020",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "pre_rule": "call-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "call-local",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-021",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-import-binding",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-import-binding",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-022",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-import-binding",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-import-binding",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-023",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-local",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-024",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-import-binding",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-import-binding",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-025",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-local",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-026",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-local",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-027",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-import-binding",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-import-binding",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-028",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-import-binding",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-import-binding",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-029",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-import-binding",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-import-binding",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-030",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-import-binding",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-import-binding",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-031",
+      "cell": "imports|javascript",
+      "pre_label": "correct",
+      "pre_rule": "external-ts-package",
+      "outcome": "correct_retained",
+      "post_resolution": "external",
+      "post_rule": "external-ts-package",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-032",
+      "cell": "imports|javascript",
+      "pre_label": "correct",
+      "pre_rule": "external-ts-package",
+      "outcome": "correct_retained",
+      "post_resolution": "external",
+      "post_rule": "external-ts-package",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-033",
+      "cell": "imports|javascript",
+      "pre_label": "correct",
+      "pre_rule": "ts-relative",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "ts-relative",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-034",
+      "cell": "imports|javascript",
+      "pre_label": "correct",
+      "pre_rule": "external-ts-package",
+      "outcome": "correct_retained",
+      "post_resolution": "external",
+      "post_rule": "external-ts-package",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-035",
+      "cell": "imports|javascript",
+      "pre_label": "correct",
+      "pre_rule": "external-ts-package",
+      "outcome": "correct_retained",
+      "post_resolution": "external",
+      "post_rule": "external-ts-package",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-036",
+      "cell": "imports|python",
+      "pre_label": "correct",
+      "pre_rule": "python-package-suffix",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "python-package-suffix",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-037",
+      "cell": "imports|python",
+      "pre_label": "correct",
+      "pre_rule": "python-package-suffix",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "python-package-suffix",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-038",
+      "cell": "imports|typescript",
+      "pre_label": "incorrect",
+      "pre_rule": "external-ts-package",
+      "outcome": "corrected_resolved",
+      "post_resolution": "resolved",
+      "post_rule": "workspace-package",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-039",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "pre_rule": "ts-relative",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "ts-relative",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-040",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "pre_rule": "ts-relative",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "ts-relative",
+      "diagnostic": "imported_symbol_not_found",
+      "resolution": "unresolved",
+      "rule": "ts-relative",
+      "candidates": 0,
+      "pending": true
+    },
+    {
+      "sample_id": "P0-041",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "pre_rule": "ts-relative",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "ts-relative",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-042",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "pre_rule": "external-ts-package",
+      "outcome": "correct_retained",
+      "post_resolution": "external",
+      "post_rule": "external-ts-package",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-043",
+      "cell": "references|markdown",
+      "pre_label": "correct",
+      "pre_rule": "markdown-relative",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "markdown-relative",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-044",
+      "cell": "references|markdown",
+      "pre_label": "correct",
+      "pre_rule": "external-url",
+      "outcome": "correct_retained",
+      "post_resolution": "external",
+      "post_rule": "external-url",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-045",
+      "cell": "references|markdown",
+      "pre_label": "correct",
+      "pre_rule": "external-url",
+      "outcome": "correct_retained",
+      "post_resolution": "external",
+      "post_rule": "external-url",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-046",
+      "cell": "references|markdown",
+      "pre_label": "correct",
+      "pre_rule": "external-url",
+      "outcome": "correct_retained",
+      "post_resolution": "external",
+      "post_rule": "external-url",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-047",
+      "cell": "references|markdown",
+      "pre_label": "correct",
+      "pre_rule": "markdown-relative",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "markdown-relative",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-048",
+      "cell": "references|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-local",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-049",
+      "cell": "references|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-local",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-050",
+      "cell": "references|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-import-binding",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-import-binding",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-051",
+      "cell": "references|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-import-binding",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-import-binding",
+      "pending": false
+    },
+    {
+      "sample_id": "P0-052",
+      "cell": "references|typescript",
+      "pre_label": "correct",
+      "pre_rule": "type-local",
+      "outcome": "correct_retained",
+      "post_resolution": "resolved",
+      "post_rule": "type-local",
+      "pending": false
+    }
+  ],
+  "method": "Mapped the committed pre-change sample descriptors onto the Phase 3 graph and diagnostics. A pre-existing wrong target is corrected by gating when no equivalent incorrect edge is published and an unresolved/ambiguous diagnostic plus pending link remains; a corrected-resolved target has an internal resolved edge; correct targets must retain an equivalent resolved/external edge."
+}

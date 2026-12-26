@@ -84,9 +84,13 @@ function sha256(value: string): string { return createHash('sha256').update(valu
 function edgeTypeForLink(link: Pick<KnowledgeGraphLink, 'kind' | 'syntax'>): KnowledgeEdgeType {
   if (link.kind === 'import') return 'imports'
   if (link.kind === 'call') return 'calls'
+  if (link.kind === 'citation') return 'cites'
   if (link.kind === 'type') return link.syntax === 'implements' ? 'implements' : link.syntax === 'extends' ? 'extends' : 'references'
   return 'references'
 }
+
+/** Bump when the DocLang adapter's emitted nodes/links change so incremental reuse re-runs it. */
+const DOCLANG_ADAPTER_VERSION = 'phase3'
 
 function observationId(collection: string, docId: string, adapter: 'doclang' | 'code-ast', contentHash: string | undefined, parserVersion: string | undefined): string {
   const content = (contentHash ?? 'nohash').replace(/^sha256:/, '').slice(0, 12)
@@ -380,7 +384,7 @@ export async function buildUnifiedKnowledgeGraph(
       const cachedByCollection = new Map<string, AdapterFacts & { fingerprint: string }>()
       let needsAdapt = !reuse || context.doclangManifestMismatch === true
       for (const collection of docCollections) {
-        const fingerprint = contextFingerprint('doclang', collection, context, context.doclangHash, `doclang@${context.doclangVersion ?? '0.11'}`)
+        const fingerprint = contextFingerprint('doclang', collection, context, context.doclangHash, `doclang@${context.doclangVersion ?? '0.11'}+${DOCLANG_ADAPTER_VERSION}`)
         fingerprintByCollection.set(collection, fingerprint)
         const prior = previousObservations.get(previousObservationKey(collection, entry.id, 'doclang'))
         const cached = reuse && previous && prior ? cachedAdapterFacts(previous, prior, context) : undefined
@@ -390,7 +394,7 @@ export async function buildUnifiedKnowledgeGraph(
       if (needsAdapt) {
         await loadDoclang(storage, context)
         if (context.doclang !== undefined) {
-          const parserVersion = `doclang@${context.doclangVersion ?? '0.11'}`
+          const parserVersion = `doclang@${context.doclangVersion ?? '0.11'}+${DOCLANG_ADAPTER_VERSION}`
           for (const collection of docCollections) fingerprintByCollection.set(collection, contextFingerprint('doclang', collection, context, context.doclangHash, parserVersion))
           options.onAdapter?.({ adapter: 'doclang', documentId: entry.id })
           const adapted = adaptDocLang({ id: entry.id, source: entry.source, ...(context.ext ? { ext: context.ext } : {}), ...(context.hash ? { hash: context.hash } : {}) }, context.doclang, context.assets)
@@ -480,7 +484,7 @@ export async function buildUnifiedKnowledgeGraph(
         for (const link of spec.links) {
           const outcome = resolveGraphLink(
             resolutionDocumentById.get(entry.id) ?? { id: entry.id, source: entry.source, ...(ext ? { ext } : {}), assets: context.assets },
-            { kind: link.kind, target: link.target, ...(link.label ? { label: link.label } : {}), ...(link.names ? { names: link.names } : {}), ...(link.syntax ? { syntax: link.syntax } : {}), ...(link.member ? { member: true } : {}), ...(link.char_range ? { char_range: link.char_range } : {}) },
+            { kind: link.kind, target: link.target, ...(link.label ? { label: link.label } : {}), ...(link.names ? { names: link.names } : {}), ...(link.syntax ? { syntax: link.syntax } : {}), ...(link.member ? { member: true } : {}), ...(link.candidates?.length ? { candidates: link.candidates } : {}), ...(link.char_range ? { char_range: link.char_range } : {}) },
             lookup,
           )
           const sourceNode = link.id && nodeMap.has(link.id) ? link.id : docNodeId
@@ -512,13 +516,22 @@ export async function buildUnifiedKnowledgeGraph(
                 ...(link.syntax ? { syntax: link.syntax } : {}),
                 ...(link.names ? { names: link.names } : {}),
                 ...(link.id ? { id: link.id } : {}),
+                ...(link.candidates?.length ? { candidates: link.candidates } : {}),
                 ...(link.char_range ? { char_range: link.char_range } : {}),
               },
               rule: outcome.rule, ...(candidates?.length ? { candidates } : {}),
             }
             state.diagnostics.push(full); diagnostics.push(full); state.observation.diagnostics.push(full)
           }
-          if (outcome.status === 'resolved' && outcome.document) {
+          if (outcome.status === 'resolved' && outcome.nodeId) {
+            const targetNode = nodeMap.get(outcome.nodeId)
+            const targetIsFormula = targetNode?.type === 'formula'
+            if (targetNode && targetIsFormula) {
+              ensureEdge({ id: stableEdgeId(sourceNode, outcome.nodeId, type, link.target, link.label), from: sourceNode, to: outcome.nodeId, type, source: entry.source, target: link.target, ...(link.label ? { symbol: link.label } : {}), rule: outcome.rule, observation_ids: [], ...linkEdgeFields })
+            } else {
+              addResolutionDiagnostic('equation_target_missing', `equation target node ${outcome.nodeId} is not a formula in the unified graph`, 'warning', undefined, 'unresolved')
+            }
+          } else if (outcome.status === 'resolved' && outcome.document) {
             const targetDocId = `doc:${outcome.document.id}`
             if (!nodeMap.has(targetDocId)) {
               ensureNode({
