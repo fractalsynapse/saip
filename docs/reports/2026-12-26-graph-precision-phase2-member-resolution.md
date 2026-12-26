@@ -133,6 +133,75 @@ The evidence validation now passes for the fresh graph-quality and recall artifa
 and validator fixes (the historical `engineer-knowledge` collection name fallback and sharded graph
 read regression).
 
+## Expanded held-out evaluation follow-up (#551)
+
+The original held-out set contained only two documents (8 tests total, 4 per arm). Four genuinely new
+DocLang-backed documents were sourced from public Wikipedia articles under **CC BY-SA 4.0**
+(`LoRA (machine learning)`, `Mixture of experts`, `Data parallelism`, `Vector database`), converted
+to PDF, ingested through the inference gateway into **`engineer-knowledge-eval` only**, and processed
+through Docling into DocLang v0.11. Attribution, source URLs, hashes, document ids and ingestion
+metadata are in `docs/reports/2026-12-26-heldout-recall-expansion-sources.json`.
+
+- Eval collection members: 2 → 6 (`doc-20261226-024` through `doc-20261226-027` added).
+- All four documents are members only of `engineer-knowledge-eval`; `machine-learning` and
+  `fractalsynapse-projects` have zero overlap.
+- Training scopes exclude all evaluation members, including wide scopes. The engineer knowledge legs
+  resolve 309 + 1,327 training document keys with no new document keys; the wide `documents` scope
+  resolves 1,636 keys with no evaluation-collection keys. Scope evidence:
+  `docs/reports/2026-12-26-heldout-recall-expansion-scope-verification.json`.
+- DocLang/ingestion evidence: all four have `processed_by: pdf-docling-processor+docling-markdown-formatter`,
+  `canonical_format: doclang`, and a `doclang.dclg.xml` artifact at version 0.11.
+
+### Snapshot accounting vs `snap:b5919ef6cbe1e092`
+
+The expanded snapshot is **`snap:9d6b7e57c7047e7b`**.
+
+| Metric | Before | After | Delta |
+| --- | ---: | ---: | ---: |
+| Documents | 1,297 | 1,301 | +4 |
+| Observations | 1,282 | 1,286 | +4 |
+| DocLang observations | 450 | 454 | +4 |
+| Nodes | 252,770 | 252,855 | +85 |
+| Total edges | 304,803 | 304,884 | +81 |
+| Declared edges | 254,543 | 254,624 | +81 |
+| Resolved semantic edges | 47,921 | 47,921 | 0 |
+| External edges | 2,339 | 2,339 | 0 |
+| Diagnostics | 64,889 | 64,889 | 0 |
+| Pending links | 17,784 | 17,784 | 0 |
+| External nodes | 142 | 142 | 0 |
+
+All 81 added edges are declared `contains` edges for the new DocLang documents/nodes; no rule-group,
+resolved/external, diagnostic or pending-link delta occurred. Canonical external identities remain 65
+`npm:` and 77 `url:` nodes.
+
+### Expanded recall evaluation
+
+`tools/run-graph-eval.mjs` ran on the expanded six-document set after the graph rebuild and validated
+with `tools/validate-graph-eval-evidence.mjs` (exit 0). The new result is **`recall-my4t4s9d`** on
+`snap:9d6b7e57c7047e7b`: **24 tests over 6 documents** (12 `auto` + 12 `graph_context`), **24/24**
+completion probes.
+
+| Run | Snapshot | Docs/tests | Mean fidelity | Mean coverage | Mean hallucination |
+| --- | --- | --- | ---: | ---: | ---: |
+| Stale `recall-my39flww` | `snap:ce9c5196f380ca64` | 2 / 8 | 0.24534 | 0.15046 | 0.97439 |
+| Fresh `recall-my4qhjgw` | `snap:b5919ef6cbe1e092` | 2 / 8 | 0.24695 | 0.13204 | 0.95482 |
+| Fresh `recall-my4qxh6d` | `snap:b5919ef6cbe1e092` | 2 / 8 | 0.23037 | 0.16537 | 0.96762 |
+| **Expanded `recall-my4t4s9d`** | **`snap:9d6b7e57c7047e7b`** | **6 / 24** | **0.21724** | **0.21944** | **0.95221** |
+
+| Variant (expanded run) | Fidelity | Coverage | Hallucination |
+| --- | ---: | ---: | ---: |
+| `auto` (doclang, n=12) | 0.20213 | 0.12642 | 0.98097 |
+| `graph_context` (doclang, n=12) | 0.23236 | 0.31247 | 0.92346 |
+
+Within the expanded held-out set, graph context improves fidelity by +0.03023, increases coverage by
++0.18604 and reduces hallucination by 0.05751 versus the `auto` arm. Compared with the earlier
+two-document runs, the expanded set's fidelity is lower (0.21724 vs 0.23037–0.24695) while coverage is
+higher and hallucination lower; because the test set is larger and different, these cross-set
+differences are not an apples-to-apples graph-quality comparison. The graph-quality evaluation held
+out `engineer-knowledge-eval` and measured the same 1,280 training documents across both snapshots
+(score 0.75522; no training-collection change). Full metrics are in
+`docs/reports/2026-12-26-graph-precision-phase2-recall-comparison.json`.
+
 ## Verification
 
 - Root build passed; docs build passed with 3,989 valid links.
@@ -140,8 +209,9 @@ read regression).
 - Training: 67 files passed (1 skipped), 614 tests passed (1 skipped).
 - CLI: 54 files, 586 tests passed (1 skipped) with the GPU probe unavailable (CI-equivalent). On this
   GPU host two pre-existing hardware-profile CLI tests fail when the profile probe resolves; they are
-  unrelated to #549.
-- Shared: 25 files passed (1 skipped), 332 tests passed (9 skipped).
+  unrelated to #549/#551.
+- Shared: 25 files passed (1 skipped), 332 tests passed (9 skipped), including the regression that
+  wide `documents`/`sessions`/`feedback` scopes subtract evaluation-collection members.
 - Extensions: 2 files, 8 tests passed.
-- Live evaluation served `engineer-knowledge@000001`; both fresh recall runs used completion probes
-  (8/8) and the fresh evidence passes `tools/validate-graph-eval-evidence.mjs` (exit 0).
+- Live evaluation served `engineer-knowledge@000001`; the two-document runs used 8/8 probes and the expanded
+  run used 24/24 probes; the expanded evidence passes `tools/validate-graph-eval-evidence.mjs` (exit 0).

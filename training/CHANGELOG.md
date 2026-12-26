@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- **Training scopes honor held-out collections (#551).** Wide data scopes and libraries resolve no keys from evaluation collections; the expanded held-out recall evaluation runs against the larger six-document set.
 - **Graph quality counts member-resolved calls (#549).** `resolved_member_calls` reports calls resolved through receiver/member rules, and graph context continues to expose symbol/rule/resolution for member edges.
 - **Graph context records edge resolution (#547).** Per-chunk context edge summaries now include `resolution` and confidence alongside rule/symbol/provenance, so workspace/alias/barrel-resolved targets are distinguishable in training context.
 - **Graph context and quality read link diagnostics (#545).** Per-chunk graph context includes `link_diagnostics` and unresolved/ambiguous coverage counts; graph-quality metrics read unresolved/ambiguous links from diagnostics and treat canonical external targets as external/cross-document.

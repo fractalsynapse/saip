@@ -1,0 +1,86 @@
+{
+  "issue": 551,
+  "snapshotBase": "snap:b5919ef6cbe1e092",
+  "capturedAt": "2026-12-26T18:58:18.988Z",
+  "ingestion": {
+    "gateway": "http://127.0.0.1:8711/v1/data/documents",
+    "method": "POST multipart form",
+    "collection": "engineer-knowledge-eval",
+    "reprocessRunId": "heldout-551-docling2",
+    "comparisonDigest": "5d98ebde7d1b27a71fa0148baf1cc469ed590d9ada233a9b838e5043a68c7b6f"
+  },
+  "documents": [
+    {
+      "title": "LoRA (machine learning)",
+      "sourceUrl": "https://en.wikipedia.org/wiki/Low-rank_adaptation",
+      "sourceName": "Wikipedia",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Wikipedia contributors, \"LoRA (machine learning)\", Wikipedia, retrieved 2026-12-26",
+      "sourcePath": "heldout/2026-12-26/wikipedia-lora-parameter-efficient-fine-tuning.pdf",
+      "docId": "doc-20261226-024",
+      "markdownSha256": "253d36932832dae76f04e2f44a8328113cf6b1069859f3052589d5a15a8c5473",
+      "pdfSha256": "5463e05b6a7468bcb1bfdd3be19ac58a5328ccc3ae98f0cc062ebc7a404f8bf7",
+      "manifestHash": "sha256:5463e05b6a7468bcb1bfdd3be19ac58a5328ccc3ae98f0cc062ebc7a404f8bf7",
+      "sourceType": "document",
+      "processedBy": "pdf-docling-processor+docling-markdown-formatter",
+      "canonicalFormat": "doclang",
+      "doclangKey": "knowledge/doc-20261226-024/doclang.dclg.xml",
+      "collection": "engineer-knowledge-eval"
+    },
+    {
+      "title": "Mixture of experts",
+      "sourceUrl": "https://en.wikipedia.org/wiki/Mixture_of_experts",
+      "sourceName": "Wikipedia",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Wikipedia contributors, \"Mixture of experts\", Wikipedia, retrieved 2026-12-26",
+      "sourcePath": "heldout/2026-12-26/wikipedia-mixture-of-experts.pdf",
+      "docId": "doc-20261226-025",
+      "markdownSha256": "c7bf28c7062005fba1bed32d525d5493f75c4c094faecd6d4b9d33d4d9ea4ac1",
+      "pdfSha256": "9f3ad8fbc1da2a6a588623ce3ec9fd38231164af6caf37eb612a114794dc9969",
+      "manifestHash": "sha256:9f3ad8fbc1da2a6a588623ce3ec9fd38231164af6caf37eb612a114794dc9969",
+      "sourceType": "document",
+      "processedBy": "pdf-docling-processor+docling-markdown-formatter",
+      "canonicalFormat": "doclang",
+      "doclangKey": "knowledge/doc-20261226-025/doclang.dclg.xml",
+      "collection": "engineer-knowledge-eval"
+    },
+    {
+      "title": "Data parallelism",
+      "sourceUrl": "https://en.wikipedia.org/wiki/Data_parallelism",
+      "sourceName": "Wikipedia",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Wikipedia contributors, \"Data parallelism\", Wikipedia, retrieved 2026-12-26",
+      "sourcePath": "heldout/2026-12-26/wikipedia-data-parallelism.pdf",
+      "docId": "doc-20261226-026",
+      "markdownSha256": "208a40f4abcaed6cb4063107c978a9dd284aa364241aa630410229c2e5778b9a",
+      "pdfSha256": "c33b8439946f4d1ae21dc322467258d394abebeeafc50665c7c5187c639a9481",
+      "manifestHash": "sha256:c33b8439946f4d1ae21dc322467258d394abebeeafc50665c7c5187c639a9481",
+      "sourceType": "document",
+      "processedBy": "pdf-docling-processor+docling-markdown-formatter",
+      "canonicalFormat": "doclang",
+      "doclangKey": "knowledge/doc-20261226-026/doclang.dclg.xml",
+      "collection": "engineer-knowledge-eval"
+    },
+    {
+      "title": "Vector database",
+      "sourceUrl": "https://en.wikipedia.org/wiki/Vector_database",
+      "sourceName": "Wikipedia",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Wikipedia contributors, \"Vector database\", Wikipedia, retrieved 2026-12-26",
+      "sourcePath": "heldout/2026-12-26/wikipedia-vector-database.pdf",
+      "docId": "doc-20261226-027",
+      "markdownSha256": "41e8db93673702265e6e6fd72008c484c545d2cd592e96f54c8f85659adb5891",
+      "pdfSha256": "e687e7802952e8c556d5f57903de99937a13adac96f9e897628fe07b00536908",
+      "manifestHash": "sha256:e687e7802952e8c556d5f57903de99937a13adac96f9e897628fe07b00536908",
+      "sourceType": "document",
+      "processedBy": "pdf-docling-processor+docling-markdown-formatter",
+      "canonicalFormat": "doclang",
+      "doclangKey": "knowledge/doc-20261226-027/doclang.dclg.xml",
+      "collection": "engineer-knowledge-eval"
+    }
+  ],
+  "notes": [
+    "The four PDFs were generated locally from Wikipedia plaintext extracts converted to simple HTML and printed with headless Chrome; the original extracts, HTML and PDFs remain under var/docling-smoke/heldout-551/.",
+    "All four documents were uploaded only to engineer-knowledge-eval and then converted by Docling to DocLang v0.11; each is a member only of engineer-knowledge-eval."
+  ]
+}

@@ -11,8 +11,20 @@
     "meanCoverage": 0.15046269519953728,
     "meanHallucinationRate": 0.974386222787224,
     "scoresByVariant": {
-      "auto": { "meanFidelity": 0.23406681395299248, "meanCoverage": 0.016666666666666666, "meanHallucinationRate": 1, "count": 4, "representation": "doclang" },
-      "graph_context": { "meanFidelity": 0.2566050337512747, "meanCoverage": 0.2842587237324079, "meanHallucinationRate": 0.9487724455744477, "count": 4, "representation": "doclang" }
+      "auto": {
+        "meanFidelity": 0.23406681395299248,
+        "meanCoverage": 0.016666666666666666,
+        "meanHallucinationRate": 1,
+        "count": 4,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.2566050337512747,
+        "meanCoverage": 0.2842587237324079,
+        "meanHallucinationRate": 0.9487724455744477,
+        "count": 4,
+        "representation": "doclang"
+      }
     }
   },
   "fresh": [
@@ -27,8 +39,20 @@
       "meanCoverage": 0.13204164256795836,
       "meanHallucinationRate": 0.9548181114551084,
       "scoresByVariant": {
-        "auto": { "meanFidelity": 0.23429093201105292, "meanCoverage": 0.016666666666666666, "meanHallucinationRate": 1, "count": 4, "representation": "doclang" },
-        "graph_context": { "meanFidelity": 0.25961204689960155, "meanCoverage": 0.24741661846925003, "meanHallucinationRate": 0.9096362229102167, "count": 4, "representation": "doclang" }
+        "auto": {
+          "meanFidelity": 0.23429093201105292,
+          "meanCoverage": 0.016666666666666666,
+          "meanHallucinationRate": 1,
+          "count": 4,
+          "representation": "doclang"
+        },
+        "graph_context": {
+          "meanFidelity": 0.25961204689960155,
+          "meanCoverage": 0.24741661846925003,
+          "meanHallucinationRate": 0.9096362229102167,
+          "count": 4,
+          "representation": "doclang"
+        }
       }
     },
     {
@@ -42,14 +66,58 @@
       "meanCoverage": 0.1653749759012917,
       "meanHallucinationRate": 0.9676221166892809,
       "scoresByVariant": {
-        "auto": { "meanFidelity": 0.19495322867969125, "meanCoverage": 0.016666666666666666, "meanHallucinationRate": 1, "count": 4, "representation": "doclang" },
-        "graph_context": { "meanFidelity": 0.2657906134256339, "meanCoverage": 0.3140832851359167, "meanHallucinationRate": 0.9352442333785618, "count": 4, "representation": "doclang" }
+        "auto": {
+          "meanFidelity": 0.19495322867969125,
+          "meanCoverage": 0.016666666666666666,
+          "meanHallucinationRate": 1,
+          "count": 4,
+          "representation": "doclang"
+        },
+        "graph_context": {
+          "meanFidelity": 0.2657906134256339,
+          "meanCoverage": 0.3140832851359167,
+          "meanHallucinationRate": 0.9352442333785618,
+          "count": 4,
+          "representation": "doclang"
+        }
       }
     }
   ],
   "notes": [
     "Both fresh runs use the same 8 tests (4 per arm) over the same 2 held-out documents; testSetDigest 7b71036a564da7ee319a3c83aeb1be85fa168b7e6c0795ac6b68c3aa4b8419aa differs from stale 7296ca85725269c0be056abbc152392b879402c008f623295132edf3a278475d because graph_context prompts include the snapshot identity.",
     "Graph-context fidelity improved in both fresh runs over stale; coverage and hallucination shifted in opposite directions between runs, and the auto arm varied substantially, consistent with only 4 tests per arm and temperature 0.1.",
-    "No new held-out documents were added; this is a fresh snapshot evaluation of the same two-document held-out set, not a larger recall benchmark."
-  ]
+    "No new held-out documents were added; this is a fresh snapshot evaluation of the same two-document held-out set, not a larger recall benchmark.",
+    "Expanded held-out evaluation (#551) adds four genuinely new DocLang-backed documents, producing 24 tests over 6 documents (12 per arm). It is a larger, different test set from the 8-test/2-document snapshot runs, so cross-set fidelity differences are not an apples-to-apples graph-quality comparison; within the expanded set graph_context improves fidelity/coverage and lowers hallucination versus auto."
+  ],
+  "expanded": {
+    "resultId": "recall-my4t4s9d",
+    "snapshotId": "snap:9d6b7e57c7047e7b",
+    "timestamp": "2026-12-26T19:23:26.353Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "distinctDocuments": 6,
+    "testSetDigest": "8b8e082291d325274b29272a7be8d9a91eb1501d80c215686c3e23f8911f359c",
+    "meanFidelity": 0.2172429432773353,
+    "meanTokenOverlap": 0.12084062677257272,
+    "meanCoverage": 0.21944290802649935,
+    "meanHallucinationRate": 0.9522145351917968,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.2021287685311859,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.23235711802348472,
+        "meanCoverage": 0.31246520364167424,
+        "meanHallucinationRate": 0.9234579417746699,
+        "count": 12,
+        "representation": "doclang"
+      }
+    },
+    "heldOutExcludedFromTraining": true,
+    "evidenceValidation": "passed (tools/validate-graph-eval-evidence.mjs exit 0; snapshot snap:9d6b7e57c7047e7b)"
+  }
 }
