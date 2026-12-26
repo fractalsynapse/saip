@@ -9,17 +9,17 @@ Documents submitted through the inference gateway's Data API feed SAIP's trainin
 
 | Format | Extension | Max Size | Notes |
 |--------|-----------|----------|-------|
-| Plain/text/config | `.txt`, `.text`, `.log`, `.rst`, `.json`, `.jsonl`, `.yaml`, `.yml`, `.toml`, `.ini`, `.lock`, dotfiles, etc. | 10 MB | Core JSONL plus `@saip/knowledge-parsers` extension parsers; plain text and logs use `plain-text-processor` even when Docling is configured |
-| Docling document formats | `.pdf`, `.docx`/`.doc`/`.rtf`/`.odt`, `.pptx`/`.ppt`/`.odp`, `.xlsx`/`.xls`/`.ods`, `.html`/`.htm`/`.xhtml`, `.mhtml`, `.md`, `.adoc`, `.csv`, images, `.tex`, `.vtt`, `.epub`, `.eml`/`.msg`, iWork, audio/video, and the explicit XML/Docling suffixes | 10 MB uploads; source `max_file_bytes` for imports | When `SAIP_DOCLING_BASE_URL` is configured, Docling takes precedence for every format the pinned runtime supports (layout-aware Markdown, tables, formulas, figures, captions and assets); fails visibly if Docling is unavailable. Without a Docling URL, non-PDF formats use local parsers while PDFs fail visibly |
-| Markdown | `.md`, `.mdx` | 10 MB | Local Markdown processor when Docling is not configured (frontmatter stripped; headings/links graph-indexed); Docling first when configured |
-| Source code | `.py`, `.ts`, `.tsx`, `.js`, `.mjs`, `.rs`, `.go`, `.sh`, `.sql`, `.tf`, `.astro`, etc. | 10 MB | Language auto-detected; code symbols/imports graph-indexed; local processor |
-| Markup | `.html`, `.xml`, `.css`, `.scss`, `.less` | 10 MB | HTML is claimed by Docling when configured; XML/CSS markup uses the local parser; preserved text plus parsed href/src links |
-| Images | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.avif`, `.svg` | 10 MB | Docling image conversion when configured; otherwise bytes preserved as assets, SVG markup also retained as text |
-| Repository fallback | any tracked file | 10 MB | Readable text retained; other binary bytes preserved as assets |
+| Plain/text/config | `.txt`, `.text`, `.log`, `.rst`, `.json`, `.jsonl`, `.yaml`, `.yml`, `.toml`, `.ini`, `.lock`, dotfiles, etc. | 50 MB | Core JSONL plus `@saip/knowledge-parsers` extension parsers; plain text and logs use `plain-text-processor` even when Docling is configured |
+| Docling document formats | `.pdf`, `.docx`/`.doc`/`.rtf`/`.odt`, `.pptx`/`.ppt`/`.odp`, `.xlsx`/`.xls`/`.ods`, `.html`/`.htm`/`.xhtml`, `.mhtml`, `.md`, `.adoc`, `.csv`, images, `.tex`, `.vtt`, `.epub`, `.eml`/`.msg`, iWork, audio/video, and the explicit XML/Docling suffixes | 50 MB uploads; source `max_file_bytes` for imports | When `SAIP_DOCLING_BASE_URL` is configured, Docling takes precedence for every format the pinned runtime supports (layout-aware Markdown, tables, formulas, figures, captions and assets); fails visibly if Docling is unavailable. Without a Docling URL, non-PDF formats use local parsers while PDFs fail visibly |
+| Markdown | `.md`, `.mdx` | 50 MB | Local Markdown processor when Docling is not configured (frontmatter stripped; headings/links graph-indexed); Docling first when configured |
+| Source code | `.py`, `.ts`, `.tsx`, `.js`, `.mjs`, `.rs`, `.go`, `.sh`, `.sql`, `.tf`, `.astro`, etc. | 50 MB | Language auto-detected; code symbols/imports graph-indexed; local processor |
+| Markup | `.html`, `.xml`, `.css`, `.scss`, `.less` | 50 MB | HTML is claimed by Docling when configured; XML/CSS markup uses the local parser; preserved text plus parsed href/src links |
+| Images | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.avif`, `.svg` | 50 MB | Docling image conversion when configured; otherwise bytes preserved as assets, SVG markup also retained as text |
+| Repository fallback | any tracked file | 50 MB | Readable text retained; other binary bytes preserved as assets |
 
 Generic `.json`, `.xml` and `.tar.gz` containers are ambiguous for Docling and stay with the local parsers; use an explicit Docling suffix such as `.docling.json`, `.jats`/`.nxml`, `.xbrl`, `.dclg`/`.dclg.xml`, `.uspto.xml`, `.mets.tar.gz` or `.wiki.gz` to route those formats to Docling. Plain text and log files (`.txt`, `.text`, `.log`) are deliberately excluded from Docling and use the local plain-text parser.
 
-All formats share a single 10 MB size limit (`MAX_BYTES` in `data-documents.ts`). Text can be sent
+All formats share a single 50 MB size limit (`MAX_BYTES` in `data-documents.ts`). Text can be sent
 as JSON; binary formats such as PDF and DOCX must be sent as `multipart/form-data` so their bytes are
 kept verbatim rather than decoded and re-encoded as text.
 
