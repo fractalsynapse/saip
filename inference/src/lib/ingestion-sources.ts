@@ -58,7 +58,7 @@ export interface IngestionSourceConfig {
   name: string
   /** File extensions to include (e.g. ['.md', '.ts']). Undefined = all text files. */
   allowedExtensions?: string[]
-  /** Maximum file size in bytes. Files exceeding this are skipped. Default: 10 MB. */
+  /** Maximum file size in bytes. Files exceeding this are skipped. Default: 50 MB. */
   maxFileSize?: number
   /** Branch or tag to clone. Omitted uses the remote's default branch. */
   ref?: string
@@ -79,8 +79,8 @@ export interface IngestionSource {
   receive?(payload: unknown): Promise<DocumentBatch>
 }
 
-/** Default max file size: 10 MB, matching MAX_BYTES in data-documents.ts. */
-const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024
+/** Default max file size: 50 MB, matching MAX_BYTES in data-documents.ts. */
+const DEFAULT_MAX_FILE_SIZE = 50 * 1024 * 1024
 
 /** Extensions included when no explicit filter is set. Binary document processors handle PDF/DOCX. */
 const DEFAULT_INGEST_EXTENSIONS = new Set([
