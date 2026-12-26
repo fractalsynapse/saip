@@ -148,6 +148,10 @@ Collection sync is the maintenance boundary for imported knowledge:
   graph and reports `parse_jobs` plus cleanup/removal counts.
 - A parser upgrade or routing change is picked up on the next sync; the `backfill-*` commands remain
   explicit repair tools rather than the normal maintenance path.
+- `saip docs repair <collection>` retries local errors without contacting sources: retained
+  rejection payloads (oversized uploads and over-limit arxiv PDFs) are re-ingested from their
+  stored bytes, stale or failed parse jobs are requeued and drained, and the collection graph is
+  rebuilt. Successful rejections are marked repaired and their retained copy is removed.
 
 Run a collection sync with `saip docs sync <collection...>` or
 `POST /v1/data/collections/<name>/sync`.

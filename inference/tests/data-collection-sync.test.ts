@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { describe, it, expect, afterEach } from 'vitest'
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -289,6 +290,55 @@ describe('Git collection sync', () => {
     expect(second).toHaveProperty('status', 200)
     expect(secondReport).toMatchObject({ ingested: 0, duplicates: 2 })
     expect(secondReport.parse_jobs).toMatchObject({ queued: 0, processed: 0, failed: 0 })
+  })
+
+  it('repairs retained rejections locally and requeues stale parse jobs without a source sync', async () => {
+    const storage = new MemoryStorage()
+    const { app } = await bootAuthed({ configPath: configWithGitCollection(), storage })
+    installGitStub()
+    expect((await app.request('/v1/data/collections/synced-knowledge/sync', { method: 'POST' })).status).toBe(200)
+    const firstIndex = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    const mainEntry = Object.values(firstIndex.documents).find((doc: any) => doc.source === 'synced-knowledge-0/src/main.ts') as any
+    const structure = JSON.parse((await storage.get(`knowledge/${mainEntry.id}/structure.json`))!)
+    structure.parser_version = 'heuristic-legacy'
+    await storage.put(`knowledge/${mainEntry.id}/structure.json`, JSON.stringify(structure, null, 2))
+
+    const bytes = new TextEncoder().encode('# Recovered book\n\nRepaired from retained bytes.\n')
+    const hash = 'sha256:' + createHash('sha256').update(bytes).digest('hex')
+    const rejectedId = hash.slice('sha256:'.length)
+    const sourceKey = `knowledge/_rejected/${rejectedId}/source.md`
+    const manifestKey = `knowledge/_rejected/${rejectedId}/manifest.json`
+    await storage.put(sourceKey, bytes)
+    await storage.put(manifestKey, JSON.stringify({
+      hash, source: 'books/recovered.md', source_type: 'document', ext: '.md', size_bytes: bytes.length,
+      tags: ['book'], collection: 'synced-knowledge', origin: 'upload',
+      error: { code: 'too_large', message: 'old limit' }, bytes_retained: true, source_key: sourceKey,
+      rejected_at: new Date().toISOString(),
+    }))
+
+    const repair = await app.request('/v1/data/collections/synced-knowledge/repair', { method: 'POST' })
+    expect(repair.status).toBe(200)
+    const report = await repair.json()
+    expect(report.rejected).toMatchObject({ repaired: 1, failed: 0, skipped: 0 })
+    expect(report.rejected.items[0]).toMatchObject({ source: 'books/recovered.md', status: 'repaired' })
+    expect(report.parse_jobs.failed).toBe(0)
+    expect(report.parse_jobs.parsed).toBeGreaterThanOrEqual(1)
+
+    const repairedIndex = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    const recovered = Object.values(repairedIndex.documents).find((doc: any) => doc.source === 'books/recovered.md') as any
+    expect(recovered).toBeTruthy()
+    expect(Buffer.from(await storage.getBytes(recovered.source_key)!).equals(Buffer.from(bytes))).toBe(true)
+    const repairedStructure = JSON.parse((await storage.get(`knowledge/${mainEntry.id}/structure.json`))!)
+    expect(repairedStructure.parser_version).toContain('tree-sitter-wasms')
+    const rejectedManifest = JSON.parse((await storage.get(manifestKey))!)
+    expect(rejectedManifest).toMatchObject({ repaired_document_id: recovered.id, bytes_retained: false })
+    expect(rejectedManifest.source_key).toBeUndefined()
+    expect(rejectedManifest.repaired_at).toBeTruthy()
+    expect(await storage.get(sourceKey)).toBeUndefined()
+
+    const again = await app.request('/v1/data/collections/synced-knowledge/repair', { method: 'POST' })
+    const againReport = await again.json()
+    expect(againReport.rejected).toMatchObject({ repaired: 0, failed: 0, skipped: 1 })
   })
 
   it('removes legacy uncollected documents and unreferenced assets automatically', async () => {

@@ -17,6 +17,7 @@ import {
   type ArxivConfig,
   type DocumentBatch,
   type IngestionSourceConfig,
+  type RejectedDocument,
 } from '../lib/ingestion-sources.js'
 import {
   knowledgeCollectionInputDigest,
@@ -279,6 +280,8 @@ interface RejectedDocumentRecord {
   bytes_retained: boolean
   source_key?: string
   rejected_at: string
+  repaired_at?: string
+  repaired_document_id?: string
 }
 
 interface CollectionSourceSyncResult {
@@ -324,6 +327,18 @@ interface CollectionSyncReport {
   removed?: number
   cleanup?: { legacy_removed: number; orphan_assets_removed: number; orphan_objects_removed: number }
   parse_jobs?: { queued: number; processed: number; parsed: number; noop: number; failed: number }
+}
+
+interface CollectionRepairReport {
+  collection: string
+  rejected: {
+    repaired: number
+    failed: number
+    skipped: number
+    items: Array<{ manifest_key: string; source: string; status: 'repaired' | 'failed' | 'skipped'; code?: string; message?: string; document_id?: string }>
+  }
+  parse_jobs: NonNullable<CollectionSyncReport['parse_jobs']>
+  cleanup: NonNullable<CollectionSyncReport['cleanup']>
 }
 
 const MAX_BYTES = 50 * 1024 * 1024 // 50 MB upload guard
@@ -392,6 +407,7 @@ export class DataDocumentsService extends Service {
     this.app.get('/v1/data/collections/:name/status', (c) => this.collectionStatus(c))
     this.app.get('/v1/data/collections/:name/graph', (c) => this.collectionGraph(c))
     this.app.post('/v1/data/collections/:name/sync', (c) => this.syncCollection(c))
+    this.app.post('/v1/data/collections/:name/repair', (c) => this.repairCollection(c))
     if (this.cfg.authMiddleware) (this.app as any).get('/v1/data/graph', this.cfg.authMiddleware, (c: any) => this.unifiedGraph(c))
     else this.app.get('/v1/data/graph', (c) => this.unifiedGraph(c))
     this.app.get('/v1/data/graph/status', (c) => this.unifiedGraphStatusRoute(c))
@@ -925,7 +941,7 @@ export class DataDocumentsService extends Service {
     const hash = 'sha256:' + createHash('sha256').update(input.content).digest('hex')
     if (input.content.byteLength > (input.max_bytes ?? MAX_BYTES)) {
       const message = 'document exceeds size limit'
-      const rejection = await this.recordRejection(input, meta, hash, { code: 'too_large', message }, undefined, false)
+      const rejection = await this.recordRejection(input, meta, hash, { code: 'too_large', message }, undefined, true)
       return { ok: false, error: { code: 'too_large', message, rejection }, status: 413 }
     }
     if (input.origin === 'upload' && collectionDefinition) {
@@ -1378,6 +1394,25 @@ export class DataDocumentsService extends Service {
     await this.deleteDocumentObjects(id)
     delete index.documents[id]
     return 'deleted'
+  }
+
+  /** Retire an abstract fallback once the full-text PDF for the same arxiv id is stored. */
+  private async retireAbstractFallbacks(
+    collectionName: string,
+    entry: DocIndexEntry,
+    index: { documents: Record<string, DocIndexEntry> },
+  ): Promise<void> {
+    if (!entry.tags?.includes('fulltext:pdf')) return
+    const arxivId = entry.tags.find((tag) => tag.startsWith('arxiv-id:'))
+    if (!arxivId) return
+    for (const [id, other] of Object.entries(index.documents)) {
+      if (id === entry.id) continue
+      if (other.collections?.includes(collectionName)
+        && other.tags?.includes('fulltext:abstract-fallback')
+        && other.tags?.includes(arxivId)) {
+        await this.retireDocumentFromCollection(id, collectionName, index)
+      }
+    }
   }
 
   private async pruneGitSourceDocuments(
@@ -2289,6 +2324,104 @@ export class DataDocumentsService extends Service {
     }
   }
 
+
+  /**
+   * Local maintenance: retry retained rejections and stale/failed parse jobs using stored bytes,
+   * without touching sources, cursors or source state.
+   */
+  async repairKnowledgeCollection(name: string): Promise<CollectionRepairReport> {
+    const collection = this.knowledgeCollections.get(name)
+    if (!collection) throw Object.assign(new Error(`unknown collection: ${name}`), { code: 'not_found' })
+    if (this.syncing.has(name)) throw Object.assign(new Error(`sync already running for collection: ${name}`), { code: 'sync_in_progress' })
+    this.syncing.add(name)
+    try {
+      const before = await readCollectionInputSnapshot(this.cfg.storage, name)
+      const batch: IngestionBatch = { index: await this.readIndex(), changed: new Map() }
+      const items: CollectionRepairReport['rejected']['items'] = []
+      const completed: Array<{ manifest_key: string; source_key: string; record: RejectedDocumentRecord; document_id: string }> = []
+      let repaired = 0
+      let failed = 0
+      let skipped = 0
+      const manifestKeys = (await this.cfg.storage.list('knowledge/_rejected/')).filter((key) => key.endsWith('/manifest.json'))
+      for (const manifestKey of manifestKeys) {
+        const raw = await this.cfg.storage.get(manifestKey)
+        if (!raw) continue
+        let record: RejectedDocumentRecord
+        try { record = JSON.parse(raw) as RejectedDocumentRecord } catch { continue }
+        if (record.collection !== name) continue
+        if (record.repaired_at || !record.bytes_retained || !record.source_key) {
+          skipped += 1
+          items.push({ manifest_key: manifestKey, source: record.source, status: 'skipped' })
+          continue
+        }
+        const bytes = await this.cfg.storage.getBytes(record.source_key)
+        if (!bytes) {
+          failed += 1
+          items.push({ manifest_key: manifestKey, source: record.source, status: 'failed', code: 'source_missing' })
+          continue
+        }
+        const result = await this.ingestDocument({
+          source: record.source,
+          source_type: record.source_type,
+          content: new Uint8Array(bytes),
+          collection: name,
+          origin: record.origin,
+          ...(record.tags?.length ? { tags: record.tags } : {}),
+          ...(record.license ? { license: record.license } : {}),
+          ...(record.source_revision ? { revision: record.source_revision } : {}),
+        }, batch)
+        if (result.ok) {
+          repaired += 1
+          completed.push({ manifest_key: manifestKey, source_key: record.source_key, record, document_id: result.entry.id })
+          await this.retireAbstractFallbacks(name, result.entry, batch.index)
+          items.push({ manifest_key: manifestKey, source: record.source, status: 'repaired', document_id: result.entry.id })
+        } else {
+          failed += 1
+          items.push({
+            manifest_key: manifestKey, source: record.source, status: 'failed',
+            code: result.error.code, message: result.error.message,
+          })
+        }
+      }
+      const report: CollectionSyncReport = {
+        collection: name, sources: [], ingested: repaired, duplicates: 0, failed,
+      }
+      await this.finalizeCollectionMutation(name, batch, report, 'local_repair')
+      for (const done of completed) {
+        const updated: RejectedDocumentRecord = {
+          ...done.record,
+          repaired_at: new Date().toISOString(),
+          repaired_document_id: done.document_id,
+          bytes_retained: false,
+        }
+        delete updated.source_key
+        await this.cfg.storage.put(done.manifest_key, JSON.stringify(updated, null, 2))
+        await this.cfg.storage.delete(done.source_key)
+      }
+      try {
+        const digest = await knowledgeCollectionInputDigest(this.cfg.storage, name)
+        const updated = await updateCollectionInputSnapshot(this.cfg.storage, {
+          collection: name, kind: collection.kind, reason: 'local_repair', digest,
+        })
+        if (!before || before.digest !== updated.snapshot.digest) {
+          await markCollectionDirty(this.cfg.storage, {
+            collection: name, kind: collection.kind, reason: 'local_repair', snapshot_id: updated.snapshot.id,
+          })
+        }
+      } catch (error) {
+        process.stderr.write(`[saip-inference] WARNING: could not record collection ${name} repair snapshot: ${(error as Error).message}\n`)
+      }
+      return {
+        collection: name,
+        rejected: { repaired, failed, skipped, items },
+        parse_jobs: report.parse_jobs ?? { queued: 0, processed: 0, parsed: 0, noop: 0, failed: 0 },
+        cleanup: report.cleanup ?? { legacy_removed: 0, orphan_assets_removed: 0, orphan_objects_removed: 0 },
+      }
+    } finally {
+      this.syncing.delete(name)
+    }
+  }
+
   private async syncCollection(c: any) {
     const name = c.req.param('name')
     const sourceTypes = typeof c.req.query?.('source_types') === 'string'
@@ -2296,6 +2429,17 @@ export class DataDocumentsService extends Service {
       : undefined
     try {
       return c.json(await this.syncKnowledgeCollection(name, sourceTypes?.length ? { sourceTypes } : {}))
+    } catch (error: any) {
+      if (error?.code === 'not_found') return c.json({ error: { message: error.message, code: 'not_found' } }, 404)
+      if (error?.code === 'sync_in_progress') return c.json({ error: { message: error.message, code: 'sync_in_progress' } }, 409)
+      throw error
+    }
+  }
+
+  private async repairCollection(c: any) {
+    const name = c.req.param('name')
+    try {
+      return c.json(await this.repairKnowledgeCollection(name))
     } catch (error: any) {
       if (error?.code === 'not_found') return c.json({ error: { message: error.message, code: 'not_found' } }, 404)
       if (error?.code === 'sync_in_progress') return c.json({ error: { message: error.message, code: 'sync_in_progress' } }, 409)
@@ -2511,6 +2655,29 @@ export class DataDocumentsService extends Service {
     return result
   }
 
+  private async recordRejectedSourcePayload(
+    collectionName: string,
+    rejected: RejectedDocument,
+  ): Promise<IngestRejectionRef> {
+    const meta: ProcessMeta = {
+      sourceType: rejected.source_type as ProcessMeta['sourceType'],
+      ext: this.extOf(rejected.source),
+      source: rejected.source,
+      ...(this.cfg.env ? { env: this.cfg.env } : {}),
+    }
+    const hash = 'sha256:' + createHash('sha256').update(rejected.content).digest('hex')
+    const input: IngestInput = {
+      source: rejected.source,
+      source_type: rejected.source_type,
+      content: rejected.content,
+      tags: rejected.tags,
+      collection: collectionName,
+      origin: 'source',
+      ...(rejected.revision ? { revision: rejected.revision } : {}),
+    }
+    return this.recordRejection(input, meta, hash, rejected.error, undefined, true)
+  }
+
   private async syncArxivSource(
     collection: CollectionDefinition,
     source: ArxivCollectionSource,
@@ -2586,11 +2753,26 @@ export class DataDocumentsService extends Service {
         searchResult.fetched = batch.documents.length + (batch.alreadyPresent ?? 0)
         searchResult.duplicates += batch.alreadyPresent ?? 0
         if (batch.totalResults !== undefined) searchResult.total_results = batch.totalResults
+        const rejectionKeys = new Map<string, string>()
+        for (const rejected of batch.rejected ?? []) {
+          try {
+            const rejection = await this.recordRejectedSourcePayload(collection.name, rejected)
+            if (rejection.manifest_key) rejectionKeys.set(rejected.source, rejection.manifest_key)
+          } catch (error) {
+            searchResult.errors.push({
+              source: rejected.source,
+              code: 'rejection_record_failed',
+              message: error instanceof Error ? error.message : String(error),
+            })
+          }
+        }
         for (const error of batch.errors ?? []) {
+          const rejectionKey = error.source ? rejectionKeys.get(error.source) : undefined
           searchResult.errors.push({
             ...(error.source ? { source: error.source } : {}),
             code: error.code,
             message: error.message,
+            ...(rejectionKey ? { rejection_key: rejectionKey } : {}),
           })
         }
         const cursor = [fromDate, batch.latestPublished]
@@ -2617,10 +2799,10 @@ export class DataDocumentsService extends Service {
                 message: ingested.error.message,
                 ...(ingested.error.rejection?.manifest_key ? { rejection_key: ingested.error.rejection.manifest_key } : {}),
               })
-            } else if (ingested.duplicate) {
-              searchResult.duplicates += 1
             } else {
-              searchResult.ingested += 1
+              if (ingested.duplicate) searchResult.duplicates += 1
+              else searchResult.ingested += 1
+              await this.retireAbstractFallbacks(collection.name, ingested.entry, ingestionBatch.index)
             }
           } catch (error) {
             searchResult.errors.push({ source: doc.source, code: 'ingest_failed', message: (error as Error).message })

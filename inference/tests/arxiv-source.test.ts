@@ -245,5 +245,12 @@ describe('arxivSource — poll with mocked fetch', () => {
     expect(batch.documents.every((doc) => doc.tags.includes('fulltext:abstract-fallback'))).toBe(true)
     expect(batch.errors).toHaveLength(2)
     expect(batch.errors?.[0]).toMatchObject({ code: 'pdf_too_large', source: 'full-papers/2401.12345v1.pdf' })
+    expect(batch.rejected).toHaveLength(2)
+    for (const rejected of batch.rejected ?? []) {
+      expect(rejected.source).toMatch(/\.pdf$/)
+      expect(rejected.tags).toContain('fulltext:pdf')
+      expect(rejected.error.code).toBe('pdf_too_large')
+      expect(Buffer.from(rejected.content).equals(pdf)).toBe(true)
+    }
   })
 })

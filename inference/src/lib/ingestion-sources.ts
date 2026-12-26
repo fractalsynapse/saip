@@ -28,6 +28,16 @@ export interface IngestedDocument {
   revision?: string
 }
 
+/** A payload rejected at acquisition (for example an over-limit PDF) kept for local repair. */
+export interface RejectedDocument {
+  source: string
+  source_type: 'document' | 'repository' | 'dataset'
+  content: Uint8Array
+  tags: string[]
+  revision?: string
+  error: { code: string; message: string }
+}
+
 /** Result of an ingestion source poll. */
 export interface DocumentBatch {
   /** Source name that produced this batch. */
@@ -36,6 +46,8 @@ export interface DocumentBatch {
   timestamp: string
   /** Documents extracted from the source. */
   documents: IngestedDocument[]
+  /** Rejected payload bytes retained for local repair instead of discarded. */
+  rejected?: RejectedDocument[]
   /** Files skipped due to size/extension filters. */
   skipped?: Array<{ path: string; reason: string }>
   /** Git commit SHA at time of clone (for incremental updates). */
@@ -372,6 +384,7 @@ export const arxivSource: IngestionSource = {
     }
     const maxPdfBytes = cfg.maxFileSize ?? DEFAULT_MAX_FILE_SIZE
     const pdfDelay = cfg.pdfRequestDelayMs ?? 0
+    const rejected: RejectedDocument[] = []
     let alreadyPresent = 0
     let downloads = 0
     for (let i = 0; i < papers.length; i++) {
@@ -389,25 +402,38 @@ export const arxivSource: IngestionSource = {
       if (downloads > 0 && pdfDelay > 0) await wait(pdfDelay)
       downloads += 1
       let failureCode = 'pdf_fetch_failed'
+      let fetchedBytes: Uint8Array | undefined
+      let failureMessage = ''
       try {
         const response = await fetch(pdfUrl)
         if (!response.ok) throw new Error(`arxiv PDF returned ${response.status}: ${response.statusText}`)
-        const bytes = new Uint8Array(await response.arrayBuffer())
-        if (!looksLikePdf(bytes)) throw new Error('arxiv PDF response was not a PDF')
-        if (bytes.byteLength > maxPdfBytes) {
+        fetchedBytes = new Uint8Array(await response.arrayBuffer())
+        if (!looksLikePdf(fetchedBytes)) throw new Error('arxiv PDF response was not a PDF')
+        if (fetchedBytes.byteLength > maxPdfBytes) {
           failureCode = 'pdf_too_large'
-          throw new Error(`arxiv PDF is ${bytes.byteLength} bytes, exceeding limit ${maxPdfBytes}`)
+          throw new Error(`arxiv PDF is ${fetchedBytes.byteLength} bytes, exceeding limit ${maxPdfBytes}`)
         }
         documents.push({
           source: pdfSource,
           source_type: 'document',
-          content: bytes,
+          content: fetchedBytes,
           revision: paper.id,
           tags: arxivTags(cfg, paper, ['fulltext:pdf']),
         })
         continue
       } catch (error) {
-        errors.push({ source: pdfSource, code: failureCode, message: (error as Error).message })
+        failureMessage = (error as Error).message
+        errors.push({ source: pdfSource, code: failureCode, message: failureMessage })
+        if (failureCode === 'pdf_too_large' && fetchedBytes) {
+          rejected.push({
+            source: pdfSource,
+            source_type: 'document',
+            content: fetchedBytes,
+            revision: paper.id,
+            tags: arxivTags(cfg, paper, ['fulltext:pdf']),
+            error: { code: failureCode, message: failureMessage },
+          })
+        }
         documents.push(arxivAbstractDocument(cfg, paper, ['fulltext:abstract-fallback']))
       }
     }
@@ -422,6 +448,7 @@ export const arxivSource: IngestionSource = {
       source: cfg.name,
       timestamp: new Date().toISOString(),
       documents,
+      ...(rejected.length ? { rejected } : {}),
       ...(latestPublished ? { latestPublished } : {}),
       ...(totalResults !== undefined ? { totalResults } : {}),
       ...(alreadyPresent > 0 ? { alreadyPresent } : {}),
