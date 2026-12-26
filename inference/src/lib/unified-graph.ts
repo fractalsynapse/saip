@@ -17,7 +17,7 @@ import type {
   KnowledgeGraphObservation,
   KnowledgeGraphLink,
 } from '@saip/shared'
-import { adaptDocLang, type DocLangAsset } from './doclang-graph.js'
+import { adaptDocLang, type DocLangAsset, type DocLangTableProjection } from './doclang-graph.js'
 import { adaptAstGraph } from './ast-graph.js'
 import { createResolver, resolveGraphLink, type ResolutionDocument, type ResolutionExport } from './graph-resolution.js'
 import { canonicalExternalIdentity, stableEdgeId, stableNodeId } from './graph-identity.js'
@@ -28,6 +28,8 @@ import type { GraphDocumentEntry } from './collection-graph.js'
 export interface UnifiedGraphBuildOptions {
   /** Collections to project; defaults to every collection named by the supplied entries. */
   collections?: string[]
+  /** Table projection for DocLang documents: compact (default) or expanded row/cell nodes. */
+  tableProjection?: DocLangTableProjection
   /** Fixed timestamp for deterministic tests/reruns. */
   now?: Date
   /** Previous materialized graph whose observations can seed adapter reuse (#506). */
@@ -90,7 +92,7 @@ function edgeTypeForLink(link: Pick<KnowledgeGraphLink, 'kind' | 'syntax'>): Kno
 }
 
 /** Bump when the DocLang adapter's emitted nodes/links change so incremental reuse re-runs it. */
-const DOCLANG_ADAPTER_VERSION = 'phase3'
+const DOCLANG_ADAPTER_VERSION = 'phase3b'
 
 function observationId(collection: string, docId: string, adapter: 'doclang' | 'code-ast', contentHash: string | undefined, parserVersion: string | undefined): string {
   const content = (contentHash ?? 'nohash').replace(/^sha256:/, '').slice(0, 12)
@@ -162,14 +164,14 @@ function normalizedAssets(context: DocContext): Array<Record<string, string>> {
   }))
 }
 
-function contextFingerprint(adapter: 'doclang' | 'code-ast', collection: string, context: DocContext, contentHash: string | undefined, parserVersion: string | undefined): string {
+function contextFingerprint(adapter: 'doclang' | 'code-ast', collection: string, context: DocContext, contentHash: string | undefined, parserVersion: string | undefined, tableProjection?: DocLangTableProjection): string {
   return sha256(JSON.stringify({
     version: 1, adapter, collection, document_id: context.entry.id, source: context.entry.source,
     ...(context.ext ? { ext: context.ext } : {}),
     ...(context.hash ? { document_hash: context.hash } : {}),
     ...(contentHash ? { content_hash: contentHash } : {}),
     ...(parserVersion ? { parser_version: parserVersion } : {}),
-    ...(adapter === 'doclang' ? { assets: normalizedAssets(context) } : {}),
+    ...(adapter === 'doclang' ? { assets: normalizedAssets(context), table_projection: tableProjection ?? 'compact' } : {}),
   }))
 }
 
@@ -287,6 +289,7 @@ export async function buildUnifiedKnowledgeGraph(
   options: UnifiedGraphBuildOptions = {},
 ): Promise<KnowledgeGraph> {
   const now = options.now ?? new Date()
+  const tableProjection: DocLangTableProjection = options.tableProjection === 'expanded' ? 'expanded' : 'compact'
   const selectedCollections = [...new Set(options.collections ?? entries.flatMap((entry) => entry.collections ?? []))].sort()
   const selected = new Set(selectedCollections)
   const members = entries.filter((entry) => (entry.collections ?? []).some((collection) => selected.has(collection)))
@@ -384,7 +387,7 @@ export async function buildUnifiedKnowledgeGraph(
       const cachedByCollection = new Map<string, AdapterFacts & { fingerprint: string }>()
       let needsAdapt = !reuse || context.doclangManifestMismatch === true
       for (const collection of docCollections) {
-        const fingerprint = contextFingerprint('doclang', collection, context, context.doclangHash, `doclang@${context.doclangVersion ?? '0.11'}+${DOCLANG_ADAPTER_VERSION}`)
+        const fingerprint = contextFingerprint('doclang', collection, context, context.doclangHash, `doclang@${context.doclangVersion ?? '0.11'}+${DOCLANG_ADAPTER_VERSION}`, tableProjection)
         fingerprintByCollection.set(collection, fingerprint)
         const prior = previousObservations.get(previousObservationKey(collection, entry.id, 'doclang'))
         const cached = reuse && previous && prior ? cachedAdapterFacts(previous, prior, context) : undefined
@@ -395,9 +398,9 @@ export async function buildUnifiedKnowledgeGraph(
         await loadDoclang(storage, context)
         if (context.doclang !== undefined) {
           const parserVersion = `doclang@${context.doclangVersion ?? '0.11'}+${DOCLANG_ADAPTER_VERSION}`
-          for (const collection of docCollections) fingerprintByCollection.set(collection, contextFingerprint('doclang', collection, context, context.doclangHash, parserVersion))
+          for (const collection of docCollections) fingerprintByCollection.set(collection, contextFingerprint('doclang', collection, context, context.doclangHash, parserVersion, tableProjection))
           options.onAdapter?.({ adapter: 'doclang', documentId: entry.id })
-          const adapted = adaptDocLang({ id: entry.id, source: entry.source, ...(context.ext ? { ext: context.ext } : {}), ...(context.hash ? { hash: context.hash } : {}) }, context.doclang, context.assets)
+          const adapted = adaptDocLang({ id: entry.id, source: entry.source, ...(context.ext ? { ext: context.ext } : {}), ...(context.hash ? { hash: context.hash } : {}) }, context.doclang, context.assets, { tableProjection })
           plan.doclang = { fingerprintByCollection, facts: { ...adapted, parserVersion, contentHash: context.doclangHash }, cachedByCollection: new Map() }
         }
       } else {

@@ -1,0 +1,53 @@
+<!-- Phase 3 follow-up identifier fixture: real DocLang reference entries from doc-20261222-001/002/011/015/1443 covering DOI/arXiv URL, identifier and extraction-damaged spacing variants. -->
+<doclang version="0.11">
+<heading level="2">References</heading>
+<text>
+    <location value="60"/>
+    <location value="102"/>
+    <location value="453"/>
+    <location value="123"/>
+    Lary, D. J., Remer, L. A., MacNeill, D., Roscoe, B., and Paradise, S.: Machine Learning and Bias Correction of MODIS Aerosol Optical Depth, IEEE Geoscience and Remote Sensing Letters, 6, 694-698, https://doi.org/ 10.1109/LGRS.2009.2023605, 2009.
+  </text>
+<text>
+    <location value="51"/>
+    <location value="387"/>
+    <location value="476"/>
+    <location value="408"/>
+    Reid, T.R., Harrison, J.P.: Automated tracing of rock mass discontinuities from digital images. International Journal of Rock Mechanics and Mining Sciences 34 (3-4), 256-125619 (1997) https://doi.org/10.1016/S1365-1609(97) 00281-5
+  </text>
+<text>
+    <location value="51"/>
+    <location value="386"/>
+    <location value="476"/>
+    <location value="399"/>
+    Caesar, H., Ujlings, J., Ferrari, V.: COCO-Stuff: Thinking and Stuff Classes in Context. arXiv (2016). https://doi. org/10.48550/ARXIV.1612.03716
+  </text>
+<text>
+    <location value="51"/>
+    <location value="358"/>
+    <location value="476"/>
+    <location value="378"/>
+    Cords, M., Omran, M., Ramos, S., Rehfeld, T., Enzweiler, M., Benenson, R., Franke, U., Roth, S., Schiele, B.: The Cityscapes Dataset for Semantic Urban Scene Understanding. arXiv (2016). https://doi.org/10.48550/ARXIV. 1604.01685
+  </text>
+<text>
+    <location value="42"/>
+    <location value="326"/>
+    <location value="235"/>
+    <location value="359"/>
+    Dosovitskiy, A., Beyer, L., Kolesnikov, A., et al. 2021, An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale, https://arxiv.org/abs/2010.11929
+  </text>
+<text>
+    <location value="80"/>
+    <location value="341"/>
+    <location value="437"/>
+    <location value="357"/>
+    [19] S. L. Brunton, M. Budišić, E. Kaiser, and J. N. Kutz. Modern koopman theory for dynamical systems. 2021. URL http://arxiv.org/abs/2102.12086.
+  </text>
+<text>
+    <location value="59"/>
+    <location value="310"/>
+    <location value="440"/>
+    <location value="328"/>
+    <![CDATA[[22] S. Franco, A. Hanany, K. D. Kennaway, D. Vegh, and B. Wecht, "Brane dimers and quiver gauge theories," JHEP 01 (2006) 096, arXiv:hep-th/0504110.]]>
+  </text>
+</doclang>

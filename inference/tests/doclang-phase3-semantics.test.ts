@@ -9,15 +9,24 @@ import type { GraphDocumentEntry } from '../src/lib/collection-graph.js'
 
 const fixture = (name: string): string => readFileSync(fileURLToPath(new URL(`./fixtures/doclang/${name}`, import.meta.url)), 'utf8')
 
-async function materializeFixture(id: string, name: string): Promise<KnowledgeGraph> {
-  const storage = new MemoryStorage()
+async function materializeOnStorage(
+  storage: MemoryStorage, id: string, name: string, options: { tableProjection?: 'compact' | 'expanded' } = {},
+): Promise<KnowledgeGraph> {
   const source = `fixtures/${name}`
   const ext = '.xml'
   await storage.put(`knowledge/${id}/manifest.json`, JSON.stringify({
     id, source, ext, hash: `h-${id}`, assets: [], doclang_key: `knowledge/${id}/doclang.dclg.xml`,
   }))
   await storage.put(`knowledge/${id}/doclang.dclg.xml`, fixture(name))
-  return materializeUnifiedKnowledgeGraph(storage, [{ id, source, ext, hash: `h-${id}`, collections: ['g'], assets: [] }], { now: new Date('2026-01-01T00:00:00Z') })
+  return materializeUnifiedKnowledgeGraph(storage, [{ id, source, ext, hash: `h-${id}`, collections: ['g'], assets: [] }], {
+    now: new Date('2026-01-01T00:00:00Z'), ...options,
+  })
+}
+
+async function materializeFixture(
+  id: string, name: string, options: { tableProjection?: 'compact' | 'expanded' } = {},
+): Promise<KnowledgeGraph> {
+  return materializeOnStorage(new MemoryStorage(), id, name, options)
 }
 
 function noGatedEdges(graph: KnowledgeGraph) {
@@ -38,7 +47,7 @@ describe('Phase 3 DocLang citations, equations and tables (#555)', () => {
 
     const graph = await materializeFixture('cites', 'phase3-citations.xml')
     noGatedEdges(graph)
-    expect(graph.observations.find((observation) => observation.adapter === 'doclang')?.parser_version).toContain('+phase3')
+    expect(graph.observations.find((observation) => observation.adapter === 'doclang')?.parser_version).toContain('+phase3b')
     expect(graph.nodes.some((node) => node.type === 'reference' && node.attributes?.role === 'reference-entry')).toBe(true)
     expect(graph.nodes.some((node) => node.type === 'reference' && node.attributes?.role === 'citation-occurrence')).toBe(true)
 
@@ -98,15 +107,70 @@ describe('Phase 3 DocLang citations, equations and tables (#555)', () => {
     expect((graph.pending_links ?? []).some((pending) => pending.code === 'equation_label_not_found')).toBe(true)
   })
 
-  it('projects real DocLang tables into contained row and cell nodes with markers and coordinates', async () => {
-    const graph = await materializeFixture('tables', 'phase3-tables.xml')
+  it('resolves unique numeric citations and gates unmatched or duplicate reference numbers', async () => {
+    const graph = await materializeFixture('numeric', 'phase3b-numeric-citations.xml')
     noGatedEdges(graph)
-    const tables = graph.nodes.filter((node) => node.type === 'table')
-    const rows = graph.nodes.filter((node) => node.type === 'table_row')
-    const cells = graph.nodes.filter((node) => node.type === 'table_cell')
+    expect(graph.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'cites', to: 'arxiv:2603.09868', resolution: 'external', rule: 'citation-arxiv' }),
+    ]))
+    expect(graph.edges.filter((edge) => edge.type === 'cites' && edge.to === 'arxiv:2603.09868').length).toBeGreaterThanOrEqual(2)
+    const ambiguous = graph.diagnostics.filter((diagnostic) => diagnostic.code === 'ambiguous_citation' && diagnostic.link?.label === '[47]')
+    expect(ambiguous.length).toBeGreaterThan(0)
+    for (const diagnostic of ambiguous) {
+      expect(diagnostic.resolution).toBe('ambiguous')
+      expect(diagnostic.candidates).toHaveLength(2)
+      expect(new Set(diagnostic.candidates).size).toBe(2)
+      expect(graph.edges.some((edge) => edge.from === diagnostic.source_node && edge.type === 'cites')).toBe(false)
+    }
+    const unmatched = graph.diagnostics.find((diagnostic) => diagnostic.code === 'citation_unmatched' && diagnostic.link?.label === '[31]')
+    expect(unmatched).toMatchObject({ resolution: 'unresolved', link: { kind: 'citation', target: '[31]' } })
+    expect(graph.edges.some((edge) => edge.from === unmatched?.source_node && edge.type === 'cites')).toBe(false)
+    expect((graph.pending_links ?? []).some((pending) => pending.code === 'ambiguous_citation' && pending.resolution === 'ambiguous')).toBe(true)
+    expect((graph.pending_links ?? []).some((pending) => pending.code === 'citation_unmatched' && pending.resolution === 'unresolved')).toBe(true)
+  })
+
+  it('extracts canonical DOI/arXiv targets from real reference URL and identifier variants', async () => {
+    const graph = await materializeFixture('identifiers', 'phase3b-identifier-variants.xml')
+    noGatedEdges(graph)
+    const expected = [
+      'doi:10.1109/lgrs.2009.2023605',
+      'doi:10.1016/s1365-1609(97)00281-5',
+      'arxiv:1612.03716',
+      'arxiv:1604.01685',
+      'arxiv:2010.11929',
+      'arxiv:2102.12086',
+      'arxiv:hep-th/0504110',
+    ]
+    const ids = graph.nodes.filter((node) => node.type === 'external').map((node) => node.id)
+    expect(ids).toEqual(expect.arrayContaining(expected))
+    const cited = graph.edges.filter((edge) => edge.type === 'cites' && edge.resolution === 'external')
+    expect(cited).toEqual(expect.arrayContaining(expected.map((to) => expect.objectContaining({ to }))))
+    expect(graph.nodes.some((node) => node.id.startsWith('external:'))).toBe(false)
+  })
+
+  it('defaults tables to compact attributes+summary and materializes rows/cells only when expanded is requested', async () => {
+    const compact = await materializeFixture('tables-compact', 'phase3-tables.xml')
+    noGatedEdges(compact)
+    expect(compact.nodes.some((node) => node.type === 'table_row' || node.type === 'table_cell')).toBe(false)
+    const compactTables = compact.nodes.filter((node) => node.type === 'table')
+    expect(compactTables.length).toBe(2)
+    for (const table of compactTables) {
+      expect(table.attributes?.projection).toBe('compact')
+      expect(table.attributes?.rows).toBeGreaterThan(0)
+      expect(table.attributes?.columns).toBeGreaterThan(0)
+      expect(table.attributes?.summary).toMatchObject({ rows: table.attributes?.rows, columns: table.attributes?.columns })
+      expect(table.attributes?.summary?.markers).toEqual(expect.arrayContaining(['ched', 'fcel']))
+      expect(table.attributes?.summary?.cell_count).toBeGreaterThan(0)
+    }
+
+    const expanded = await materializeFixture('tables-expanded', 'phase3-tables.xml', { tableProjection: 'expanded' })
+    noGatedEdges(expanded)
+    const tables = expanded.nodes.filter((node) => node.type === 'table')
+    const rows = expanded.nodes.filter((node) => node.type === 'table_row')
+    const cells = expanded.nodes.filter((node) => node.type === 'table_cell')
     expect(tables.length).toBe(2)
-    expect(rows.length).toBeGreaterThan(0)
-    expect(cells.length).toBeGreaterThan(rows.length)
+    expect(rows.length).toBe(29)
+    expect(cells.length).toBe(196)
     expect(cells.some((cell) => cell.attributes?.marker === 'ched' && cell.attributes?.header === true)).toBe(true)
     expect(cells.some((cell) => cell.attributes?.marker === 'lcel' && cell.attributes?.continuation === true)).toBe(true)
     expect(cells.some((cell) => cell.attributes?.marker === 'srow')).toBe(true)
@@ -118,8 +182,20 @@ describe('Phase 3 DocLang citations, equations and tables (#555)', () => {
       expect(cell.attributes?.column).toBeTypeOf('number')
     }
     for (const table of tables) {
+      expect(table.attributes?.projection).toBe('expanded')
       expect(table.attributes?.rows).toBeGreaterThan(0)
       expect(table.attributes?.columns).toBeGreaterThan(0)
+      expect(table.attributes?.summary?.cell_count).toBeGreaterThan(0)
     }
+  })
+
+  it('lets a consumer switch projection modes on the same storage and drop expanded row/cell nodes', async () => {
+    const storage = new MemoryStorage()
+    const expanded = await materializeOnStorage(storage, 'switch', 'phase3-tables.xml', { tableProjection: 'expanded' })
+    expect(expanded.nodes.some((node) => node.type === 'table_cell')).toBe(true)
+    const compact = await materializeOnStorage(storage, 'switch', 'phase3-tables.xml', { tableProjection: 'compact' })
+    expect(compact.nodes.some((node) => node.type === 'table_row' || node.type === 'table_cell')).toBe(false)
+    expect(compact.nodes.filter((node) => node.type === 'table').every((table) => table.attributes?.projection === 'compact')).toBe(true)
+    noGatedEdges(compact)
   })
 })
