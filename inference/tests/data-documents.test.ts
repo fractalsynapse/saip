@@ -426,7 +426,7 @@ describe('Data API documents — binary uploads and rejections (#422)', () => {
 
   it('records an oversized upload as a metadata-only rejection', async () => {
     const { app, storage } = await boot()
-    const huge = new Uint8Array(10 * 1024 * 1024 + 1)
+    const huge = new Uint8Array(50 * 1024 * 1024 + 1)
     const form = new FormData()
     form.append('source', 'docs/huge.pdf')
     form.append('source_type', 'document')

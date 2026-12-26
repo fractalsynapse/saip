@@ -79,7 +79,7 @@ esac
 
 const BIG_GIT_STUB = GIT_STUB.replace(
   'printf \'export function synced() { return true }\\n\' > "$last/src/main.ts"\n',
-  'printf \'export function synced() { return true }\\n\' > "$last/src/main.ts"\n    head -c 10485761 /dev/zero | tr "\\0" "a" > "$last/big.txt"\n',
+  'printf \'export function synced() { return true }\\n\' > "$last/src/main.ts"\n    head -c 52428801 /dev/zero | tr "\\0" "a" > "$last/big.txt"\n',
 ).replace('binary.bin\\n', 'big.txt\\nbinary.bin\\n')
 
 const BIG_GIT_COLLECTION_YAML = `
@@ -89,7 +89,7 @@ collections:
     sources:
       - type: git
         url: https://example.test/big.git
-        max_file_bytes: 12900000
+        max_file_bytes: 60000000
 `
 
 const GIT_COLLECTION_YAML = `
@@ -199,7 +199,7 @@ describe('Git collection sync', () => {
     const entries = await Promise.all(docManifests.map(async (k) => JSON.parse((await storage.get(k))!)))
     const big = entries.find((d: any) => d.source?.endsWith('/big.txt')) as any
     expect(big).toBeDefined()
-    expect(big.size_bytes).toBe(10485761)
+    expect(big.size_bytes).toBe(52428801)
   })
 
   it('returns 404 for an unknown collection and 200 with no sources for an uploads-only collection', async () => {
