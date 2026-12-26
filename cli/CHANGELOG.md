@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- **Opt-in expanded graph table projection (#557).** `saip docs graph --rebuild --table-projection compact|expanded` selects compact table attributes+summary (default) or expanded `table_row`/`table_cell` nodes; the API rebuild body accepts `tableProjection` with the same values.
 - **Graph status reports gated link counts (#545).** `saip docs graph` and `saip docs graph --rebuild` report unresolved and ambiguous diagnostic counts alongside pending links and diagnostics.
 - **`saip collections` (#543).** Added list/remove-source/merge operations with dry-run default, `--apply`, `--json`, YAML comment preservation and inference-side layout migration.
 - **`saip docs repair` (#539).** Retries retained rejection payloads and stale/failed parse jobs locally for named knowledge collections without fetching sources.

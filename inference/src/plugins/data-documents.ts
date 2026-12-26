@@ -2196,7 +2196,7 @@ export class DataDocumentsService extends Service {
   /** Materialize the unified DocLang + AST graph across knowledge collections (#506). */
   async rebuildUnifiedGraph(
     collections?: string[],
-    options: { snapshot?: boolean } = {},
+    options: { snapshot?: boolean; tableProjection?: 'compact' | 'expanded' } = {},
   ): Promise<KnowledgeGraph> {
     const selected = collections?.length
       ? [...new Set(collections)]
@@ -2208,7 +2208,11 @@ export class DataDocumentsService extends Service {
     return materializeUnifiedKnowledgeGraph(
       this.cfg.storage,
       Object.values(index.documents) as GraphDocumentEntry[],
-      { collections: selected.sort(), ...(options.snapshot !== undefined ? { snapshot: options.snapshot } : {}) },
+      {
+        collections: selected.sort(),
+        ...(options.snapshot !== undefined ? { snapshot: options.snapshot } : {}),
+        ...(options.tableProjection ? { tableProjection: options.tableProjection } : {}),
+      },
     )
   }
 
@@ -2261,8 +2265,15 @@ export class DataDocumentsService extends Service {
     let body: any = {}
     try { body = await c.req.json() } catch { body = {} }
     const collections = Array.isArray(body?.collections) ? body.collections.map(String) : undefined
+    const tableProjection = body?.tableProjection
+    if (tableProjection !== undefined && tableProjection !== 'compact' && tableProjection !== 'expanded') {
+      return c.json({ error: { code: 'graph_rebuild_failed', message: 'tableProjection must be "compact" or "expanded"' } }, 400)
+    }
     try {
-      const graph = await this.rebuildUnifiedGraph(collections, { ...(body?.snapshot !== undefined ? { snapshot: body.snapshot !== false } : {}) })
+      const graph = await this.rebuildUnifiedGraph(collections, {
+        ...(body?.snapshot !== undefined ? { snapshot: body.snapshot !== false } : {}),
+        ...(tableProjection ? { tableProjection } : {}),
+      })
       return c.json({ snapshot_id: graph.snapshot_id, previous_snapshot_id: graph.previous_snapshot_id, summary: graph.summary, generated_at: graph.generated_at })
     } catch (error) {
       return c.json({ error: { code: 'graph_rebuild_failed', message: (error as Error).message } }, 400)

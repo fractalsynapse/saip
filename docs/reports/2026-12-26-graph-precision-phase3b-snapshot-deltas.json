@@ -1,0 +1,448 @@
+{
+  "issue": 557,
+  "baseline_snapshot_id": "snap:fa6ced24dcf798ad",
+  "current_snapshot_id": "snap:d72124492d8b9b25",
+  "previous_snapshot_id": "snap:fa6ced24dcf798ad",
+  "summaryDelta": {
+    "nodes": -182105,
+    "edges": -181918,
+    "diagnostics": -138
+  },
+  "before": {
+    "snapshot_id": "snap:fa6ced24dcf798ad",
+    "generated_at": "2026-12-26T20:27:51.911Z",
+    "summary": {
+      "collections": 3,
+      "documents": 1301,
+      "observations": 1286,
+      "doclang_observations": 454,
+      "ast_observations": 832,
+      "nodes": 452936,
+      "edges": 508215,
+      "assets": 3213,
+      "diagnostics": 82517
+    },
+    "collections": [
+      "engineer-knowledge-eval",
+      "fractalsynapse-projects",
+      "machine-learning"
+    ],
+    "nodeTypes": {
+      "external": 2475,
+      "document": 1301,
+      "code": 438,
+      "heading": 11533,
+      "paragraph": 49725,
+      "table_cell": 157409,
+      "table_row": 24916,
+      "table": 2310,
+      "reference": 115213,
+      "asset": 3213,
+      "figure": 3216,
+      "formula": 72297,
+      "const": 1279,
+      "function": 3146,
+      "method": 3429,
+      "interface": 730,
+      "class": 149,
+      "type": 157
+    },
+    "edgeStatus": {
+      "declared": 452372,
+      "resolved": 48964,
+      "external": 6879
+    },
+    "edgeRule": {
+      "none": 452372,
+      "markdown-relative": 127,
+      "ts-relative": 4294,
+      "citation-doi": 1847,
+      "call-local": 18504,
+      "type-import-binding": 4180,
+      "type-local": 4278,
+      "call-variable-type": 2466,
+      "call-import-binding": 11490,
+      "call-local-qualified": 794,
+      "equation-label": 1043,
+      "external-ts-package": 2246,
+      "citation-arxiv": 1731,
+      "citation-url": 962,
+      "workspace-package": 649,
+      "call-symbol": 894,
+      "ts-export": 80,
+      "call-qualified-binding": 114,
+      "type-symbol": 38,
+      "call-member-imported": 8,
+      "external-url": 93,
+      "markdown-root-fallback": 4,
+      "python-package-suffix": 1
+    },
+    "edgeRuleResolution": {
+      "none|declared": 452372,
+      "markdown-relative|resolved": 127,
+      "ts-relative|resolved": 4294,
+      "citation-doi|external": 1847,
+      "call-local|resolved": 18504,
+      "type-import-binding|resolved": 4180,
+      "type-local|resolved": 4278,
+      "call-variable-type|resolved": 2466,
+      "call-import-binding|resolved": 11490,
+      "call-local-qualified|resolved": 794,
+      "equation-label|resolved": 1043,
+      "external-ts-package|external": 2246,
+      "citation-arxiv|external": 1731,
+      "citation-url|external": 962,
+      "workspace-package|resolved": 649,
+      "call-symbol|resolved": 894,
+      "ts-export|resolved": 80,
+      "call-qualified-binding|resolved": 114,
+      "type-symbol|resolved": 38,
+      "call-member-imported|resolved": 8,
+      "external-url|external": 93,
+      "markdown-root-fallback|resolved": 4,
+      "python-package-suffix|resolved": 1
+    },
+    "edgeTypes": {
+      "contains": 425965,
+      "references": 25640,
+      "imports": 11229,
+      "cites": 4540,
+      "calls": 34270,
+      "asset": 6425,
+      "implements": 118,
+      "extends": 28
+    },
+    "diagnosticCodes": {
+      "markdown_target_not_found": 115,
+      "missing_link_target": 10,
+      "call_target_not_found": 59922,
+      "ambiguous_call_target": 779,
+      "ast_syntax_error": 13,
+      "type_target_not_found": 3714,
+      "imported_symbol_not_found": 277,
+      "module_not_found": 5,
+      "ambiguous_type_target": 5,
+      "python_module_not_found": 47,
+      "bash_source_not_found": 2,
+      "citation_unmatched": 10854,
+      "ambiguous_citation": 1386,
+      "citation_identifier_missing": 5213,
+      "equation_label_not_found": 157,
+      "ambiguous_equation_reference": 18
+    },
+    "diagnosticResolutions": {
+      "unresolved": 80316,
+      "ambiguous": 2188,
+      "none": 13
+    },
+    "externalSchemes": {
+      "arxiv": 887,
+      "doi": 971,
+      "npm": 65,
+      "url": 552
+    },
+    "pending_links": 28758,
+    "referenceEntries": 9428,
+    "citationOccurrences": 15674,
+    "formulas": 72297,
+    "tombstones": 175998
+  },
+  "after": {
+    "snapshot_id": "snap:d72124492d8b9b25",
+    "generated_at": "2026-12-26T21:47:31.439Z",
+    "summary": {
+      "collections": 3,
+      "documents": 1301,
+      "observations": 1286,
+      "doclang_observations": 454,
+      "ast_observations": 832,
+      "nodes": 270831,
+      "edges": 326297,
+      "assets": 3213,
+      "diagnostics": 82379
+    },
+    "collections": [
+      "engineer-knowledge-eval",
+      "fractalsynapse-projects",
+      "machine-learning"
+    ],
+    "nodeTypes": {
+      "external": 2586,
+      "document": 1301,
+      "code": 438,
+      "heading": 11533,
+      "paragraph": 49725,
+      "table": 2310,
+      "reference": 115322,
+      "asset": 3213,
+      "figure": 3216,
+      "formula": 72297,
+      "const": 1279,
+      "function": 3146,
+      "method": 3429,
+      "interface": 730,
+      "class": 149,
+      "type": 157
+    },
+    "edgeStatus": {
+      "declared": 270156,
+      "resolved": 48961,
+      "external": 7180
+    },
+    "edgeRule": {
+      "none": 270156,
+      "markdown-relative": 127,
+      "ts-relative": 4294,
+      "citation-doi": 2188,
+      "call-local": 18504,
+      "type-import-binding": 4180,
+      "type-local": 4278,
+      "call-variable-type": 2466,
+      "call-import-binding": 11490,
+      "call-local-qualified": 794,
+      "equation-label": 1040,
+      "external-ts-package": 2246,
+      "citation-arxiv": 1815,
+      "workspace-package": 649,
+      "call-symbol": 894,
+      "ts-export": 80,
+      "call-qualified-binding": 114,
+      "citation-url": 838,
+      "type-symbol": 38,
+      "call-member-imported": 8,
+      "external-url": 93,
+      "markdown-root-fallback": 4,
+      "python-package-suffix": 1
+    },
+    "edgeRuleResolution": {
+      "none|declared": 270156,
+      "markdown-relative|resolved": 127,
+      "ts-relative|resolved": 4294,
+      "citation-doi|external": 2188,
+      "call-local|resolved": 18504,
+      "type-import-binding|resolved": 4180,
+      "type-local|resolved": 4278,
+      "call-variable-type|resolved": 2466,
+      "call-import-binding|resolved": 11490,
+      "call-local-qualified|resolved": 794,
+      "equation-label|resolved": 1040,
+      "external-ts-package|external": 2246,
+      "citation-arxiv|external": 1815,
+      "workspace-package|resolved": 649,
+      "call-symbol|resolved": 894,
+      "ts-export|resolved": 80,
+      "call-qualified-binding|resolved": 114,
+      "citation-url|external": 838,
+      "type-symbol|resolved": 38,
+      "call-member-imported|resolved": 8,
+      "external-url|external": 93,
+      "markdown-root-fallback|resolved": 4,
+      "python-package-suffix|resolved": 1
+    },
+    "edgeTypes": {
+      "contains": 243640,
+      "references": 25746,
+      "imports": 11229,
+      "cites": 4841,
+      "calls": 34270,
+      "asset": 6425,
+      "implements": 118,
+      "extends": 28
+    },
+    "diagnosticCodes": {
+      "markdown_target_not_found": 115,
+      "missing_link_target": 10,
+      "call_target_not_found": 59922,
+      "ambiguous_call_target": 779,
+      "ast_syntax_error": 13,
+      "type_target_not_found": 3714,
+      "imported_symbol_not_found": 277,
+      "module_not_found": 5,
+      "ambiguous_type_target": 5,
+      "python_module_not_found": 47,
+      "bash_source_not_found": 2,
+      "citation_unmatched": 10957,
+      "ambiguous_citation": 988,
+      "citation_identifier_missing": 5370,
+      "equation_label_not_found": 157,
+      "ambiguous_equation_reference": 18
+    },
+    "diagnosticResolutions": {
+      "unresolved": 80576,
+      "ambiguous": 1790,
+      "none": 13
+    },
+    "externalSchemes": {
+      "arxiv": 910,
+      "doi": 1085,
+      "npm": 65,
+      "url": 526
+    },
+    "pending_links": 28623,
+    "referenceEntries": 9428,
+    "citationOccurrences": 15783,
+    "formulas": 72297,
+    "tombstones": 359740
+  },
+  "nodeTypeDelta": {
+    "external": {
+      "before": 2475,
+      "after": 2586,
+      "delta": 111
+    },
+    "reference": {
+      "before": 115213,
+      "after": 115322,
+      "delta": 109
+    },
+    "table_cell": {
+      "before": 157409,
+      "after": 0,
+      "delta": -157409
+    },
+    "table_row": {
+      "before": 24916,
+      "after": 0,
+      "delta": -24916
+    }
+  },
+  "edgeStatusDelta": {
+    "declared": {
+      "before": 452372,
+      "after": 270156,
+      "delta": -182216
+    },
+    "external": {
+      "before": 6879,
+      "after": 7180,
+      "delta": 301
+    },
+    "resolved": {
+      "before": 48964,
+      "after": 48961,
+      "delta": -3
+    }
+  },
+  "edgeRuleDelta": {
+    "citation-arxiv": {
+      "before": 1731,
+      "after": 1815,
+      "delta": 84
+    },
+    "citation-doi": {
+      "before": 1847,
+      "after": 2188,
+      "delta": 341
+    },
+    "citation-url": {
+      "before": 962,
+      "after": 838,
+      "delta": -124
+    },
+    "equation-label": {
+      "before": 1043,
+      "after": 1040,
+      "delta": -3
+    },
+    "none": {
+      "before": 452372,
+      "after": 270156,
+      "delta": -182216
+    }
+  },
+  "edgeRuleResolutionDelta": {
+    "citation-arxiv|external": {
+      "before": 1731,
+      "after": 1815,
+      "delta": 84
+    },
+    "citation-doi|external": {
+      "before": 1847,
+      "after": 2188,
+      "delta": 341
+    },
+    "citation-url|external": {
+      "before": 962,
+      "after": 838,
+      "delta": -124
+    },
+    "equation-label|resolved": {
+      "before": 1043,
+      "after": 1040,
+      "delta": -3
+    },
+    "none|declared": {
+      "before": 452372,
+      "after": 270156,
+      "delta": -182216
+    }
+  },
+  "edgeTypeDelta": {
+    "cites": {
+      "before": 4540,
+      "after": 4841,
+      "delta": 301
+    },
+    "contains": {
+      "before": 425965,
+      "after": 243640,
+      "delta": -182325
+    },
+    "references": {
+      "before": 25640,
+      "after": 25746,
+      "delta": 106
+    }
+  },
+  "diagnosticCodeDelta": {
+    "ambiguous_citation": {
+      "before": 1386,
+      "after": 988,
+      "delta": -398
+    },
+    "citation_identifier_missing": {
+      "before": 5213,
+      "after": 5370,
+      "delta": 157
+    },
+    "citation_unmatched": {
+      "before": 10854,
+      "after": 10957,
+      "delta": 103
+    }
+  },
+  "diagnosticResolutionDelta": {
+    "ambiguous": {
+      "before": 2188,
+      "after": 1790,
+      "delta": -398
+    },
+    "unresolved": {
+      "before": 80316,
+      "after": 80576,
+      "delta": 260
+    }
+  },
+  "externalSchemeDelta": {
+    "arxiv": {
+      "before": 887,
+      "after": 910,
+      "delta": 23
+    },
+    "doi": {
+      "before": 971,
+      "after": 1085,
+      "delta": 114
+    },
+    "url": {
+      "before": 552,
+      "after": 526,
+      "delta": -26
+    }
+  },
+  "pendingDelta": -135,
+  "referenceEntryDelta": 0,
+  "citationOccurrenceDelta": 109,
+  "formulaDelta": 0,
+  "tombstoneDelta": 183742
+}

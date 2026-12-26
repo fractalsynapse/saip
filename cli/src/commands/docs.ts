@@ -121,6 +121,7 @@ const spec: CommandSpec = {
     { flag: '--out <path>', description: 'Write the verification report JSON to this path' },
     { flag: '--enforce', description: 'Exit nonzero when verification leaves unverified members' },
     { flag: '--rebuild', description: 'For graph: materialize/update the unified knowledge graph' },
+    { flag: '--table-projection <compact|expanded>', description: 'For graph rebuild: compact table attributes+summary by default, or expanded table row/cell nodes' },
   ],
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => {
     const ui = (ctx as any).ui
@@ -213,12 +214,18 @@ const spec: CommandSpec = {
     }
     if (action === 'graph') {
       const raw = rawArgs?.length ? rawArgs : [...(positional ?? [])]
-      const parsed = parseProviderArgs(raw, { name: 'graph', options: [{ name: 'rebuild', type: 'boolean' }, { name: 'json', type: 'boolean' }] })
+      const parsed = parseProviderArgs(raw, { name: 'graph', options: [{ name: 'rebuild', type: 'boolean' }, { name: 'json', type: 'boolean' }, { name: 'tableProjection', flag: 'table-projection', type: 'string' }] })
       const collections = parsed.positionals.slice(1)
       const rebuild = parsed.options.rebuild === true || options.rebuild === true
       const json = parsed.options.json === true || options.json === true
+      const tableProjection = parsed.options.tableProjection !== undefined ? String(parsed.options.tableProjection) : undefined
+      if (tableProjection !== undefined && tableProjection !== 'compact' && tableProjection !== 'expanded') {
+        throw new Error('--table-projection must be compact or expanded')
+      }
       if (rebuild) {
-        const graph = await dataDocuments.rebuildUnifiedGraph(collections.length ? collections : undefined)
+        const graph = await dataDocuments.rebuildUnifiedGraph(collections.length ? collections : undefined, {
+          ...(tableProjection ? { tableProjection: tableProjection as 'compact' | 'expanded' } : {}),
+        })
         const unresolvedLinks = graph.diagnostics.filter((diagnostic: KnowledgeGraphDiagnostic) => diagnosticLinkResolution(diagnostic) === 'unresolved').length
         const ambiguousLinks = graph.diagnostics.filter((diagnostic: KnowledgeGraphDiagnostic) => diagnosticLinkResolution(diagnostic) === 'ambiguous').length
         const report = {

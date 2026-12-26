@@ -1,0 +1,59 @@
+<!-- Phase 3 follow-up numeric citation fixture: real DocLang excerpts from doc-20261222-010 (2605.19812v1) and doc-20261222-024 (2611.26412v1). -->
+<doclang version="0.11">
+<heading level="2">
+    <location value="90"/>
+    <location value="399"/>
+    <location value="160"/>
+    <location value="406"/>
+    1 Introduction
+  </heading>
+<text>
+    <location value="90"/>
+    <location value="48"/>
+    <location value="422"/>
+    <location value="125"/>
+    BASE, the baseline FX product configuration, is built using XGBoost, a strong-performing standard in this setting. FLUXtrapation adapts FX into a domain generalization benchmark, ensuring portability of our results to real-world upscaling by using established versions of quality control, preprocessing and evaluation. In contrast to FX, we fix and release the benchmark to enable systematic method comparison, introduce progressively harder extrapolation scenarios, and place explicit emphasis on tail performance. Recent ML-facing resources include the benchmarks datasets of Fortier et al. [94] and Li et al. [131]; these provide useful datasets, but no fixed data splits or evaluation protocol. CarbonBench [196] benchmarks daily fluxes in stratified splits. FLUXtrapation uses hourly data derived from the FX framework, making results more directly transferable to current real-world upscaling. We further consider progressively harder forms of distribution shift and evaluates performance across multiple relevant temporal scales, both of which are not considered by CarbonBench.
+  </text>
+<text>
+    <location value="90"/>
+    <location value="383"/>
+    <location value="422"/>
+    <location value="424"/>
+    Evaluating performance under distribution shift. A single aggregate metric can be insufficient under distribution shift, since degradation can arise from different sources [31]. Aggregate metrics may also hide poor performance on rare but important subpopulations [130]. In spatial and environmental prediction, pooled summaries can obscure substantial variation so evaluation should reflect intended deployment [144, 188]. Our evaluation protocol adapts this perspective to flux prediction by assessing performance across heterogeneous domains and scientifically relevant temporal scales.
+  </text>
+<text>
+    <location value="85"/>
+    <location value="322"/>
+    <location value="438"/>
+    <location value="465"/>
+    One observation, and also specifically highlighted by Rathor and Saxena [125] and Allwyn et al. [4] in their reviews, is that most work is on simulated case studies and only a few show practical real-world implemented results. Nevertheless, notable examples include Y. Zhao et al. [171] who implemented a non-linear MPC in the Hong Kong Zero Carbon Building that optimized the usage of an electric chiller and combined cooling and power unit, considering a stratified chilled water storage tank as thermal energy storage (and thus source of flexibility) and a PV system under a day-ahead pricing mechanism. Viot et al. [159] implemented an MPC in the SYNERGI building of the University of Bordeaux - France, which optimized the Thermally Activated Building Systems and reported significant energy savings (40%) with an improved or equivalent thermal comfort. Arroyo et al. [5] then later compared white-, grey- and black-box modelling paradigms in an MPC based home EMS for the Thermally Activated Building Systems of the Vliet building of the KU Leuven University in Heverlee, Belgium. Elkazaz et al. [47] implemented a two-layer structured EMS in a laboratory based grid-connected microgrid, including a non-controllable load, a solar PV system,
+  </text>
+<heading level="2">
+    <location value="90"/>
+    <location value="160"/>
+    <location value="137"/>
+    <location value="167"/>
+    References
+  </heading>
+<text>
+    <location value="90"/>
+    <location value="195"/>
+    <location value="422"/>
+    <location value="207"/>
+    [196] Rozanov, A., Renganathan, A., Zhang, Y., and Kumar, V. (2026). CarbonBench: A global benchmark for upscaling of carbon fluxes using zero-shot learning. arXiv:2603.09868.
+  </text>
+<text>
+    <location value="90"/>
+    <location value="263"/>
+    <location value="438"/>
+    <location value="318"/>
+    <![CDATA[[47] M. Elkazaz, M. Sumner, and D. Thomas. "Energy Management System for Hybrid PV-wind-battery Microgrid Using Convex Programming, Model Predictive and Rolling Horizon Predictive Control with Experimental Validation". In: International Journal of Electrical Power & Energy Systems 115 (Feb. 2020), p. 105483. issn: 0142-0615. doi: 10.1016/j.ijepes.20 19.105483.]]>
+  </text>
+<text>
+    <location value="85"/>
+    <location value="169"/>
+    <location value="438"/>
+    <location value="205"/>
+    <![CDATA[[47] K. T. Tan, X. Y. Peng, P. L. So, Y. C. Chu, and M. Z. Q. Chen. "Centralized Control for Parallel Operation of Distributed Generation Inverters in Microgrids". In: IEEE Transactions on Smart Grid 3.4 (Dec. 2012), pp. 1977 1987. ISSN: 1949-3061. doi: 10.1109/TSG.2012.2205952.]]>
+  </text>
+</doclang>

@@ -27,6 +27,13 @@ export interface DocLangAsset {
   caption?: string
 }
 
+export type DocLangTableProjection = 'compact' | 'expanded'
+
+export interface DocLangGraphOptions {
+  /** `compact` (default) keeps table attributes + summary; `expanded` also emits table_row/table_cell nodes. */
+  tableProjection?: DocLangTableProjection
+}
+
 interface XmlNode {
   name: string
   attrs: Record<string, string>
@@ -252,13 +259,52 @@ function stripCitationPunctuation(raw: string): string {
 }
 
 function normalizeArxivId(raw: string): string {
-  return raw.trim().replace(/^arxiv:\s*/i, '').replace(/^arXiv\./i, '').replace(/\.pdf$/i, '').replace(/v\d+$/i, '')
+  return raw.trim()
+    .replace(/^arxiv\s*[:.]?\s*/i, '')
+    .replace(/[?#].*$/, '')
+    .replace(/\.pdf$/i, '')
+    .replace(/v\d+$/i, '')
+    .replace(/^\/+|\/+$/g, '')
 }
 
-function normalizeDoi(raw: string): string {
-  const clean = raw.trim().replace(/^doi:\s*/i, '').replace(/[.,;:]+$/, '')
-  if (/^10\.48550\/arXiv\./i.test(clean)) return `arxiv:${normalizeArxivId(clean.slice('10.48550/arXiv.'.length))}`
+function isPlausibleArxivId(value: string): boolean {
+  return /^(?:[a-z-]+(?:\.[A-Za-z]{2})?\/\d{7}|\d{4}\.\d{4,5})$/i.test(value)
+}
+
+function normalizeDoi(raw: string): string | undefined {
+  let clean = raw.trim().replace(/^doi\s*[:=]?\s*/i, '')
+  clean = stripCitationPunctuation(clean).replace(/\s+/g, '')
+  const arxivDoi = /^10\.48550\/arxiv[.:](.+)$/i.exec(clean)
+  if (arxivDoi) {
+    const id = normalizeArxivId(arxivDoi[1])
+    return isPlausibleArxivId(id) ? `arxiv:${id}` : undefined
+  }
+  if (!/^10\.\d{4,9}\/[A-Za-z0-9._;()/:-]+$/.test(clean)) return undefined
+  const suffix = clean.slice(clean.indexOf('/') + 1)
+  if (!suffix || !/[A-Za-z0-9]/.test(suffix) || /[-/._:]$/.test(suffix)) return undefined
   return `doi:${clean.toLowerCase()}`
+}
+
+/** Repair common DocLang/PDF extraction spacing around DOI and arXiv URLs/identifiers. */
+function normalizeCitationSource(text: string): string {
+  let normalized = text
+    .replace(/\b(?:https?:\/\/)?(?:dx\.)?doi\.\s*org\s*\/\s*/gi, 'https://doi.org/')
+    .replace(/\b(?:https?:\/\/)?(?:www\.|export\.)?arxiv\.\s*org\s*\/\s*/gi, 'https://arxiv.org/')
+    .replace(/(10\.48550\/arxiv)\.\s+(\d{4}\.\d{4,5})/gi, '$1.$2')
+  // Join one or more extraction-broken DOI continuations after a hyphen, slash, paren or
+  // arXiv marker; do not join an ordinary trailing word/year after an alphanumeric suffix.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = normalized.replace(
+      /(\b10\.\d{4,9}\/[^\s<>"']*(?:[-/()]|[0-9]))\s+([A-Za-z0-9][A-Za-z0-9._;()/:-]*)/g,
+      (match, prefix: string, continuation: string) => {
+        if (!/\d/.test(continuation) || /^(?:19|20)\d{2}[.,;:]?$/.test(continuation)) return match
+        return `${prefix}${continuation}`
+      },
+    )
+    if (next === normalized) break
+    normalized = next
+  }
+  return normalized
 }
 
 function canonicalCitationUrl(raw: string): string | undefined {
@@ -268,37 +314,40 @@ function canonicalCitationUrl(raw: string): string | undefined {
   try {
     parsed = new URL(url)
     if (!parsed.hostname.includes('.') && parsed.pathname.replace(/\//g, '') === '') return undefined
-    if (/^(?:dx\.)?doi\.org$/i.test(parsed.hostname) && parsed.pathname.replace(/\//g, '') === '') return undefined
-    if (/^arxiv\.org$/i.test(parsed.hostname) && parsed.pathname.replace(/\//g, '') === '') return undefined
+    if (/^(?:dx\.|www\.)?doi\.org$/i.test(parsed.hostname) && parsed.pathname.replace(/\//g, '') === '') return undefined
+    if (/^(?:www\.|export\.)?arxiv\.org$/i.test(parsed.hostname) && parsed.pathname.replace(/\//g, '') === '') return undefined
   } catch { return undefined }
-  const doi = /^https?:\/\/(?:dx\.)?doi\.org\/(10\.\d{4,9}\/.+)$/i.exec(url)
+  const doi = /^https?:\/\/(?:dx\.|www\.)?doi\.org\/(10\.\d{4,9}\/.+)$/i.exec(url)
   if (doi) return normalizeDoi(doi[1])
-  const arxiv = /^https?:\/\/arxiv\.org\/(?:abs|pdf|html)\/(.+)$/i.exec(url)
+  const arxiv = /^https?:\/\/(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf|html)\/(.+)$/i.exec(url)
   if (arxiv) {
-    const id = normalizeArxivId(arxiv[1].replace(/\.pdf$/i, ''))
-    if (/^(?:[a-z-]+(?:\.[A-Za-z]{2})?\/\d{7}|\d{4}\.\d{4,5})$/i.test(id)) return `arxiv:${id}`
+    const id = normalizeArxivId(arxiv[1])
+    if (isPlausibleArxivId(id)) return `arxiv:${id}`
   }
+  if (/^(?:dx\.|www\.)?doi\.org$/i.test(parsed.hostname) || /^(?:www\.|export\.)?arxiv\.org$/i.test(parsed.hostname)) return undefined
   return url
 }
 
 function extractCitationIdentifiers(text: string): string[] {
+  const source = normalizeCitationSource(text)
   const targets = new Set<string>()
-  for (const match of text.matchAll(/https?:\/\/[^\s<>"']+/g)) {
+  for (const match of source.matchAll(/https?:\/\/[^\s<>"']+/g)) {
     const canonical = canonicalCitationUrl(match[0])
     if (canonical) targets.add(canonical)
   }
-  for (const match of text.matchAll(/\b10\.\d{4,9}\/[^\s<>"']+/g)) {
+  for (const match of source.matchAll(/(?:\b(?:doi|DOI)\s*[:=]\s*)?10\.\d{4,9}\/[^\s<>"']+/g)) {
     const canonical = normalizeDoi(match[0])
     if (canonical) targets.add(canonical)
   }
-  for (const match of text.matchAll(/\barXiv(?::|\.)\s*([A-Za-z-]+(?:\.[A-Za-z]{2})?\/\d{7}|\d{4}\.\d{4,5})(v\d+)?/gi)) {
-    targets.add(`arxiv:${normalizeArxivId(match[1])}`)
+  for (const match of source.matchAll(/\barXiv(?:\s*[:.]|\s+)\s*([A-Za-z-]+(?:\.[A-Za-z]{2})?\/\d{7}|\d{4}\.\d{4,5})(?:v\d+)?/gi)) {
+    const id = normalizeArxivId(match[1])
+    if (isPlausibleArxivId(id)) targets.add(`arxiv:${id}`)
   }
   return [...targets].sort()
 }
 
 function referenceSurnames(body: string): string[] {
-  const cleaned = body.replace(/^\s*\[[^\]]+\]\s*/, '').replace(/^\s*\d+[.)]\s+/, '').trim()
+  const cleaned = body.replace(/^\s*\[[^\]]+\]\s*/, '').replace(/^\s*\([^)]+\)\s*/, '').replace(/^\s*\d+[.):]\s+/, '').trim()
   const surnameFirst = /^([A-Z][\p{L}'’\-]+),\s*(?:[A-Z]\.|et\s+al)/u.exec(cleaned)
   if (surnameFirst) return [surnameFirst[1].toLowerCase()]
   const initialsFirst = /^(?:(?:[A-Z]\.\s*)+)([A-Z][\p{L}'’\-]+)/u.exec(cleaned)
@@ -311,9 +360,12 @@ function parseReferenceEntry(raw: string, index: number): ParsedReferenceEntry |
   const text = normalize(raw)
   if (text.length < 25 || /^(?:continued on next page|legend:|source:|note:)/i.test(text)) return undefined
   if (!/[A-Za-z]/.test(text)) return undefined
-  const numeric = /^\s*\[(\d+)\]\s*/.exec(text) ?? /^\s*(\d+)[.)]\s+/.exec(text)
+  const numeric = /^\s*\[(\d+)\]\s*/.exec(text) ?? /^\s*\((\d+)\)\s*/.exec(text) ?? /^\s*(\d+)[.):]\s+/.exec(text)
   const label = numeric?.[1]
-  const body = text.replace(/^\s*\[(\d+)\]\s*/, '').replace(/^\s*(\d+)[.)]\s+/, '')
+  const body = text
+    .replace(/^\s*\[(\d+)\]\s*/, '')
+    .replace(/^\s*\((\d+)\)\s*/, '')
+    .replace(/^\s*(\d+)[.):]\s+/, '')
   const identifiers = extractCitationIdentifiers(body)
   const yearSource = body
     .replace(/https?:\/\/\S+/g, ' ')
@@ -334,10 +386,10 @@ function citationKeyFor(name: string, year: string): string {
 function extractCitationMarkers(text: string, numericLabels: Set<string>): CitationMarker[] {
   const candidates: CitationMarker[] = []
   if (numericLabels.size > 0) {
-    for (const match of text.matchAll(/\[([0-9][0-9\s,–-]*)\]/g)) {
+    for (const match of text.matchAll(/\[([0-9][0-9\s,;–—-]*)\]/g)) {
       const labels: string[] = []
-      for (const part of match[1].split(',').map((item) => item.trim()).filter(Boolean)) {
-        const range = /^(\d+)\s*[-–]\s*(\d+)$/.exec(part)
+      for (const part of match[1].split(/[,;]/).map((item) => item.trim()).filter(Boolean)) {
+        const range = /^(\d+)\s*[-–—]\s*(\d+)$/.exec(part)
         if (range) {
           const start = Number(range[1]); const end = Number(range[2])
           if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && end >= start && end - start <= 50) {
@@ -444,11 +496,27 @@ interface PendingNode extends AdaptedNode {
   _section?: string
 }
 
+function summarizeTableRows(rows: ParsedTableRow[], shape: { rows: number; columns: number }) {
+  const headers = rows[0]?.cells
+    .filter((cell) => cell.marker === 'ched' || cell.marker === 'rhed')
+    .map((cell) => cell.text)
+    .filter(Boolean) ?? []
+  const markers = [...new Set(rows.flatMap((row) => row.cells.map((cell) => cell.marker)))].sort()
+  const cellCount = rows.reduce((sum, row) => sum + row.cells.length, 0)
+  const mergedCells = rows.flatMap((row) => row.cells).filter((cell) => cell.marker === 'lcel' || cell.marker === 'ucel' || cell.marker === 'srow').length
+  return {
+    rows: shape.rows, columns: shape.columns, headers, markers, cell_count: cellCount,
+    ...(mergedCells ? { merged_cells: mergedCells } : {}),
+  }
+}
+
 export function adaptDocLang(
   doc: DocLangDocument,
   xml: string,
   assets: DocLangAsset[] = [],
+  options: DocLangGraphOptions = {},
 ): GraphAdapterResult {
+  const tableProjection: DocLangTableProjection = options.tableProjection === 'expanded' ? 'expanded' : 'compact'
   const root = parseXml(xml)
   const doclang = root.children.find((child) => child.name === 'doclang') ?? root.children.find((child) => child.name !== '#text')
   const nodes: AdaptedNode[] = [adapterNode(doc, 'doc-root', 'document', {
@@ -621,35 +689,48 @@ export function adaptDocLang(
       const body = normalize(textContent(element, { skip: new Set([...METADATA, 'caption']) }))
       const tableKey = caption || body.slice(0, 120)
       const local = stableNodeId('table', `table:${tableKey}`, usedIds)
+      const summary = summarizeTableRows(rows, shape)
       const node = adapterNode(doc, local, 'table', {
         title: caption || body.slice(0, 160), char_range: [element.start, element.end], parent: currentSection.id, children: [],
-        attributes: { rows: shape.rows, columns: shape.columns, ...(caption ? { caption } : {}), ...(body ? { text: body } : {}) },
+        attributes: {
+          rows: shape.rows, columns: shape.columns, projection: tableProjection, summary,
+          ...(caption ? { caption } : {}), ...(body ? { text: body } : {}),
+        },
       })
       nodes.push(node); nodeMap.set(node.id, node); childOf(currentSection, node)
-      rows.forEach((rowInfo, rowIndex) => {
-        const rowLocal = stableNodeId('table_row', `table-row:${local}:${rowIndex}`, usedIds)
-        const rowNode = adapterNode(doc, rowLocal, 'table_row', {
-          title: `Row ${rowIndex + 1}`, char_range: rowInfo.char_range, parent: node.id, children: [],
-          attributes: { row: rowIndex, columns: rowInfo.cells.length },
-        })
-        nodes.push(rowNode); nodeMap.set(rowNode.id, rowNode); childOf(node, rowNode)
-        rowInfo.cells.forEach((cellInfo, columnIndex) => {
-          const cellLocal = stableNodeId('table_cell', `table-cell:${local}:${rowIndex}:${columnIndex}:${cellInfo.marker}`, usedIds)
-          const cellNode = adapterNode(doc, cellLocal, 'table_cell', {
-            title: cellInfo.text.slice(0, 160) || `${cellInfo.marker} r${rowIndex + 1}c${columnIndex + 1}`,
-            char_range: cellInfo.char_range, parent: rowNode.id, children: [],
-            attributes: {
-              marker: cellInfo.marker, row: rowIndex, column: columnIndex,
-              header: cellInfo.marker === 'ched' || cellInfo.marker === 'rhed',
-              ...(cellInfo.text ? { text: cellInfo.text } : {}),
-              ...(cellInfo.marker === 'lcel' || cellInfo.marker === 'ucel' ? { continuation: true } : {}),
-              ...(cellInfo.marker === 'ecel' ? { empty: true } : {}),
-            },
+      if (tableProjection === 'expanded') {
+        rows.forEach((rowInfo, rowIndex) => {
+          const rowLocal = stableNodeId('table_row', `table-row:${local}:${rowIndex}`, usedIds)
+          const rowNode = adapterNode(doc, rowLocal, 'table_row', {
+            title: `Row ${rowIndex + 1}`, char_range: rowInfo.char_range, parent: node.id, children: [],
+            attributes: { row: rowIndex, columns: rowInfo.cells.length },
           })
-          nodes.push(cellNode); nodeMap.set(cellNode.id, cellNode); childOf(rowNode, cellNode)
-          if (cellInfo.citationText) textScopes.push({ node: cellNode, text: cellInfo.citationText, range: cellInfo.char_range })
+          nodes.push(rowNode); nodeMap.set(rowNode.id, rowNode); childOf(node, rowNode)
+          rowInfo.cells.forEach((cellInfo, columnIndex) => {
+            const cellLocal = stableNodeId('table_cell', `table-cell:${local}:${rowIndex}:${columnIndex}:${cellInfo.marker}`, usedIds)
+            const cellNode = adapterNode(doc, cellLocal, 'table_cell', {
+              title: cellInfo.text.slice(0, 160) || `${cellInfo.marker} r${rowIndex + 1}c${columnIndex + 1}`,
+              char_range: cellInfo.char_range, parent: rowNode.id, children: [],
+              attributes: {
+                marker: cellInfo.marker, row: rowIndex, column: columnIndex,
+                header: cellInfo.marker === 'ched' || cellInfo.marker === 'rhed',
+                ...(cellInfo.text ? { text: cellInfo.text } : {}),
+                ...(cellInfo.marker === 'lcel' || cellInfo.marker === 'ucel' ? { continuation: true } : {}),
+                ...(cellInfo.marker === 'ecel' ? { empty: true } : {}),
+              },
+            })
+            nodes.push(cellNode); nodeMap.set(cellNode.id, cellNode); childOf(rowNode, cellNode)
+            if (cellInfo.citationText) textScopes.push({ node: cellNode, text: cellInfo.citationText, range: cellInfo.char_range })
+          })
         })
-      })
+      } else {
+        // Compact projection still scans cell text for citations/equations, anchored on the table node.
+        for (const rowInfo of rows) {
+          for (const cellInfo of rowInfo.cells) {
+            if (cellInfo.citationText) textScopes.push({ node, text: cellInfo.citationText, range: cellInfo.char_range })
+          }
+        }
+      }
       addHrefs(element, node); addFormulas(element, node)
       continue
     }
@@ -719,7 +800,7 @@ export function adaptDocLang(
         if (matches.length > 1) {
           return {
             key, target: pendingTarget(key), syntax: 'ambiguous',
-            candidates: matches.map((entry) => `reference:${entry.label ?? entry.index}`),
+            candidates: matches.map((entry) => entry.node.id),
             canonical: undefined as string | undefined, entryIds: matches.map((entry) => entry.node.id),
           }
         }

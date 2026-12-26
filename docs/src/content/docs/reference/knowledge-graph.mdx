@@ -79,14 +79,17 @@ The DocLang adapter keeps cross-document resolution and gating in the unified bu
 
 - **Citations.** A `References`/`Bibliography` section becomes `reference` nodes with
   `attributes.role: "reference-entry"`, `entry_index`, `text`, parsed `identifiers` and canonical
-  `targets`. In-text citations (`Author et al., year`, `Author and Author, year`, numeric `[n]`
-  markers when reference labels are numeric, and ranges) become `reference` nodes with
-  `attributes.role: "citation-occurrence"`. When a citation matches exactly one reference entry and
-  that entry carries exactly one canonical identifier (arXiv ID, DOI or URL), the adapter emits a
-  `citation` link and the builder publishes a `cites` edge to the canonical `arxiv:`, `doi:` or
-  `url:` external node. Unmatched (`citation_unmatched`), missing-identifier
-  (`citation_identifier_missing`) and ambiguous (`ambiguous_citation`) outcomes stay on the
-  diagnostic and pending-link path with source node, range, rule and candidates; no edge is published.
+  `targets`. Reference-entry numbers are recognized from `[n]`, `(n)` and `n.`/`n:` labels. In-text
+  citations (`Author et al., year`, `Author and Author, year`, numeric bracket `[n]` markers,
+  lists and ranges) become `reference` nodes with `attributes.role: "citation-occurrence"`. A
+  numeric citation resolves only to the corresponding numbered reference entry, and a citation
+  resolves to a canonical `arxiv:`, `doi:` or `url:` external node only when the reference match is
+  unique and the entry carries exactly one canonical identifier. DOI/arXiv extraction repairs common
+  DocLang/PDF spacing around `doi.org`/`arxiv.org` URLs, split DOI continuations, label variants and
+  old-style arXiv IDs; malformed or incomplete identifiers are discarded. Unmatched
+  (`citation_unmatched`), missing-identifier (`citation_identifier_missing`) and ambiguous
+  (`ambiguous_citation`) outcomes—including duplicate reference numbers—stay on the diagnostic and
+  pending-link path with distinct candidates; no edge is published.
 - **Equations.** Top-level DocLang formulas are display formulas (`attributes.display: true`,
   `inline: false`); formulas nested in text/list/table content are inline (`display: false`,
   `inline: true`). Explicit labels from `\tag{…}`, `\label{…}`, attributes or nested `<label>` nodes
@@ -94,10 +97,15 @@ The DocLang adapter keeps cross-document resolution and gating in the unified bu
   resolve to a uniquely labelled display formula as a `references` link/edge with rule
   `equation-label`; unmatched or ambiguous labels produce `equation_label_not_found` /
   `ambiguous_equation_reference` diagnostics and pending links.
-- **Tables.** Each DocLang table also projects `table_row` and `table_cell` nodes with containment
-  edges table → row → cell. Cells carry `row`, `column`, `marker`, `header`, `continuation`/`empty`
-  and text attributes; `lcel`/`ucel`/`srow` structures in real DocLang stay addressable instead of
-  being flattened into one table string.
+- **Tables.** Table projection is consumer-driven. The default (`tableProjection: "compact"`) keeps
+  compact table attributes (`rows`, `columns`, caption/text) plus a deterministic `summary`
+  (`rows`, `columns`, `headers`, `markers`, `cell_count`, `merged_cells`) and emits no row/cell
+  nodes. Consumers that need structured table topology opt into `tableProjection: "expanded"` (build
+  option, `POST /v1/data/graph/rebuild` body field `tableProjection`, or
+  `saip docs graph --rebuild --table-projection expanded`); that mode additionally projects
+  `table_row` and `table_cell` nodes with containment edges table → row → cell, row/column/marker/
+  header/continuation/empty/text attributes, and `lcel`/`ucel`/`srow` structures. Projection is part
+  of the DocLang observation fingerprint, so switching modes re-materializes the affected projection.
 
 ### Module and export index (#547)
 
@@ -194,7 +202,7 @@ Current state and snapshots are available through:
 - `GET /v1/data/graph`
 - `GET /v1/data/graph/snapshots`
 - `GET /v1/data/graph/snapshots/:id`
-- `POST /v1/data/graph/rebuild` with optional `{ "collections": ["name"] }`
+- `POST /v1/data/graph/rebuild` with optional `{ "collections": ["name"], "tableProjection": "compact|expanded" }`
 - `GET /v1/data/graph/status` — snapshot/collections/summary plus `quality` metrics (parse success,
   symbols, published imports/calls/references, resolved/pending/unresolved/ambiguous links, resolution
   rate, diagnostics and parser versions). Unresolved and ambiguous counts are read from diagnostics,

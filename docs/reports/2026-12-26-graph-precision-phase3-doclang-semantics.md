@@ -4,6 +4,7 @@
 - **Branch:** `feat/graph-phase3-doclang-semantics-555`
 - **Before:** `snap:9d6b7e57c7047e7b` (252,855 nodes, 304,884 edges, 64,889 diagnostics, 17,784 pending links)
 - **After:** `snap:fa6ced24dcf798ad` (452,936 nodes, 508,215 edges, 82,517 diagnostics, 28,758 pending links)
+- **Follow-up (#557, branch `feat/graph-phase3-limits-557`):** `snap:d72124492d8b9b25` (270,831 nodes, 326,297 edges, 82,379 diagnostics, 28,623 pending links)
 
 The rebuild re-ran the DocLang adapter for all 454 DocLang observations (the adapter parser identity
 is now `doclang@0.11+phase3`, so incremental reuse cannot keep stale pre-Phase-3 facts). Code-AST
@@ -143,28 +144,128 @@ and 2,188 ambiguous diagnostics (+1,404), lowering the score from 0.75522 to 0.7
 citation/equation evidence is correctly gated as pending rather than published as edges.
 
 
+## Follow-up (#557): numeric citations, identifier extraction and consumer-driven tables
+
+The follow-up re-ran all 454 DocLang observations with parser identity `doclang@0.11+phase3b` and
+rebuilt the live graph with the new compact default for tables. This directly addresses the Phase 3
+limitations: reference numbers now resolve to numbered bibliography entries only when unique, DOI and
+arXiv extraction covers real URL/identifier/spacing variants, and table rows/cells are opt-in.
+
+### What changed
+
+- **Numeric citations and reference numbers.** Reference-entry numbers are recognized from `[n]`,
+  `(n)` and `n.`/`n:` labels. Numeric bracket citations (`[n]`, lists, ranges) resolve to the
+  corresponding numbered entry only when that number identifies exactly one reference entry; the
+  entry must then have exactly one canonical identifier. Duplicate numbers emit
+  `ambiguous_citation` with distinct candidate node ids; unmatched numbers stay on
+  `citation_unmatched`; missing identifiers stay on `citation_identifier_missing`. No unresolved or
+  ambiguous semantic edge is published.
+- **DOI/arXiv extraction.** Extraction repairs common DocLang/PDF spacing around `doi.org` and
+  `arxiv.org` URLs and identifiers (for example `https://doi.org/ 10...`, `https://doi. org/10...`,
+  `https://doi.org/10.48550/ARXIV. 1604.01685`), joins DOI continuations split across hyphen/paren/
+  digits, handles arXiv-DOI URLs and old-style ids (`arXiv:hep-th/0504110`), and rejects malformed or
+  incomplete identifiers instead of publishing a truncated DOI or a generic DOI URL.
+- **Consumer-driven table projection.** `tableProjection` defaults to `compact`: a table node keeps
+  `rows`, `columns`, caption/text and a deterministic `summary` (`rows`, `columns`, `headers`,
+  `markers`, `cell_count`, `merged_cells`), and no `table_row`/`table_cell` nodes are emitted.
+  Passing `tableProjection: "expanded"` to `adaptDocLang`/graph materialization, the rebuild API body,
+  or `saip docs graph --rebuild --table-projection expanded` emits the row/cell topology. Projection
+  is part of the DocLang fingerprint, so consumers can switch modes on the same storage; the old
+  expanded nodes retire into tombstones.
+- **Regression fixtures.** Added `phase3b-numeric-citations.xml` (real excerpts from
+  `doc-20261222-010` and `doc-20261222-024`), `phase3b-identifier-variants.xml` (real entries from
+  `doc-20261222-001/002/011/015/1443`), and extended the existing real `phase3-tables.xml` tests to
+  cover compact default, expanded opt-in and same-storage mode switching.
+
+### Snapshot accounting — `snap:fa6ced24dcf798ad` → `snap:d72124492d8b9b25`
+
+| Metric | Before | After | Delta |
+| --- | ---: | ---: | ---: |
+| Nodes | 452,936 | 270,831 | −182,105 |
+| Total edges | 508,215 | 326,297 | −181,918 |
+| Declared edges | 452,372 | 270,156 | −182,216 |
+| Resolved semantic edges | 48,964 | 48,961 | −3 |
+| External edges | 6,879 | 7,180 | +301 |
+| Diagnostics | 82,517 | 82,379 | −138 |
+| Pending links | 28,758 | 28,623 | −135 |
+| External nodes | 2,475 | 2,586 | +111 |
+| Tombstones | 175,998 | 359,740 | +183,742 |
+
+- Node deltas: `table_cell 157,409 → 0 (−157,409)`, `table_row 24,916 → 0 (−24,916)`, `external
+  2,475 → 2,586 (+111)`, `reference 115,213 → 115,322 (+109 citation occurrences; entries unchanged)`.
+  Table nodes, document, paragraph, formula and other node types are unchanged.
+- External schemes: `arxiv: 887 → 910 (+23)`, `doi: 971 → 1,085 (+114)`, `url: 552 → 526 (−26)`,
+  `npm: 65 → 65`; no `external:` placeholder nodes.
+- Rule-group edge deltas: `citation-arxiv 1,731 → 1,815 (+84)`, `citation-doi 1,847 → 2,188 (+341)`,
+  `citation-url 962 → 838 (−124)`, `equation-label 1,043 → 1,040 (−3)`, declared/contains group
+  `452,372 → 270,156 (−182,216)`. Every other rule group is unchanged; there are no new rule names.
+  Published semantic status remains only `declared 270,156 / resolved 48,961 / external 7,180`.
+- Diagnostic deltas: `ambiguous_citation 1,386 → 988 (−398)`, `citation_unmatched 10,854 → 10,957
+  (+103)`, `citation_identifier_missing 5,213 → 5,370 (+157)`; all other diagnostic codes are
+  unchanged. Resolution totals: unresolved `80,316 → 80,576 (+260)`, ambiguous `2,188 → 1,790
+  (−398)`, informational `13` unchanged.
+- The `183,742` tombstone increase is dominated by retiring the former expanded `182,325` row/cell
+  nodes (plus child citation outcomes whose parent changed from a cell to the compact table node).
+
+### Baseline re-score
+
+The committed 52-edge baseline maps onto `snap:d72124492d8b9b25` exactly as before: **45** correct
+retained, **1** corrected-resolved (P0-038, `workspace-package`), **6** correctly gated with
+`call_target_not_found` (P0-006/007/008/012/013/015), **0** regressions/missing/incorrect published.
+Equivalent published precision remains **46/46 (100%)**; **52/52 outcomes addressed**. Artifact:
+`docs/reports/2026-12-26-graph-precision-phase3b-baseline-comparison.json`.
+
+### Held-out recall
+
+`tools/run-graph-eval.mjs` passed with `tools/validate-graph-eval-evidence.mjs` exit 0. Result
+**`recall-my4zulxp`** on the same **24 tests / 6 held-out documents** (12 `auto` + 12
+`graph_context`), with **24/24** completion probes:
+
+- Overall: fidelity **0.22407**, coverage **0.19949**, hallucination **0.94278**; previous run
+  `recall-my4x1ci7` on `snap:fa6ced24dcf798ad` was 0.23450 / 0.23434 / 0.93493. Deltas: **−0.01043
+  fidelity, −0.03484 coverage, +0.00785 hallucination**.
+- `auto`: 0.21415 / 0.12642 / 0.98097 — identical to the previous run.
+- `graph_context`: 0.23400 / 0.27256 / 0.90459; previous 0.25486 / 0.34225 / 0.88890. Deltas:
+  **−0.02086 fidelity, −0.06969 coverage, +0.01570 hallucination**. Within this run, graph context
+  improves over `auto` by +0.01986 fidelity, +0.14614 coverage and −0.07638 hallucination.
+- The regression is confined to the graph-context arm while the `auto` arm is unchanged; it coincides
+  with the compact default removing table row/cell nodes from the graph. Consumers that need table
+  topology can opt into `tableProjection: "expanded"`, but that configuration was not the default
+  tested in this recall run.
+- Graph quality (held-out excluded): 1,280 documents unchanged, 14,545 resolved links (−3 from
+  14,548), 28,603 pending links (−135 from 28,738), 1,790 ambiguous diagnostics (−398 from 2,188),
+  80,552 unresolved links; score 0.72199 (previous 0.71750). Full metrics:
+  `docs/reports/2026-12-26-graph-precision-phase3b-recall-comparison.json` and
+  `docs/reports/2026-12-26-graph-precision-phase3b-snapshot-deltas.json`.
+
 ## Scope and limitations
 
-- Every DocLang table marker is projected, including continuation/empty cells (`lcel`/`ucel`/`ecel`)
-  because table consumers need full coordinate/merged-cell structure. That accounts for most of the
-  node growth (157,409 cells + 24,916 rows) and increases snapshot serialization and graph-context
-  selection cost; consumer-specific table filtering would be a separate change.
-- Precision is preferred to coverage: 10,854 unmatched citations, 5,213 references without a usable
-  identifier, 1,386 ambiguous citation matches, 157 unmatched equation labels and 18 ambiguous
-  equation references remain pending with diagnostics rather than guessed edges. The graph-quality
-  score falls because the pending-link denominator grows, not because an unresolved edge was
-  published.
-- Some real DocLang bibliography entries are extraction-damaged (split metadata, missing identifiers
-  or ambiguous URLs). Those outcomes stay gated; no heuristic guesses a target for them.
+- **Table projection trade-off.** Phase 3's unconditional row/cell projection (157,409 cells + 24,916
+  rows) is replaced by the compact default; expanded projection remains available but reintroduces
+  that node cost when a consumer opts in. The compact graph-context recall arm regressed on this
+  held-out set; the expanded consumer mode was not measured in the recall run.
+- **Precision over coverage remains deliberate.** Follow-up counts: 10,957 unmatched citations, 5,370
+  reference entries without a usable identifier, 988 ambiguous citation matches, 157 unmatched
+  equation labels and 18 ambiguous equation references remain pending with diagnostics rather than
+  guessed edges.
+- **Extraction-damaged bibliography stays gated.** Split metadata, missing identifiers, duplicate
+  reference numbers and ambiguous URLs are not guessed; malformed/incomplete DOI and arXiv tokens are
+  rejected.
+- **Remaining limitations.** Numeric resolution covers bracket citations and numbered entries; it
+  does not guess ordinal numbers for completely unnumbered bibliographies. Table projection is chosen
+  at materialization time (a consumer parameter), not per query.
 
 ## Verification
 
-- Root build passed; docs build passed with 3,992 valid links.
-- Inference: 76 files / 527 tests passed (including the four Phase 3 fixture/gating tests).
-- Training: 68 files passed (1 skipped), 615 tests passed (1 skipped).
-- Shared: 26 files passed (1 skipped), 333 tests passed (9 skipped).
-- CLI: 54 files, 586 tests passed (1 skipped) with the GPU probe unavailable (CI-equivalent).
-- Extensions: 2 files / 8 tests passed.
-- Live snapshot rebuild passed (`snap:fa6ced24dcf798ad`); the 52-edge baseline was re-scored; 
-  `tools/run-graph-eval.mjs` passed and `tools/validate-graph-eval-evidence.mjs` exited 0 for result
-  `recall-my4x1ci7`.
+- **Phase 3 run:** root build and docs build (3,992 valid links) passed; inference 76 files / 527
+  tests; training 68 files / 615 passed + 1 skipped; shared 26 files / 333 passed + 9 skipped; CLI
+  54 files / 586 passed + 1 skipped (GPU probe unavailable); extensions 2 files / 8 tests. Snapshot
+  `snap:fa6ced24dcf798ad`, baseline re-score, `tools/run-graph-eval.mjs` and the evidence validator
+  passed for `recall-my4x1ci7`.
+- **Follow-up (#557) run:** root build passed (including docs build with 3,992 valid links);
+  inference **76 files / 530 tests**; training **68 files / 615 passed + 1 skipped**; shared **26 files
+  / 333 passed + 9 skipped**; CLI **54 files / 586 passed + 1 skipped** (GPU probe unavailable,
+  CI-equivalent); extensions **2 files / 8 tests**. Live rebuild produced
+  `snap:d72124492d8b9b25`; the 52-edge baseline was re-scored; `tools/run-graph-eval.mjs` passed and
+  `tools/validate-graph-eval-evidence.mjs` exited 0 for `recall-my4zulxp`. The temporary
+  inference/vLLM stack was stopped after the run and Docling was restored.
