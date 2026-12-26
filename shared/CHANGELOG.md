@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- **Evaluation holdout exclusion for wide training scopes (#551).** `resolveScopes` now removes evaluation-collection member keys from wide `documents`/`sessions`/`feedback` and `library:` scopes, not only named training collections; empty-after-exclusion scopes fail instead of silently training.
 - **Member-call link marker (#549).** `KnowledgeGraphLink` retains the optional `member` marker used to distinguish member-access calls without a simple receiver path.
 - **Diagnostics-only unresolved links (#545).** Added diagnostic `source_node`, `char_range`, `resolution` and link location fields, pending-link `resolution`, and the `diagnosticLinkResolution` helper so consumers can read gated links without edges.
 ### Added

@@ -69,6 +69,14 @@ describe('named collection resolution (#422)', () => {
       expect(training.scopes.find((scope) => scope.collection === 'train-s')?.keys).toEqual(['sessions/s1/conversation.jsonl'])
       expect(training.scopes.find((scope) => scope.collection === 'train-f')?.keys).toEqual(['feedback/f1.json'])
     }
+    // Wide data scopes also enforce the holdout invariant, not only named training collections.
+    const wide = await resolveScopes(rec({ data_scopes: ['documents', 'sessions', 'feedback'] }), storage, defs)
+    expect(wide.ok).toBe(true)
+    if (wide.ok) {
+      expect(wide.scopes.find((scope) => scope.kind === 'documents')?.keys).toEqual(['knowledge/doc-1/processed.md'])
+      expect(wide.scopes.find((scope) => scope.kind === 'sessions')?.keys).toEqual(['sessions/s1/conversation.jsonl'])
+      expect(wide.scopes.find((scope) => scope.kind === 'feedback')?.keys).toEqual(['feedback/f1.json'])
+    }
     // Benchmark providers resolve the same evaluation collections through the explicit helper; training
     // resolution still refuses them outright.
     const evalScopes = await resolveEvaluationScopes(['eval-k', 'eval-s', 'eval-f'], storage, defs)

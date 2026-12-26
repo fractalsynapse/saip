@@ -201,7 +201,62 @@ export async function resolveScopes(
     if (!outcome.ok) return { ok: false, error: outcome.error }
     resolved.push(outcome.resolved)
   }
+  // Wide data scopes (documents/sessions/feedback) and libraries must not consume any member of an
+  // evaluation collection. Filtering here makes holdout exclusion an invariant of every training
+  // scope path, not only the named-collection branch above.
+  const blocked = await evaluationMemberKeys(storage, collectionDefinitions)
+  if (blocked.size) {
+    for (const scope of resolved) {
+      scope.keys = scope.keys.filter((key) => !blocked.has(key))
+      if (scope.keys.length === 0) {
+        return empty(scope.scope, `scope "${scope.scope}" has no training members after excluding evaluation collections.`)
+      }
+    }
+  }
   return { ok: true, scopes: resolved }
+}
+
+/** Resolve every evaluation collection's member keys so wide training scopes cannot consume them. */
+async function evaluationMemberKeys(storage: StorageProvider, definitions: CollectionDefinition[]): Promise<Set<string>> {
+  const blocked = new Set<string>()
+  const resolvedNames = new Set<string>()
+  for (const definition of definitions.filter((item) => item.evaluation === true)) {
+    resolvedNames.add(definition.name)
+    const outcome = await resolveCollection(definition.name, definition, storage, true)
+    if (outcome.ok) for (const key of outcome.resolved.keys) blocked.add(key)
+  }
+  // Collections may be materialized without being passed as definitions; inspect their manifests
+  // as a fallback so a caller cannot leak an evaluation collection by omitting its definition.
+  const manifestKeys = (await storage.list('collections/')).filter((key) => key.endsWith('/manifest.json'))
+  for (const manifestKey of manifestKeys) {
+    let manifest: { name?: string; kind?: string; evaluation?: boolean; members?: unknown }
+    const manifestRaw = await storage.get(manifestKey)
+    if (!manifestRaw) continue
+    try { manifest = JSON.parse(manifestRaw) as typeof manifest } catch { continue }
+    if (manifest.evaluation !== true) continue
+    const name = String(manifest.name ?? manifestKey.split('/')[1] ?? '')
+    if (!name || resolvedNames.has(name)) continue
+    const members = Array.isArray(manifest.members) ? manifest.members.map(String) : []
+    if (manifest.kind === 'knowledge') {
+      for (const id of members) {
+        const raw = await storage.get(`knowledge/${id}/manifest.json`)
+        if (raw) {
+          try {
+            const entry = JSON.parse(raw) as { processed_key?: string; source_key?: string }
+            if (entry.processed_key) blocked.add(entry.processed_key)
+            if (entry.source_key) blocked.add(entry.source_key)
+            continue
+          } catch { /* fall through to the conventional key */ }
+        }
+        blocked.add(`knowledge/${id}/processed.md`)
+      }
+    } else if (manifest.kind === 'sessions') {
+      for (const id of members) blocked.add(`sessions/${id}/conversation.jsonl`)
+    } else if (manifest.kind === 'feedback') {
+      for (const id of members) blocked.add(`feedback/${id}.json`)
+    }
+  }
+  return blocked
 }
 
 function scopeFromSnapshot(snapshot: ResolvedCollection): ResolvedScope {
