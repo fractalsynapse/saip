@@ -1,5 +1,9 @@
 # Changelog — @saip/profile-engineer
 
+## [Unreleased]
+### Changed
+- **Merged machine-learning collection (#543).** The knowledge leg consumes `machine-learning` and `fractalsynapse-projects`; `machine-learning` combines the arxiv searches and uploads formerly split across `engineer-knowledge` and `arxiv-ml-methods`.
+
 ### Added
 - **Engineer knowledge consumes the real repo and arxiv collections (#487).** `engineer-knowledge` now attaches `fractalsynapse-projects` and `arxiv-ml-methods` in addition to `engineer-knowledge`, and enables `graph_context: true` for reconstructable row envelopes.
 - **Preference leg uses improved completions (#422).** `engineer-preference` now sets `include_improved_response: true`, so reaction reviews carrying a reviewer-supplied improved response also contribute a desirable KTO example.

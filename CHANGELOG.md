@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Changed
+- **Collection management commands and corpus reorganization (#543).** Added `saip collections` (`list`, `remove-source`, `merge`) with dry-run/`--apply`, YAML-preserving config updates and storage migration of documents, source prefixes/tags, source state, parse jobs, rejections and collection graphs. Live engineer corpus now uses `machine-learning` (merged arxiv searches/uploads) plus `fractalsynapse-projects`; the duplicated SAIP Git source was removed and `engineer-knowledge-eval` remains the held-out knowledge suite.
 - **Binaries matrix builds inference (#541).** The all-targets binary matrix now builds `@saip/inference` before bundling the CLI, matching the host-binary job. Staging pushes were failing with unresolved `@saip/inference` for every architecture.
 - **Local repair for retained rejections (#539).** Oversized uploads and over-limit arxiv PDFs retain their rejected bytes; `POST /v1/data/collections/:name/repair` and `saip docs repair <collection>` retry retained rejections from stored bytes and requeue stale/failed parse jobs without source access or cursor changes.
 - **50 MB file-size limit (#537).** The upload guard and default Git/arxiv per-file limit are now 50 MiB, and the engineer-knowledge Git source no longer has a 512 KiB override; larger books and PDFs are accepted up to 50 MiB.

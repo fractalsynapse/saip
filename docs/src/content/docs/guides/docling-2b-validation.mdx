@@ -5,7 +5,7 @@ description: Isolated 2B comparison harness and runbook for validating against s
 
 The 2B validation harness compares Granite Docling V2 2B against the saved 500M comparison on the
 same two real arXiv papers. It runs the existing in-memory `saip arxiv compare` surface, so it does
-not mutate the `arxiv-ml-methods` collection, its index, or its membership. Output is written under
+not mutate the `machine-learning` collection, its index, or its membership. Output is written under
 `var/docling-comparison/2b/`.
 
 The harness is `inference/scripts/docling-2b-compare.mjs` (`pnpm --filter @saip/inference docling:2b-compare -- --self-check`).
@@ -19,7 +19,7 @@ still comparable.
 ## Preconditions
 
 - The `docling-batched-v1` migration job has exited and
-  `reprocess/arxiv-ml-methods/apply.lock.json` is absent.
+  `reprocess/machine-learning/apply.lock.json` is absent.
 - The 2B weights are present in the persistent `saip-docling-granite-2b` volume (the image can also
   bootstrap them before 2B startup).
 - The default 500M Docling service is running; the harness refuses to switch if it is not.

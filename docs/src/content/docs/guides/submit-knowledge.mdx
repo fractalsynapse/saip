@@ -62,7 +62,7 @@ curl -X POST http://localhost:8000/v1/data/documents \
     "content": "# Architecture\n\nSAIP uses a modular...",
     "license": "proprietary",
     "tags": ["architecture", "design"],
-    "collection": "engineer-knowledge"
+    "collection": "machine-learning"
   }'
 ```
 
@@ -72,7 +72,7 @@ curl -X POST http://localhost:8000/v1/data/documents \
 curl -X POST http://localhost:8000/v1/data/documents \
   -F "source=internal/manuals/handbook.pdf" \
   -F "source_type=document" \
-  -F "collection=engineer-knowledge" \
+  -F "collection=machine-learning" \
   -F "file=@handbook.pdf;type=application/pdf"
 ```
 
@@ -102,7 +102,7 @@ curl -X POST http://localhost:8000/v1/data/documents \
     "source": "internal/wiki/architecture.md",
     "source_type": "document",
     "content": "# Architecture\n\nSAIP uses a modular...",
-    "collection": "engineer-knowledge"
+    "collection": "machine-learning"
   }'
 ```
 
@@ -117,7 +117,7 @@ Declare a Git source on a knowledge collection (see
 [collections](/saip/reference/configuration/#collections)) and trigger a sync:
 
 ```bash
-curl -X POST http://localhost:8000/v1/data/collections/engineer-knowledge/sync
+curl -X POST http://localhost:8000/v1/data/collections/machine-learning/sync
 ```
 
 The gateway clones each configured public HTTPS Git repository, selects **every tracked file** by
@@ -202,8 +202,8 @@ Docling results are stored canonically as **DocLang XML** (`knowledge/<id>/docla
 Existing PDF collections can be re-processed with the integrated `saip docs` command:
 
 ```bash
-saip docs process arxiv-ml-methods --dry-run
-saip docs process arxiv-ml-methods --comparison var/docling-comparison/comparison.json
+saip docs process machine-learning --dry-run
+saip docs process machine-learning --comparison var/docling-comparison/comparison.json
 ```
 
 The command uses the loaded `pdf-docling` parser through the ingestion service. It stages every
@@ -215,7 +215,7 @@ recorded in the run state. `--dry-run` writes nothing.
 For a large collection use the resumable single-writer batched apply mode:
 
 ```bash
-saip docs process arxiv-ml-methods \
+saip docs process machine-learning \
   --comparison var/docling-comparison/comparison.json \
   --run-id docling-v1 --batch-size 8 --concurrency 4 --retries 1
 ```
@@ -296,7 +296,7 @@ This removes the document and its processed outputs from R2. Already-completed t
 | `content` | string | Yes | Raw document content (inline) | `# Onboarding Guide\n...` |
 | `license` | string | No | SPDX license identifier | `MIT`, `CC-BY-4.0` |
 | `tags` | string[] | No | Classification tags (array) | `["ml", "tutorial"]` |
-| `collection` | string | No | Declared knowledge collection for this upload | `engineer-knowledge` |
+| `collection` | string | No | Declared knowledge collection for this upload | `machine-learning` |
 
 :::tip[Source Conventions]
 Use consistent source identifiers to enable filtering and deduplication downstream. Recommended patterns:

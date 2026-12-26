@@ -387,7 +387,7 @@ For multipart uploads, `source`, `source_type`, and (when required) `collection`
   "processed_by": "markdown-processor",
   "source_key": "knowledge/doc-20250115-001/source.md",
   "processed_key": "knowledge/doc-20250115-001/processed.md",
-  "collections": ["engineer-knowledge"],
+  "collections": ["machine-learning"],
   "created_at": "2025-01-15T10:30:00Z"
 }
 ```
@@ -402,7 +402,7 @@ curl -X POST http://localhost:8000/v1/data/documents \
     "source_type": "document",
     "content": "# Onboarding Guide\n...",
     "tags": ["onboarding", "hr"],
-    "collection": "engineer-knowledge"
+    "collection": "machine-learning"
   }'
 ```
 
@@ -412,7 +412,7 @@ Binary example:
 curl -X POST http://localhost:8000/v1/data/documents \
   -F "source=manuals/guide.pdf" \
   -F "source_type=document" \
-  -F "collection=engineer-knowledge" \
+  -F "collection=machine-learning" \
   -F "file=@guide.pdf;type=application/pdf"
 ```
 
@@ -478,7 +478,7 @@ creation; they have no manifest here and do not appear in this list.
 {
   "entries": [
     {
-      "name": "engineer-knowledge",
+      "name": "machine-learning",
       "kind": "knowledge",
       "evaluation": false,
       "members": ["doc-20250115-001"],
@@ -557,7 +557,7 @@ registered implementation refuses startup (`unknown_source_type`).
 
 ```json
 {
-  "collection": "engineer-knowledge",
+  "collection": "machine-learning",
   "sources": [
     {
       "index": 1,
@@ -620,7 +620,7 @@ An arxiv source's result adds a `searches` list. Each search carries its query/c
 ```
 
 ```bash
-curl -X POST http://localhost:8000/v1/data/collections/engineer-knowledge/sync
+curl -X POST http://localhost:8000/v1/data/collections/machine-learning/sync
 ```
 
 ## POST /v1/data/collections/:name/repair
@@ -641,7 +641,7 @@ any retained rejection or parse job still fails.
 
 ```json
 {
-  "collection": "engineer-knowledge",
+  "collection": "machine-learning",
   "rejected": {
     "repaired": 1,
     "failed": 0,
@@ -656,7 +656,7 @@ any retained rejection or parse job still fails.
 ```
 
 ```bash
-curl -X POST http://localhost:8000/v1/data/collections/engineer-knowledge/repair
+curl -X POST http://localhost:8000/v1/data/collections/machine-learning/repair
 ```
 
 ## GET /v1/data/collections/:name/graph

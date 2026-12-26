@@ -277,7 +277,7 @@ strategies:
   - name: engineer-knowledge
     plugin: knowledge_embedding
     base: Qwen/Qwen3.5-4B
-    collections: [engineer-knowledge]
+    collections: [machine-learning]
     benchmark: engineer-knowledge-suite
   - name: engineer-behavior
     plugin: corrective_sft
@@ -638,9 +638,9 @@ selector against the relevant stored records.
 
 ```yaml
 collections:
-  - name: engineer-knowledge
+  - name: machine-learning
     kind: knowledge
-    description: Engineer training corpus
+    description: Machine-learning training corpus
     sources:
       - type: uploads
         formats: ['.md', '.txt']
