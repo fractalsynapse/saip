@@ -29,7 +29,7 @@ const graphFixture = (): Record<string, any> => {
     node('doc:e', 'document', 'e', 'eval/e.ts', [obsE], { title: 'eval/e.ts', children: [], parent: null, char_range: [0, 50] }),
   ]
   const edges = [
-    { id: 'edge:b-to-c', from: 'node:b:ref', to: 'doc:c', type: 'imports', target: './c.js', source: 'src/b.ts', observation_ids: [obsB] },
+    { id: 'edge:b-to-c', from: 'node:b:ref', to: 'doc:c', type: 'imports', target: './c.js', source: 'src/b.ts', rule: 'ts-relative', resolution: 'resolved', observation_ids: [obsB] },
   ]
   const obs = (id: string, collection: string, document_id: string, source: string, adapter: 'doclang' | 'code-ast', parser: string, hash: string, nodeIds: string[]) => ({
     id, collection, document_id, source, adapter, parser_version: parser, content_hash: hash, document_hash: `h-${document_id}`,
@@ -38,7 +38,7 @@ const graphFixture = (): Record<string, any> => {
   return {
     version: '3.0', id_scheme: 'stable-v3', kind: 'unified', collections: ['train', 'eval'],
     generated_at: '2026-01-01T00:00:00Z', snapshot_id: 'snap:phase6graph',
-    summary: { collections: 2, documents: 4, observations: 4, doclang_observations: 1, ast_observations: 3, nodes: 7, edges: 1, assets: 0, diagnostics: 1 },
+    summary: { collections: 2, documents: 4, observations: 4, doclang_observations: 1, ast_observations: 3, nodes: 7, edges: 1, assets: 0, diagnostics: 3 },
     nodes, edges,
     observations: [
       obs(obsA, 'train', 'a', 'docs/a.md', 'doclang', 'doclang@0.11', 'ca', ['doc:a', 'node:a:heading']),
@@ -46,7 +46,11 @@ const graphFixture = (): Record<string, any> => {
       obs(obsC, 'train', 'c', 'src/c.ts', 'code-ast', 'parser-v2', 'cc', ['doc:c']),
       obs(obsE, 'eval', 'e', 'eval/e.ts', 'code-ast', 'parser-v1', 'ce', ['doc:e']),
     ],
-    diagnostics: [{ code: 'ast_syntax_error', severity: 'warning', message: 'one parse error', document_id: 'c', source: 'src/c.ts', collection: 'train', adapter: 'code-ast', observation_id: obsC, rule: 'ast-parse' }],
+    diagnostics: [
+      { code: 'ast_syntax_error', severity: 'warning', message: 'one parse error', document_id: 'c', source: 'src/c.ts', collection: 'train', adapter: 'code-ast', observation_id: obsC, rule: 'ast-parse' },
+      { code: 'module_not_found', severity: 'warning', message: 'missing module', document_id: 'b', source: 'src/b.ts', collection: 'train', adapter: 'code-ast', observation_id: obsB, source_node: 'node:b:ref', char_range: [0, 10], resolution: 'unresolved', link: { kind: 'import', target: './missing.js', id: 'node:b:ref', char_range: [0, 10] }, rule: 'ts-relative' },
+      { code: 'ambiguous_call_target', severity: 'warning', message: 'ambiguous call', document_id: 'b', source: 'src/b.ts', collection: 'train', adapter: 'code-ast', observation_id: obsB, source_node: 'node:b:ref', resolution: 'ambiguous', link: { kind: 'call', target: 'dup' }, rule: 'call-symbol', candidates: ['src/c.ts', 'src/d.ts'] },
+    ],
     pending_links: [{ id: 'pending:1', observation_id: obsB, collection: 'train', document_id: 'b', source: 'src/b.ts', source_node: 'node:b:ref', link: { kind: 'import', target: './missing.js' }, code: 'module_not_found', first_seen_at: '2026-01-01T00:00:00Z', last_attempt_at: '2026-01-01T00:00:00Z' }],
     re_resolved_links: [], tombstones: [],
   }
@@ -82,6 +86,7 @@ describe('graph-quality metrics and evidence (#506)', () => {
     expect(report.metrics).toMatchObject({
       documents: 3, observations: 3, doclang_observations: 1, ast_observations: 2,
       doclang_documents: 1, ast_documents: 2, symbols: 1, imports: 1, parse_errors: 1, pending_links: 1,
+      unresolved_links: 1, ambiguous_links: 1,
       parse_success_rate: 0.5, link_resolution_rate: 0.5, excluded_collections: ['eval'], collections: ['train'],
     })
     expect(report.metrics.documents).toBe(3)
