@@ -10,7 +10,7 @@
 
 | Resolution status | Before | After | Delta |
 |---|---:|---:|---:|
-| `declared` (structural + adapter-declared reference edges) | 257,131 | 257,131 | 0 |
+| `declared` (structural/occurrence edges: `contains`, `asset`, and adapter-declared document→reference links) | 257,131 | 257,131 | 0 |
 | `resolved` | 54,812 | 54,812 | 0 |
 | `external` | 4,758 | 4,758 | 0 |
 | `unresolved` | 54,955 | 0 | −54,955 |
@@ -55,7 +55,7 @@ The two largest groups are name-based `call-symbol` lookups (24,504) and importe
 
 ## Diagnostics and pending-link retention
 
-The old and new graphs both report **61,718 diagnostics**, but the meaning changed: **61,370** gated link diagnostics now carry `resolution` explicitly (54,955 unresolved + 6,415 ambiguous), with **all 61,370** carrying `source_node`, `char_range` and `rule`. All **6,415 ambiguous** diagnostics carry `candidates`. The remaining 348 diagnostics are 335 missing imported symbols and 13 AST syntax errors.
+The old and new graphs both report **61,718 diagnostics**, but the meaning changed: **61,370** gated link diagnostics now carry `resolution` explicitly (54,955 unresolved + 6,415 ambiguous), with **all 61,370** carrying `source_node`, `char_range` and `rule`. All **6,415 ambiguous** diagnostics carry `candidates`. The remaining 348 diagnostics are 335 missing imported symbols and 13 AST syntax errors. The CLI/status quality field `unresolved_links` reports 55,290 because it also counts those 335 missing-import diagnostics; the gated unresolved edge count is 54,955.
 
 `pending_links` remains **16,825** unique pending entries. Every one carries `source_node`, `source_link.char_range`, `rule` and `resolution`; **2,064** unique pending entries carry candidate lists (candidate lists are always retained on the full diagnostic set, where repeated occurrences can share one pending key).
 

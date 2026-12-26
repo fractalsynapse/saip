@@ -33,8 +33,8 @@ document and code adapters:
   type occurrence becomes a stable `reference` node linked as a `call`/`type` link.
 - **Cross-collection builder** merges selected collections into one graph. Every node and edge carries
   `observation_ids` and a `confidence`; edges also carry a `resolution` status. The published edge
-  contract is high-precision: structural `contains`/`asset` edges and adapter-declared reference edges
-  are `declared`, asset-link edges are `asset`, and semantic links are published only as `resolved` or
+  contract is high-precision: structural `contains`/`asset` edges and adapter-declared document/container→reference
+  occurrence edges (typed `imports`/`references` without a rule) are `declared`, asset-link edges are `asset`, and semantic links are published only as `resolved` or
   `external`. Links whose target is `unresolved` or `ambiguous` are never published as edges; they are
   retained as diagnostics and pending links joined to the source reference node. Each observation
   records the collection, adapter, document, source, content hash, parser identity, timestamp,

@@ -17,7 +17,7 @@
       "resolved",
       "external"
     ],
-    "excluded": "structural contains/asset, declared reference edges without a rule, and edges whose unresolved or ambiguous targets were gated",
+    "excluded": "declared structural/occurrence edges (contains, asset, and adapter-declared document/container\u2192reference links), and edges whose unresolved or ambiguous targets were gated",
     "note": "This is the precision of the edges that survive Phase 0. Unresolved/ambiguous edges are not part of the baseline population; they become diagnostics/pending links."
   },
   "method": {

@@ -3,7 +3,7 @@
 - **Issue:** #545
 - **Snapshot:** `snap:770255b32c005c49` (generated `2026-12-26T05:57:16.527Z`)
 - **Captured:** `2026-12-26T08:32:59Z`
-- **Scope:** published semantic edges that survive Phase 0 — `imports`, `calls`, `references`, `extends`, `implements` with resolution `resolved` or `external`. Structural `contains`/`asset` and declared reference links are excluded; edges with unresolved/ambiguous targets were never part of the pre-change semantic population used here.
+- **Scope:** published semantic edges that survive Phase 0 — `imports`, `calls`, `references`, `extends`, `implements` with resolution `resolved` or `external`. Declared structural/occurrence edges (`contains`, `asset`, and adapter-declared document/container→reference links) are excluded; edges with unresolved/ambiguous targets were never part of the pre-change semantic population used here.
 - **Labeled set:** [2026-12-26-graph-precision-phase0-labeled-edges.json](./2026-12-26-graph-precision-phase0-labeled-edges.json)
 
 ## Method
