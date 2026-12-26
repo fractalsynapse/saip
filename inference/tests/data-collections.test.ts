@@ -8,7 +8,7 @@ import { bootAuthed, tokenConfigPath } from './helpers/authed.js'
 
 const COLLECTIONS_YAML = `
 collections:
-  - name: engineer-knowledge
+  - name: machine-learning
     kind: knowledge
     description: Engineer training corpus
     sources:
@@ -22,7 +22,7 @@ collections:
     kind: knowledge
     sources:
       - type: uploads
-  - name: engineer-knowledge-eval
+  - name: machine-learning-eval
     kind: knowledge
     description: Held-out fidelity set
     evaluation: true
@@ -60,11 +60,11 @@ describe('knowledge collections', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.total).toBe(4)
-    expect(body.entries.map((e: any) => e.name)).toEqual(['engineer-knowledge', 'fractalsynapse-projects', 'arxiv-ml-methods', 'engineer-knowledge-eval'])
-    expect(body.entries.find((e: any) => e.name === 'engineer-knowledge')).toMatchObject({ kind: 'knowledge', evaluation: false, members: [], count: 0 })
-    expect(body.entries.find((e: any) => e.name === 'engineer-knowledge-eval')).toMatchObject({ kind: 'knowledge', evaluation: true, members: [], count: 0 })
-    expect(JSON.parse((await storage.get('collections/engineer-knowledge/manifest.json'))!)).toMatchObject({
-      name: 'engineer-knowledge', evaluation: false, count: 0,
+    expect(body.entries.map((e: any) => e.name)).toEqual(['machine-learning', 'fractalsynapse-projects', 'arxiv-ml-methods', 'machine-learning-eval'])
+    expect(body.entries.find((e: any) => e.name === 'machine-learning')).toMatchObject({ kind: 'knowledge', evaluation: false, members: [], count: 0 })
+    expect(body.entries.find((e: any) => e.name === 'machine-learning-eval')).toMatchObject({ kind: 'knowledge', evaluation: true, members: [], count: 0 })
+    expect(JSON.parse((await storage.get('collections/machine-learning/manifest.json'))!)).toMatchObject({
+      name: 'machine-learning', evaluation: false, count: 0,
     })
   })
 
@@ -82,16 +82,16 @@ describe('knowledge collections', () => {
     const form = new FormData()
     form.append('source', 'manuals/sample.docx')
     form.append('source_type', 'document')
-    form.append('collection', 'engineer-knowledge')
+    form.append('collection', 'machine-learning')
     form.append('file', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), 'sample.docx')
     const res = await app.request('/v1/data/documents?multipart=1', { method: 'POST', body: form })
     expect(res.status).toBe(201)
     const doc = await res.json()
-    expect(doc.collections).toEqual(['engineer-knowledge'])
+    expect(doc.collections).toEqual(['machine-learning'])
     expect(doc.processed_by).toBe('docx-processor')
     const stored = await storage.getBytes(`knowledge/${doc.id}/source.docx`)
     expect(stored && Buffer.from(stored).equals(bytes)).toBe(true)
-    const manifest = JSON.parse((await storage.get('collections/engineer-knowledge/manifest.json'))!)
+    const manifest = JSON.parse((await storage.get('collections/machine-learning/manifest.json'))!)
     expect(manifest).toMatchObject({ members: [doc.id], count: 1 })
   })
 
@@ -99,44 +99,44 @@ describe('knowledge collections', () => {
     const { app, storage } = await bootWith()
     const res = await upload(app, {
       source: 'wiki/arch.md', source_type: 'document', content: '# Arch\nbody',
-      collection: 'engineer-knowledge',
+      collection: 'machine-learning',
     })
     expect(res.status).toBe(201)
     const doc = await res.json()
-    expect(doc.collections).toEqual(['engineer-knowledge'])
+    expect(doc.collections).toEqual(['machine-learning'])
 
-    const manifest = JSON.parse((await storage.get('collections/engineer-knowledge/manifest.json'))!)
+    const manifest = JSON.parse((await storage.get('collections/machine-learning/manifest.json'))!)
     expect(manifest).toMatchObject({
-      name: 'engineer-knowledge', kind: 'knowledge', evaluation: false,
+      name: 'machine-learning', kind: 'knowledge', evaluation: false,
       members: [doc.id], count: 1,
     })
-    const get = await app.request('/v1/data/collections/engineer-knowledge')
+    const get = await app.request('/v1/data/collections/machine-learning')
     expect(get.status).toBe(200)
     expect(await get.json()).toMatchObject({ members: [doc.id], count: 1 })
     const documentManifest = JSON.parse((await storage.get(`knowledge/${doc.id}/manifest.json`))!)
-    expect(documentManifest.collections).toEqual(['engineer-knowledge'])
+    expect(documentManifest.collections).toEqual(['machine-learning'])
   })
 
   it('adds membership to the existing document when identical content goes to another collection', async () => {
     const { app, storage } = await bootWith()
     const payload = { source: 'wiki/arch.md', source_type: 'document', content: '# Same\nbody' }
-    const first = await (await upload(app, { ...payload, collection: 'engineer-knowledge' })).json()
-    const res = await upload(app, { ...payload, collection: 'engineer-knowledge-eval' })
+    const first = await (await upload(app, { ...payload, collection: 'machine-learning' })).json()
+    const res = await upload(app, { ...payload, collection: 'machine-learning-eval' })
     expect(res.status).toBe(200)
     const second = await res.json()
     expect(second.duplicate).toBe(true)
     expect(second.id).toBe(first.id)
-    expect(second.collections).toEqual(['engineer-knowledge', 'engineer-knowledge-eval'])
+    expect(second.collections).toEqual(['machine-learning', 'machine-learning-eval'])
 
-    const training = JSON.parse((await storage.get('collections/engineer-knowledge/manifest.json'))!)
-    const evaluation = JSON.parse((await storage.get('collections/engineer-knowledge-eval/manifest.json'))!)
+    const training = JSON.parse((await storage.get('collections/machine-learning/manifest.json'))!)
+    const evaluation = JSON.parse((await storage.get('collections/machine-learning-eval/manifest.json'))!)
     expect(training.members).toEqual([first.id])
     expect(evaluation).toMatchObject({ evaluation: true, members: [first.id], count: 1 })
 
     const del = await app.request(`/v1/data/documents/${first.id}`, { method: 'DELETE' })
     expect(del.status).toBe(204)
-    expect(JSON.parse((await storage.get('collections/engineer-knowledge/manifest.json'))!).count).toBe(0)
-    expect(JSON.parse((await storage.get('collections/engineer-knowledge-eval/manifest.json'))!).count).toBe(0)
+    expect(JSON.parse((await storage.get('collections/machine-learning/manifest.json'))!).count).toBe(0)
+    expect(JSON.parse((await storage.get('collections/machine-learning-eval/manifest.json'))!).count).toBe(0)
   })
 
   it('refuses an unknown collection and a format excluded by the collection', async () => {
@@ -149,7 +149,7 @@ describe('knowledge collections', () => {
     expect((await app.request('/v1/data/collections/missing-collection')).status).toBe(404)
 
     const excluded = await upload(app, {
-      source: 'sample.ts', source_type: 'document', content: 'export const a = 1', collection: 'engineer-knowledge',
+      source: 'sample.ts', source_type: 'document', content: 'export const a = 1', collection: 'machine-learning',
     })
     expect(excluded.status).toBe(422)
     expect((await excluded.json()).error.code).toBe('unsupported_type')
@@ -160,7 +160,7 @@ describe('knowledge collections', () => {
     const { app } = await bootAuthed({
       configPath: configWith(`
 collections:
-  - name: engineer-knowledge
+  - name: machine-learning
     kind: knowledge
     sources:
       - type: uploads
@@ -187,6 +187,6 @@ collections:
 `),
     })
     const list = await (await app.request('/v1/data/collections')).json()
-    expect(list.entries.map((entry: any) => entry.name)).toEqual(['engineer-knowledge', 'fractalsynapse-projects', 'arxiv-ml-methods'])
+    expect(list.entries.map((entry: any) => entry.name)).toEqual(['machine-learning', 'fractalsynapse-projects', 'arxiv-ml-methods'])
   })
 })

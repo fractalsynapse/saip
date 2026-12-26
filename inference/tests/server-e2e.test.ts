@@ -38,7 +38,7 @@ describe('full inference server (composed)', () => {
     // document upload
     const doc = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'a.md', source_type: 'document', content: '# A\nbody text', collection: 'engineer-knowledge' }),
+      body: JSON.stringify({ source: 'a.md', source_type: 'document', content: '# A\nbody text', collection: 'machine-learning' }),
     })
     expect(doc.status).toBe(201)
     const docBody = await doc.json()

@@ -11,7 +11,7 @@ async function upload(env: Record<string, string>) {
   const form = new FormData()
   form.append('source', 'paper.pdf')
   form.append('source_type', 'document')
-  form.append('collection', 'engineer-knowledge')
+  form.append('collection', 'machine-learning')
   form.append('file', new Blob([pdf], { type: 'application/pdf' }), 'paper.pdf')
   const res = await booted.app.request('/v1/data/documents?multipart=1', { method: 'POST', body: form })
   return { ...booted, res }
