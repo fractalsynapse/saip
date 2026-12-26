@@ -50,9 +50,9 @@ function graphFixture(): Record<string, any> {
     node('node:d:fn-secret', 'function', { doc_id: 'd', source: 'eval/d.ts', title: 'secret', parent: 'doc:d', children: [], char_range: [0, CODE_D.length] }, [obsD]),
   ]
   const edges = [
-    { id: 'edge:a-ref-doc-c', from: 'node:a:ref-a', to: 'doc:c', type: 'references', target: '../other/c.ts', source: 'docs/a.md', observation_ids: [obsA] },
-    { id: 'edge:b-imp-doc-c', from: 'node:b:imp-c', to: 'doc:c', type: 'imports', target: './c.js', source: 'src/b.ts', observation_ids: [obsB] },
-    { id: 'edge:b-imp-sym-run', from: 'node:b:imp-c', to: 'node:c:fn-run', type: 'imports', target: './c.js', symbol: 'run', source: 'src/b.ts', observation_ids: [obsB] },
+    { id: 'edge:a-ref-doc-c', from: 'node:a:ref-a', to: 'doc:c', type: 'references', target: '../other/c.ts', source: 'docs/a.md', resolution: 'resolved', rule: 'markdown-relative', observation_ids: [obsA] },
+    { id: 'edge:b-imp-doc-c', from: 'node:b:imp-c', to: 'doc:c', type: 'imports', target: './c.js', source: 'src/b.ts', resolution: 'resolved', rule: 'ts-relative', observation_ids: [obsB] },
+    { id: 'edge:b-imp-sym-run', from: 'node:b:imp-c', to: 'node:c:fn-run', type: 'imports', target: './c.js', symbol: 'run', source: 'src/b.ts', resolution: 'resolved', rule: 'ts-relative', observation_ids: [obsB] },
   ]
   const observation = (id: string, collection: string, document_id: string, source: string, adapter: 'doclang' | 'code-ast', parser_version: string, content_hash: string, node_ids: string[], edge_ids: string[] = []) => ({
     id, collection, document_id, source, adapter, parser_version, content_hash, document_hash: `h-${document_id}`, observed_at: '2026-01-01T00:00:00.000Z', node_ids, edge_ids, diagnostics: [],
@@ -158,6 +158,8 @@ describe('unified graph context for knowledge_embedding (#506)', () => {
     expect(bRow.content).toContain('cross=[')
     expect(bRow.content).toContain('"target_document_id":"c"')
     expect(bRow.content).toContain('"symbol":"run"')
+    expect(bRow.content).toContain('"resolution":"resolved"')
+    expect(bRow.content).toContain('"rule":"ts-relative"')
     expect(bRow.content).toContain('unresolved=[')
     expect(bRow.content).toContain('"target":"missing"')
     expect(bRow.content).toContain('"candidates":["other/c.ts","eval/d.ts"]')

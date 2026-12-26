@@ -298,6 +298,8 @@ function edgeSummary(edge: KnowledgeGraphEdge, nodeMap: Map<string, KnowledgeGra
     ...(edge.target ? { target: edge.target } : {}),
     ...(edge.symbol ? { symbol: edge.symbol } : {}),
     ...(edge.rule ? { rule: edge.rule } : {}),
+    ...(edge.resolution ? { resolution: edge.resolution } : {}),
+    ...(edge.confidence !== undefined ? { confidence: edge.confidence } : {}),
     ...(source?.title ? { source_title: source.title } : {}),
     ...(target?.title ? { target_title: target.title } : {}),
     ...(target?.doc_id ? { target_document_id: target.doc_id } : {}),

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- **Module and export index (#547).** Added package.tsconfig-aware module resolution, persisted export facts in code structures, recursive barrel/re-export resolution (aliases, star and namespace facts), export-target import/call resolution, and structure-backfill link deduplication. Missing/ambiguous/cyclic export chains stay on the Phase 0 diagnostic and pending-link path.
 - **Phase 0 high-precision semantic gating (#545).** Unresolved/ambiguous links are no longer published as edges or external placeholders; diagnostics/pending links preserve rule, reference node, char range, resolution and candidates. External edges target canonical `npm:`/`python:`/`url:`/`cargo:` identities; quality metrics expose unresolved/ambiguous diagnostic counts.
 - **Collection layout migration (#543).** Added `applyCollectionLayout` to move/merge collection membership, source paths/tags, source state, parse jobs and rejections and rebuild affected collection manifests/graphs without re-ingesting source bytes.
 - **Local repair for retained rejections (#539).** Rejected uploads and over-limit arxiv PDFs now retain bytes and rejection metadata; `repairKnowledgeCollection` retries them locally, drains stale/failed parse jobs, and rebuilds the collection graph without contacting sources.
