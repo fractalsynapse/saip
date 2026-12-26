@@ -119,7 +119,12 @@ export function validateGraphEvidence(graphQuality, recall, options = {}) {
     if (Array.isArray(heldOut)) {
       if (!heldOut.includes(requiredCollection)) add('held_out_missing', 'graph_quality.graph_quality.engineer_knowledge.heldOutCollections', `required held-out collection ${requiredCollection} is missing`)
       if (Array.isArray(collections) && collections.some((name) => heldOut.includes(name))) add('held_out_leak', 'graph_quality.graph_quality.engineer_knowledge.collections', 'training collections overlap held-out collections')
-      if (Array.isArray(collections) && !collections.includes('engineer-knowledge')) add('held_out_missing', 'graph_quality.graph_quality.engineer_knowledge.collections', 'engineer-knowledge training collection is missing')
+      if (Array.isArray(collections)) {
+        if (!collections.length) add('held_out_missing', 'graph_quality.graph_quality.engineer_knowledge.collections', 'training collections are missing')
+        if (Array.isArray(topCollections) && collections.some((name) => !topCollections.includes(name))) {
+          add('held_out_missing', 'graph_quality.graph_quality.engineer_knowledge.collections', 'training collections are missing from the materialized snapshot')
+        }
+      }
     }
     if (isObject(quality.identity) && Array.isArray(quality.identity.heldOutCollections) && heldOut && !quality.identity.heldOutCollections.includes(requiredCollection)) {
       add('held_out_missing', 'graph_quality.graph_quality.engineer_knowledge.identity.heldOutCollections', `identity held-out collections do not include ${requiredCollection}`)

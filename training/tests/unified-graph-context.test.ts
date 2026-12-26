@@ -53,6 +53,7 @@ function graphFixture(): Record<string, any> {
     { id: 'edge:a-ref-doc-c', from: 'node:a:ref-a', to: 'doc:c', type: 'references', target: '../other/c.ts', source: 'docs/a.md', resolution: 'resolved', rule: 'markdown-relative', observation_ids: [obsA] },
     { id: 'edge:b-imp-doc-c', from: 'node:b:imp-c', to: 'doc:c', type: 'imports', target: './c.js', source: 'src/b.ts', resolution: 'resolved', rule: 'ts-relative', observation_ids: [obsB] },
     { id: 'edge:b-imp-sym-run', from: 'node:b:imp-c', to: 'node:c:fn-run', type: 'imports', target: './c.js', symbol: 'run', source: 'src/b.ts', resolution: 'resolved', rule: 'ts-relative', observation_ids: [obsB] },
+    { id: 'edge:b-call-render', from: 'node:b:imp-c', to: 'node:c:fn-run', type: 'calls', target: 'render', symbol: 'render', source: 'src/b.ts', resolution: 'resolved', rule: 'call-variable-type', observation_ids: [obsB] },
   ]
   const observation = (id: string, collection: string, document_id: string, source: string, adapter: 'doclang' | 'code-ast', parser_version: string, content_hash: string, node_ids: string[], edge_ids: string[] = []) => ({
     id, collection, document_id, source, adapter, parser_version, content_hash, document_hash: `h-${document_id}`, observed_at: '2026-01-01T00:00:00.000Z', node_ids, edge_ids, diagnostics: [],
@@ -60,7 +61,7 @@ function graphFixture(): Record<string, any> {
   const observations = [
     observation(obsA, 'train', 'a', 'docs/a.md', 'doclang', 'doclang@0.11', 'contentA', nodes.filter((n) => n.observation_ids.includes(obsA)).map((n) => n.id), ['edge:a-ref-doc-c']),
     observation(obsAEval, 'eval', 'a', 'docs/a.md', 'doclang', 'doclang@0.11', 'contentA', ['doc:a']),
-    observation(obsB, 'train', 'b', 'src/b.ts', 'code-ast', 'parser-v1', 'contentB', nodes.filter((n) => n.observation_ids.includes(obsB)).map((n) => n.id), ['edge:b-imp-doc-c', 'edge:b-imp-sym-run']),
+    observation(obsB, 'train', 'b', 'src/b.ts', 'code-ast', 'parser-v1', 'contentB', nodes.filter((n) => n.observation_ids.includes(obsB)).map((n) => n.id), ['edge:b-imp-doc-c', 'edge:b-imp-sym-run', 'edge:b-call-render']),
     observation(obsC, 'other', 'c', 'other/c.ts', 'code-ast', 'parser-v1', 'contentC', nodes.filter((n) => n.observation_ids.includes(obsC)).map((n) => n.id)),
     observation(obsD, 'eval', 'd', 'eval/d.ts', 'code-ast', 'parser-v1', 'contentD', nodes.filter((n) => n.observation_ids.includes(obsD)).map((n) => n.id)),
   ]
@@ -160,6 +161,7 @@ describe('unified graph context for knowledge_embedding (#506)', () => {
     expect(bRow.content).toContain('"symbol":"run"')
     expect(bRow.content).toContain('"resolution":"resolved"')
     expect(bRow.content).toContain('"rule":"ts-relative"')
+    expect(bRow.content).toContain('"rule":"call-variable-type"')
     expect(bRow.content).toContain('unresolved=[')
     expect(bRow.content).toContain('"target":"missing"')
     expect(bRow.content).toContain('"candidates":["other/c.ts","eval/d.ts"]')

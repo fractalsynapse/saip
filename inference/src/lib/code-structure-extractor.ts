@@ -78,6 +78,52 @@ export interface LocalVariableType {
   name: string
   /** Inferred simple type/qualifier for the variable. */
   type: string
+  /** Enclosing function/class range for scoped receiver lookup, when known. */
+  scope_range?: [number, number]
+}
+
+/** A member (method/property) owned by a class, interface or object value. */
+export interface CodeMember {
+  /** Owner symbol name. */
+  owner: string
+  /** Owner symbol kind for disambiguation. */
+  owner_kind?: CodeSymbol['kind']
+  /** Owner declaration range for disambiguation. */
+  owner_range?: [number, number]
+  /** Member name. */
+  name: string
+  /** Member kind. */
+  kind: 'method' | 'property'
+  /** Whether the member is static on a class/enum. */
+  static?: boolean
+  /** Return type for methods/callable properties. */
+  return_type?: string
+  /** Value/field type for properties and intermediate chain members. */
+  value_type?: string
+  /** Symbol name when the member has a graph symbol target. */
+  symbol_name?: string
+  /** Symbol kind for the target symbol. */
+  symbol_kind?: CodeSymbol['kind']
+  /** Symbol range for the target symbol. */
+  symbol_range?: [number, number]
+  /** Character range of the member declaration. */
+  char_range: [number, number]
+}
+
+/** An inheritance/implementation relationship between declared types. */
+export interface CodeHeritage {
+  /** Owner class/interface symbol name. */
+  owner: string
+  /** Owner symbol kind. */
+  owner_kind?: CodeSymbol['kind']
+  /** Owner declaration range for disambiguation. */
+  owner_range?: [number, number]
+  /** Relationship kind. */
+  kind: 'extends' | 'implements'
+  /** Target type name (last segment). */
+  target: string
+  /** Optional qualifier before the target type name. */
+  qualifier?: string
 }
 
 export interface CodeCallReference {
@@ -85,6 +131,8 @@ export interface CodeCallReference {
   name: string
   /** Receiver/qualifier when the grammar carries one (e.g. `Foo` in `Foo.run()`). */
   receiver?: string
+  /** True when the callee is a member access even if the receiver expression is not a simple path (#549). */
+  member?: boolean
   /** Character range [start, end) within the processed text. */
   char_range: [number, number]
 }
@@ -119,6 +167,10 @@ export interface CodeStructureResult {
   comments: CodeComment[]
   /** Module export facts extracted from the source (#547). */
   exports: CodeExport[]
+  /** Member facts for type-aware receiver resolution (#549). */
+  members: CodeMember[]
+  /** Heritage facts for type-aware member inheritance (#549). */
+  heritage: CodeHeritage[]
   /** Parser type used: 'tree-sitter' for AST, 'none' for unsupported. */
   parser: 'heuristic' | 'tree-sitter' | 'none'
   /** Detected language. */
@@ -137,6 +189,8 @@ interface ExtractResult {
   bindings?: ImportBinding[]
   variables?: LocalVariableType[]
   exports?: CodeExport[]
+  members?: CodeMember[]
+  heritage?: CodeHeritage[]
 }
 
 const TS_LANGS = new Set<CodeLanguage>(['typescript', 'javascript', 'tsx'])
@@ -242,10 +296,42 @@ function collectComments(root: CodeSyntaxNode, types: string[], offset: number):
 
 function pushVariable(variables: LocalVariableType[], seen: Set<string>, variable: LocalVariableType): void {
   if (!variable.name || !variable.type) return
-  const key = `${variable.name}:${variable.type}`
+  const key = `${variable.name}:${variable.type}:${variable.scope_range?.join('-') ?? ''}`
   if (seen.has(key)) return
   seen.add(key)
   variables.push(variable)
+}
+
+function pushMember(members: CodeMember[], seen: Set<string>, member: CodeMember): void {
+  if (!member.owner || !member.name) return
+  const key = `${member.owner}:${member.owner_kind ?? ''}:${member.name}:${member.kind}:${member.static ? 's' : 'i'}:${member.symbol_name ?? ''}:${member.symbol_range?.join('-') ?? ''}`
+  if (seen.has(key)) return
+  seen.add(key)
+  members.push(member)
+}
+
+function pushHeritage(heritage: CodeHeritage[], seen: Set<string>, fact: CodeHeritage): void {
+  if (!fact.owner || !fact.target) return
+  const key = `${fact.owner}:${fact.owner_kind ?? ''}:${fact.kind}:${fact.qualifier ?? ''}.${fact.target}`
+  if (seen.has(key)) return
+  seen.add(key)
+  heritage.push(fact)
+}
+
+function splitTypeName(raw: string | undefined): { target: string; qualifier?: string } | undefined {
+  const clean = simpleTypeName(raw)
+  if (!clean) return undefined
+  const separator = clean.includes('::') ? '::' : '.'
+  const parts = clean.split(separator).filter(Boolean)
+  const target = parts.pop()
+  if (!target) return undefined
+  const qualifier = parts.length ? parts.join(separator) : undefined
+  return { target, ...(qualifier ? { qualifier } : {}) }
+}
+
+function scopeRangeFor(node: CodeSyntaxNode, offset: number): [number, number] | undefined {
+  const owner = nearestAncestor(node.parent, ['function_declaration', 'function_expression', 'arrow_function', 'method_definition', 'function_definition', 'class_declaration', 'class', 'class_expression', 'class_definition'])
+  return owner ? rangeOf(owner, offset) : undefined
 }
 
 function simpleTypeName(raw: string | undefined): string | undefined {
@@ -289,7 +375,7 @@ function stripLanguageMarker(source: string): { source: string; offset: number }
 
 export function extractCodeStructure(source: string, ext: string): CodeStructureResult {
   const language = languageForExtension(ext)
-  if (!language) return { symbols: [], imports: [], calls: [], types: [], bindings: [], variables: [], comments: [], exports: [], parser: 'none', language: 'unknown' }
+  if (!language) return { symbols: [], imports: [], calls: [], types: [], bindings: [], variables: [], comments: [], exports: [], members: [], heritage: [], parser: 'none', language: 'unknown' }
 
   const { source: body, offset } = stripLanguageMarker(source)
   const tree = parseCode(language, body)
@@ -315,6 +401,8 @@ export function extractCodeStructure(source: string, ext: string): CodeStructure
     types: (result.types ?? []).sort((a, b) => a.char_range[0] - b.char_range[0] || a.name.localeCompare(b.name)),
     bindings: result.bindings ?? [],
     variables: result.variables ?? [],
+    members: result.members ?? [],
+    heritage: result.heritage ?? [],
     comments,
     exports: result.exports ?? [],
     parser: 'tree-sitter',
@@ -334,6 +422,8 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
   const bindings: ImportBinding[] = []
   const variables: LocalVariableType[] = []
   const exports: CodeExport[] = []
+  const members: CodeMember[] = []
+  const heritage: CodeHeritage[] = []
   const seenSymbols = new Set<string>()
   const seenImports = new Set<string>()
   const seenCalls = new Set<string>()
@@ -341,6 +431,72 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
   const seenBindings = new Set<string>()
   const seenVariables = new Set<string>()
   const seenExports = new Set<string>()
+  const seenMembers = new Set<string>()
+  const seenHeritage = new Set<string>()
+
+  const classOwner = (node: CodeSyntaxNode): { name: string; kind: CodeSymbol['kind']; range: [number, number] } | undefined => {
+    const declaration = nearestAncestor(node.parent, ['class_declaration', 'class', 'class_expression'])
+    if (!declaration) return undefined
+    const declarator = declaration.type === 'class_expression' ? nearestAncestor(declaration.parent, ['variable_declarator']) : undefined
+    const name = named(declaration, 'name') ?? (declarator ? field(declarator, 'name')?.text?.trim() : undefined)
+    return name ? { name, kind: 'class', range: rangeOf(declaration, offset) } : undefined
+  }
+  const interfaceOwner = (node: CodeSyntaxNode): { name: string; kind: CodeSymbol['kind']; range: [number, number] } | undefined => {
+    const declaration = nearestAncestor(node.parent, ['interface_declaration'])
+    const name = declaration ? named(declaration, 'name') : undefined
+    return declaration && name ? { name, kind: 'interface', range: rangeOf(declaration, offset) } : undefined
+  }
+  const objectOwner = (node: CodeSyntaxNode): { name: string; kind: CodeSymbol['kind']; range: [number, number] } | undefined => {
+    const declarator = nearestAncestor(node.parent, ['variable_declarator'])
+    const nameNode = declarator ? field(declarator, 'name') : undefined
+    if (!declarator || !nameNode) return undefined
+    return { name: text(nameNode).trim(), kind: 'const', range: rangeOf(declarator, offset) }
+  }
+  const returnTypeOf = (node: CodeSyntaxNode): string | undefined => simpleTypeName(field(node, 'return_type')?.text)
+  const valueTypeOf = (node: CodeSyntaxNode | null | undefined): string | undefined => {
+    if (!node) return undefined
+    if (node.type === 'new_expression') {
+      const constructor = field(node, 'constructor') ?? node.namedChildren.find((child) => child.type === 'identifier' || child.type === 'member_expression')
+      return constructor ? simpleTypeName(text(constructor)) : undefined
+    }
+    if (node.type === 'object') return 'object'
+    if (node.type === 'string' || node.type === 'template_string') return 'string'
+    if (node.type === 'number' || node.type === 'true' || node.type === 'false') return 'boolean'
+    return undefined
+  }
+  const addParameterVariables = (ownerNode: CodeSyntaxNode): void => {
+    const parameters = field(ownerNode, 'parameters')
+    if (!parameters) return
+    const scope = rangeOf(ownerNode, offset)
+    for (const parameter of parameters.namedChildren) {
+      if (parameter.type !== 'required_parameter' && parameter.type !== 'optional_parameter') continue
+      const nameNode = field(parameter, 'pattern') ?? field(parameter, 'name')
+      const type = simpleTypeName(field(parameter, 'type')?.text)
+      if (nameNode?.type === 'identifier' && type) {
+        pushVariable(variables, seenVariables, { name: text(nameNode).trim(), type, scope_range: scope })
+      }
+    }
+  }
+  const addHeritage = (owner: { name: string; kind: CodeSymbol['kind']; range: [number, number] }, kind: CodeHeritage['kind'], raw: string | undefined): void => {
+    if (!raw) return
+    const cleaned = raw.replace(/^\s*(?:extends|implements)\s+/, '')
+    for (const part of cleaned.split(',')) {
+      const parsed = splitTypeName(part)
+      if (!parsed) continue
+      pushHeritage(heritage, seenHeritage, {
+        owner: owner.name, owner_kind: owner.kind, owner_range: owner.range, kind,
+        target: parsed.target, ...(parsed.qualifier ? { qualifier: parsed.qualifier } : {}),
+      })
+    }
+  }
+  const addClassHeritage = (node: CodeSyntaxNode, owner: { name: string; kind: CodeSymbol['kind']; range: [number, number] }): void => {
+    const classHeritage = node.namedChildren.find((child) => child.type === 'class_heritage')
+    if (!classHeritage) return
+    for (const clause of classHeritage.namedChildren) {
+      if (clause.type === 'extends_clause') addHeritage(owner, 'extends', text(clause))
+      else if (clause.type === 'implements_clause') addHeritage(owner, 'implements', text(clause))
+    }
+  }
 
   const symbolParentFor = (node: CodeSyntaxNode): string | undefined =>
     nearestSymbolAncestor(node.parent, ['class_declaration', 'class', 'class_expression', 'function_declaration', 'function_expression', 'arrow_function'])
@@ -356,19 +512,78 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
 
     if (node.type === 'function_declaration' || node.type === 'generator_function_declaration') {
       add(node, named(node, 'name'), 'function', parentSymbol, isExported)
+      addParameterVariables(node)
     } else if (node.type === 'arrow_function' || node.type === 'function_expression') {
       const declarator = nearestAncestor(node.parent, ['variable_declarator'])
       const nameNode = declarator ? field(declarator, 'name') : undefined
-      if (declarator && nameNode) add(declarator, text(nameNode).trim(), 'function', parentSymbol, declarator.parent?.parent?.type === 'export_statement')
+      const value = declarator ? field(declarator, 'value') : undefined
+      const isDirectVariableValue = Boolean(value && value.startIndex === node.startIndex && value.endIndex === node.endIndex)
+      if (isDirectVariableValue && declarator && nameNode) {
+        add(declarator, text(nameNode).trim(), 'function', parentSymbol, declarator.parent?.parent?.type === 'export_statement')
+      }
+      addParameterVariables(node)
     } else if (node.type === 'class_declaration' || node.type === 'class_expression') {
       const declarator = node.type === 'class_expression' ? nearestAncestor(node.parent, ['variable_declarator']) : undefined
       const name = named(node, 'name') ?? (declarator ? field(declarator, 'name')?.text?.trim() : undefined)
       add(node, name, 'class', parentSymbol, isExported)
+      if (name) addClassHeritage(node, { name, kind: 'class', range: rangeOf(node, offset) })
     } else if (node.type === 'method_definition') {
       const className = nearestSymbolAncestor(node.parent, ['class_declaration', 'class', 'class_expression'])
-      add(node, named(node, 'name'), 'method', className)
+      const owner = classOwner(node) ?? objectOwner(node)
+      const name = named(node, 'name')
+      add(node, name, 'method', owner?.name ?? className)
+      if (owner && name) {
+        const returnType = returnTypeOf(node)
+        pushMember(members, seenMembers, {
+          owner: owner.name, owner_kind: owner.kind, owner_range: owner.range, name, kind: 'method',
+          ...(/^\s*static\b/.test(text(node)) ? { static: true } : {}),
+          ...(returnType ? { return_type: returnType, value_type: returnType } : {}),
+          symbol_name: name, symbol_kind: 'method', symbol_range: rangeOf(node, offset), char_range: rangeOf(node, offset),
+        })
+      }
+      addParameterVariables(node)
+    } else if (node.type === 'method_signature') {
+      const owner = interfaceOwner(node)
+      const name = named(node, 'name')
+      add(node, name, 'method', owner?.name)
+      if (owner && name) {
+        const returnType = returnTypeOf(node)
+        pushMember(members, seenMembers, {
+          owner: owner.name, owner_kind: owner.kind, owner_range: owner.range, name, kind: 'method',
+          ...(returnType ? { return_type: returnType, value_type: returnType } : {}),
+          symbol_name: name, symbol_kind: 'method', symbol_range: rangeOf(node, offset), char_range: rangeOf(node, offset),
+        })
+      }
+    } else if (node.type === 'property_signature') {
+      const owner = interfaceOwner(node)
+      const name = named(node, 'name')
+      if (owner && name) {
+        const type = simpleTypeName(field(node, 'type')?.text)
+        pushMember(members, seenMembers, {
+          owner: owner.name, owner_kind: owner.kind, owner_range: owner.range, name, kind: 'property',
+          ...(type ? { value_type: type } : {}), char_range: rangeOf(node, offset),
+        })
+      }
+    } else if (node.type === 'public_field_definition') {
+      const owner = classOwner(node)
+      const nameNode = field(node, 'name') ?? node.namedChildren.find((child) => child.type === 'property_identifier')
+      const name = nameNode ? text(nameNode).trim() : undefined
+      if (owner && name) {
+        const type = simpleTypeName(field(node, 'type')?.text) ?? valueTypeOf(field(node, 'value'))
+        pushMember(members, seenMembers, {
+          owner: owner.name, owner_kind: owner.kind, owner_range: owner.range, name, kind: 'property',
+          ...(/^\s*static\b/.test(text(node)) ? { static: true } : {}),
+          ...(type ? { value_type: type } : {}), char_range: rangeOf(node, offset),
+        })
+      }
     } else if (node.type === 'interface_declaration') {
-      add(node, named(node, 'name'), 'interface', undefined, isExported)
+      const name = named(node, 'name')
+      add(node, name, 'interface', undefined, isExported)
+      if (name) {
+        const owner = { name, kind: 'interface' as const, range: rangeOf(node, offset) }
+        const extendsClause = node.namedChildren.find((child) => child.type === 'extends_type_clause')
+        if (extendsClause) addHeritage(owner, 'extends', text(extendsClause))
+      }
     } else if (node.type === 'type_alias_declaration') {
       add(node, named(node, 'name'), 'type', undefined, isExported)
     } else if (node.type === 'enum_declaration') {
@@ -426,7 +641,9 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
       } else if (fn) {
         let name: string | undefined
         let receiver: string | undefined
+        let isMember = false
         if (fn.type === 'member_expression') {
+          isMember = true
           const property = field(fn, 'property') ?? fn.namedChildren.find((child) => child.type === 'property_identifier')
           name = property ? text(property).trim() : lastSegment(text(fn))
           const object = field(fn, 'object')
@@ -434,7 +651,7 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
           if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(objectText)) receiver = objectText
         } else if (fn.type === 'identifier') name = text(fn).trim()
         else name = lastSegment(text(fn).replace(/\([\s\S]*$/, ''))
-        if (name) pushCall(calls, seenCalls, { name, ...(receiver ? { receiver } : {}), char_range: rangeOf(node, offset) })
+        if (name) pushCall(calls, seenCalls, { name, ...(receiver ? { receiver } : {}), ...(isMember ? { member: true } : {}), char_range: rangeOf(node, offset) })
       }
     } else if (node.type === 'type_identifier') {
       const parent = node.parent
@@ -448,18 +665,49 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
         const qualifier = qualifiedText.endsWith(`.${text(node).trim()}`) ? qualifiedText.slice(0, -text(node).trim().length - 1) : undefined
         pushType(types, seenTypes, { name: text(node).trim(), ...(qualifier ? { qualifier } : {}), ...(relation ? { relation } : {}), char_range: rangeOf(node, offset) })
       }
+    } else if (node.type === 'pair') {
+      const owner = objectOwner(node)
+      const keyNode = field(node, 'key') ?? node.namedChildren.find((child) => ['property_identifier', 'string', 'number', 'identifier'].includes(child.type))
+      const value = field(node, 'value') ?? node.namedChildren.find((child) => child !== keyNode)
+      const name = keyNode ? text(keyNode).trim().replace(/^['"]|['"]$/g, '') : undefined
+      if (owner && name && value) {
+        if (value.type === 'arrow_function' || value.type === 'function_expression') {
+          add(node, name, 'method', owner.name, false)
+          const returnType = returnTypeOf(value)
+          pushMember(members, seenMembers, {
+            owner: owner.name, owner_kind: owner.kind, owner_range: owner.range, name, kind: 'method',
+            ...(returnType ? { return_type: returnType, value_type: returnType } : {}),
+            symbol_name: name, symbol_kind: 'method', symbol_range: rangeOf(node, offset), char_range: rangeOf(node, offset),
+          })
+          addParameterVariables(value)
+        } else {
+          const type = valueTypeOf(value)
+          if (type) {
+            pushMember(members, seenMembers, {
+              owner: owner.name, owner_kind: owner.kind, owner_range: owner.range, name, kind: 'property',
+              value_type: type, char_range: rangeOf(node, offset),
+            })
+          }
+        }
+      }
     } else if (node.type === 'variable_declarator') {
       const nameNode = field(node, 'name')
       if (nameNode?.type === 'identifier') {
-        let type = simpleTypeName(field(node, 'type')?.text)
-        if (!type) {
-          const value = field(node, 'value')
-          if (value?.type === 'new_expression') {
-            const constructor = field(value, 'constructor') ?? value.namedChildren.find((child) => child.type === 'identifier' || child.type === 'member_expression')
-            type = simpleTypeName(constructor ? text(constructor) : undefined)
-          }
+        const variableName = text(nameNode).trim()
+        const value = field(node, 'value')
+        const declared = simpleTypeName(field(node, 'type')?.text)
+        const exportedVariable = node.parent?.parent?.type === 'export_statement'
+        let type = declared
+        if (!type && value?.type === 'new_expression') {
+          const constructor = field(value, 'constructor') ?? value.namedChildren.find((child) => child.type === 'identifier' || child.type === 'member_expression')
+          type = simpleTypeName(constructor ? text(constructor) : undefined)
         }
-        if (type) pushVariable(variables, seenVariables, { name: text(nameNode).trim(), type })
+        const addsOwnSymbol = value?.type === 'arrow_function' || value?.type === 'function_expression' || value?.type === 'class_expression'
+        if (!addsOwnSymbol && (value?.type === 'object' || (exportedVariable && (value?.type === 'new_expression' || declared)))) {
+          add(node, variableName, 'const', parentSymbol, exportedVariable)
+        }
+        const scope = scopeRangeFor(node, offset)
+        if (type) pushVariable(variables, seenVariables, { name: variableName, type, ...(scope ? { scope_range: scope } : {}) })
       }
     }
 
@@ -471,7 +719,7 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
     if (!symbol.exported || symbol.parent) continue
     pushExport(exports, seenExports, { name: symbol.name, kind: 'symbol', imported: symbol.name })
   }
-  return { symbols, imports, calls, types, bindings, variables, exports }
+  return { symbols, imports, calls, types, bindings, variables, exports, members, heritage }
 }
 
 function tsImportBindings(node: CodeSyntaxNode, moduleName: string): ImportBinding[] {
@@ -533,12 +781,16 @@ function extractPython(root: CodeSyntaxNode, offset: number): ExtractResult {
   const types: CodeTypeReference[] = []
   const bindings: ImportBinding[] = []
   const variables: LocalVariableType[] = []
+  const members: CodeMember[] = []
+  const heritage: CodeHeritage[] = []
   const seenSymbols = new Set<string>()
   const seenImports = new Set<string>()
   const seenCalls = new Set<string>()
   const seenTypes = new Set<string>()
   const seenBindings = new Set<string>()
   const seenVariables = new Set<string>()
+  const seenMembers = new Set<string>()
+  const seenHeritage = new Set<string>()
 
   const addTypeNames = (node: CodeSyntaxNode | null, relation?: 'extends') => {
     if (!node) return
@@ -577,6 +829,20 @@ function extractPython(root: CodeSyntaxNode, offset: number): ExtractResult {
     pushSymbol(symbols, seenSymbols, { name, kind, char_range: rangeOf(node, offset), ...(parent ? { parent } : {}) })
   }
 
+  const addPythonHeritage = (node: CodeSyntaxNode, ownerName: string, ownerRange: [number, number]): void => {
+    const superclasses = field(node, 'superclasses') ?? node.namedChildren.find((child) => child.type === 'argument_list')
+    if (!superclasses) return
+    for (const part of text(superclasses).replace(/^\(|\)$/g, '').split(',')) {
+      const cleaned = part.split('=')[0]?.trim()
+      const parsed = splitTypeName(cleaned)
+      if (!parsed || PYTHON_BUILTIN_TYPES.has(parsed.target)) continue
+      pushHeritage(heritage, seenHeritage, {
+        owner: ownerName, owner_kind: 'class', owner_range: ownerRange, kind: 'extends',
+        target: parsed.target, ...(parsed.qualifier ? { qualifier: parsed.qualifier } : {}),
+      })
+    }
+  }
+
   const walk = (node: CodeSyntaxNode): void => {
     if (node.type === 'decorated_definition') {
       // Include decorators in the symbol range, but let the inner definition determine the name.
@@ -594,17 +860,30 @@ function extractPython(root: CodeSyntaxNode, offset: number): ExtractResult {
     if (node.type === 'function_definition') {
       const className = nearestSymbolAncestor(node.parent, ['class_definition'])
       const nested = nearestAncestor(node.parent, ['function_definition'])
-      add(node, named(node, 'name'), nested ? 'function' : className ? 'method' : 'function', nested ? named(nested, 'name') : className)
+      const name = named(node, 'name')
+      add(node, name, nested ? 'function' : className ? 'method' : 'function', nested ? named(nested, 'name') : className)
+      if (className && name && !nested) {
+        const classNode = nearestAncestor(node.parent, ['class_definition'])
+        pushMember(members, seenMembers, {
+          owner: className, owner_kind: 'class',
+          ...(classNode ? { owner_range: rangeOf(classNode, offset) } : {}),
+          name, kind: 'method', symbol_name: name, symbol_kind: 'method', symbol_range: rangeOf(node, offset), char_range: rangeOf(node, offset),
+        })
+      }
     } else if (node.type === 'class_definition') {
-      add(node, named(node, 'name'), 'class', nearestSymbolAncestor(node.parent, ['class_definition']))
+      const name = named(node, 'name')
+      add(node, name, 'class', nearestSymbolAncestor(node.parent, ['class_definition']))
       const superclasses = field(node, 'superclasses') ?? node.namedChildren.find((child) => child.type === 'argument_list')
       addTypeNames(superclasses ?? null, 'extends')
+      if (name) addPythonHeritage(node, name, rangeOf(node, offset))
     } else if (node.type === 'call') {
       const fn = field(node, 'function')
       if (fn) {
         let name: string
         let receiver: string | undefined
+        let isMember = false
         if (fn.type === 'attribute') {
+          isMember = true
           const attr = field(fn, 'attribute') ?? fn.namedChildren.find((child) => child.type === 'identifier')
           name = attr ? text(attr).trim() : lastSegment(text(fn))
           const object = field(fn, 'object')
@@ -612,7 +891,7 @@ function extractPython(root: CodeSyntaxNode, offset: number): ExtractResult {
           if (/^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*$/.test(objectText)) receiver = objectText
         } else if (fn.type === 'identifier') name = text(fn).trim()
         else name = lastSegment(text(fn).replace(/\([\s\S]*$/, ''))
-        if (name) pushCall(calls, seenCalls, { name, ...(receiver ? { receiver } : {}), char_range: rangeOf(node, offset) })
+        if (name) pushCall(calls, seenCalls, { name, ...(receiver ? { receiver } : {}), ...(isMember ? { member: true } : {}), char_range: rangeOf(node, offset) })
       }
     } else if (node.type === 'type') {
       addTypeNames(node)
@@ -626,7 +905,10 @@ function extractPython(root: CodeSyntaxNode, offset: number): ExtractResult {
           const full = fn && (fn.type === 'identifier' || fn.type === 'attribute') ? text(fn).trim() : ''
           if (full && /^[A-Z]/.test(lastSegment(full))) type = simpleTypeName(full)
         }
-        if (type) pushVariable(variables, seenVariables, { name: text(left).trim(), type })
+        if (type) {
+          const scope = scopeRangeFor(node, offset)
+          pushVariable(variables, seenVariables, { name: text(left).trim(), type, ...(scope ? { scope_range: scope } : {}) })
+        }
       }
     } else if (node.type === 'import_statement') {
       for (const part of text(node).replace(/^import\s+/, '').split(',')) {
@@ -649,7 +931,7 @@ function extractPython(root: CodeSyntaxNode, offset: number): ExtractResult {
     for (const child of node.namedChildren) walk(child)
   }
   walk(root)
-  return { symbols, imports, calls, types, bindings, variables }
+  return { symbols, imports, calls, types, bindings, variables, members, heritage }
 }
 
 function pythonImportBindings(node: CodeSyntaxNode, moduleName: string): ImportBinding[] {

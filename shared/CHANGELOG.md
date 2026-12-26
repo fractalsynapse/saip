@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- **Member-call link marker (#549).** `KnowledgeGraphLink` retains the optional `member` marker used to distinguish member-access calls without a simple receiver path.
 - **Diagnostics-only unresolved links (#545).** Added diagnostic `source_node`, `char_range`, `resolution` and link location fields, pending-link `resolution`, and the `diagnosticLinkResolution` helper so consumers can read gated links without edges.
 ### Added
 - **Sharded unified graph storage helpers (#525).** Added `readStoredKnowledgeGraph`, `writeStoredKnowledgeGraph` and incremental `unifiedGraphContentDigest` with backward-compatible small-graph JSON.

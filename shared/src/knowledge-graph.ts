@@ -93,6 +93,8 @@ export interface KnowledgeGraphLink {
   id?: string
   names?: string[]
   syntax?: string
+  /** True for a member-access call whose receiver has no simple path (#549). */
+  member?: boolean
   char_range?: [number, number]
 }
 
@@ -117,6 +119,7 @@ export interface KnowledgeGraphDiagnostic {
     label?: string
     syntax?: string
     names?: string[]
+    member?: boolean
     id?: string
     char_range?: [number, number]
   }

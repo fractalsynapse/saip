@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- **Type-aware receiver/member resolution (#549).** Added member, heritage and scoped-parameter facts to code structures; resolver handles imported/local values, typed receivers, static/instance members, member chains, inheritance and re-exported classes/interfaces, with no global name fallback for unresolved member calls.
 - **Module and export index (#547).** Added package.tsconfig-aware module resolution, persisted export facts in code structures, recursive barrel/re-export resolution (aliases, star and namespace facts), export-target import/call resolution, and structure-backfill link deduplication. Missing/ambiguous/cyclic export chains stay on the Phase 0 diagnostic and pending-link path.
 - **Phase 0 high-precision semantic gating (#545).** Unresolved/ambiguous links are no longer published as edges or external placeholders; diagnostics/pending links preserve rule, reference node, char range, resolution and candidates. External edges target canonical `npm:`/`python:`/`url:`/`cargo:` identities; quality metrics expose unresolved/ambiguous diagnostic counts.
 - **Collection layout migration (#543).** Added `applyCollectionLayout` to move/merge collection membership, source paths/tags, source state, parse jobs and rejections and rebuild affected collection manifests/graphs without re-ingesting source bytes.

@@ -39,6 +39,12 @@ export class LiveEvaluationError extends Error {
   }
 }
 
+/** Prefer the historical collection name when present; otherwise measure the active training collections. */
+export function resolveEngineerEvaluationCollections(collections, evaluationNames = []) {
+  const training = collections.filter((name) => !evaluationNames.includes(name))
+  return training.includes('engineer-knowledge') ? ['engineer-knowledge'] : training
+}
+
 export function parseRunGraphEvalArgs(argv) {
   const opts = {
     dryRun: false, help: false,
@@ -174,6 +180,7 @@ async function main(argv = process.argv.slice(2)) {
   let storage
   let config
   let materializeUnifiedKnowledgeGraph
+  let readStoredKnowledgeGraph
   let evaluateGraphQuality
   let generateRecallTests
   let runRecallBenchmark
@@ -181,6 +188,7 @@ async function main(argv = process.argv.slice(2)) {
     const loadModule = (relative) => import(pathToFileURL(resolve(REPO, relative)).href)
     const { loadConfig } = await loadModule('inference/dist/lib/config.js')
     const { storageProviderFor } = await loadModule('shared/dist/storage.js')
+    ;({ readStoredKnowledgeGraph } = await loadModule('shared/dist/unified-graph-storage.js'))
     ;({ materializeUnifiedKnowledgeGraph } = await loadModule('inference/dist/lib/unified-graph-store.js'))
     ;({ evaluateGraphQuality } = await loadModule('training/dist/lib/graph-quality-benchmark.js'))
     ;({ generateRecallTests, runRecallBenchmark } = await loadModule('training/dist/lib/knowledge-recall-benchmark.js'))
@@ -219,7 +227,8 @@ async function main(argv = process.argv.slice(2)) {
       if (!collections.length) throw new LiveEvaluationError('graph_input_missing', 'no knowledge collections found')
       const graph = await materializeUnifiedKnowledgeGraph(storage, Object.values(index.documents ?? {}), { collections, now: new Date() })
       const trainingCollections = collections.filter((name) => !evalNames.includes(name))
-      const engineerReport = await evaluateGraphQuality(storage, { collections: ['engineer-knowledge'], heldOutCollections: [EVAL_COLLECTION] })
+      const engineerCollections = resolveEngineerEvaluationCollections(collections, evalNames)
+      const engineerReport = await evaluateGraphQuality(storage, { collections: engineerCollections, heldOutCollections: [EVAL_COLLECTION] })
       const allReport = await evaluateGraphQuality(storage, { collections: trainingCollections, heldOutCollections: evalNames })
       return {
         at: new Date().toISOString(),
@@ -249,9 +258,8 @@ async function main(argv = process.argv.slice(2)) {
       if (!(await health(`${gateway}/health`)) || !(await health(engineHealth))) {
         throw new LiveEvaluationError('serving_unavailable', `inference/vLLM serving stack is not running at ${gateway} and ${engine}; start it separately (this command never starts serving or the GPU)`)
       }
-      const graphRaw = await storage.get('graph/unified/current.json')
-      if (!graphRaw) throw new LiveEvaluationError('graph_not_materialized', 'graph/unified/current.json is missing after materialization')
-      const graph = JSON.parse(graphRaw)
+      const graph = await readStoredKnowledgeGraph(storage, 'graph/unified/current.json')
+      if (!graph) throw new LiveEvaluationError('graph_not_materialized', 'graph/unified/current.json is missing after materialization')
       if (graphEvidence?.snapshot?.snapshot_id && graph.snapshot_id !== graphEvidence.snapshot.snapshot_id) {
         throw new LiveEvaluationError('stale_snapshot', `current snapshot ${graph.snapshot_id} differs from evaluated snapshot ${graphEvidence.snapshot.snapshot_id}`)
       }

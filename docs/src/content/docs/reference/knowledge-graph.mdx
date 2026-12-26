@@ -100,6 +100,36 @@ are never published as edges. Older structure artifacts without persisted export
 top-level symbols plus recorded `export` links, so an incremental rebuild works before structure
 backfill.
 
+### Type-aware member resolution (#549)
+
+Calls with a receiver (for example `plainRenderer.render`, `renderer.render`, `this.sub.baseMethod`,
+`Suite.import` or `self.helper`) resolve receiver types and member chains against persisted code facts
+before publication. Code structures now retain:
+
+- member facts for classes, interfaces, object values and exported values: member name, static flag,
+  return/value type and the member's symbol node when one exists;
+- heritage facts (`extends`/`implements`) with owner and target type names;
+- scoped receiver facts from annotated parameters and local variables, plus exported object/class
+  values and their symbol nodes.
+
+A receiver resolves through an imported/local value symbol, an import binding (named or namespace), a
+typed parameter/local variable, `this`/`self`/`super`, or a module-qualified path. Member lookup follows
+direct members first, then inherited members through `extends`/`implements`, including re-exported
+classes and interfaces and aliased exports. Intermediate members use their declared return/value types
+for dotted member chains. Static class members resolve on class-valued receivers; instance members
+resolve on typed instances. Calls through class members or value objects keep the existing receiver
+rule names (`call-qualified-binding`, `call-variable-type`, `call-local-qualified`,
+`call-module-qualified`); Python receiver calls with no statically known type may resolve a unique
+member of an imported module under `call-member-imported`.
+
+Member calls with an unknown receiver, a missing member, a static/instance mismatch, an ambiguous
+inherited member, or a non-path member expression never fall back to global `call-symbol` name matching.
+They emit `call_target_not_found` or `ambiguous_call_target` diagnostics with the receiver rule, source
+node, character range and candidates, and remain in `pending_links`; no unresolved/ambiguous semantic
+edge is published. Canonical external identities are unaffected because member resolution never creates
+an external node. Receiverless calls retain the existing local/import-binding/global `call-symbol`
+resolution rules.
+
 The document node (`doc:<id>`) and canonical asset nodes are shared by both adapters, so overlap is
 visible as multiple observations on one node. A document that belongs to several collections has one
 observation per collection and adapter. Nodes, edges, observations and diagnostics are sorted by
@@ -166,9 +196,13 @@ The pre-change precision baseline for the high-precision edge contract is record
 semantic edges by relation type and language from `snap:770255b32c005c49` (45/52 correct; 86.5%).
 The post-change snapshot accounting is in `docs/reports/2026-12-26-graph-precision-phase0-rollout.md`.
 Phase 1 module/export resolution and its snapshot accounting are recorded in
-`docs/reports/2026-12-26-graph-precision-phase1-module-index.md`. The older live recall evidence
-predates these snapshots and tested only four cases over two held-out documents; it is not used to
-validate Phase 0 or Phase 1.
+`docs/reports/2026-12-26-graph-precision-phase1-module-index.md`. Phase 2 type-aware receiver/member
+resolution, the re-scored 52-edge baseline, and the fresh held-out recall runs are recorded in
+`docs/reports/2026-12-26-graph-precision-phase2-member-resolution.md` with comparison artifacts
+`docs/reports/2026-12-26-graph-precision-phase2-baseline-comparison.json` and
+`docs/reports/2026-12-26-graph-precision-phase2-recall-comparison.json`. The older live recall evidence
+predates these snapshots and tested only four cases over two held-out documents; the fresh Phase 2 runs
+re-evaluate the same two-document held-out set on the rebuilt snapshot.
 
 ## Graph-aware evaluation
 

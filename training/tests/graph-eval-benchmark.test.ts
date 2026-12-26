@@ -112,10 +112,11 @@ describe('graph-quality metrics and evidence (#506)', () => {
     const storage = new MemoryStorage()
     const fixture = graphFixture()
     fixture.edges.push({ id: 'edge:b-to-c-workspace', from: 'node:b:ref', to: 'doc:c', type: 'imports', target: '@app/c', source: 'src/b.ts', rule: 'workspace-package', resolution: 'resolved', observation_ids: ['obs:train:b:code-ast:cb:parser-v1'] })
+    fixture.edges.push({ id: 'edge:b-member-call', from: 'node:b:ref', to: 'node:b:fn', type: 'calls', target: 'add', symbol: 'add', source: 'src/b.ts', rule: 'call-variable-type', resolution: 'resolved', observation_ids: ['obs:train:b:code-ast:cb:parser-v1'] })
     await storage.put('graph/unified/current.json', JSON.stringify(fixture))
     const report = await evaluateGraphQuality(storage, { collections: ['train'], heldOutCollections: ['eval'], now: new Date('2026-02-01T00:00:00Z') })
     expect(report.metrics).toMatchObject({
-      imports: 2, resolved_links: 2, pending_links: 1, unresolved_links: 1, ambiguous_links: 1,
+      imports: 2, resolved_links: 2, resolved_member_calls: 1, pending_links: 1, unresolved_links: 1, ambiguous_links: 1,
       link_resolution_rate: 2 / 3, diagnostic_counts: { ambiguous_call_target: 1, ast_syntax_error: 1, module_not_found: 1 },
     })
   })

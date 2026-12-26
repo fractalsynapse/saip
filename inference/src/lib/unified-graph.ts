@@ -309,13 +309,40 @@ export async function buildUnifiedKnowledgeGraph(
 
   const resolutionDocuments: ResolutionDocument[] = members.map((entry) => {
     const context = contexts.get(entry.id)!
+    const structureParentTypes = new Map<string, string>((context.structure?.nodes ?? []).map((node: any) => [String(node.id), String(node.type)]))
     const symbols = context.structure && isCodeGraphFile(context.ext, entry.source)
       ? (context.structure.nodes ?? [])
         .filter((node: any) => SYMBOL_TYPES.has(node.type) && node.title)
-        .map((node: any) => ({ name: String(node.title), kind: String(node.type), node_id: `node:${entry.id}:${String(node.id)}` }))
+        .map((node: any) => {
+          const parentType = node.parent && node.parent !== 'doc-root' ? structureParentTypes.get(String(node.parent)) : undefined
+          return {
+            name: String(node.title), kind: String(node.type), node_id: `node:${entry.id}:${String(node.id)}`,
+            ...(parentType ? { parent_kind: parentType } : {}),
+            ...(Array.isArray(node.char_range) && node.char_range.length === 2 ? { char_range: node.char_range as [number, number] } : {}),
+          }
+        })
       : []
     const bindings = Array.isArray(context.structure?.bindings) ? context.structure!.bindings : []
     const variables = Array.isArray(context.structure?.variables) ? context.structure!.variables : []
+    const members = Array.isArray(context.structure?.members)
+      ? context.structure!.members
+        .filter((member: any) => typeof member?.owner_id === 'string' && typeof member.name === 'string' && (member.kind === 'method' || member.kind === 'property'))
+        .map((member: any) => ({
+          owner_id: `node:${entry.id}:${String(member.owner_id)}`, name: String(member.name), kind: member.kind,
+          ...(member.static === true ? { static: true } : {}),
+          ...(typeof member.return_type === 'string' ? { return_type: member.return_type } : {}),
+          ...(typeof member.value_type === 'string' ? { value_type: member.value_type } : {}),
+          ...(typeof member.node_id === 'string' ? { node_id: `node:${entry.id}:${String(member.node_id)}` } : {}),
+        }))
+      : []
+    const heritage = Array.isArray(context.structure?.heritage)
+      ? context.structure!.heritage
+        .filter((fact: any) => typeof fact?.owner_id === 'string' && (fact.kind === 'extends' || fact.kind === 'implements') && typeof fact.target === 'string' && fact.target)
+        .map((fact: any) => ({
+          owner_id: `node:${entry.id}:${String(fact.owner_id)}`, kind: fact.kind, target: String(fact.target),
+          ...(typeof fact.qualifier === 'string' ? { qualifier: fact.qualifier } : {}),
+        }))
+      : []
     const ext = (context.ext ?? entry.ext ?? '').toLowerCase()
     const isTypeScriptLike = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'].includes(ext)
     const exports = context.structure && isCodeGraphFile(context.ext, entry.source) && isTypeScriptLike
@@ -326,6 +353,8 @@ export async function buildUnifiedKnowledgeGraph(
       ...(symbols.length ? { symbols } : {}),
       ...(bindings.length ? { bindings } : {}),
       ...(variables.length ? { variables } : {}),
+      ...(members.length ? { members } : {}),
+      ...(heritage.length ? { heritage } : {}),
       ...(exports !== undefined ? { exports } : {}),
     }
   })
@@ -451,7 +480,7 @@ export async function buildUnifiedKnowledgeGraph(
         for (const link of spec.links) {
           const outcome = resolveGraphLink(
             resolutionDocumentById.get(entry.id) ?? { id: entry.id, source: entry.source, ...(ext ? { ext } : {}), assets: context.assets },
-            { kind: link.kind, target: link.target, ...(link.label ? { label: link.label } : {}), ...(link.names ? { names: link.names } : {}), ...(link.syntax ? { syntax: link.syntax } : {}), ...(link.char_range ? { char_range: link.char_range } : {}) },
+            { kind: link.kind, target: link.target, ...(link.label ? { label: link.label } : {}), ...(link.names ? { names: link.names } : {}), ...(link.syntax ? { syntax: link.syntax } : {}), ...(link.member ? { member: true } : {}), ...(link.char_range ? { char_range: link.char_range } : {}) },
             lookup,
           )
           const sourceNode = link.id && nodeMap.has(link.id) ? link.id : docNodeId

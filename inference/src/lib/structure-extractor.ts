@@ -77,6 +77,8 @@ export interface StructureLink {
   names?: string[]
   /** Import syntax that produced the link (import/export/require/source/use/alias). */
   syntax?: string
+  /** True for a member-access call whose receiver expression has no simple path (#549). */
+  member?: boolean
 }
 
 /** A module export fact retained for the module/export index (#547). */
@@ -91,6 +93,36 @@ export interface StructureExport {
   module?: string
   /** Structure node id for direct symbol exports. */
   node_id?: string
+}
+
+/** A member fact persisted for type-aware receiver resolution (#549). */
+export interface StructureMember {
+  /** Structure node id of the owning class, interface or object value. */
+  owner_id: string
+  /** Member name. */
+  name: string
+  /** Member kind. */
+  kind: 'method' | 'property'
+  /** Whether the member is static. */
+  static?: boolean
+  /** Return type for methods/callable properties. */
+  return_type?: string
+  /** Value/field type for properties and intermediate chain members. */
+  value_type?: string
+  /** Structure node id of the member symbol target when one exists. */
+  node_id?: string
+}
+
+/** An inheritance/implementation fact persisted for member resolution (#549). */
+export interface StructureHeritage {
+  /** Structure node id of the declaring class/interface. */
+  owner_id: string
+  /** Relationship kind. */
+  kind: 'extends' | 'implements'
+  /** Target type name. */
+  target: string
+  /** Optional qualifier before the target type name. */
+  qualifier?: string
 }
 
 /** The structure sidecar artifact written to knowledge/<id>/structure.json. */
@@ -119,6 +151,10 @@ export interface StructureGraph {
   comments?: CodeComment[]
   /** Module export facts for TypeScript/JavaScript code (#547). */
   exports?: StructureExport[]
+  /** Member facts for type-aware receiver resolution (#549). */
+  members?: StructureMember[]
+  /** Heritage facts for type-aware member resolution (#549). */
+  heritage?: StructureHeritage[]
 }
 
 /**
@@ -292,7 +328,7 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
     const id = stableNodeId('call', `${call.receiver ? `${call.receiver}.` : ''}${call.name}:${call.char_range[0]}`, usedReferenceIds)
     const range: [number, number] = [Math.max(0, call.char_range[0]), Math.min(text.length, call.char_range[1])]
     const title = call.receiver ? `${call.receiver}.${call.name}` : call.name
-    addReference(id, title, call.name, range, { id, kind: 'call', target: call.name, char_range: range, ...(call.receiver ? { label: call.receiver } : {}) })
+    addReference(id, title, call.name, range, { id, kind: 'call', target: call.name, char_range: range, ...(call.receiver ? { label: call.receiver } : {}), ...(call.member ? { member: true } : {}) })
   })
   result.types.forEach((type) => {
     const id = stableNodeId('type', `${type.relation ?? 'reference'}:${type.qualifier ? `${type.qualifier}.` : ''}${type.name}:${type.char_range[0]}`, usedReferenceIds)
@@ -300,6 +336,38 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
     const title = type.qualifier ? `${type.qualifier}.${type.name}` : type.name
     addReference(id, title, type.name, range, { id, kind: 'type', target: type.name, char_range: range, ...(type.qualifier ? { label: type.qualifier } : {}), ...(type.relation ? { syntax: type.relation } : {}) })
   })
+  const findSymbolIndex = (name: string, kind?: string, range?: [number, number], parent?: string): number => {
+    if (range && kind) {
+      const exact = result.symbols.findIndex((symbol) => symbol.name === name && symbol.kind === kind && symbol.char_range[0] === range[0] && symbol.char_range[1] === range[1])
+      if (exact >= 0) return exact
+    }
+    const parentExact = result.symbols.findIndex((symbol) => symbol.name === name && (!kind || symbol.kind === kind) && (parent !== undefined ? symbol.parent === parent : true))
+    if (parentExact >= 0) return parentExact
+    return result.symbols.findIndex((symbol) => symbol.name === name && (!kind || symbol.kind === kind))
+  }
+  const structureMembers: StructureMember[] = []
+  for (const fact of result.members ?? []) {
+    const ownerIndex = findSymbolIndex(fact.owner, fact.owner_kind, fact.owner_range)
+    if (ownerIndex < 0) continue
+    const symbolIndex = fact.symbol_name ? findSymbolIndex(fact.symbol_name, fact.symbol_kind, fact.symbol_range, fact.owner) : -1
+    structureMembers.push({
+      owner_id: symbolNodes[ownerIndex].id,
+      name: fact.name, kind: fact.kind,
+      ...(fact.static ? { static: true } : {}),
+      ...(fact.return_type ? { return_type: fact.return_type } : {}),
+      ...(fact.value_type ? { value_type: fact.value_type } : {}),
+      ...(symbolIndex >= 0 ? { node_id: symbolNodes[symbolIndex].id } : {}),
+    })
+  }
+  const structureHeritage: StructureHeritage[] = []
+  for (const fact of result.heritage ?? []) {
+    const ownerIndex = findSymbolIndex(fact.owner, fact.owner_kind, fact.owner_range)
+    if (ownerIndex < 0) continue
+    structureHeritage.push({
+      owner_id: symbolNodes[ownerIndex].id, kind: fact.kind, target: fact.target,
+      ...(fact.qualifier ? { qualifier: fact.qualifier } : {}),
+    })
+  }
   const structureExports: StructureExport[] = []
   for (const fact of result.exports ?? []) {
     let nodeId: string | undefined
@@ -315,7 +383,7 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
     })
   }
   const includeExports = result.language === 'typescript' || result.language === 'javascript'
-  return { version: '3.0', id_scheme: 'stable-v3', structured_by: `code-structure-extractor@2.0.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links, ...(result.bindings.length ? { bindings: result.bindings } : {}), ...(result.variables.length ? { variables: result.variables } : {}), ...(result.comments.length ? { comments: result.comments } : {}), ...(includeExports ? { exports: structureExports } : {}) }
+  return { version: '3.0', id_scheme: 'stable-v3', structured_by: `code-structure-extractor@2.0.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links, ...(result.bindings.length ? { bindings: result.bindings } : {}), ...(result.variables.length ? { variables: result.variables } : {}), ...(result.comments.length ? { comments: result.comments } : {}), ...(includeExports ? { exports: structureExports } : {}), ...(structureMembers.length ? { members: structureMembers } : {}), ...(structureHeritage.length ? { heritage: structureHeritage } : {}) }
 }
 
 /** Attach page, table, formula and paragraph nodes derived from the canonical processed Markdown. */

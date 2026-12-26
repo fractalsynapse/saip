@@ -14,6 +14,10 @@ export interface ResolutionSymbol {
   kind?: string
   /** Global graph node id of the symbol, when known. */
   node_id?: string
+  /** Node type of the owning container when this is a member (#549). */
+  parent_kind?: string
+  /** Character range in the document, used for enclosing-scope selection (#549). */
+  char_range?: [number, number]
 }
 
 export interface ResolutionBinding {
@@ -26,6 +30,27 @@ export interface ResolutionBinding {
 export interface ResolutionVariable {
   name: string
   type: string
+  /** Enclosing function/class range for scoped receiver lookup (#549). */
+  scope_range?: [number, number]
+}
+
+export interface ResolutionMember {
+  /** Global node id of the owning class, interface or object value. */
+  owner_id: string
+  name: string
+  kind: 'method' | 'property'
+  static?: boolean
+  return_type?: string
+  value_type?: string
+  /** Global node id of the member symbol target when known. */
+  node_id?: string
+}
+
+export interface ResolutionHeritage {
+  owner_id: string
+  kind: 'extends' | 'implements'
+  target: string
+  qualifier?: string
 }
 
 export interface ResolutionExport {
@@ -50,8 +75,12 @@ export interface ResolutionDocument {
   symbols?: ResolutionSymbol[]
   /** Import/module bindings for qualified call/type resolution (#506). */
   bindings?: ResolutionBinding[]
-  /** Simple local-variable receiver types (#506). */
+  /** Simple local-variable receiver types (#506), scoped where known. */
   variables?: ResolutionVariable[]
+  /** Member facts for type-aware receiver resolution (#549). */
+  members?: ResolutionMember[]
+  /** Heritage facts for member inheritance (#549). */
+  heritage?: ResolutionHeritage[]
   /** Module export table (#547). Undefined keeps the legacy all-symbols fallback. */
   exports?: ResolutionExport[]
 }
@@ -63,6 +92,8 @@ export interface ResolutionLink {
   id?: string
   names?: string[]
   syntax?: string
+  /** True when the link is a member access without a simple receiver path (#549). */
+  member?: boolean
   char_range?: [number, number]
 }
 
@@ -695,6 +726,362 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
     return { status: 'unresolved', rule, diagnostic: { code: targetCode, severity: 'warning', message: `${kind} target ${name} has unresolved type ${typeText} for receiver variable` } }
   }
 
+  // ---------------------------------------------------------------------------
+  // Type-aware receiver/member resolution (#549)
+  // ---------------------------------------------------------------------------
+  type SymbolMatch = { entry: ResolutionDocument; symbol: ResolutionSymbol }
+  type MemberMatch = { document: ResolutionDocument; member: ResolutionMember; symbol?: ResolutionSymbol }
+  type ReceiverState =
+    | { kind: 'namespace'; document: ResolutionDocument; rule: string }
+    | { kind: 'symbol'; document: ResolutionDocument; symbol: ResolutionSymbol; mode: 'class-value' | 'instance' | 'value'; rule: string }
+
+  const contextExt = (entry.ext ?? extensionOfSource(entry.source) ?? '').toLowerCase()
+  const typeAwareLanguage = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.py'].includes(contextExt)
+  const typeKinds = new Set(['class', 'interface', 'type', 'enum', 'struct'])
+
+  const normalizeTypeName = (raw: string): string | undefined => {
+    const cleaned = raw.trim().replace(/^type\s+/, '').replace(/^[:=]\s*/, '').replace(/^[&*]+/, '').replace(/<.*$/, '').replace(/\[\]$/, '').replace(/\?$/, '')
+    return /^([A-Za-z_$][\w$]*(?:(?:::|\.)[A-Za-z_$][\w$]*)*)/.exec(cleaned)?.[1]
+  }
+  const moduleDocumentsFor = (context: ResolutionDocument, binding: ResolutionBinding): { documents: ResolutionDocument[]; candidates?: string[] } => {
+    const outcome = resolveGraphLink(context, { kind: 'import', target: binding.module, ...(binding.syntax ? { syntax: binding.syntax } : {}) }, lookup)
+    if (outcome.status === 'resolved' && outcome.document) return { documents: [outcome.document] }
+    if (outcome.status === 'ambiguous') return { documents: [], ...(outcome.candidates ? { candidates: outcome.candidates } : {}) }
+    return { documents: [] }
+  }
+  const qualifierDocuments = (qualifier: string, context: ResolutionDocument): { documents: ResolutionDocument[]; candidates?: string[] } => {
+    const namespaceBinding = (context.bindings ?? []).find((binding) => binding.local === qualifier && (binding.imported === '*' || binding.syntax === 'require'))
+    if (namespaceBinding) return moduleDocumentsFor(context, namespaceBinding)
+    const moduleOutcome = resolveGraphLink(context, { kind: 'import', target: qualifier }, lookup)
+    if (moduleOutcome.status === 'resolved' && moduleOutcome.document) return { documents: [moduleOutcome.document] }
+    if (moduleOutcome.status === 'ambiguous') return { documents: [], ...(moduleOutcome.candidates ? { candidates: moduleOutcome.candidates } : {}) }
+    return { documents: [] }
+  }
+  const preferOwnedTypes = (raw: SymbolMatch[]): SymbolMatch[] => {
+    const groups = new Map<string, SymbolMatch[]>()
+    for (const match of raw) {
+      const key = `${match.entry.id}|${match.symbol.name}|${match.symbol.kind ?? ''}`
+      const list = groups.get(key) ?? []
+      list.push(match)
+      groups.set(key, list)
+    }
+    const out: SymbolMatch[] = []
+    for (const list of groups.values()) {
+      if (list.length === 1) { out.push(list[0]); continue }
+      const owned = list.find((match) => match.symbol.node_id && (
+        (match.entry.members ?? []).some((member) => member.owner_id === match.symbol.node_id)
+        || (match.entry.heritage ?? []).some((fact) => fact.owner_id === match.symbol.node_id)
+      ))
+      out.push(owned ?? list[0])
+    }
+    return out
+  }
+  const typeMatches = (document: ResolutionDocument, rawType: string, explicitQualifier?: string): { matches: SymbolMatch[]; candidates?: string[] } => {
+    const normalized = normalizeTypeName(rawType)
+    if (!normalized) return { matches: [] }
+    const separator = normalized.includes('::') ? '::' : '.'
+    const parts = normalized.split(separator).filter(Boolean)
+    const typeName = parts.pop() ?? normalized
+    const qualifierName = explicitQualifier ?? parts.join(separator)
+    const found: SymbolMatch[] = []
+    const candidates: string[] = []
+    const add = (matches: SymbolMatch[]) => {
+      for (const match of matches) if (typeKinds.has(match.symbol.kind ?? '')) found.push(match)
+    }
+    if (qualifierName) {
+      const qualified = qualifierDocuments(qualifierName, document)
+      if (qualified.candidates?.length) candidates.push(...qualified.candidates)
+      for (const target of qualified.documents) {
+        const exported = resolveExportMatches(target, typeName, lookup)
+        add(exported.matches)
+        if (exported.status === 'ambiguous' && exported.candidates) candidates.push(...exported.candidates)
+      }
+    } else {
+      for (const symbol of (document.symbols ?? [])) {
+        if (symbol.name === typeName && typeKinds.has(symbol.kind ?? '')) found.push({ entry: document, symbol })
+      }
+      for (const binding of (document.bindings ?? []).filter((candidate) => candidate.local === typeName)) {
+        const module = moduleDocumentsFor(document, binding)
+        if (module.candidates?.length) candidates.push(...module.candidates)
+        for (const target of module.documents) {
+          const exported = resolveExportMatches(target, (binding.imported && binding.imported !== '*') ? binding.imported : typeName, lookup)
+          add(exported.matches)
+          if (exported.status === 'ambiguous' && exported.candidates) candidates.push(...exported.candidates)
+        }
+      }
+    }
+    return { matches: preferOwnedTypes(found), ...(candidates.length ? { candidates: [...new Set(candidates)].sort() } : {}) }
+  }
+  const dedupeMemberMatches = (matches: MemberMatch[]): MemberMatch[] => {
+    const out: MemberMatch[] = []
+    const seen = new Set<string>()
+    for (const match of matches) {
+      const key = `${match.document.id}|${match.member.node_id ?? `${match.member.name}:${match.member.kind}`}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(match)
+    }
+    return out
+  }
+  const lookupMember = (
+    document: ResolutionDocument,
+    owner: ResolutionSymbol,
+    memberName: string,
+    staticRequired: boolean,
+    visited: Set<string>,
+  ): { status: 'resolved' | 'unresolved' | 'ambiguous'; match?: MemberMatch; candidates?: string[]; reason?: string } => {
+    if (!owner.node_id) return { status: 'unresolved', reason: `owner ${owner.name} has no symbol node` }
+    const key = `${document.id}:${owner.node_id}:${memberName}:${staticRequired ? 's' : 'i'}`
+    if (visited.has(key)) return { status: 'unresolved', reason: `cyclic member lookup for ${owner.name}.${memberName}` }
+    const nextVisited = new Set(visited); nextVisited.add(key)
+    const direct = (document.members ?? []).filter((member) => member.owner_id === owner.node_id && member.name === memberName)
+    const eligible = direct.filter((member) => staticRequired ? member.static === true : member.static !== true)
+    const directMatches = dedupeMemberMatches(eligible.map((member) => ({
+      document, member,
+      ...(member.node_id ? { symbol: (document.symbols ?? []).find((symbol) => symbol.node_id === member.node_id) } : {}),
+    })))
+    if (directMatches.length === 1) return { status: 'resolved', match: directMatches[0] }
+    if (directMatches.length > 1) {
+      return { status: 'ambiguous', candidates: [...new Set(directMatches.map((match) => match.document.source))].sort(), reason: `${owner.name}.${memberName} has multiple members` }
+    }
+    const facts = (document.heritage ?? []).filter((fact) => fact.owner_id === owner.node_id)
+    const ordered = [...facts.filter((fact) => fact.kind === 'extends'), ...facts.filter((fact) => fact.kind === 'implements')]
+    const inherited: MemberMatch[] = []
+    const candidates: string[] = []
+    let ambiguous = false
+    for (const fact of ordered) {
+      const baseTypes = typeMatches(document, fact.target, fact.qualifier)
+      if (baseTypes.candidates?.length) candidates.push(...baseTypes.candidates)
+      for (const base of baseTypes.matches) {
+        const child = lookupMember(base.entry, base.symbol, memberName, staticRequired, nextVisited)
+        if (child.status === 'resolved' && child.match) inherited.push(child.match)
+        else if (child.status === 'ambiguous') {
+          ambiguous = true
+          if (child.candidates) candidates.push(...child.candidates)
+        }
+      }
+    }
+    const unique = dedupeMemberMatches(inherited)
+    if (unique.length === 1) return { status: 'resolved', match: unique[0] }
+    if (unique.length > 1) return { status: 'ambiguous', candidates: [...new Set([...candidates, ...unique.map((match) => match.document.source)])].sort(), reason: `inherited ${memberName} is ambiguous on ${owner.name}` }
+    if (ambiguous || candidates.length) return { status: 'ambiguous', candidates: [...new Set(candidates)].sort(), reason: `inherited ${memberName} is ambiguous on ${owner.name}` }
+    return { status: 'unresolved', reason: direct.length ? `${owner.name}.${memberName} has no ${staticRequired ? 'static' : 'instance'} member` : `${owner.name}.${memberName} was not found` }
+  }
+  const memberTypeMatches = (document: ResolutionDocument, member: ResolutionMember): { matches: SymbolMatch[]; candidates?: string[] } => {
+    const raw = member.return_type ?? member.value_type
+    if (raw) return typeMatches(document, raw)
+    if (member.node_id) {
+      const target = (document.symbols ?? []).find((symbol) => symbol.node_id === member.node_id)
+      if (target && typeKinds.has(target.kind ?? '')) return { matches: [{ entry: document, symbol: target }] }
+    }
+    return { matches: [] }
+  }
+  const modeForSymbol = (symbol: ResolutionSymbol): 'class-value' | 'instance' | 'value' => {
+    const kind = symbol.kind ?? ''
+    if (kind === 'class' || kind === 'enum') return 'class-value'
+    if (kind === 'interface' || kind === 'type' || kind === 'struct') return 'instance'
+    return 'value'
+  }
+  const enclosingClasses = (document: ResolutionDocument, range?: [number, number]): ResolutionSymbol[] => {
+    const classes = (document.symbols ?? []).filter((symbol) => symbol.kind === 'class')
+    let selected = classes
+    if (range) {
+      const start = range[0]
+      const inside = classes.filter((symbol) => symbol.char_range && symbol.char_range[0] <= start && start < symbol.char_range[1])
+      if (inside.length) selected = inside
+      else if (classes.length !== 1) selected = []
+    }
+    const width = (symbol: ResolutionSymbol) => symbol.char_range ? symbol.char_range[1] - symbol.char_range[0] : Infinity
+    const minWidth = Math.min(...selected.map(width))
+    const narrow = selected.filter((symbol) => width(symbol) === minWidth)
+    return preferOwnedTypes(narrow.map((symbol) => ({ entry: document, symbol }))).map((match) => match.symbol)
+  }
+  const unresolvedMember = (rule: string, message: string): ResolutionOutcome => ({
+    status: 'unresolved', rule, diagnostic: { code: targetCode, severity: 'warning', message },
+  })
+  const ambiguousMember = (rule: string, candidates: string[], message: string): ResolutionOutcome => ({
+    status: 'ambiguous', rule, candidates: [...new Set(candidates)].sort(), diagnostic: { code: ambiguousCode, severity: 'warning', message },
+  })
+  const importedMemberFallback = (): ResolutionOutcome => {
+    const moduleDocuments: ResolutionDocument[] = []
+    const candidates: string[] = []
+    for (const binding of entry.bindings ?? []) {
+      const module = moduleDocumentsFor(entry, binding)
+      if (module.candidates?.length) candidates.push(...module.candidates)
+      for (const document of module.documents) if (!moduleDocuments.includes(document)) moduleDocuments.push(document)
+    }
+    const matches = moduleDocuments.flatMap((document) => matchesIn([document], name))
+    const unique = preferOwnedTypes(matches)
+    if (unique.length === 1) return resolved(unique[0], `${kind}-member-imported`)
+    if (unique.length > 1 || candidates.length) {
+      return ambiguousMember(`${kind}-member-imported`, [...new Set([...candidates, ...unique.map((match) => match.entry.source)])], `${kind} target ${name} matches multiple imported members`)
+    }
+    return unresolvedMember(`${kind}-member-imported`, `${kind} target ${name} has no matching member in imported modules`)
+  }
+
+  const resolveTypeAwareMemberCall = (): ResolutionOutcome => {
+    if (!qualifier && link.member) return unresolvedMember(`${kind}-member`, `${kind} target ${name} is a member access without a resolvable receiver path`)
+
+    const variableStates = (variableName: string): { found: boolean; states: ReceiverState[]; candidates?: string[]; rule: string } => {
+      const variables = (entry.variables ?? []).filter((variable) => variable.name === variableName)
+      if (!variables.length) return { found: false, states: [], rule: `${kind}-variable-type` }
+      let selected = variables
+      if (link.char_range) {
+        const start = link.char_range[0]
+        const inside = variables.filter((variable) => variable.scope_range && variable.scope_range[0] <= start && start < variable.scope_range[1])
+        if (inside.length) selected = inside
+        else {
+          const unscoped = variables.filter((variable) => !variable.scope_range)
+          if (unscoped.length) selected = unscoped
+        }
+      }
+      const width = (variable: ResolutionVariable) => variable.scope_range ? variable.scope_range[1] - variable.scope_range[0] : Infinity
+      const minWidth = Math.min(...selected.map(width))
+      const types = [...new Set(selected.filter((variable) => width(variable) === minWidth).map((variable) => variable.type))]
+      const states: ReceiverState[] = []
+      const candidates: string[] = []
+      for (const type of types) {
+        const result = typeMatches(entry, type)
+        if (result.candidates?.length) candidates.push(...result.candidates)
+        for (const match of result.matches) states.push({ kind: 'symbol', document: match.entry, symbol: match.symbol, mode: 'instance', rule: `${kind}-variable-type` })
+      }
+      return { found: true, states, rule: `${kind}-variable-type`, ...(candidates.length ? { candidates: [...new Set(candidates)].sort() } : {}) }
+    }
+
+    const resolveBase = (segment: string): { applied: boolean; states: ReceiverState[]; rule: string; candidates?: string[] } => {
+      if (segment === 'this' || segment === 'self' || segment === 'super') {
+        const classes = enclosingClasses(entry, link.char_range)
+        if (segment === 'super') {
+          const states: ReceiverState[] = []
+          const candidates: string[] = []
+          for (const owner of classes) {
+            for (const fact of (entry.heritage ?? []).filter((item) => item.owner_id === owner.node_id && item.kind === 'extends')) {
+              const bases = typeMatches(entry, fact.target, fact.qualifier)
+              if (bases.candidates?.length) candidates.push(...bases.candidates)
+              for (const match of bases.matches) states.push({ kind: 'symbol', document: match.entry, symbol: match.symbol, mode: 'instance', rule: `${kind}-local-qualified` })
+            }
+          }
+          return { applied: true, states, rule: `${kind}-local-qualified`, ...(candidates.length ? { candidates: [...new Set(candidates)].sort() } : {}) }
+        }
+        return {
+          applied: true,
+          states: classes.map((symbol) => ({ kind: 'symbol' as const, document: entry, symbol, mode: 'instance' as const, rule: `${kind}-local-qualified` })),
+          rule: `${kind}-local-qualified`,
+        }
+      }
+
+      const variable = variableStates(segment)
+      if (variable.found) return { applied: true, states: variable.states, rule: variable.rule, ...(variable.candidates ? { candidates: variable.candidates } : {}) }
+
+      const localSymbols = (entry.symbols ?? []).filter((symbol) => symbol.name === segment && ['class', 'interface', 'type', 'enum', 'struct', 'const', 'function', 'module'].includes(symbol.kind ?? ''))
+      if (localSymbols.length) {
+        const preferred = preferOwnedTypes(localSymbols.map((symbol) => ({ entry, symbol }))).map((match) => match.symbol)
+        return {
+          applied: true,
+          states: preferred.map((symbol) => ({ kind: 'symbol' as const, document: entry, symbol, mode: modeForSymbol(symbol), rule: `${kind}-local-qualified` })),
+          rule: `${kind}-local-qualified`,
+        }
+      }
+
+      const bindings = (entry.bindings ?? []).filter((binding) => binding.local === segment)
+      if (bindings.length) {
+        const states: ReceiverState[] = []
+        const candidates: string[] = []
+        for (const binding of bindings) {
+          const module = moduleDocumentsFor(entry, binding)
+          if (module.candidates?.length) candidates.push(...module.candidates)
+          if (binding.imported === '*' || binding.syntax === 'require') {
+            for (const document of module.documents) states.push({ kind: 'namespace', document, rule: `${kind}-qualified-binding` })
+            continue
+          }
+          for (const document of module.documents) {
+            const exported = resolveExportMatches(document, binding.imported ?? segment, lookup)
+            if (exported.status === 'ambiguous' && exported.candidates) candidates.push(...exported.candidates)
+            for (const match of exported.matches) {
+              states.push({ kind: 'symbol', document: match.entry, symbol: match.symbol, mode: modeForSymbol(match.symbol), rule: `${kind}-qualified-binding` })
+            }
+          }
+        }
+        return {
+          applied: true, states, rule: `${kind}-qualified-binding`,
+          ...(candidates.length ? { candidates: [...new Set(candidates)].sort() } : {}),
+        }
+      }
+
+      const moduleOutcome = resolveGraphLink(entry, { kind: 'import', target: segment }, lookup)
+      if (moduleOutcome.status === 'resolved' && moduleOutcome.document) {
+        return { applied: true, states: [{ kind: 'namespace', document: moduleOutcome.document, rule: `${kind}-module-qualified` }], rule: `${kind}-module-qualified` }
+      }
+      if (moduleOutcome.status === 'ambiguous') {
+        return { applied: true, states: [], rule: `${kind}-module-qualified`, ...(moduleOutcome.candidates ? { candidates: moduleOutcome.candidates } : {}) }
+      }
+      return { applied: false, states: [], rule: `${kind}-member` }
+    }
+
+    const segments = (qualifier ?? '').split('.').filter(Boolean)
+    if (!segments.length) return unresolvedMember(`${kind}-member`, `${kind} target ${name} has no receiver path`)
+    const base = resolveBase(segments[0])
+    if (!base.applied) {
+      if (contextExt === '.py') return importedMemberFallback()
+      return unresolvedMember(`${kind}-member`, `${kind} target ${name} has an unresolvable receiver ${qualifier}`)
+    }
+    if (!base.states.length) {
+      if (base.candidates?.length) return ambiguousMember(base.rule, base.candidates, `${kind} target ${name} has an ambiguous receiver ${qualifier}`)
+      return unresolvedMember(base.rule, `${kind} target ${name} has an unresolved receiver ${qualifier}`)
+    }
+
+    let states = base.states
+    const candidates: string[] = [...(base.candidates ?? [])]
+    let rule = base.rule
+    for (const segment of segments.slice(1)) {
+      const next: ReceiverState[] = []
+      for (const state of states) {
+        if (state.kind === 'namespace') {
+          const exported = resolveExportMatches(state.document, segment, lookup)
+          if (exported.status === 'ambiguous' && exported.candidates) candidates.push(...exported.candidates)
+          for (const match of exported.matches) next.push({ kind: 'symbol', document: match.entry, symbol: match.symbol, mode: modeForSymbol(match.symbol), rule: state.rule })
+          continue
+        }
+        const found = lookupMember(state.document, state.symbol, segment, state.mode === 'class-value', new Set())
+        if (found.status === 'ambiguous' && found.candidates) candidates.push(...found.candidates)
+        if (found.status !== 'resolved' || !found.match) continue
+        const memberTypes = memberTypeMatches(found.match.document, found.match.member)
+        if (memberTypes.candidates?.length) candidates.push(...memberTypes.candidates)
+        for (const match of memberTypes.matches) next.push({ kind: 'symbol', document: match.entry, symbol: match.symbol, mode: 'instance', rule: state.rule })
+      }
+      states = next
+      if (!states.length) break
+    }
+
+    const matches: SymbolMatch[] = []
+    let memberWithoutTarget: string | undefined
+    for (const state of states) {
+      if (state.kind === 'namespace') {
+        const exported = resolveExportMatches(state.document, name, lookup)
+        if (exported.status === 'ambiguous' && exported.candidates) candidates.push(...exported.candidates)
+        for (const match of exported.matches) matches.push({ entry: match.entry, symbol: match.symbol })
+        continue
+      }
+      const found = lookupMember(state.document, state.symbol, name, state.mode === 'class-value', new Set())
+      if (found.status === 'ambiguous' && found.candidates) candidates.push(...found.candidates)
+      if (found.status !== 'resolved' || !found.match) continue
+      const match = found.match
+      if (match.symbol) matches.push({ entry: match.document, symbol: match.symbol })
+      else memberWithoutTarget = `${match.document.source}#${match.member.name}`
+    }
+    if (matches.length) return finalize(matches, name, rule)
+    if (candidates.length) return ambiguousMember(rule, candidates, `${kind} target ${name} has ambiguous receiver members for ${qualifier}`)
+    if (memberWithoutTarget) {
+      return unresolvedMember(rule, `${kind} target ${name} resolved to member ${memberWithoutTarget} without a graph symbol`)
+    }
+    return unresolvedMember(rule, `${kind} target ${name} was not found on receiver ${qualifier}`)
+  }
+
+  // Type-aware receiver/member resolution for call links (#549).
+  if (kind === 'call' && typeAwareLanguage && (qualifier || link.member)) {
+    return resolveTypeAwareMemberCall()
+  }
+
   // Local variable types narrow before local symbols/module bindings can be shadowed by variables.
   if (qualifier) {
     const variable = (entry.variables ?? []).find((candidate) => candidate.name === qualifier)
@@ -717,7 +1104,11 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
   }
 
   const localMatches = matchesIn([entry], name)
-  if (localMatches.length) return finalize(localMatches, name, `${kind}-local`)
+  const receiverlessMemberFilter = kind === 'call' && typeAwareLanguage
+  const memberParentKinds = new Set(['class', 'interface', 'const', 'enum', 'struct', 'type'])
+  const isMemberSymbol = (symbol: ResolutionSymbol) => memberParentKinds.has(symbol.parent_kind ?? '')
+  const effectiveLocalMatches = receiverlessMemberFilter ? localMatches.filter((match) => !isMemberSymbol(match.symbol)) : localMatches
+  if (effectiveLocalMatches.length) return finalize(effectiveLocalMatches, name, `${kind}-local`)
 
   const bindings = entry.bindings ?? []
   const explicit = bindings.filter((binding) => binding.local === name)
@@ -726,7 +1117,9 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
     return bindingScope(selected, (binding) => (binding.imported && binding.imported !== '*') ? binding.imported : name, `${kind}-import-binding`)
   }
 
-  return finalize(matchesInIndexed(name), name, `${kind}-symbol`)
+  const globalMatches = matchesInIndexed(name)
+  const effectiveGlobalMatches = receiverlessMemberFilter ? globalMatches.filter((match) => !isMemberSymbol(match.symbol)) : globalMatches
+  return finalize(effectiveGlobalMatches, name, `${kind}-symbol`)
 }
 
 /** Resolve one raw link from one document. */
