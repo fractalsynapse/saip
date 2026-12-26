@@ -34,6 +34,7 @@ export interface GraphQualityMetrics {
   pending_links: number
   re_resolved_links: number
   resolved_links: number
+  resolved_member_calls: number
   unresolved_links: number
   ambiguous_links: number
   link_resolution_rate: number
@@ -130,6 +131,8 @@ export async function evaluateGraphQuality(
     return targetNode ? targetNode.doc_id !== sourceDoc : false
   }).length
   const resolvedEdges = edges.filter((edge) => (edge.type === 'imports' || edge.type === 'references') && edge.resolution === 'resolved').length
+  const memberCallRules = new Set(['call-qualified-binding', 'call-variable-type', 'call-local-qualified', 'call-module-qualified', 'call-member-imported'])
+  const resolvedMemberCalls = edges.filter((edge) => edge.type === 'calls' && edge.resolution === 'resolved' && memberCallRules.has(edge.rule ?? '')).length
   const unresolvedDiagnostics = diagnostics.filter((diagnostic) => diagnosticLinkResolution(diagnostic) === 'unresolved').length
   const ambiguousDiagnostics = diagnostics.filter((diagnostic) => diagnosticLinkResolution(diagnostic) === 'ambiguous').length
   const pendingCount = pending.length
@@ -160,6 +163,7 @@ export async function evaluateGraphQuality(
     pending_links: pendingCount,
     re_resolved_links: reResolved.length,
     resolved_links: resolvedEdges,
+    resolved_member_calls: resolvedMemberCalls,
     unresolved_links: unresolvedDiagnostics,
     ambiguous_links: ambiguousDiagnostics,
     link_resolution_rate: linkResolutionRate,

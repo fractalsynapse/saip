@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { invokeValidator, parseRunGraphEvalArgs, resolveServingEndpoints, runLiveEvaluation } from '../../tools/run-graph-eval.mjs'
+import { invokeValidator, parseRunGraphEvalArgs, resolveEngineerEvaluationCollections, resolveServingEndpoints, runLiveEvaluation } from '../../tools/run-graph-eval.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../../tools/run-graph-eval.mjs', import.meta.url))
 const VALIDATOR = fileURLToPath(new URL('../../tools/validate-graph-eval-evidence.mjs', import.meta.url))
@@ -129,5 +129,11 @@ describe('live graph evaluation command (#506)', () => {
     expect(plan.steps.some((step: any) => step.step === 'validate')).toBe(true)
     expect(existsSync(graphPath)).toBe(false)
     expect(existsSync(recallPath)).toBe(false)
+  })
+
+
+  it('falls back to active training collections when the historical engineer-knowledge collection is gone', () => {
+    expect(resolveEngineerEvaluationCollections(['machine-learning', 'fractalsynapse-projects', 'engineer-knowledge-eval'], ['engineer-knowledge-eval'])).toEqual(['machine-learning', 'fractalsynapse-projects'])
+    expect(resolveEngineerEvaluationCollections(['engineer-knowledge', 'engineer-knowledge-eval'], ['engineer-knowledge-eval'])).toEqual(['engineer-knowledge'])
   })
 })

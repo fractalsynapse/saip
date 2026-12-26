@@ -93,6 +93,16 @@ describe('closeout graph evidence validator (#506)', () => {
     expect(graphQuality.graph_quality.engineer_knowledge.collections).not.toContain('engineer-knowledge-eval')
   })
 
+  it('accepts the active training collections when engineer-knowledge was reorganized', () => {
+    const active = fixtures()
+    active.graphQuality.snapshot.collections = ['machine-learning', 'fractalsynapse-projects', 'engineer-knowledge-eval']
+    active.graphQuality.graph_quality.engineer_knowledge.collections = ['machine-learning', 'fractalsynapse-projects']
+    expect(validateGraphEvidence(active.graphQuality, active.recall)).toEqual({ ok: true, errors: [] })
+    const empty = fixtures()
+    empty.graphQuality.graph_quality.engineer_knowledge.collections = []
+    expect(codes(empty.graphQuality, empty.recall)).toContain('missing_field')
+  })
+
   it('returns named errors for backfill, held-out, staleness and ablation measurement failures', () => {
     const backfill = fixtures(); backfill.graphQuality.backfill.completed = 500
     expect(codes(backfill.graphQuality, backfill.recall)).toContain('incomplete_backfill')
