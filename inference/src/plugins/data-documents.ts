@@ -76,6 +76,20 @@ const splitProcessedBy = (value: string): { parser: string; formatter?: string }
   return { parser: parser || String(value), ...(rest.length ? { formatter: rest.join('+') } : {}) }
 }
 
+/**
+ * Some built-in processors delegate their output to a more specific logical parser.
+ * A successful delegated result is current for the selected processor, so repeated syncs must
+ * not keep re-enqueueing the same parse job.
+ */
+const processorResultMatches = (storedParser: string, selectedProcessor: string): boolean => {
+  if (storedParser === selectedProcessor) return true
+  if (selectedProcessor === 'binary-text-fallback-processor') {
+    return storedParser === 'plain-text-processor' || storedParser === 'binary-preserve-processor'
+  }
+  if (selectedProcessor === 'image-processor') return storedParser === 'svg-processor'
+  return false
+}
+
 let doclingFormatsPromise: Promise<{ doclingFormatFor: (meta: { source?: string; ext?: string }) => string | null }> | undefined
 async function doclingFormatForMeta(meta: { source?: string; ext?: string }): Promise<string | null> {
   const module = await (doclingFormatsPromise ??= import(
@@ -1269,12 +1283,12 @@ export class DataDocumentsService extends Service {
         // later, a sync will detect the missing DocLang and enqueue a docling job.
         const processor = processorFor(meta, this.processors)
         const storedParser = entry.parser ?? splitProcessedBy(entry.processed_by ?? '').parser
-        if (processor && storedParser !== processor.name) requirements.push({ kind: 'processor', target: processor.name })
+        if (processor && !processorResultMatches(storedParser, processor.name)) requirements.push({ kind: 'processor', target: processor.name })
       }
     } else {
       const processor = processorFor(meta, this.processors)
       const storedParser = entry.parser ?? splitProcessedBy(entry.processed_by ?? '').parser
-      if (processor && (storedParser !== processor.name || Boolean(entry.doclang_key))) {
+      if (processor && (!processorResultMatches(storedParser, processor.name) || Boolean(entry.doclang_key))) {
         requirements.push({ kind: 'processor', target: processor.name })
       }
     }
