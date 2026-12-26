@@ -34,7 +34,7 @@ describe('canonical DocLang storage and no-model rendering (#504)', () => {
       },
     })
     const form = new FormData()
-    form.append('source', 'manual.docx'); form.append('source_type', 'document'); form.append('collection', 'engineer-knowledge')
+    form.append('source', 'manual.docx'); form.append('source_type', 'document'); form.append('collection', 'machine-learning')
     form.append('file', new Blob([docx]), 'manual.docx')
     const upload = await app.request('/v1/data/documents?multipart=1', { method: 'POST', body: form })
     expect(upload.status).toBe(201)

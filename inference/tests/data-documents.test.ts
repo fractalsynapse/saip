@@ -18,7 +18,7 @@ describe('Data API documents', () => {
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'wiki/arch.md', source_type: 'document', content: '# Arch\nbody', tags: ['arch'] }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'wiki/arch.md', source_type: 'document', content: '# Arch\nbody', tags: ['arch'] }),
     })
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -44,7 +44,7 @@ describe('Data API documents', () => {
     ].join('\n')
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'blocks.md', source_type: 'document', content }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'blocks.md', source_type: 'document', content }),
     })
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -63,7 +63,7 @@ describe('Data API documents', () => {
     const content = ['# Structured', '', 'Paragraph.', '', '| a | b |', '| --- | --- |', '| 1 | 2 |', '', '$$', 'E = mc^2', '$$', '', '<!-- page: 2 -->'].join('\n')
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'docling.md', source_type: 'document', content }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'docling.md', source_type: 'document', content }),
     })
     expect(res.status).toBe(201)
     const { id } = await res.json()
@@ -77,15 +77,15 @@ describe('Data API documents', () => {
     await storage.put('knowledge/_index.json', JSON.stringify(index, null, 2))
     const oldStructure = JSON.stringify({ version: '2.0', structured_by: 'old', nodes: [{ id: 'doc-root', type: 'document', char_range: [0, 1], parent: null, children: [] }], edges: [], links: [] }, null, 2)
     await storage.put(`knowledge/${id}/structure.json`, oldStructure)
-    const lockKey = 'reprocess/engineer-knowledge/apply.lock.json'
+    const lockKey = 'reprocess/machine-learning/apply.lock.json'
     await storage.put(lockKey, JSON.stringify({ token: 'someone-else' }))
-    const dry = await ctx.dataDocuments.backfillDoclingStructures('engineer-knowledge', { dryRun: true })
+    const dry = await ctx.dataDocuments.backfillDoclingStructures('machine-learning', { dryRun: true })
     expect(dry).toMatchObject({ dryRun: true, selected: 1, updated: 0 })
     expect(dry.documents[0].changed).toBe(true)
     expect(await storage.get(`knowledge/${id}/structure.json`)).toBe(oldStructure)
     expect(await storage.get(lockKey)).toContain('someone-else')
     await storage.delete(lockKey)
-    const applied = await ctx.dataDocuments.backfillDoclingStructures('engineer-knowledge', { dryRun: false })
+    const applied = await ctx.dataDocuments.backfillDoclingStructures('machine-learning', { dryRun: false })
     expect(applied).toMatchObject({ dryRun: false, selected: 1, updated: 1 })
     const structure = JSON.parse((await storage.get(`knowledge/${id}/structure.json`))!)
     const updatedManifest = JSON.parse((await storage.get(`knowledge/${id}/manifest.json`))!)
@@ -101,7 +101,7 @@ describe('Data API documents', () => {
     const content = "import { run } from './b.js'\nexport function run() { return 1 }\n"
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'src/a.ts', source_type: 'repository', content }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'src/a.ts', source_type: 'repository', content }),
     })
     expect(res.status).toBe(201)
     const { id } = await res.json()
@@ -115,16 +115,16 @@ describe('Data API documents', () => {
       edges: [], links: [{ kind: 'import', target: './b.js' }],
     }
     await storage.put(`knowledge/${id}/structure.json`, JSON.stringify(oldStructure))
-    const dry = await ctx.dataDocuments.backfillCodeStructures('engineer-knowledge', { dryRun: true })
+    const dry = await ctx.dataDocuments.backfillCodeStructures('machine-learning', { dryRun: true })
     expect(dry).toMatchObject({ dryRun: true, selected: 1, updated: 0 })
     expect(dry.documents[0]).toMatchObject({ changed: true, legacy_ids: 2 })
-    const applied = await ctx.dataDocuments.backfillCodeStructures('engineer-knowledge', { dryRun: false })
+    const applied = await ctx.dataDocuments.backfillCodeStructures('machine-learning', { dryRun: false })
     expect(applied).toMatchObject({ dryRun: false, selected: 1, updated: 1 })
     const structure = JSON.parse((await storage.get(`knowledge/${id}/structure.json`))!)
     expect(structure.version).toBe('3.0')
     expect(structure.nodes.find((n: any) => n.title === 'run')?.legacy_id).toBe('sym-1')
     expect(structure.nodes.find((n: any) => n.target === './b.js')?.legacy_id).toBe('imp-1')
-    const graph = JSON.parse((await storage.get('collections/engineer-knowledge/graph.json'))!)
+    const graph = JSON.parse((await storage.get('collections/machine-learning/graph.json'))!)
     expect(graph.version).toBe('3.0')
     expect(graph.edges.some((e: any) => e.from.startsWith(`node:${id}:imp-`) && e.type === 'imports')).toBe(true)
   })
@@ -134,7 +134,7 @@ describe('Data API documents', () => {
     const processed = ['# Heading', '', 'A paragraph.', '', '| a | b |', '| --- | --- |', '| 1 | 2 |', '', '$$', 'E = mc^2', '$$', '', '<!-- page: 2 -->', '', 'Figure 1: Caption.', '', '![Image](assets/figure-1.png)', ''].join('\n')
     const fullStructure = extractDocumentGraph(processed, '.pdf', { assets: [{ key: 'figure-1.png', mime: 'image/png' }] })
     const fullSummary = summarizeDocumentStructure(fullStructure)
-    const collection = 'engineer-knowledge'
+    const collection = 'machine-learning'
     const ids = ['doc-full', 'doc-missing-structure', 'doc-missing-asset', 'doc-legacy', 'doc-failure']
     const entry = (id: string, processedBy = 'pdf-docling-processor+docling-markdown-formatter') => ({
       id, source: `${id}.pdf`, source_type: 'document', hash: `hash-${id}`, size_bytes: 12,
@@ -174,7 +174,7 @@ describe('Data API documents', () => {
     for (const id of ['doc-full', 'doc-missing-structure']) {
       await storage.put(`knowledge/${id}/assets/figure-1.png`, new Uint8Array([1, 2, 3, 4]))
     }
-    await storage.put('reprocess/engineer-knowledge/runs/r-test/state.json', JSON.stringify({
+    await storage.put('reprocess/machine-learning/runs/r-test/state.json', JSON.stringify({
       run_id: 'r-test', documents: { 'doc-failure': { id: 'doc-failure', status: 'failed', updated_at: '2026-01-01T00:00:00Z', failure: { code: 'docling_unreachable', message: 'docling request failed: fetch failed' } } },
     }))
     await storage.put('knowledge/_index.json', JSON.stringify({ documents: Object.fromEntries(ids.map((id) => [id, manifests[id]])), updated_at: new Date().toISOString() }, null, 2))
@@ -194,7 +194,7 @@ describe('Data API documents', () => {
 
   it('dedups identical content by hash — flagged, no duplicate stored', async () => {
     const { app, storage } = await boot()
-    const payload = { collection: 'engineer-knowledge', source: 'a.md', source_type: 'document', content: '# Same\ncontent' }
+    const payload = { collection: 'machine-learning', source: 'a.md', source_type: 'document', content: '# Same\ncontent' }
     const r1 = await (await app.request('/v1/data/documents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })).json()
     const r2res = await app.request('/v1/data/documents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
     const r2 = await r2res.json()
@@ -210,7 +210,7 @@ describe('Data API documents', () => {
     const first = await bootAuthed({ storage })
     const firstRes = await first.app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'a.md', source_type: 'document', content: '# First' }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'a.md', source_type: 'document', content: '# First' }),
     })
     expect(firstRes.status).toBe(201)
     const firstBody = await firstRes.json()
@@ -218,7 +218,7 @@ describe('Data API documents', () => {
     const second = await bootAuthed({ storage })
     const secondRes = await second.app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'b.md', source_type: 'document', content: '# Second' }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'b.md', source_type: 'document', content: '# Second' }),
     })
     expect(secondRes.status).toBe(201)
     const secondBody = await secondRes.json()
@@ -233,7 +233,7 @@ describe('Data API documents', () => {
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'x.zip', source_type: 'document', content: 'binary-ish' }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'x.zip', source_type: 'document', content: 'binary-ish' }),
     })
     expect(res.status).toBe(422)
     expect(await storage.list('knowledge/')).toHaveLength(0)
@@ -243,7 +243,7 @@ describe('Data API documents', () => {
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'lib/widget.ts', source_type: 'repository', content: 'export const w = 1\n' }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'lib/widget.ts', source_type: 'repository', content: 'export const w = 1\n' }),
     })
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -253,7 +253,7 @@ describe('Data API documents', () => {
 
   it('GET lists documents; DELETE removes content + index entry', async () => {
     const { app, storage } = await boot()
-    const created = await (await app.request('/v1/data/documents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collection: 'engineer-knowledge', source: 'd.md', source_type: 'document', content: '# D\ntext' }) })).json()
+    const created = await (await app.request('/v1/data/documents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collection: 'machine-learning', source: 'd.md', source_type: 'document', content: '# D\ntext' }) })).json()
     const list = await (await app.request('/v1/data/documents')).json()
     expect(list.entries.map((e: any) => e.id)).toContain(created.id)
     const del = await app.request(`/v1/data/documents/${created.id}`, { method: 'DELETE' })
@@ -268,7 +268,7 @@ describe('Data API documents — multipart/form-data (#376 Phase 0b)', () => {
     const form = new FormData()
     form.append('source', 'wiki/multipart.md')
     form.append('source_type', 'document')
-    form.append('collection', 'engineer-knowledge')
+    form.append('collection', 'machine-learning')
     form.append('content', '# Multipart\n\nUploaded via form data.')
     form.append('tags', 'test')
     // ?multipart=1 signals the handler to use parseBody regardless of content-type header
@@ -291,7 +291,7 @@ describe('Data API documents — multipart/form-data (#376 Phase 0b)', () => {
     const form = new FormData()
     form.append('source', 'upload/test.md')
     form.append('source_type', 'document')
-    form.append('collection', 'engineer-knowledge')
+    form.append('collection', 'machine-learning')
     const fileContent = '# File Upload\n\nThis came from a file field.'
     form.append('file', new Blob([fileContent], { type: 'text/markdown' }), 'test.md')
     const res = await app.request('/v1/data/documents?multipart=1', {
@@ -323,14 +323,14 @@ describe('Data API documents — multipart/form-data (#376 Phase 0b)', () => {
     const form1 = new FormData()
     form1.append('source', 'dedup.md')
     form1.append('source_type', 'document')
-    form1.append('collection', 'engineer-knowledge')
+    form1.append('collection', 'machine-learning')
     form1.append('content', '# Dedup Test\nSame content.')
     const r1 = await (await app.request('/v1/data/documents?multipart=1', { method: 'POST', body: form1 })).json()
 
     const form2 = new FormData()
     form2.append('source', 'dedup.md')
     form2.append('source_type', 'document')
-    form2.append('collection', 'engineer-knowledge')
+    form2.append('collection', 'machine-learning')
     form2.append('content', '# Dedup Test\nSame content.')
     const r2res = await app.request('/v1/data/documents?multipart=1', { method: 'POST', body: form2 })
     const r2 = await r2res.json()
@@ -358,7 +358,7 @@ describe('Data API documents — binary uploads and rejections (#422)', () => {
     const form = new FormData()
     form.append('source', 'manuals/sample.docx')
     form.append('source_type', 'document')
-    form.append('collection', 'engineer-knowledge')
+    form.append('collection', 'machine-learning')
     form.append('file', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), 'sample.docx')
 
     const res = await app.request('/v1/data/documents?multipart=1', { method: 'POST', body: form })
@@ -400,7 +400,7 @@ describe('Data API documents — binary uploads and rejections (#422)', () => {
     const form = new FormData()
     form.append('source', 'docs/broken.pdf')
     form.append('source_type', 'document')
-    form.append('collection', 'engineer-knowledge')
+    form.append('collection', 'machine-learning')
     form.append('file', new Blob([bad], { type: 'application/pdf' }), 'broken.pdf')
 
     const res = await app.request('/v1/data/documents', await multipart(form))
@@ -430,7 +430,7 @@ describe('Data API documents — binary uploads and rejections (#422)', () => {
     const form = new FormData()
     form.append('source', 'docs/huge.pdf')
     form.append('source_type', 'document')
-    form.append('collection', 'engineer-knowledge')
+    form.append('collection', 'machine-learning')
     form.append('file', new Blob([huge], { type: 'application/pdf' }), 'huge.pdf')
 
     const res = await app.request('/v1/data/documents', await multipart(form))
@@ -452,7 +452,7 @@ describe('Data API documents — binary uploads and rejections (#422)', () => {
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'licenses/mit.md', source_type: 'document', content: '# MIT', license: 'MIT' }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'licenses/mit.md', source_type: 'document', content: '# MIT', license: 'MIT' }),
     })
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -467,7 +467,7 @@ describe('Data API documents — structure sidecar (#376 Phase 1a)', () => {
     const md = '# Introduction\n\nSome intro text.\n\n## Methods\n\nMethod details.\n\n### Subsection\n\nSubsection content.\n\n## Results\n\nResults here.\n'
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'paper.md', source_type: 'document', content: md }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'paper.md', source_type: 'document', content: md }),
     })
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -509,7 +509,7 @@ describe('Data API documents — structure sidecar (#376 Phase 1a)', () => {
     const md = '# Top\n\nText.\n\n## Child A\n\nA content.\n\n## Child B\n\nB content.\n'
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'hierarchy.md', source_type: 'document', content: md }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'hierarchy.md', source_type: 'document', content: md }),
     })
     const body = await res.json()
     const structure = JSON.parse(await storage.get(`knowledge/${body.id}/structure.json`)!)
@@ -528,7 +528,7 @@ describe('Data API documents — structure sidecar (#376 Phase 1a)', () => {
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'code.py', source_type: 'document', content: 'def hello():\n    print("hi")\n' }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'code.py', source_type: 'document', content: 'def hello():\n    print("hi")\n' }),
     })
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -544,7 +544,7 @@ describe('Data API documents — structure sidecar (#376 Phase 1a)', () => {
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'order.md', source_type: 'document', content: '# Test\n\nContent.\n' }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'order.md', source_type: 'document', content: '# Test\n\nContent.\n' }),
     })
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -562,7 +562,7 @@ describe('Data API documents — frontmatter preservation (#376 Phase 1c)', () =
     const md = '---\ntitle: Test Document\nauthor: Bob\ntags:\n  - testing\n  - phase1c\nlicense: MIT\n---\n# Content\n\nBody text.\n'
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'fm-test.md', source_type: 'document', content: md }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'fm-test.md', source_type: 'document', content: md }),
     })
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -582,7 +582,7 @@ describe('Data API documents — frontmatter preservation (#376 Phase 1c)', () =
     const md = '---\ntags:\n  - from-frontmatter\n---\n# Content\n'
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'fm-tags.md', source_type: 'document', content: md, tags: ['from-upload'] }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'fm-tags.md', source_type: 'document', content: md, tags: ['from-upload'] }),
     })
     const body = await res.json()
     const manifest = JSON.parse(await storage.get(`knowledge/${body.id}/manifest.json`)!)
@@ -596,7 +596,7 @@ describe('Data API documents — frontmatter preservation (#376 Phase 1c)', () =
     const { app, storage } = await boot()
     const res = await app.request('/v1/data/documents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collection: 'engineer-knowledge', source: 'no-fm.md', source_type: 'document', content: '# No Frontmatter\n\nJust content.\n' }),
+      body: JSON.stringify({ collection: 'machine-learning', source: 'no-fm.md', source_type: 'document', content: '# No Frontmatter\n\nJust content.\n' }),
     })
     const body = await res.json()
     const manifest = JSON.parse(await storage.get(`knowledge/${body.id}/manifest.json`)!)
@@ -607,14 +607,14 @@ describe('Data API documents — frontmatter preservation (#376 Phase 1c)', () =
     const upload = async (source: string, content: string) => {
       const res = await app.request('/v1/data/documents', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ collection: 'engineer-knowledge', source, source_type: 'repository', content }),
+        body: JSON.stringify({ collection: 'machine-learning', source, source_type: 'repository', content }),
       })
       expect(res.status).toBe(201)
       return (await res.json()).id as string
     }
     const a = await upload('src/a.ts', "import { run } from './b.js'\nexport function caller() { return run() }\n")
     const first = await app.request('/v1/data/graph/rebuild', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collections: ['engineer-knowledge'] }),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collections: ['machine-learning'] }),
     })
     expect(first.status).toBe(200)
     const firstBody = await first.json()
@@ -633,7 +633,7 @@ describe('Data API documents — frontmatter preservation (#376 Phase 1c)', () =
 
     await upload('src/b.ts', 'export function run() { return 1 }\n')
     const second = await app.request('/v1/data/graph/rebuild', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collections: ['engineer-knowledge'] }),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collections: ['machine-learning'] }),
     })
     const secondBody = await second.json()
     expect(secondBody.snapshot_id).not.toBe(firstBody.snapshot_id)

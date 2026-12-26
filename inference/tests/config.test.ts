@@ -18,9 +18,8 @@ describe('loadConfig', () => {
     expect(cfg.extensions).toEqual(['@saip/profile-engineer', '@saip/knowledge-parsers'])
     expect(cfg.adapters).toEqual([])
     expect(cfg.collections.map((c) => [c.name, c.kind])).toEqual([
-      ['engineer-knowledge', 'knowledge'],
+      ['machine-learning', 'knowledge'],
       ['fractalsynapse-projects', 'knowledge'],
-      ['arxiv-ml-methods', 'knowledge'],
       ['engineer-knowledge-eval', 'knowledge'],
       ['engineer-sessions', 'sessions'],
       ['engineer-feedback', 'feedback'],

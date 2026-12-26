@@ -76,7 +76,7 @@ security:
 extensions:
   - "@saip/profile-engineer"
 collections:
-  - name: engineer-knowledge
+  - name: machine-learning
     kind: knowledge
     sources:
       - type: uploads
@@ -84,8 +84,9 @@ collections:
     kind: knowledge
     sources:
       - type: uploads
-  - name: arxiv-ml-methods
+  - name: engineer-knowledge-eval
     kind: knowledge
+    evaluation: true
     sources:
       - type: uploads
   - name: engineer-sessions
@@ -98,6 +99,6 @@ collections:
       'engineer', 'engineer-behavior', 'engineer-knowledge', 'engineer-preference',
     ])
     const list = await (await ctx.server.app.request('/v1/data/collections')).json()
-    expect(list.entries.map((entry: any) => entry.name)).toContain('engineer-knowledge')
+    expect(list.entries.map((entry: any) => entry.name)).toContain('machine-learning')
   })
 })

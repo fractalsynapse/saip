@@ -146,20 +146,24 @@ extensions:
 # uploads, Git and arxiv sources; session and feedback collections are selectors resolved by
 # the training gateway at job creation.
 collections:
-  - name: engineer-knowledge
+  - name: machine-learning
     kind: knowledge
-    description: "Engineer knowledge: public SAIP repository, arxiv saved searches and uploaded documents"
+    description: Machine-learning corpus merged from engineer-knowledge, arxiv-ml-methods
     sources:
-      - type: git
-        url: "https://github.com/fractalsynapse/saip.git"
-        ref: main
-        max_files: 1500
-        max_file_bytes: 52428800
       - type: arxiv
         searches:
           - query: "large language model continual learning"
-            categories: [cs.CL, cs.LG]
+            categories: [ cs.CL, cs.LG ]
             max_results: 20
+            full_text: true
+      - type: arxiv
+        searches:
+          - query: '"machine learning methods"'
+            categories: [ cs.LG, cs.AI, cs.CL, stat.ML ]
+            max_results: 1000
+            from_date: "2025-12-22T00:00:00Z"
+            to_date: "2026-12-22T23:59:59Z"
+            max_file_bytes: 52428800
             full_text: true
       - type: uploads
   - name: fractalsynapse-projects
@@ -170,22 +174,10 @@ collections:
         url: "https://github.com/fractalsynapse/dsh-chapters.git"
       - type: git
         url: "https://github.com/fractalsynapse/saip.git"
-  - name: arxiv-ml-methods
-    kind: knowledge
-    description: "Last-year arxiv papers matching 'machine learning methods' across ML/AI/NLP/statistics; full-text PDFs with preserved images"
-    sources:
-      - type: arxiv
-        searches:
-          - query: '"machine learning methods"'
-            categories: [cs.LG, cs.AI, cs.CL, stat.ML]
-            max_results: 1000
-            from_date: "2025-12-22T00:00:00Z"
-            to_date: "2026-12-22T23:59:59Z"
-            max_file_bytes: 52428800
-            full_text: true
   - name: engineer-knowledge-eval
     kind: knowledge
-    description: "Held-out engineer knowledge documents for the knowledge benchmark suite; never attach to a training strategy"
+    description: "Held-out engineer knowledge documents for the knowledge benchmark
+      suite; never attach to a training strategy"
     evaluation: true
     sources:
       - type: uploads
@@ -201,13 +193,15 @@ collections:
   # profile gate can measure the behavior/preference suites.
   - name: engineer-sessions-eval
     kind: sessions
-    description: "Held-out sessions for behavior/preference suites; add explicit held-out session_ids"
+    description: "Held-out sessions for behavior/preference suites; add explicit
+      held-out session_ids"
     evaluation: true
     selector:
       session_ids: []
   - name: engineer-feedback-eval
     kind: feedback
-    description: "Held-out success/reaction reviews for behavior/preference suites; add explicit held-out session_ids"
+    description: "Held-out success/reaction reviews for behavior/preference suites;
+      add explicit held-out session_ids"
     evaluation: true
     selector:
       session_ids: []
@@ -248,7 +242,7 @@ training:
       sequence_len: 4096
     weighted_kto:
       enabled: true
-      reward_range: [-3, 3]
+      reward_range: [ -3, 3 ]
       magnitude_weights:
         1: 0.5
         2: 1.0
@@ -272,9 +266,9 @@ security:
   # route exists and PasswordSessionAuth is never constructed, so configuring it protected nothing.
   # A file that still sets it loads with a deprecation warning rather than silently.
 
-# Document-operation providers (#489). Defaults live here instead of being repeated on every
-# `saip docs` invocation; per-provider options are namespaced. Flags on the command line override
-# these values, and `documents.provider` selects the default provider.
+  # Document-operation providers (#489). Defaults live here instead of being repeated on every
+  # `saip docs` invocation; per-provider options are namespaced. Flags on the command line override
+  # these values, and `documents.provider` selects the default provider.
 documents:
   provider: docling
   defaults:

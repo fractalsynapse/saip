@@ -37,6 +37,10 @@ import { storageProviderFor, type StorageProvider, type VllmBackend } from './li
 import { HttpVllmBackend } from './lib/vllm-http.js'
 import type { MonitoringProvider } from '@saip/shared'
 
+export type {
+  CollectionLayoutPlan, CollectionLayoutReport, CollectionCollectionMapping, CollectionSourceMapping, CollectionSourceRef,
+} from './lib/collection-layout.js'
+
 export interface CreateAppOptions {
   config?: SaipRuntimeConfig
   /** Path to saip.yaml; used only when `config` is not provided. */

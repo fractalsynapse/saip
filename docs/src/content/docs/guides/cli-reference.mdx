@@ -522,6 +522,28 @@ documents to the named collection, route each file through the normal processor 
 the collection graph, and record the collection snapshot/dirty state through the ingestion service.
 `saip import` with no source or with `providers` lists registered import providers and their options.
 
+## `saip collections`
+
+Inspect and reorganize knowledge collection membership without re-importing bytes.
+
+### Synopsis
+
+```bash
+saip collections list
+saip collections remove-source my-collection 0 --apply
+saip collections merge my-target my-collection-a my-collection-b --apply
+saip collections merge machine-learning source-a source-b --description "Machine-learning corpus" --json
+```
+
+`remove-source <collection> <source-index>` removes the indexed source, deletes its documents and
+objects, shifts remaining source paths/tags/source state, and rebuilds the affected collection
+manifest/graph. `merge <target> <source-collections...>` creates a new knowledge collection from the
+sources (non-uploads first, then uploads), moves document memberships/source prefixes/source state,
+parse jobs and rejection records, removes the source collections, and rebuilds the target manifest
+and graph. Both commands are dry-run by default; `--apply` boots the current config, performs the
+storage migration, then atomically rewrites `saip.yaml` while preserving its comments. The unified
+graph is left for `saip docs graph --rebuild` after the layout change.
+
 ## `saip docs`
 
 Entry point for collection processing and provider discovery (#489).
@@ -533,22 +555,22 @@ providers register themselves (the first is `docling`), and the command uses the
 
 ```bash
 saip docs providers                     # registered document-operation providers
-saip docs sync engineer-knowledge       # reconcile imports, parse jobs, cleanup and graph
-saip docs sync arxiv-ml-methods --json  # same, machine-readable sync report
-saip docs sync engineer-knowledge --source-types git  # skip expensive source types (e.g. arxiv) during maintenance
-saip docs repair engineer-knowledge      # retry retained rejections and stale/failed parse jobs locally
-saip docs backfill-structure arxiv-ml-methods     # dry-run; reports structure/manifest changes
-saip docs backfill-structure arxiv-ml-methods --apply  # rewrite derived structure/manifest metadata
-saip docs backfill-code-structures engineer-knowledge --apply  # rebuild legacy code AST structures into graph v3
+saip docs sync machine-learning       # reconcile imports, parse jobs, cleanup and graph
+saip docs sync machine-learning --json  # same, machine-readable sync report
+saip docs sync machine-learning --source-types git  # skip expensive source types (e.g. arxiv) during maintenance
+saip docs repair machine-learning      # retry retained rejections and stale/failed parse jobs locally
+saip docs backfill-structure machine-learning     # dry-run; reports structure/manifest changes
+saip docs backfill-structure machine-learning --apply  # rewrite derived structure/manifest metadata
+saip docs backfill-code-structures machine-learning --apply  # rebuild legacy code AST structures into graph v3
 saip docs graph                                    # report materialized unified graph status
-saip docs graph --rebuild engineer-knowledge       # incrementally update the unified graph
+saip docs graph --rebuild machine-learning       # incrementally update the unified graph
 saip docs graph --rebuild --json                   # same, machine-readable report
-saip docs status arxiv-ml-methods --run-id docling-batched-v1  # live migrated/failed counts + current document
-saip docs process --status arxiv-ml-methods        # same read-only status view via process
-saip docs verify-collection arxiv-ml-methods --json --out var/docling-verification/arxiv.json  # read-only contract audit
-saip docs process arxiv-ml-methods --dry-run         # guarded collection plan, no writes
-saip docs process arxiv-ml-methods --comparison var/docling-comparison/comparison.json
-saip docs process arxiv-ml-methods --comparison var/docling-comparison/comparison.json \
+saip docs status machine-learning --run-id docling-batched-v1  # live migrated/failed counts + current document
+saip docs process --status machine-learning        # same read-only status view via process
+saip docs verify-collection machine-learning --json --out var/docling-verification/arxiv.json  # read-only contract audit
+saip docs process machine-learning --dry-run         # guarded collection plan, no writes
+saip docs process machine-learning --comparison var/docling-comparison/comparison.json
+saip docs process machine-learning --comparison var/docling-comparison/comparison.json \
   --batch-size 8 --concurrency 4 --retries 1
 ```
 

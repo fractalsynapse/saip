@@ -49,9 +49,12 @@ import {
 import { extractDocumentGraph, isCodeGraphFile, rebuildDocumentStructure, summarizeDocumentStructure } from '../lib/structure-extractor.js'
 import { languageForExtension, parserVersionFor } from '../lib/code-parser.js'
 import {
-  enqueueParseJob, listParseJobs, summarizeParseJobs, writeParseJob,
+  enqueueParseJob, listParseJobs, parseJobKey, summarizeParseJobs, writeParseJob,
   type ParseJob, type ParseJobDrainReport, type ParseJobKind,
 } from '../lib/parse-jobs.js'
+import type {
+  CollectionCollectionMapping, CollectionLayoutPlan, CollectionLayoutReport, CollectionSourceRef,
+} from '../lib/collection-layout.js'
 import { gitSourceStaleIds, legacyDocumentIds, referencedAssetKeys } from '../lib/knowledge-reconcile.js'
 import { collectionGraphKey, rebuildCollectionGraph, type GraphDocumentEntry } from '../lib/collection-graph.js'
 import { ReprocessPreviewError, type ReprocessPreview } from '../lib/reprocess-types.js'
@@ -2324,6 +2327,199 @@ export class DataDocumentsService extends Service {
     }
   }
 
+
+  /**
+   * Move or merge collection membership without re-ingesting source bytes (#543).
+   * Documents are path-addressed, so changing a collection name/source order rewrites source paths,
+   * tags, manifests, source state, parse jobs and rejections; removed documents are pruned by the
+   * normal reconciliation pass and affected collection manifests/graphs are rebuilt. The caller
+   * updates saip.yaml after this succeeds.
+   */
+  async applyCollectionLayout(plan: CollectionLayoutPlan): Promise<CollectionLayoutReport> {
+    const oldCollections = new Map(this.knowledgeCollections)
+    const newCollections = new Map(plan.knowledgeCollections.filter((c) => c.kind === 'knowledge').map((c) => [c.name, c]))
+    for (const mapping of plan.collections) {
+      if (!oldCollections.has(mapping.from)) throw new Error(`unknown old collection: ${mapping.from}`)
+      if (mapping.to && !newCollections.has(mapping.to)) throw new Error(`unknown new collection: ${mapping.to}`)
+    }
+    for (const mapping of plan.sources) {
+      if (!oldCollections.has(mapping.from.collection)) throw new Error(`unknown old collection: ${mapping.from.collection}`)
+      if (mapping.to && !newCollections.has(mapping.to.collection)) throw new Error(`unknown new collection: ${mapping.to.collection}`)
+    }
+    for (const name of plan.affectedCollections) {
+      if (!newCollections.has(name)) throw new Error(`unknown affected collection: ${name}`)
+    }
+    const collectionDest = new Map(plan.collections.map((m) => [m.from, m.to]))
+    const prefixOf = (ref: CollectionSourceRef) => `${ref.collection}-${ref.index}/`
+    const prefixes = plan.sources.map((mapping) => ({
+      mapping,
+      fromName: `${mapping.from.collection}-${mapping.from.index}`,
+      toName: mapping.to ? `${mapping.to.collection}-${mapping.to.index}` : undefined,
+      oldPrefix: prefixOf(mapping.from),
+    }))
+    const rewriteTags = (tags: string[] | undefined, fromName: string, toName: string, sourceType: string) => {
+      if (!tags) return tags
+      const kind = sourceType === 'git' ? 'github' : sourceType === 'arxiv' ? 'arxiv' : undefined
+      return kind ? tags.map((tag) => tag === `${kind}/${fromName}` ? `${kind}/${toName}` : tag) : [...tags]
+    }
+    const index = await this.readIndex()
+    let updated = 0
+    let deleted = 0
+    let unchanged = 0
+    for (const [id, doc] of Object.entries(index.documents)) {
+      const memberships = doc.collections ?? []
+      if (!memberships.length) { unchanged++; continue }
+      const nextCollections = new Set<string>()
+      let sourceRewrite: { fromName: string; toName: string; sourceType: string } | undefined
+      for (const oldCollection of memberships) {
+        const match = prefixes.find((candidate) => candidate.mapping.from.collection === oldCollection
+          && String(doc.source ?? '').startsWith(candidate.oldPrefix))
+        if (match) {
+          if (!match.mapping.to) continue
+          nextCollections.add(match.mapping.to.collection)
+          if (!sourceRewrite || match.fromName === sourceRewrite.fromName) {
+            sourceRewrite = { fromName: match.fromName, toName: match.toName!, sourceType: match.mapping.from.type }
+          }
+          continue
+        }
+        const destination = collectionDest.get(oldCollection) ?? oldCollection
+        if (destination) nextCollections.add(destination)
+      }
+      if (nextCollections.size === 0) {
+        delete index.documents[id]
+        deleted++
+        continue
+      }
+      const collections = [...nextCollections].sort()
+      let source = String(doc.source ?? '')
+      let tags = doc.tags ? [...doc.tags] : undefined
+      if (sourceRewrite && source.startsWith(`${sourceRewrite.fromName}/`)) {
+        source = `${sourceRewrite.toName}/${source.slice(sourceRewrite.fromName.length + 1)}`
+        tags = rewriteTags(tags, sourceRewrite.fromName, sourceRewrite.toName, sourceRewrite.sourceType)
+      }
+      const changed = source !== doc.source
+        || JSON.stringify(collections) !== JSON.stringify([...memberships].sort())
+        || (tags !== undefined && JSON.stringify(tags) !== JSON.stringify(doc.tags))
+      if (!changed) { unchanged++; continue }
+      const next = { ...doc, source, collections, ...(tags ? { tags } : {}) }
+      index.documents[id] = next
+      await this.cfg.storage.put(`knowledge/${id}/manifest.json`, JSON.stringify(next, null, 2))
+      updated++
+    }
+
+    this.knowledgeCollections.clear()
+    for (const definition of newCollections.values()) this.knowledgeCollections.set(definition.name, definition)
+
+    let statesMigrated = 0
+    let sourcesMoved = 0
+    let sourcesRemoved = 0
+    for (const mapping of plan.sources) {
+      const fromName = `${mapping.from.collection}-${mapping.from.index}`
+      const oldKey = `collections/${mapping.from.collection}/sources/${mapping.from.index}-${mapping.from.type}.json`
+      const raw = await this.cfg.storage.get(oldKey)
+      if (mapping.to) {
+        const toName = `${mapping.to.collection}-${mapping.to.index}`
+        if (fromName !== toName || mapping.from.type !== mapping.to.type) sourcesMoved++
+        if (raw !== undefined) {
+          const newKey = `collections/${mapping.to.collection}/sources/${mapping.to.index}-${mapping.to.type}.json`
+          if (newKey !== oldKey) {
+            await this.cfg.storage.put(newKey, raw)
+            await this.cfg.storage.delete(oldKey)
+          }
+          statesMigrated++
+        }
+      } else {
+        sourcesRemoved++
+        if (raw !== undefined) await this.cfg.storage.delete(oldKey)
+      }
+    }
+
+    let rejectionsUpdated = 0
+    for (const key of (await this.cfg.storage.list('knowledge/_rejected/')).filter((candidate) => candidate.endsWith('/manifest.json'))) {
+      const raw = await this.cfg.storage.get(key)
+      if (!raw) continue
+      let record: RejectedDocumentRecord
+      try { record = JSON.parse(raw) as RejectedDocumentRecord } catch { continue }
+      const oldCollection = record.collection
+      const destination = oldCollection ? collectionDest.get(oldCollection) : undefined
+      const match = oldCollection
+        ? prefixes.find((candidate) => candidate.mapping.from.collection === oldCollection
+          && String(record.source ?? '').startsWith(candidate.oldPrefix))
+        : undefined
+      let changed = false
+      const next: RejectedDocumentRecord = { ...record }
+      if (destination !== undefined && destination !== oldCollection) {
+        if (destination) next.collection = destination
+        else delete next.collection
+        changed = true
+      }
+      if (match?.mapping.to && match.toName) {
+        next.source = `${match.toName}/${String(record.source).slice(match.oldPrefix.length)}`
+        next.tags = rewriteTags(record.tags, match.fromName, match.toName, match.mapping.from.type)
+        changed = true
+      }
+      if (changed) {
+        await this.cfg.storage.put(key, JSON.stringify(next, null, 2))
+        rejectionsUpdated++
+      }
+    }
+
+    let jobsMoved = 0
+    let jobsRemoved = 0
+    const affectedOldCollections = new Set<string>()
+    for (const mapping of plan.collections) if (mapping.to !== mapping.from) affectedOldCollections.add(mapping.from)
+    for (const mapping of plan.sources) if (!mapping.to) affectedOldCollections.add(mapping.from.collection)
+    const jobKeys = await this.cfg.storage.list('parse/jobs/')
+    for (const key of jobKeys) {
+      const parts = key.split('/')
+      if (parts.length !== 5) continue
+      const oldCollection = parts[2]
+      if (!affectedOldCollections.has(oldCollection)) continue
+      const raw = await this.cfg.storage.get(key)
+      if (raw === undefined) continue
+      let job: ParseJob
+      try { job = JSON.parse(raw) as ParseJob } catch { continue }
+      const doc = index.documents[job.document_id]
+      if (!doc) {
+        await this.cfg.storage.delete(key)
+        jobsRemoved++
+        continue
+      }
+      const destination = collectionDest.get(oldCollection) ?? oldCollection
+      if (destination && destination !== oldCollection && doc.collections?.includes(destination)) {
+        job = { ...job, collection: destination }
+        await writeParseJob(this.cfg.storage, job)
+        if (parseJobKey(destination, job.document_id, job.kind) !== key) await this.cfg.storage.delete(key)
+        jobsMoved++
+      } else if (!doc.collections?.includes(oldCollection)) {
+        await this.cfg.storage.delete(key)
+        jobsRemoved++
+      }
+    }
+
+    const removedCollections = plan.collections.filter((mapping) => mapping.to !== mapping.from).map((mapping) => mapping.from)
+    for (const old of removedCollections) {
+      for (const key of await this.cfg.storage.list(`collections/${old}/`)) await this.cfg.storage.delete(key)
+      await this.cfg.storage.delete(`dirty/collections/${old}.json`)
+    }
+
+    const cleanup = await this.reconcileKnowledgeRepository(index)
+    await this.writeIndex(index)
+    await this.materializeLibraries()
+    for (const name of plan.affectedCollections) {
+      await this.writeCollectionManifest(name, index, undefined, 'collection_layout')
+      await this.rebuildGraph(name, index)
+    }
+    return {
+      operation: plan.operation,
+      documents: { updated, deleted, unchanged },
+      sources: { moved: sourcesMoved, removed: sourcesRemoved, states_migrated: statesMigrated },
+      collections: { affected: [...plan.affectedCollections], removed: removedCollections },
+      parse_jobs: { moved: jobsMoved, removed: jobsRemoved },
+      rejections: { updated: rejectionsUpdated },
+      cleanup,
+    }
+  }
 
   /**
    * Local maintenance: retry retained rejections and stale/failed parse jobs using stored bytes,

@@ -60,7 +60,7 @@ describe('validateRegistry — happy path', () => {
     expect(cfg.adapters).toBeUndefined()
     expect(cfg.extensions).toEqual(['@saip/profile-engineer', '@saip/knowledge-parsers'])
     expect(cfg.collections.map((c: any) => c.name)).toEqual([
-      'engineer-knowledge', 'fractalsynapse-projects', 'arxiv-ml-methods',
+      'machine-learning', 'fractalsynapse-projects',
       'engineer-knowledge-eval', 'engineer-sessions', 'engineer-feedback',
       'engineer-sessions-eval', 'engineer-feedback-eval',
     ])

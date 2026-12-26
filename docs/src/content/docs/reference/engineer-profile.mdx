@@ -16,9 +16,8 @@ supplies with the matching kinds:
 
 | Collection | Kind | Consumed by |
 |------------|------|-------------|
-| `engineer-knowledge` | `knowledge` | `engineer-knowledge` strategy |
+| `machine-learning` | `knowledge` | `engineer-knowledge` strategy (merged arxiv searches and uploaded documents) |
 | `fractalsynapse-projects` | `knowledge` | `engineer-knowledge` strategy (every tracked file from the project repositories) |
-| `arxiv-ml-methods` | `knowledge` | `engineer-knowledge` strategy (last-year arxiv "machine learning methods" papers) |
 | `engineer-sessions` | `sessions` | `engineer-behavior` and `engineer-preference` strategies |
 | `engineer-feedback` | `feedback` | both behavior/preference strategies and both review tasks |
 | `engineer-knowledge-eval` | `knowledge` (`evaluation: true`) | `engineer-knowledge-suite` (`knowledge-eval` provider) |
@@ -31,8 +30,8 @@ rather than silently dropping a leg or review target.
 ## Declared contributions
 
 - **Three strategy legs**:
-  - `engineer-knowledge` (`knowledge_embedding`) over `engineer-knowledge`,
-    `fractalsynapse-projects` and `arxiv-ml-methods`, with `graph_context: true` so rows carry
+  - `engineer-knowledge` (`knowledge_embedding`) over `machine-learning` and
+    `fractalsynapse-projects`, with `graph_context: true` so rows carry
     reconstructable graph envelopes;
   - `engineer-behavior` (`corrective_sft`) over `engineer-sessions` and `engineer-feedback`;
   - `engineer-preference` (`weighted_kto`) over the same session/feedback collections; its params
@@ -82,28 +81,15 @@ extensions:
   - "@saip/knowledge-parsers"
 
 collections:
-  - name: engineer-knowledge
+  - name: machine-learning
     kind: knowledge
     sources:
-      - type: git
-        url: https://github.com/fractalsynapse/saip.git
       - type: arxiv
         searches:
           - query: "large language model continual learning"
             categories: [cs.CL, cs.LG]
             max_results: 20
             full_text: true
-      - type: uploads
-  - name: fractalsynapse-projects
-    kind: knowledge
-    sources:
-      - type: git
-        url: https://github.com/fractalsynapse/dsh-chapters.git
-      - type: git
-        url: https://github.com/fractalsynapse/saip.git
-  - name: arxiv-ml-methods
-    kind: knowledge
-    sources:
       - type: arxiv
         searches:
           - query: '"machine learning methods"'
@@ -113,6 +99,14 @@ collections:
             to_date: "2026-12-22T23:59:59Z"
             max_file_bytes: 52428800
             full_text: true
+      - type: uploads
+  - name: fractalsynapse-projects
+    kind: knowledge
+    sources:
+      - type: git
+        url: https://github.com/fractalsynapse/dsh-chapters.git
+      - type: git
+        url: https://github.com/fractalsynapse/saip.git
   - name: engineer-sessions
     kind: sessions
   - name: engineer-knowledge-eval
@@ -139,7 +133,7 @@ users:
 
 There is no `adapters:`, `strategies:`, `profiles:`, `suites:` or `reviews:` block in the shipped
 file: the package contributes the model profile and its review tasks. Repository URLs, arxiv saved
-searches and upload formats remain deployment data in the `engineer-knowledge` collection.
+searches and upload formats remain deployment data in the `machine-learning` collection.
 
 ## Retired model aliases
 
