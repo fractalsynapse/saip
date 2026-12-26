@@ -22,7 +22,9 @@ collections with the new module/export index.
   diagnostic and pending-link path; no gated semantic edge is published.
 - The resolver now emits export-target outcomes; the builder adds additive symbol-level import edges
   to the real exported target and names the responsible rule. Graph-context traversal exposes
-  `resolution` and confidence on edge summaries.
+  `resolution` and confidence on edge summaries. Graph-quality accounting counts resolved
+  workspace/alias/barrel imports as resolved cross-document targets while preserving gated diagnostic
+  and pending-link counts.
 - Regression fixtures cover workspace packages and subpath exports, tsconfig path/baseUrl imports,
   barrel alias/star chains, missing alias targets, ambiguous re-exports, cyclic barrels and the
   Phase 0 gated path.
@@ -109,7 +111,7 @@ run in this change.
 
 - `pnpm -r build` passed.
 - Inference: 74 test files, 516 tests passed.
-- Training: 67 test files passed (1 skipped), 613 tests passed (1 skipped).
+- Training: 67 test files passed (1 skipped), 614 tests passed (1 skipped).
 - CLI: 54 test files, 586 tests passed (1 skipped).
 - Shared: 25 test files passed (1 skipped), 332 tests passed (9 skipped).
 - Extensions: 2 test files, 8 tests passed.
