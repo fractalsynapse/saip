@@ -7,7 +7,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { CollectionDefinition, KnowledgeGraph, KnowledgeGraphDiagnostic, KnowledgeGraphEdge, KnowledgeGraphNode, KnowledgeGraphObservation, StorageProvider } from '@saip/shared'
-import { readStoredKnowledgeGraph } from '@saip/shared'
+import { diagnosticLinkResolution, readStoredKnowledgeGraph } from '@saip/shared'
 import { GraphContextError, UNIFIED_GRAPH_TRAINING_KEY } from './unified-graph-context.js'
 
 const SYMBOL_TYPES = new Set(['function', 'class', 'method', 'interface', 'type', 'struct', 'enum', 'const', 'macro', 'module'])
@@ -34,6 +34,8 @@ export interface GraphQualityMetrics {
   pending_links: number
   re_resolved_links: number
   resolved_links: number
+  unresolved_links: number
+  ambiguous_links: number
   link_resolution_rate: number
   observation_coverage: number
   pending_link_rate: number
@@ -120,13 +122,16 @@ export async function evaluateGraphQuality(
   const nodesById = new Map(nodes.map((node) => [node.id, node]))
   const crossDocumentEdges = edges.filter((edge) => {
     if (edge.type !== 'imports' && edge.type !== 'references') return false
-    if (edge.to.startsWith('external:')) return true
+    if (edge.resolution === 'external' || edge.to.startsWith('external:')) return true
     const sourceDoc = edge.observation_ids.map((id) => observationsById.get(id)?.document_id).find(Boolean)
     if (edge.to.startsWith('doc:')) return edge.to !== `doc:${sourceDoc}`
     const targetNode = nodesById.get(edge.to)
+    if (targetNode?.type === 'external') return true
     return targetNode ? targetNode.doc_id !== sourceDoc : false
   }).length
-  const resolvedEdges = edges.filter((edge) => (edge.type === 'imports' || edge.type === 'references') && !edge.to.startsWith('external:')).length
+  const resolvedEdges = edges.filter((edge) => (edge.type === 'imports' || edge.type === 'references') && edge.resolution === 'resolved').length
+  const unresolvedDiagnostics = diagnostics.filter((diagnostic) => diagnosticLinkResolution(diagnostic) === 'unresolved').length
+  const ambiguousDiagnostics = diagnostics.filter((diagnostic) => diagnosticLinkResolution(diagnostic) === 'ambiguous').length
   const pendingCount = pending.length
   const linkResolutionRate = resolvedEdges + pendingCount > 0 ? resolvedEdges / (resolvedEdges + pendingCount) : 1
   const parseSuccessRate = astObservations.length > 0 ? Math.max(0, 1 - parseErrorObservations.size / astObservations.length) : 1
@@ -155,6 +160,8 @@ export async function evaluateGraphQuality(
     pending_links: pendingCount,
     re_resolved_links: reResolved.length,
     resolved_links: resolvedEdges,
+    unresolved_links: unresolvedDiagnostics,
+    ambiguous_links: ambiguousDiagnostics,
     link_resolution_rate: linkResolutionRate,
     observation_coverage: observationCoverage,
     pending_link_rate: resolvedEdges + pendingCount > 0 ? pendingCount / (resolvedEdges + pendingCount) : 0,
@@ -166,7 +173,11 @@ export async function evaluateGraphQuality(
   }
   const testSetDigest = sha256(JSON.stringify({
     snapshot_id: graph.snapshot_id, collections: training, held_out: heldOut,
-    metrics: { documents: metrics.documents, observations: metrics.observations, nodes: metrics.nodes, edges: metrics.edges, parse_errors: metrics.parse_errors, pending_links: metrics.pending_links },
+    metrics: {
+      documents: metrics.documents, observations: metrics.observations, nodes: metrics.nodes, edges: metrics.edges,
+      parse_errors: metrics.parse_errors, pending_links: metrics.pending_links,
+      unresolved_links: metrics.unresolved_links, ambiguous_links: metrics.ambiguous_links,
+    },
   }))
   const report: GraphQualityReport = {
     snapshotId: graph.snapshot_id, graphDigest: digest, collections: training, heldOutCollections: heldOut,
@@ -209,6 +220,8 @@ export function createGraphQualityProvider(deps: { storage: StorageProvider; col
           imports: report.metrics.imports,
           cross_document_edges: report.metrics.cross_document_edges,
           pending_links: report.metrics.pending_links,
+          unresolved_links: report.metrics.unresolved_links,
+          ambiguous_links: report.metrics.ambiguous_links,
           diagnostics: report.metrics.diagnostics,
         },
         identity: report.identity,

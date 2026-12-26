@@ -42,10 +42,12 @@ describe('AST comments and graph confidence/resolution status (#506)', () => {
     const resolvedCall = graph.edges.find((edge) => edge.type === 'calls' && edge.symbol === 'run')!
     expect(resolvedCall.resolution).toBe('resolved')
     expect(resolvedCall.confidence).toBe(1)
-    const unresolved = graph.edges.find((edge) => edge.type === 'calls' && edge.target === 'missing')!
-    expect(unresolved.resolution).toBe('unresolved')
-    expect(unresolved.confidence).toBe(0.2)
-    expect(unifiedGraphQualityMetrics(graph)).toMatchObject({ parse_success_rate: 1, pending_links: 1 })
+    expect(graph.edges.some((edge) => edge.type === 'calls' && edge.target === 'missing')).toBe(false)
+    const unresolved = graph.diagnostics.find((diagnostic) => diagnostic.link?.target === 'missing')
+    expect(unresolved).toMatchObject({ code: 'call_target_not_found', resolution: 'unresolved', rule: 'call-symbol' })
+    expect(unresolved?.source_node).toMatch(/^node:a:/)
+    expect(graph.pending_links?.some((link) => link.link.target === 'missing' && link.resolution === 'unresolved')).toBe(true)
+    expect(unifiedGraphQualityMetrics(graph)).toMatchObject({ parse_success_rate: 1, pending_links: 1, unresolved_links: 1 })
     expect(unifiedGraphQualityMetrics(graph).resolution_rate).toBeGreaterThan(0)
   })
 })

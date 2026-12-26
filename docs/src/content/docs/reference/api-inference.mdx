@@ -677,11 +677,15 @@ collection status endpoint carries the same graph summary in its `graph` field.
 
 - `GET /v1/data/graph` returns the current materialized unified DocLang + AST graph, including
   `snapshot_id`, `previous_snapshot_id`, `pending_links`, `re_resolved_links`, `tombstones`,
-  observations and diagnostics. `404 graph_not_materialized` means no materialization has run.
+  observations and diagnostics. Published semantic links are `resolved` or `external`; unresolved and
+  ambiguous links appear only as diagnostics and pending links with `source_node`, `char_range`,
+  `resolution`, `rule` and `candidates`. External node targets use canonical `npm:`, `python:`,
+  `url:` or `cargo:` identities instead of `external:<hash>` placeholders. `404 graph_not_materialized`
+  means no materialization has run.
 - `GET /v1/data/graph/status` returns materialized status: `snapshot_id`, `previous_snapshot_id`,
   `generated_at`, `collections`, `summary`, `snapshots` and `quality` (`parse_success_rate`,
-  `symbols`, `imports`, `calls`, `references`, `resolved_links`, `pending_links`, `resolution_rate`,
-  `diagnostics`, `parser_versions`).
+  `symbols`, `imports`, `calls`, `references`, `resolved_links`, `pending_links`, `unresolved_links`,
+  `ambiguous_links`, `resolution_rate`, `diagnostics`, `parser_versions`).
 - `GET /v1/data/graph/snapshots` lists immutable snapshot metadata.
 - `GET /v1/data/graph/snapshots/:id` returns one snapshot.
 - `POST /v1/data/graph/rebuild` materializes or updates the graph; body may include `collections`

@@ -1,6 +1,8 @@
 # Changelog — @saip/shared
 
 ## [Unreleased]
+### Changed
+- **Diagnostics-only unresolved links (#545).** Added diagnostic `source_node`, `char_range`, `resolution` and link location fields, pending-link `resolution`, and the `diagnosticLinkResolution` helper so consumers can read gated links without edges.
 ### Added
 - **Sharded unified graph storage helpers (#525).** Added `readStoredKnowledgeGraph`, `writeStoredKnowledgeGraph` and incremental `unifiedGraphContentDigest` with backward-compatible small-graph JSON.
 - **Graph confidence and resolution fields (#506).** Added optional `confidence` to nodes/edges and `resolution` status to edges.

@@ -1,0 +1,2273 @@
+{
+  "schema": "saip.graph-precision-baseline.v1",
+  "phase": "phase-0-pre-change",
+  "issue": 545,
+  "snapshot_id": "snap:770255b32c005c49",
+  "graph_generated_at": "2026-12-26T05:57:16.527Z",
+  "captured_at": "2026-12-26T08:32:59Z",
+  "scope": {
+    "edge_types": [
+      "imports",
+      "calls",
+      "references",
+      "extends",
+      "implements"
+    ],
+    "resolutions": [
+      "resolved",
+      "external"
+    ],
+    "excluded": "declared structural/occurrence edges (contains, asset, and adapter-declared document/container\u2192reference links), and edges whose unresolved or ambiguous targets were gated",
+    "note": "This is the precision of the edges that survive Phase 0. Unresolved/ambiguous edges are not part of the baseline population; they become diagnostics/pending links."
+  },
+  "method": {
+    "strata": "relation type x source language",
+    "sample_per_stratum": 5,
+    "sampling": "Deterministic: within each non-empty stratum, sort edges by sha256(edge.id) and take the first min(5, population) edges.",
+    "language_mapping": "source extension: .ts/.tsx/.mts/.cts=typescript, .js/.jsx/.mjs/.cjs=javascript, .py/.pyi=python, .rs=rust, .ex/.exs=elixir, .sh/.bash=bash, .md/.mdx=markdown, .pdf=pdf",
+    "labeling": "Manual target verification against stored source/manifest text and package metadata; correct means the target node identifies the referenced definition, document, or external package/URL at the target granularity shown. Document-level targets are recorded separately.",
+    "limitations": "n=52; 5 samples per stratum (2 of 2 for imports|python). Precision estimates are indicative, not population-grade; Wilson intervals are reported for context."
+  },
+  "population": {
+    "references|markdown": 224,
+    "imports|typescript": 9815,
+    "calls|typescript": 40414,
+    "references|typescript": 7350,
+    "imports|javascript": 243,
+    "calls|bash": 280,
+    "calls|javascript": 988,
+    "calls|python": 150,
+    "implements|typescript": 78,
+    "extends|typescript": 26,
+    "imports|python": 2
+  },
+  "measurement": {
+    "overall": {
+      "population": 59570,
+      "sample": 52,
+      "correct": 45,
+      "incorrect": 7,
+      "precision": 0.8654,
+      "wilson95": [
+        0.7473,
+        0.9332
+      ]
+    },
+    "by_stratum": {
+      "calls|bash": {
+        "population": 280,
+        "sample": 5,
+        "correct": 5,
+        "incorrect": 0,
+        "precision": 1.0,
+        "wilson95": [
+          0.5655,
+          1
+        ]
+      },
+      "calls|javascript": {
+        "population": 988,
+        "sample": 5,
+        "correct": 2,
+        "incorrect": 3,
+        "precision": 0.4,
+        "wilson95": [
+          0.1176,
+          0.7693
+        ]
+      },
+      "calls|python": {
+        "population": 150,
+        "sample": 5,
+        "correct": 2,
+        "incorrect": 3,
+        "precision": 0.4,
+        "wilson95": [
+          0.1176,
+          0.7693
+        ]
+      },
+      "calls|typescript": {
+        "population": 40414,
+        "sample": 5,
+        "correct": 5,
+        "incorrect": 0,
+        "precision": 1.0,
+        "wilson95": [
+          0.5655,
+          1
+        ]
+      },
+      "extends|typescript": {
+        "population": 26,
+        "sample": 5,
+        "correct": 5,
+        "incorrect": 0,
+        "precision": 1.0,
+        "wilson95": [
+          0.5655,
+          1
+        ]
+      },
+      "implements|typescript": {
+        "population": 78,
+        "sample": 5,
+        "correct": 5,
+        "incorrect": 0,
+        "precision": 1.0,
+        "wilson95": [
+          0.5655,
+          1
+        ]
+      },
+      "imports|javascript": {
+        "population": 243,
+        "sample": 5,
+        "correct": 5,
+        "incorrect": 0,
+        "precision": 1.0,
+        "wilson95": [
+          0.5655,
+          1
+        ]
+      },
+      "imports|python": {
+        "population": 2,
+        "sample": 2,
+        "correct": 2,
+        "incorrect": 0,
+        "precision": 1.0,
+        "wilson95": [
+          0.3424,
+          1
+        ]
+      },
+      "imports|typescript": {
+        "population": 9815,
+        "sample": 5,
+        "correct": 4,
+        "incorrect": 1,
+        "precision": 0.8,
+        "wilson95": [
+          0.3755,
+          0.9638
+        ]
+      },
+      "references|markdown": {
+        "population": 224,
+        "sample": 5,
+        "correct": 5,
+        "incorrect": 0,
+        "precision": 1.0,
+        "wilson95": [
+          0.5655,
+          1
+        ]
+      },
+      "references|typescript": {
+        "population": 7350,
+        "sample": 5,
+        "correct": 5,
+        "incorrect": 0,
+        "precision": 1.0,
+        "wilson95": [
+          0.5655,
+          1
+        ]
+      }
+    },
+    "by_relation": {
+      "calls": {
+        "population": 41832,
+        "sample": 20,
+        "correct": 14,
+        "incorrect": 6,
+        "precision": 0.7,
+        "wilson95": [
+          0.481,
+          0.8545
+        ]
+      },
+      "extends": {
+        "population": 26,
+        "sample": 5,
+        "correct": 5,
+        "incorrect": 0,
+        "precision": 1.0,
+        "wilson95": [
+          0.5655,
+          1
+        ]
+      },
+      "implements": {
+        "population": 78,
+        "sample": 5,
+        "correct": 5,
+        "incorrect": 0,
+        "precision": 1.0,
+        "wilson95": [
+          0.5655,
+          1
+        ]
+      },
+      "imports": {
+        "population": 10060,
+        "sample": 12,
+        "correct": 11,
+        "incorrect": 1,
+        "precision": 0.9167,
+        "wilson95": [
+          0.6461,
+          0.9851
+        ]
+      },
+      "references": {
+        "population": 7574,
+        "sample": 10,
+        "correct": 10,
+        "incorrect": 0,
+        "precision": 1.0,
+        "wilson95": [
+          0.7225,
+          1
+        ]
+      }
+    },
+    "by_language": {
+      "bash": {
+        "population": 280,
+        "sample": 5,
+        "correct": 5,
+        "incorrect": 0,
+        "precision": 1.0,
+        "wilson95": [
+          0.5655,
+          1
+        ]
+      },
+      "javascript": {
+        "population": 1231,
+        "sample": 10,
+        "correct": 7,
+        "incorrect": 3,
+        "precision": 0.7,
+        "wilson95": [
+          0.3968,
+          0.8922
+        ]
+      },
+      "markdown": {
+        "population": 224,
+        "sample": 5,
+        "correct": 5,
+        "incorrect": 0,
+        "precision": 1.0,
+        "wilson95": [
+          0.5655,
+          1
+        ]
+      },
+      "python": {
+        "population": 152,
+        "sample": 7,
+        "correct": 4,
+        "incorrect": 3,
+        "precision": 0.5714,
+        "wilson95": [
+          0.2505,
+          0.8418
+        ]
+      },
+      "typescript": {
+        "population": 57683,
+        "sample": 25,
+        "correct": 24,
+        "incorrect": 1,
+        "precision": 0.96,
+        "wilson95": [
+          0.8046,
+          0.9929
+        ]
+      }
+    },
+    "by_target_granularity": {
+      "document": {
+        "population": 27364,
+        "sample": 24,
+        "correct": 20,
+        "incorrect": 4,
+        "precision": 0.8333,
+        "wilson95": [
+          0.6415,
+          0.9332
+        ]
+      },
+      "external": {
+        "population": 4758,
+        "sample": 9,
+        "correct": 8,
+        "incorrect": 1,
+        "precision": 0.8889,
+        "wilson95": [
+          0.565,
+          0.9801
+        ]
+      },
+      "symbol": {
+        "population": 27448,
+        "sample": 19,
+        "correct": 17,
+        "incorrect": 2,
+        "precision": 0.8947,
+        "wilson95": [
+          0.6861,
+          0.9706
+        ]
+      }
+    },
+    "error_categories": {
+      "builtin_method_resolved_to_corpus_symbol": [
+        "P0-006",
+        "P0-007",
+        "P0-008",
+        "P0-013"
+      ],
+      "cross_language_name_collision": [
+        "P0-012",
+        "P0-013",
+        "P0-015"
+      ],
+      "internal_workspace_package_marked_external": [
+        "P0-038"
+      ]
+    }
+  },
+  "samples": [
+    {
+      "sample_id": "P0-001",
+      "cell": "calls|bash",
+      "edge": {
+        "id": "edge-8d611395d08b60a8",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-044:call-a15879b76ae71c07",
+        "to": "node:doc-20261222-044:sym-28d6f5af7a55cea5",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-044:code-ast:8be47a2077ec:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "bash",
+      "source": {
+        "doc_id": "doc-20261222-044",
+        "node_id": "node:doc-20261222-044:call-a15879b76ae71c07",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-044",
+        "char_range": [
+          8891,
+          8953
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-044",
+        "node_id": "node:doc-20261222-044:sym-28d6f5af7a55cea5",
+        "node_type": "function",
+        "parent": "doc:doc-20261222-044"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "Target function `info` is defined in the same shell script and matches the call occurrence.",
+      "verification": "source + target definition"
+    },
+    {
+      "sample_id": "P0-002",
+      "cell": "calls|bash",
+      "edge": {
+        "id": "edge-a8404d72deaea076",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-120:call-f6fffab3a5fb2e83",
+        "to": "doc:doc-20261222-120",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-120:code-ast:1a06e83d18bc:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "bash",
+      "source": {
+        "doc_id": "doc-20261222-120",
+        "node_id": "node:doc-20261222-120:call-f6fffab3a5fb2e83",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-120",
+        "char_range": [
+          6839,
+          6859
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-120",
+        "node_id": "doc:doc-20261222-120",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "Target is the same document; `start_stub()` is defined in that file at line 84. Document-level target, no symbol node.",
+      "verification": "stored source definition"
+    },
+    {
+      "sample_id": "P0-003",
+      "cell": "calls|bash",
+      "edge": {
+        "id": "edge-2c49c5d02f25fcad",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-140:call-6107b8205f00f349",
+        "to": "node:doc-20261222-140:sym-c51154b1172eef27",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-140:code-ast:5d5f5ecd93d7:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "bash",
+      "source": {
+        "doc_id": "doc-20261222-140",
+        "node_id": "node:doc-20261222-140:call-6107b8205f00f349",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-140:sym-065cb2925c746b7b",
+        "char_range": [
+          3157,
+          3269
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-140",
+        "node_id": "node:doc-20261222-140:sym-c51154b1172eef27",
+        "node_type": "function",
+        "parent": "doc:doc-20261222-140"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "Target function `die` is defined in the same shell script and matches the call occurrence.",
+      "verification": "source + target definition"
+    },
+    {
+      "sample_id": "P0-004",
+      "cell": "calls|bash",
+      "edge": {
+        "id": "edge-640f28a17c50d3b2",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-044:call-d68eaa3fca5b79db",
+        "to": "node:doc-20261222-044:sym-28d6f5af7a55cea5",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-044:code-ast:8be47a2077ec:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "bash",
+      "source": {
+        "doc_id": "doc-20261222-044",
+        "node_id": "node:doc-20261222-044:call-d68eaa3fca5b79db",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-044",
+        "char_range": [
+          6376,
+          6425
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-044",
+        "node_id": "node:doc-20261222-044:sym-28d6f5af7a55cea5",
+        "node_type": "function",
+        "parent": "doc:doc-20261222-044"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "Target function `info` is defined in the same shell script and matches the call occurrence.",
+      "verification": "source + target definition"
+    },
+    {
+      "sample_id": "P0-005",
+      "cell": "calls|bash",
+      "edge": {
+        "id": "edge-2bec194e940e3e65",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-118:call-f1bd320a96ef654f",
+        "to": "doc:doc-20261222-118",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-118:code-ast:3e991d977315:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "bash",
+      "source": {
+        "doc_id": "doc-20261222-118",
+        "node_id": "node:doc-20261222-118:call-f1bd320a96ef654f",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-118",
+        "char_range": [
+          4155,
+          4251
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-118",
+        "node_id": "doc:doc-20261222-118",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "Target is the same document; `log()` is defined in that file at line 23. Document-level target, no symbol node.",
+      "verification": "stored source definition"
+    },
+    {
+      "sample_id": "P0-006",
+      "cell": "calls|javascript",
+      "edge": {
+        "id": "edge-b861871f77d8f803",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-symbol",
+        "confidence": 0.8,
+        "from": "node:doc-20261222-126:call-808da2fd4c274e2a",
+        "to": "doc:doc-20261222-1099",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-126:code-ast:8d570d0a8e79:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "javascript",
+      "source": {
+        "doc_id": "doc-20261222-126",
+        "node_id": "node:doc-20261222-126:call-808da2fd4c274e2a",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-126:sym-bbb32f641f575c16",
+        "char_range": [
+          1530,
+          1595
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-1099",
+        "node_id": "doc:doc-20261222-1099",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "incorrect",
+      "target_granularity": "document",
+      "reason": "`Array.prototype.map` call resolved by global name to an unrelated document in another package (`secrets-store.ts`).",
+      "verification": "manual source/target review"
+    },
+    {
+      "sample_id": "P0-007",
+      "cell": "calls|javascript",
+      "edge": {
+        "id": "edge-6ced558cb945512b",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-symbol",
+        "confidence": 0.8,
+        "from": "node:doc-20261222-138:call-35ca9a3a7c3ab27b",
+        "to": "doc:doc-20261222-450",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-138:code-ast:0b4e4cafefdb:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "javascript",
+      "source": {
+        "doc_id": "doc-20261222-138",
+        "node_id": "node:doc-20261222-138:call-35ca9a3a7c3ab27b",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-138:sym-370a2514d679574e",
+        "char_range": [
+          1554,
+          1609
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-450",
+        "node_id": "doc:doc-20261222-450",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "incorrect",
+      "target_granularity": "document",
+      "reason": "`process.argv.find(...)` built-in array method resolved by global name to an unrelated test document (`find-everything.test.ts`).",
+      "verification": "manual source/target review"
+    },
+    {
+      "sample_id": "P0-008",
+      "cell": "calls|javascript",
+      "edge": {
+        "id": "edge-f6433058a90e7258",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-symbol",
+        "confidence": 0.8,
+        "from": "node:doc-20261222-138:call-2421cf81eb8d69e2",
+        "to": "node:doc-20261222-1099:sym-d9851762b1927d04",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-138:code-ast:0b4e4cafefdb:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "javascript",
+      "source": {
+        "doc_id": "doc-20261222-138",
+        "node_id": "node:doc-20261222-138:call-2421cf81eb8d69e2",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-138:sym-9426d624386028e1-2",
+        "char_range": [
+          6624,
+          6679
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-1099",
+        "node_id": "node:doc-20261222-1099:sym-d9851762b1927d04",
+        "node_type": "function",
+        "parent": "node:doc-20261222-1099:sym-e2f5c7d3bc939a24"
+      },
+      "label": "incorrect",
+      "target_granularity": "symbol",
+      "reason": "`.map` on the `chapters` array resolved to an unrelated function named `map` in `secrets-store.ts`.",
+      "verification": "manual source/target review"
+    },
+    {
+      "sample_id": "P0-009",
+      "cell": "calls|javascript",
+      "edge": {
+        "id": "edge-3a3e0890600bb265",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-symbol",
+        "confidence": 0.8,
+        "from": "node:doc-20261222-112:call-00baa5cd73a14d2a",
+        "to": "node:doc-20261222-246:sym-5a969075db097b17",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-112:code-ast:80288f900996:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "javascript",
+      "source": {
+        "doc_id": "doc-20261222-112",
+        "node_id": "node:doc-20261222-112:call-00baa5cd73a14d2a",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-112:sym-8c829351eeab6d08",
+        "char_range": [
+          13980,
+          14315
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-246",
+        "node_id": "node:doc-20261222-246:sym-5a969075db097b17",
+        "node_type": "function",
+        "parent": "doc:doc-20261222-246"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "`runRepair` is dynamically imported from `repair-run.js` (line 39); the target function in `repair-run.ts` is the intended callee.",
+      "verification": "stored source import + target definition"
+    },
+    {
+      "sample_id": "P0-010",
+      "cell": "calls|javascript",
+      "edge": {
+        "id": "edge-7b79734e032e6160",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-import-binding",
+        "confidence": 1,
+        "from": "node:doc-20261222-753:call-febcc24f3699d1ab",
+        "to": "doc:doc-20261222-752",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-753:code-ast:dc7fb34ef9ce:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "javascript",
+      "source": {
+        "doc_id": "doc-20261222-753",
+        "node_id": "node:doc-20261222-753:call-febcc24f3699d1ab",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-753",
+        "char_range": [
+          1677,
+          1766
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-752",
+        "node_id": "doc:doc-20261222-752",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "`classifyExisting` is imported from `install-dev-lib.mjs`; target document is the defining module. Document-level target.",
+      "verification": "stored source import + target path"
+    },
+    {
+      "sample_id": "P0-011",
+      "cell": "calls|python",
+      "edge": {
+        "id": "edge-2208357ac584350e",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-1160:call-273cfd0bd03e3522",
+        "to": "node:doc-20261222-1160:sym-f583c61a40c09d3b",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-1160:code-ast:b53301e9b05f:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "python",
+      "source": {
+        "doc_id": "doc-20261222-1160",
+        "node_id": "node:doc-20261222-1160:call-273cfd0bd03e3522",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-1160",
+        "char_range": [
+          9031,
+          9037
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-1160",
+        "node_id": "node:doc-20261222-1160:sym-f583c61a40c09d3b",
+        "node_type": "function",
+        "parent": "doc:doc-20261222-1160"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "Target function `main` is defined in the same Python file and matches the call occurrence.",
+      "verification": "source + target definition"
+    },
+    {
+      "sample_id": "P0-012",
+      "cell": "calls|python",
+      "edge": {
+        "id": "edge-0853d2755c7dd81e",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-symbol",
+        "confidence": 0.8,
+        "from": "node:doc-20261222-1165:call-09e5b81eff523dc8",
+        "to": "doc:doc-20261222-1169",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-1165:code-ast:7eba9a94007b:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "python",
+      "source": {
+        "doc_id": "doc-20261222-1165",
+        "node_id": "node:doc-20261222-1165:call-09e5b81eff523dc8",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-1165:sym-ab32aaa0e9a4cdf2",
+        "char_range": [
+          16918,
+          16980
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-1169",
+        "node_id": "doc:doc-20261222-1169",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "incorrect",
+      "target_granularity": "document",
+      "reason": "`self.accelerator.gather_for_metrics` is an external library method; it resolved to a test helper method in `test_saip_kto.py`, which is unrelated.",
+      "verification": "manual source/target review"
+    },
+    {
+      "sample_id": "P0-013",
+      "cell": "calls|python",
+      "edge": {
+        "id": "edge-ffb55705e667a181",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-symbol",
+        "confidence": 0.8,
+        "from": "node:doc-20261222-1160:call-642e322d5497984f",
+        "to": "doc:doc-20261222-286",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-1160:code-ast:b53301e9b05f:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "python",
+      "source": {
+        "doc_id": "doc-20261222-1160",
+        "node_id": "node:doc-20261222-1160:call-642e322d5497984f",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-1160:sym-f583c61a40c09d3b",
+        "char_range": [
+          5018,
+          5033
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-286",
+        "node_id": "doc:doc-20261222-286",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "incorrect",
+      "target_granularity": "document",
+      "reason": "Built-in `str.split` call resolved by global name to a TypeScript test-support document (`host-matrix-support.ts`).",
+      "verification": "manual source/target review"
+    },
+    {
+      "sample_id": "P0-014",
+      "cell": "calls|python",
+      "edge": {
+        "id": "edge-69805237824ba504",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-symbol",
+        "confidence": 0.8,
+        "from": "node:doc-20261222-1169:call-52a6a2100a1db2be",
+        "to": "doc:doc-20261222-1165",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-1169:code-ast:53a16af67a47:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "python",
+      "source": {
+        "doc_id": "doc-20261222-1169",
+        "node_id": "node:doc-20261222-1169:call-52a6a2100a1db2be",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-1169:sym-b8c24844343cbab3",
+        "char_range": [
+          5221,
+          5286
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-1165",
+        "node_id": "doc:doc-20261222-1165",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "Test calls the trainer from `saip_kto.py`; target document is the defining module. Document-level target.",
+      "verification": "stored source + target path"
+    },
+    {
+      "sample_id": "P0-015",
+      "cell": "calls|python",
+      "edge": {
+        "id": "edge-2d7a699c164aad14",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-symbol",
+        "confidence": 0.8,
+        "from": "node:doc-20261222-1165:call-560954b82174e8f0",
+        "to": "node:doc-20261222-1169:sym-cc58e9dd8e1e89b7",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-1165:code-ast:7eba9a94007b:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "python",
+      "source": {
+        "doc_id": "doc-20261222-1165",
+        "node_id": "node:doc-20261222-1165:call-560954b82174e8f0",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-1165:sym-ab32aaa0e9a4cdf2",
+        "char_range": [
+          15785,
+          15843
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-1169",
+        "node_id": "node:doc-20261222-1169:sym-cc58e9dd8e1e89b7",
+        "node_type": "method",
+        "parent": "node:doc-20261222-1169:sym-75f7abaf3d4be52c"
+      },
+      "label": "incorrect",
+      "target_granularity": "symbol",
+      "reason": "Same external library method as P0-012; resolved to a test helper method in `test_saip_kto.py`, which is unrelated.",
+      "verification": "manual source/target review"
+    },
+    {
+      "sample_id": "P0-016",
+      "cell": "calls|typescript",
+      "edge": {
+        "id": "edge-e666b21874360098",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-684:call-f097afed7fc08664",
+        "to": "node:doc-20261222-684:sym-76b596af26cf9105",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-684:code-ast:63523c453b3e:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-684",
+        "node_id": "node:doc-20261222-684:call-f097afed7fc08664",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-684",
+        "char_range": [
+          4219,
+          4229
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-684",
+        "node_id": "node:doc-20261222-684:sym-76b596af26cf9105",
+        "node_type": "function",
+        "parent": "doc:doc-20261222-684"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "Target function `turnEnd` is defined in the same TypeScript file and matches the call occurrence.",
+      "verification": "source + target definition"
+    },
+    {
+      "sample_id": "P0-017",
+      "cell": "calls|typescript",
+      "edge": {
+        "id": "edge-84e907e4a27e8ac4",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-591:call-90dacc0c4d65574a",
+        "to": "node:doc-20261222-591:sym-103c24f5b02791f3",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-591:code-ast:6b989e1f9a75:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-591",
+        "node_id": "node:doc-20261222-591:call-90dacc0c4d65574a",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-591",
+        "char_range": [
+          4896,
+          4941
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-591",
+        "node_id": "node:doc-20261222-591:sym-103c24f5b02791f3",
+        "node_type": "function",
+        "parent": "doc:doc-20261222-591"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "Target function `plan` is defined in the same TypeScript test file and matches the call occurrence.",
+      "verification": "source + target definition"
+    },
+    {
+      "sample_id": "P0-018",
+      "cell": "calls|typescript",
+      "edge": {
+        "id": "edge-5222704e67d29296",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-import-binding",
+        "confidence": 1,
+        "from": "node:doc-20261222-576:call-699f270cbe983a5b",
+        "to": "doc:doc-20261222-227",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-576:code-ast:834417829f90:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-576",
+        "node_id": "node:doc-20261222-576:call-699f270cbe983a5b",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-576",
+        "char_range": [
+          2491,
+          2548
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-227",
+        "node_id": "doc:doc-20261222-227",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "`toolResultIsError` is imported from `src/log-shape.ts`; target document is the defining module. Document-level target.",
+      "verification": "stored source import + target definition"
+    },
+    {
+      "sample_id": "P0-019",
+      "cell": "calls|typescript",
+      "edge": {
+        "id": "edge-fb013a14301fd6ea",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-import-binding",
+        "confidence": 1,
+        "from": "node:doc-20261225-612:call-b95501e5d085731e",
+        "to": "node:doc-20261222-203:sym-c8d043ff53e568ae",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261225-612:code-ast:57069f15adec:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261225-612",
+        "node_id": "node:doc-20261225-612:call-b95501e5d085731e",
+        "node_type": "reference",
+        "parent": "node:doc-20261225-612:sym-68976d0f90b65da3",
+        "char_range": [
+          20287,
+          20307
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-203",
+        "node_id": "node:doc-20261222-203:sym-c8d043ff53e568ae",
+        "node_type": "function",
+        "parent": "doc:doc-20261222-203"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "Target function `pushEventsOf` is defined in `prompt-bar.ts` and matches the imported call occurrence.",
+      "verification": "stored source import + target definition"
+    },
+    {
+      "sample_id": "P0-020",
+      "cell": "calls|typescript",
+      "edge": {
+        "id": "edge-adc82b812d7fffca",
+        "type": "calls",
+        "resolution": "resolved",
+        "rule": "call-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-639:call-2a9d0d2274c2ac09",
+        "to": "doc:doc-20261222-639",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-639:code-ast:abca97bed866:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-639",
+        "node_id": "node:doc-20261222-639:call-2a9d0d2274c2ac09",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-639",
+        "char_range": [
+          9069,
+          9080
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-639",
+        "node_id": "doc:doc-20261222-639",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "Target is the same test document; `rec` is a local arrow-function helper defined at line 20. Document-level target.",
+      "verification": "stored source definition"
+    },
+    {
+      "sample_id": "P0-021",
+      "cell": "extends|typescript",
+      "edge": {
+        "id": "edge-faf0cfff5ee01049",
+        "type": "extends",
+        "resolution": "resolved",
+        "rule": "type-import-binding",
+        "confidence": 1,
+        "from": "node:doc-20261225-629:type-ca53c7a3de2f282b",
+        "to": "doc:doc-20261225-614",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261225-629:code-ast:e274260aeed2:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261225-629",
+        "node_id": "node:doc-20261225-629:type-ca53c7a3de2f282b",
+        "node_type": "reference",
+        "parent": "node:doc-20261225-629:sym-bc24d8d46ebccd23",
+        "char_range": [
+          4554,
+          4568
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261225-614",
+        "node_id": "doc:doc-20261225-614",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "`ToolsConfig extends ContinueConfig`; target document `continue-core.ts` is the defining module. Document-level target.",
+      "verification": "stored source + target path"
+    },
+    {
+      "sample_id": "P0-022",
+      "cell": "extends|typescript",
+      "edge": {
+        "id": "edge-770dd04ce03c47a5",
+        "type": "extends",
+        "resolution": "resolved",
+        "rule": "type-import-binding",
+        "confidence": 1,
+        "from": "node:doc-20261225-627:type-edd5ae2e062744b1",
+        "to": "node:doc-20261222-268:sym-2ea897be68e14330",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261225-627:code-ast:96db134680fc:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261225-627",
+        "node_id": "node:doc-20261225-627:type-edd5ae2e062744b1",
+        "node_type": "reference",
+        "parent": "node:doc-20261225-627:sym-7f91feba0cfdcb3b",
+        "char_range": [
+          23755,
+          23764
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-268",
+        "node_id": "node:doc-20261222-268:sym-2ea897be68e14330",
+        "node_type": "interface",
+        "parent": "doc:doc-20261222-268"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "Target interface `VocabOpts` is the declared supertype in `vocabulary.ts`.",
+      "verification": "target definition"
+    },
+    {
+      "sample_id": "P0-023",
+      "cell": "extends|typescript",
+      "edge": {
+        "id": "edge-acd5e805d93d29b2",
+        "type": "extends",
+        "resolution": "resolved",
+        "rule": "type-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-1099:type-d0c4a728222ab51e",
+        "to": "doc:doc-20261222-1099",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-1099:code-ast:27f5c57ecbb3:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-1099",
+        "node_id": "node:doc-20261222-1099:type-d0c4a728222ab51e",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-1099:sym-a75a267dffe92edd",
+        "char_range": [
+          2520,
+          2523
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-1099",
+        "node_id": "doc:doc-20261222-1099",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "Target is the same document; `Gcm` is defined in that file and is the supertype of `WrapRecord`. Document-level target.",
+      "verification": "stored source + target definition"
+    },
+    {
+      "sample_id": "P0-024",
+      "cell": "extends|typescript",
+      "edge": {
+        "id": "edge-45e5e29a3d690d22",
+        "type": "extends",
+        "resolution": "resolved",
+        "rule": "type-import-binding",
+        "confidence": 1,
+        "from": "node:doc-20261222-239:type-8da661f427cc2847",
+        "to": "doc:doc-20261222-220",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-239:code-ast:f295fabd1cd7:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-239",
+        "node_id": "node:doc-20261222-239:type-8da661f427cc2847",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-239:sym-e522117f86964f39",
+        "char_range": [
+          1335,
+          1344
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-220",
+        "node_id": "doc:doc-20261222-220",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "`SyncProvider extends GitDriver`; target document `gitops.ts` is the defining module. Document-level target.",
+      "verification": "stored source + target path"
+    },
+    {
+      "sample_id": "P0-025",
+      "cell": "extends|typescript",
+      "edge": {
+        "id": "edge-777eeff8b662fb6e",
+        "type": "extends",
+        "resolution": "resolved",
+        "rule": "type-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-228:type-0cc264937150034b",
+        "to": "doc:doc-20261222-228",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-228:code-ast:a252a54f021e:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-228",
+        "node_id": "node:doc-20261222-228:type-0cc264937150034b",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-228:sym-e6770862f18e75e3",
+        "char_range": [
+          1676,
+          1691
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-228",
+        "node_id": "doc:doc-20261222-228",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "Target is the same document; `ModelsModelInfo` is defined there and is the supertype of `ModelsResolvedInfo`. Document-level target.",
+      "verification": "stored source + target path"
+    },
+    {
+      "sample_id": "P0-026",
+      "cell": "implements|typescript",
+      "edge": {
+        "id": "edge-adf14cc31bafdf21",
+        "type": "implements",
+        "resolution": "resolved",
+        "rule": "type-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-1094:type-4922a28fdef0ac96",
+        "to": "node:doc-20261222-1094:sym-84b21ed9d7d2db62",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-1094:code-ast:ed3d5e517f53:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-1094",
+        "node_id": "node:doc-20261222-1094:type-4922a28fdef0ac96",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-1094:sym-95dad7402090a46a",
+        "char_range": [
+          10243,
+          10251
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-1094",
+        "node_id": "node:doc-20261222-1094:sym-84b21ed9d7d2db62",
+        "node_type": "interface",
+        "parent": "doc:doc-20261222-1094"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "Target interface `GpuProbe` is implemented by `FakeGpuProbe` in the same file.",
+      "verification": "target definition"
+    },
+    {
+      "sample_id": "P0-027",
+      "cell": "implements|typescript",
+      "edge": {
+        "id": "edge-abbde4d92dfa9f86",
+        "type": "implements",
+        "resolution": "resolved",
+        "rule": "type-import-binding",
+        "confidence": 1,
+        "from": "node:doc-20261222-1099:type-f8e0724ab03ab926",
+        "to": "doc:doc-20261222-1091",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-1099:code-ast:27f5c57ecbb3:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-1099",
+        "node_id": "node:doc-20261222-1099:type-f8e0724ab03ab926",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-1099:sym-830335adca06290c",
+        "char_range": [
+          23201,
+          23216
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-1091",
+        "node_id": "doc:doc-20261222-1091",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "`EncryptedSecretsProvider implements SecretsProvider`; target document `hosting.ts` is the defining module. Document-level target.",
+      "verification": "stored source + target path"
+    },
+    {
+      "sample_id": "P0-028",
+      "cell": "implements|typescript",
+      "edge": {
+        "id": "edge-8ef5e70abec844c4",
+        "type": "implements",
+        "resolution": "resolved",
+        "rule": "type-import-binding",
+        "confidence": 1,
+        "from": "node:doc-20261222-508:type-d80c45d33f4dc168",
+        "to": "node:doc-20261222-195:sym-49e7aa2ba52d8c60",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-508:code-ast:7153ce955ee2:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-508",
+        "node_id": "node:doc-20261222-508:type-d80c45d33f4dc168",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-508:sym-fe11aed50a69bd94",
+        "char_range": [
+          3380,
+          3389
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-195",
+        "node_id": "node:doc-20261222-195:sym-49e7aa2ba52d8c60",
+        "node_type": "interface",
+        "parent": "doc:doc-20261222-195"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "Target interface `ArchiveFs` is implemented by `FakeFs` and matches the import.",
+      "verification": "target definition"
+    },
+    {
+      "sample_id": "P0-029",
+      "cell": "implements|typescript",
+      "edge": {
+        "id": "edge-cc5cdc3690a77192",
+        "type": "implements",
+        "resolution": "resolved",
+        "rule": "type-import-binding",
+        "confidence": 1,
+        "from": "node:doc-20261222-1104:type-b7dfe74b33faf497",
+        "to": "node:doc-20261222-1101:sym-85ee4076a7302b04",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-1104:code-ast:b57dd7c07fa9:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-1104",
+        "node_id": "node:doc-20261222-1104:type-b7dfe74b33faf497",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-1104:sym-cdff59e3dfcab6a3",
+        "char_range": [
+          805,
+          820
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-1101",
+        "node_id": "node:doc-20261222-1101:sym-85ee4076a7302b04",
+        "node_type": "interface",
+        "parent": "doc:doc-20261222-1101"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "Target interface `StorageProvider` is implemented by `NamespacedStorage` and matches the import.",
+      "verification": "target definition"
+    },
+    {
+      "sample_id": "P0-030",
+      "cell": "implements|typescript",
+      "edge": {
+        "id": "edge-cd1cb3491be60be3",
+        "type": "implements",
+        "resolution": "resolved",
+        "rule": "type-import-binding",
+        "confidence": 1,
+        "from": "node:doc-20261222-828:type-1a213fc7de3705ef",
+        "to": "node:doc-20261222-782:sym-138e6b90d206ea88",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-828:code-ast:72aea4d938bf:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-828",
+        "node_id": "node:doc-20261222-828:type-1a213fc7de3705ef",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-828:sym-aa57f55e44c89bd8",
+        "char_range": [
+          453,
+          459
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-782",
+        "node_id": "node:doc-20261222-782:sym-138e6b90d206ea88",
+        "node_type": "interface",
+        "parent": "doc:doc-20261222-782"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "Target interface `Runner` is implemented by `FakeRunner` and matches the import.",
+      "verification": "target definition"
+    },
+    {
+      "sample_id": "P0-031",
+      "cell": "imports|javascript",
+      "edge": {
+        "id": "edge-2444610c2dff3b2a",
+        "type": "imports",
+        "resolution": "external",
+        "rule": "external-ts-package",
+        "confidence": 1,
+        "from": "node:doc-20261222-132:imp-2f2f756ff5db2ab3",
+        "to": "external:c6da00c11d465a66-179",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-132:code-ast:7cd3e19e6de1:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "javascript",
+      "source": {
+        "doc_id": "doc-20261222-132",
+        "node_id": "node:doc-20261222-132:imp-2f2f756ff5db2ab3",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-132",
+        "char_range": [
+          1018,
+          1046
+        ]
+      },
+      "target": {
+        "doc_id": "",
+        "node_id": "external:c6da00c11d465a66-179",
+        "node_type": "external",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "external",
+      "reason": "`node:path` is imported as a Node builtin; canonical external target is correct in the pre-change scheme.",
+      "verification": "source import + external classification"
+    },
+    {
+      "sample_id": "P0-032",
+      "cell": "imports|javascript",
+      "edge": {
+        "id": "edge-10e502412bad0b20",
+        "type": "imports",
+        "resolution": "external",
+        "rule": "external-ts-package",
+        "confidence": 1,
+        "from": "node:doc-20261222-122:imp-46714136de38041c",
+        "to": "external:54bc957c0f62d16b-39",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-122:code-ast:dd6e811e17e9:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "javascript",
+      "source": {
+        "doc_id": "doc-20261222-122",
+        "node_id": "node:doc-20261222-122:imp-46714136de38041c",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-122",
+        "char_range": [
+          1505,
+          1551
+        ]
+      },
+      "target": {
+        "doc_id": "",
+        "node_id": "external:54bc957c0f62d16b-39",
+        "node_type": "external",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "external",
+      "reason": "`node:child_process` is imported as a Node builtin; canonical external target is correct in the pre-change scheme.",
+      "verification": "source import + external classification"
+    },
+    {
+      "sample_id": "P0-033",
+      "cell": "imports|javascript",
+      "edge": {
+        "id": "edge-761b3047d8287db0",
+        "type": "imports",
+        "resolution": "resolved",
+        "rule": "ts-relative",
+        "confidence": 1,
+        "from": "node:doc-20261222-753:imp-5314298c4473c656",
+        "to": "node:doc-20261222-752:sym-e18e27006f108c33",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-753:code-ast:dc7fb34ef9ce:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "javascript",
+      "source": {
+        "doc_id": "doc-20261222-753",
+        "node_id": "node:doc-20261222-753:imp-5314298c4473c656",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-753",
+        "char_range": [
+          1009,
+          1131
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-752",
+        "node_id": "node:doc-20261222-752:sym-e18e27006f108c33",
+        "node_type": "function",
+        "parent": "doc:doc-20261222-752"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "`classifyExisting` is imported from `./install-dev-lib.mjs`; target function matches the named import.",
+      "verification": "stored source import + target definition"
+    },
+    {
+      "sample_id": "P0-034",
+      "cell": "imports|javascript",
+      "edge": {
+        "id": "edge-680f9f28bf1f6d0b",
+        "type": "imports",
+        "resolution": "external",
+        "rule": "external-ts-package",
+        "confidence": 1,
+        "from": "doc:doc-20261222-150",
+        "to": "external:cf594a08988ee982-217",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-150:code-ast:891eb0fcaf9c:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "javascript",
+      "source": {
+        "doc_id": "doc-20261222-150",
+        "node_id": "doc:doc-20261222-150",
+        "node_type": "document",
+        "parent": null,
+        "char_range": [
+          0,
+          2501
+        ]
+      },
+      "target": {
+        "doc_id": "",
+        "node_id": "external:cf594a08988ee982-217",
+        "node_type": "external",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "external",
+      "reason": "`node:fs` is imported as a Node builtin; canonical external target is correct in the pre-change scheme.",
+      "verification": "source import + external classification"
+    },
+    {
+      "sample_id": "P0-035",
+      "cell": "imports|javascript",
+      "edge": {
+        "id": "edge-ab54338273349b31",
+        "type": "imports",
+        "resolution": "external",
+        "rule": "external-ts-package",
+        "confidence": 1,
+        "from": "node:doc-20261222-113:imp-2f2f756ff5db2ab3",
+        "to": "external:c6da00c11d465a66-65",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-113:code-ast:ec229cc6ade1:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "javascript",
+      "source": {
+        "doc_id": "doc-20261222-113",
+        "node_id": "node:doc-20261222-113:imp-2f2f756ff5db2ab3",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-113",
+        "char_range": [
+          996,
+          1024
+        ]
+      },
+      "target": {
+        "doc_id": "",
+        "node_id": "external:c6da00c11d465a66-65",
+        "node_type": "external",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "external",
+      "reason": "`node:path` is imported as a Node builtin; canonical external target is correct in the pre-change scheme.",
+      "verification": "source import + external classification"
+    },
+    {
+      "sample_id": "P0-036",
+      "cell": "imports|python",
+      "edge": {
+        "id": "edge-b7872f4af8bd8af8",
+        "type": "imports",
+        "resolution": "resolved",
+        "rule": "python-package-suffix",
+        "confidence": 1,
+        "from": "node:doc-20261222-1169:imp-565da2d04739ad83",
+        "to": "doc:doc-20261222-1165",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-1169:code-ast:53a16af67a47:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "python",
+      "source": {
+        "doc_id": "doc-20261222-1169",
+        "node_id": "node:doc-20261222-1169:imp-565da2d04739ad83",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-1169",
+        "char_range": [
+          349,
+          364
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-1165",
+        "node_id": "doc:doc-20261222-1165",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "`import saip_kto` resolves to the local module `saip_kto.py`.",
+      "verification": "stored source import + target path"
+    },
+    {
+      "sample_id": "P0-037",
+      "cell": "imports|python",
+      "edge": {
+        "id": "edge-74435aabc451a810",
+        "type": "imports",
+        "resolution": "resolved",
+        "rule": "python-package-suffix",
+        "confidence": 1,
+        "from": "doc:doc-20261222-1169",
+        "to": "doc:doc-20261222-1165",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-1169:code-ast:53a16af67a47:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "python",
+      "source": {
+        "doc_id": "doc-20261222-1169",
+        "node_id": "doc:doc-20261222-1169",
+        "node_type": "document",
+        "parent": null,
+        "char_range": [
+          0,
+          6923
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-1165",
+        "node_id": "doc:doc-20261222-1165",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "Duplicate observation of the same resolved import (`saip_kto` from `saip_kto.py`); target is correct.",
+      "verification": "stored source import + target path"
+    },
+    {
+      "sample_id": "P0-038",
+      "cell": "imports|typescript",
+      "edge": {
+        "id": "edge-d2047f862d9bfc0c",
+        "type": "imports",
+        "resolution": "external",
+        "rule": "external-ts-package",
+        "confidence": 1,
+        "from": "node:doc-20261222-769:imp-8d19df06016635d9",
+        "to": "external:8a77585d1ce04a49-212",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-769:code-ast:2c386c2afc03:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-769",
+        "node_id": "node:doc-20261222-769:imp-8d19df06016635d9",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-769",
+        "char_range": [
+          856,
+          939
+        ]
+      },
+      "target": {
+        "doc_id": "",
+        "node_id": "external:8a77585d1ce04a49-212",
+        "node_type": "external",
+        "parent": null
+      },
+      "label": "incorrect",
+      "target_granularity": "external",
+      "reason": "`@saip/shared` is the internal workspace package (`shared/package.json` name), not an external package; it should resolve to the corpus module, so the external target is wrong.",
+      "verification": "workspace package metadata + source review"
+    },
+    {
+      "sample_id": "P0-039",
+      "cell": "imports|typescript",
+      "edge": {
+        "id": "edge-3791017f1823c7fb",
+        "type": "imports",
+        "resolution": "resolved",
+        "rule": "ts-relative",
+        "confidence": 1,
+        "from": "doc:doc-20261222-1233",
+        "to": "doc:doc-20261222-1199",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-1233:code-ast:a4b5ddeff384:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-1233",
+        "node_id": "doc:doc-20261222-1233",
+        "node_type": "document",
+        "parent": null,
+        "char_range": [
+          0,
+          7015
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-1199",
+        "node_id": "doc:doc-20261222-1199",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "`../src/plugins/learning-api.js` resolves to `learning-api.ts`; target document is the imported module. Document-level target.",
+      "verification": "stored source import + target path"
+    },
+    {
+      "sample_id": "P0-040",
+      "cell": "imports|typescript",
+      "edge": {
+        "id": "edge-65195c10de554868",
+        "type": "imports",
+        "resolution": "resolved",
+        "rule": "ts-relative",
+        "confidence": 1,
+        "from": "node:doc-20261222-123:imp-bc47da68686d7871",
+        "to": "node:doc-20261222-305:sym-eef741e5dc978c15",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-123:code-ast:894486083177:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-123",
+        "node_id": "node:doc-20261222-123:imp-bc47da68686d7871",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-123",
+        "char_range": [
+          1060,
+          1205
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-305",
+        "node_id": "node:doc-20261222-305:sym-eef741e5dc978c15",
+        "node_type": "function",
+        "parent": "doc:doc-20261222-305"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "`typeComposer` is imported from `../tests/e2e/session.ts`; target function matches the named import.",
+      "verification": "stored source import + target definition"
+    },
+    {
+      "sample_id": "P0-041",
+      "cell": "imports|typescript",
+      "edge": {
+        "id": "edge-ced671c1c0457810",
+        "type": "imports",
+        "resolution": "resolved",
+        "rule": "ts-relative",
+        "confidence": 1,
+        "from": "doc:doc-20261222-541",
+        "to": "doc:doc-20261225-614",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-541:code-ast:1ee01a7b2161:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-541",
+        "node_id": "doc:doc-20261222-541",
+        "node_type": "document",
+        "parent": null,
+        "char_range": [
+          0,
+          8582
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261225-614",
+        "node_id": "doc:doc-20261225-614",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "`../../src/continue-core.ts` resolves to `continue-core.ts`; target document is the imported module. Document-level target.",
+      "verification": "stored source import + target path"
+    },
+    {
+      "sample_id": "P0-042",
+      "cell": "imports|typescript",
+      "edge": {
+        "id": "edge-91060e6c544c5f0d",
+        "type": "imports",
+        "resolution": "external",
+        "rule": "external-ts-package",
+        "confidence": 1,
+        "from": "doc:doc-20261222-1108",
+        "to": "external:9b9d2a9ac599ab64-100",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-1108:code-ast:df1a09ee7dcc:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-1108",
+        "node_id": "doc:doc-20261222-1108",
+        "node_type": "document",
+        "parent": null,
+        "char_range": [
+          0,
+          1845
+        ]
+      },
+      "target": {
+        "doc_id": "",
+        "node_id": "external:9b9d2a9ac599ab64-100",
+        "node_type": "external",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "external",
+      "reason": "`vitest` is an external test dependency; canonical external target is correct.",
+      "verification": "source import + external classification"
+    },
+    {
+      "sample_id": "P0-043",
+      "cell": "references|markdown",
+      "edge": {
+        "id": "edge-9dd6fef211f66d6e",
+        "type": "references",
+        "resolution": "resolved",
+        "rule": "markdown-relative",
+        "confidence": 1,
+        "from": "node:doc-20261222-1536:ref-ecad19d7666f3afd",
+        "to": "doc:doc-20261225-568",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-1536:doclang:c5c8818db371:doclang@0.11"
+        ]
+      },
+      "language": "markdown",
+      "source": {
+        "doc_id": "doc-20261222-1536",
+        "node_id": "node:doc-20261222-1536:ref-ecad19d7666f3afd",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-1536:paragraph-0a3f86e26471d738",
+        "char_range": [
+          305,
+          342
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261225-568",
+        "node_id": "doc:doc-20261225-568",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "Relative Markdown link `../../../docs/verify.md` resolves to the corresponding document.",
+      "verification": "source link + target path"
+    },
+    {
+      "sample_id": "P0-044",
+      "cell": "references|markdown",
+      "edge": {
+        "id": "edge-360f893f9ae0326f",
+        "type": "references",
+        "resolution": "external",
+        "rule": "external-url",
+        "confidence": 1,
+        "from": "node:doc-20261222-177:ref-ea2d1549052661dc",
+        "to": "external:d5c28355834d5bac",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-177:doclang:d352c4813020:doclang@0.11"
+        ]
+      },
+      "language": "markdown",
+      "source": {
+        "doc_id": "doc-20261222-177",
+        "node_id": "node:doc-20261222-177:ref-ea2d1549052661dc",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-177:paragraph-de385724042eb6bd",
+        "char_range": [
+          5758,
+          5866
+        ]
+      },
+      "target": {
+        "doc_id": "",
+        "node_id": "external:d5c28355834d5bac",
+        "node_type": "external",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "external",
+      "reason": "Absolute GitHub URL is an external target.",
+      "verification": "source link + external URL"
+    },
+    {
+      "sample_id": "P0-045",
+      "cell": "references|markdown",
+      "edge": {
+        "id": "edge-1ec27be2ff600963",
+        "type": "references",
+        "resolution": "external",
+        "rule": "external-url",
+        "confidence": 1,
+        "from": "node:doc-20261222-862:ref-06fca8e7b8af2310",
+        "to": "external:d19963469c761453",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-862:doclang:664c61e03436:doclang@0.11"
+        ]
+      },
+      "language": "markdown",
+      "source": {
+        "doc_id": "doc-20261222-862",
+        "node_id": "node:doc-20261222-862:ref-06fca8e7b8af2310",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-862:paragraph-13db55207e26150a",
+        "char_range": [
+          465,
+          521
+        ]
+      },
+      "target": {
+        "doc_id": "",
+        "node_id": "external:d19963469c761453",
+        "node_type": "external",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "external",
+      "reason": "Absolute GitHub URL is an external target.",
+      "verification": "source link + external URL"
+    },
+    {
+      "sample_id": "P0-046",
+      "cell": "references|markdown",
+      "edge": {
+        "id": "edge-499f479c853b6f0a",
+        "type": "references",
+        "resolution": "external",
+        "rule": "external-url",
+        "confidence": 1,
+        "from": "node:doc-20261225-562:ref-e4ae50a74b9c81d4",
+        "to": "external:462a20de4d650995",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261225-562:doclang:2eddc0b9de07:doclang@0.11"
+        ]
+      },
+      "language": "markdown",
+      "source": {
+        "doc_id": "doc-20261225-562",
+        "node_id": "node:doc-20261225-562:ref-e4ae50a74b9c81d4",
+        "node_type": "reference",
+        "parent": "node:doc-20261225-562:table-cc49762e16d1d075",
+        "char_range": [
+          12980,
+          13060
+        ]
+      },
+      "target": {
+        "doc_id": "",
+        "node_id": "external:462a20de4d650995",
+        "node_type": "external",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "external",
+      "reason": "Absolute URL from the README table is an external target.",
+      "verification": "source link + external URL"
+    },
+    {
+      "sample_id": "P0-047",
+      "cell": "references|markdown",
+      "edge": {
+        "id": "edge-bde4679ff70c347f",
+        "type": "references",
+        "resolution": "resolved",
+        "rule": "markdown-relative",
+        "confidence": 1,
+        "from": "node:doc-20261222-722:ref-2309c1bb3fec0cdf",
+        "to": "doc:doc-20261222-958",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-722:doclang:6a85c5c1b539:doclang@0.11"
+        ]
+      },
+      "language": "markdown",
+      "source": {
+        "doc_id": "doc-20261222-722",
+        "node_id": "node:doc-20261222-722:ref-2309c1bb3fec0cdf",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-722:paragraph-ad590f6510baf64e",
+        "char_range": [
+          1652,
+          1703
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-958",
+        "node_id": "doc:doc-20261222-958",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "Relative Markdown link `../../../inference/docker-compose.yml` resolves to the corresponding document.",
+      "verification": "source link + target path"
+    },
+    {
+      "sample_id": "P0-048",
+      "cell": "references|typescript",
+      "edge": {
+        "id": "edge-ca0d0a16fb06288a",
+        "type": "references",
+        "resolution": "resolved",
+        "rule": "type-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-212:type-e56024ee74d5cc26",
+        "to": "doc:doc-20261222-212",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-212:code-ast:14c6803a157f:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-212",
+        "node_id": "node:doc-20261222-212:type-e56024ee74d5cc26",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-212:sym-6083011bb20cbd07",
+        "char_range": [
+          23419,
+          23431
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-212",
+        "node_id": "doc:doc-20261222-212",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "`EngineConfig` type annotation is defined in the same file; target document is the defining module. Document-level target.",
+      "verification": "stored source + target definition"
+    },
+    {
+      "sample_id": "P0-049",
+      "cell": "references|typescript",
+      "edge": {
+        "id": "edge-6d0f67151bc5a8c5",
+        "type": "references",
+        "resolution": "resolved",
+        "rule": "type-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-489:type-07f8b1d4e939a13a",
+        "to": "node:doc-20261222-489:sym-a797e6dc2343befa",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-489:code-ast:1a2b19d08fc4:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-489",
+        "node_id": "node:doc-20261222-489:type-07f8b1d4e939a13a",
+        "node_type": "reference",
+        "parent": "doc:doc-20261222-489",
+        "char_range": [
+          9584,
+          9586
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-489",
+        "node_id": "node:doc-20261222-489:sym-a797e6dc2343befa",
+        "node_type": "interface",
+        "parent": "doc:doc-20261222-489"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "Target interface `Ev` is defined in the same test file and matches the type annotation.",
+      "verification": "target definition"
+    },
+    {
+      "sample_id": "P0-050",
+      "cell": "references|typescript",
+      "edge": {
+        "id": "edge-104c7b156695d58b",
+        "type": "references",
+        "resolution": "resolved",
+        "rule": "type-import-binding",
+        "confidence": 1,
+        "from": "node:doc-20261222-257:type-23376c27a5f9762a",
+        "to": "node:doc-20261222-266:sym-8022941ebb23bfb3",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-257:code-ast:f96eaff29817:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-257",
+        "node_id": "node:doc-20261222-257:type-23376c27a5f9762a",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-257:sym-ddbff0544176d2f7",
+        "char_range": [
+          2956,
+          2972
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-266",
+        "node_id": "node:doc-20261222-266:sym-8022941ebb23bfb3",
+        "node_type": "interface",
+        "parent": "doc:doc-20261222-266"
+      },
+      "label": "correct",
+      "target_granularity": "symbol",
+      "reason": "Target interface `SessionEventLike` is imported from `types.ts` and matches the type reference.",
+      "verification": "target definition"
+    },
+    {
+      "sample_id": "P0-051",
+      "cell": "references|typescript",
+      "edge": {
+        "id": "edge-89f76ed99efff382",
+        "type": "references",
+        "resolution": "resolved",
+        "rule": "type-import-binding",
+        "confidence": 1,
+        "from": "node:doc-20261222-760:type-357de5a43d6a8bf5",
+        "to": "doc:doc-20261222-787",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-760:code-ast:fbcca75c59e2:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-760",
+        "node_id": "node:doc-20261222-760:type-357de5a43d6a8bf5",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-760:sym-106cb97e2d0b8653",
+        "char_range": [
+          9825,
+          9833
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-787",
+        "node_id": "doc:doc-20261222-787",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "`CardSpec` is imported from `ui/card.ts`; target document is the defining module. Document-level target.",
+      "verification": "stored source import + target definition"
+    },
+    {
+      "sample_id": "P0-052",
+      "cell": "references|typescript",
+      "edge": {
+        "id": "edge-2b10c5f44c9e7b14",
+        "type": "references",
+        "resolution": "resolved",
+        "rule": "type-local",
+        "confidence": 1,
+        "from": "node:doc-20261222-212:type-70e9448475c3164a",
+        "to": "doc:doc-20261222-212",
+        "observation_ids": [
+          "obs:fractalsynapse-projects:doc-20261222-212:code-ast:14c6803a157f:tree-sitter-wasms@0.1.13"
+        ]
+      },
+      "language": "typescript",
+      "source": {
+        "doc_id": "doc-20261222-212",
+        "node_id": "node:doc-20261222-212:type-70e9448475c3164a",
+        "node_type": "reference",
+        "parent": "node:doc-20261222-212:sym-cef3eae3ff9592cc",
+        "char_range": [
+          15809,
+          15822
+        ]
+      },
+      "target": {
+        "doc_id": "doc-20261222-212",
+        "node_id": "doc:doc-20261222-212",
+        "node_type": "document",
+        "parent": null
+      },
+      "label": "correct",
+      "target_granularity": "document",
+      "reason": "`EngineSession` type annotation is defined in the same file; target document is the defining module. Document-level target.",
+      "verification": "stored source + target definition"
+    }
+  ],
+  "prior_evidence_note": "The checked-in live recall evidence (var/docling-smoke/live-recall-eval.json) is for an older snapshot, snap:ce9c5196f380ca64, and evaluated only 4 tests over 2 held-out documents; it is not evidence for this snapshot or for this change.",
+  "evidence_note": "Full edge targets, source excerpts and target titles are intentionally omitted from this committed artifact; re-query the immutable snapshot by edge_id/node_id to inspect them. The target strings remain in the snapshot, not in this file."
+}

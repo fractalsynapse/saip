@@ -64,13 +64,34 @@ function graphFixture(): Record<string, any> {
     observation(obsC, 'other', 'c', 'other/c.ts', 'code-ast', 'parser-v1', 'contentC', nodes.filter((n) => n.observation_ids.includes(obsC)).map((n) => n.id)),
     observation(obsD, 'eval', 'd', 'eval/d.ts', 'code-ast', 'parser-v1', 'contentD', nodes.filter((n) => n.observation_ids.includes(obsD)).map((n) => n.id)),
   ]
+  const diagnostics = [
+    {
+      code: 'call_target_not_found', severity: 'warning', message: 'call target missing has no matching symbol',
+      document_id: 'b', source: 'src/b.ts', collection: 'train', adapter: 'code-ast', observation_id: obsB,
+      source_node: 'node:b:imp-c', char_range: [0, CODE_B.length], resolution: 'unresolved',
+      link: { kind: 'call', target: 'missing', char_range: [0, CODE_B.length] }, rule: 'call-symbol',
+    },
+    {
+      code: 'ambiguous_call_target', severity: 'warning', message: 'call target dup has 2 candidate symbols',
+      document_id: 'b', source: 'src/b.ts', collection: 'train', adapter: 'code-ast', observation_id: obsB,
+      source_node: 'node:b:imp-c', char_range: [0, CODE_B.length], resolution: 'ambiguous',
+      link: { kind: 'call', target: 'dup', char_range: [0, CODE_B.length] }, rule: 'call-symbol',
+      candidates: ['other/c.ts', 'eval/d.ts'],
+    },
+  ]
+  const pending = [{
+    id: 'pending:train:b:call:missing', observation_id: obsB, collection: 'train', document_id: 'b', source: 'src/b.ts',
+    source_node: 'node:b:imp-c', link: { kind: 'call', target: 'missing', char_range: [0, CODE_B.length] },
+    code: 'call_target_not_found', rule: 'call-symbol', resolution: 'unresolved',
+    first_seen_at: '2026-01-01T00:00:00.000Z', last_attempt_at: '2026-01-01T00:00:00.000Z',
+  }]
   return {
     version: '3.0', id_scheme: 'stable-v3', kind: 'unified', collections: ['train', 'other', 'eval'],
     generated_at: '2026-01-01T00:00:00.000Z', snapshot_id: 'snap:phase5graph', summary: {
       collections: 3, documents: 4, observations: 5, doclang_observations: 2, ast_observations: 3,
-      nodes: nodes.length, edges: edges.length, assets: 1, diagnostics: 0,
+      nodes: nodes.length, edges: edges.length, assets: 1, diagnostics: diagnostics.length,
     },
-    nodes, edges, observations, diagnostics: [], pending_links: [], re_resolved_links: [], tombstones: [],
+    nodes, edges, observations, diagnostics, pending_links: pending, re_resolved_links: [], tombstones: [],
   }
 }
 
@@ -137,6 +158,9 @@ describe('unified graph context for knowledge_embedding (#506)', () => {
     expect(bRow.content).toContain('cross=[')
     expect(bRow.content).toContain('"target_document_id":"c"')
     expect(bRow.content).toContain('"symbol":"run"')
+    expect(bRow.content).toContain('unresolved=[')
+    expect(bRow.content).toContain('"target":"missing"')
+    expect(bRow.content).toContain('"candidates":["other/c.ts","eval/d.ts"]')
     // Held-out eval collection is filtered out even though the materialization contains it.
     expect(result.rows.map((row: any) => row.provenance.doc_id)).not.toContain('d')
     expect(JSON.stringify(result)).not.toContain('obs:eval:d')
@@ -153,7 +177,10 @@ describe('unified graph context for knowledge_embedding (#506)', () => {
     const graph = first.metadata!.graph_context as any
     expect(graph).toMatchObject({
       snapshot_id: 'snap:phase5graph', graph_digest: 'phase5graph', collections: ['other', 'train'],
-      coverage: { documents_requested: 3, documents_covered: 3, documents_missing: 0 },
+      coverage: {
+        documents_requested: 3, documents_covered: 3, documents_missing: 0,
+        pending_links: 1, unresolved_links: 1, ambiguous_links: 1,
+      },
     })
     expect(graph.used.nodes).toBeGreaterThan(0)
     expect(graph.used.edges).toBeGreaterThan(0)
@@ -208,6 +235,8 @@ describe('unified graph context for knowledge_embedding (#506)', () => {
     expect(records[0]).toMatchObject({ snapshot_id: 'snap:phase5graph', graph_digest: 'phase5graph' })
     expect(records.some((record: any) => record.document_id === 'a' && record.observation_ids.includes('obs:train:a:doclang:contentA:doclang@0.11'))).toBe(true)
     expect(records.some((record: any) => record.document_id === 'b' && record.code?.symbols.length)).toBe(true)
+    expect(records.some((record: any) => record.document_id === 'b' && record.link_diagnostics.some((diagnostic: any) => diagnostic.link_target === undefined && diagnostic.target === 'missing'))).toBe(true)
+    expect(records.some((record: any) => record.document_id === 'b' && record.link_diagnostics.some((diagnostic: any) => diagnostic.target === 'dup' && diagnostic.candidates?.length === 2))).toBe(true)
     expect(records.some((record: any) => record.document_id === 'd')).toBe(false)
   })
 })

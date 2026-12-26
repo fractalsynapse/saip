@@ -126,7 +126,7 @@ describe('merged cross-collection unified graph (#506)', () => {
     expect(JSON.stringify(again)).toBe(JSON.stringify(graph))
   })
 
-  it('records named resolution diagnostics and external links for DocLang hrefs and AST imports', async () => {
+  it('records named resolution diagnostics without external placeholder edges for unresolved DocLang hrefs and AST imports', async () => {
     const storage = new MemoryStorage()
     await putDoc(storage, 'a', { source: 'colA/a.ts', collections: ['colA'], doclang: DOCLANG, ext: '.ts', structure: extractDocumentGraph("import { x } from './missing.js'\n", '.ts') })
     const graph = await buildUnifiedKnowledgeGraph(storage, [
@@ -135,6 +135,13 @@ describe('merged cross-collection unified graph (#506)', () => {
     assertSchema(graph)
     expect(graph.diagnostics.some((d) => d.code === 'module_not_found' && d.adapter === 'code-ast')).toBe(true)
     expect(graph.diagnostics.some((d) => d.code === 'markdown_target_not_found' && d.adapter === 'doclang')).toBe(true)
-    expect(graph.nodes.some((node) => node.type === 'external' && node.target === './other.md')).toBe(true)
+    expect(graph.nodes.some((node) => node.type === 'external' && node.target === './other.md')).toBe(false)
+    expect(graph.edges.some((edge) => edge.to.startsWith('external:'))).toBe(false)
+    expect(graph.diagnostics.find((diagnostic) => diagnostic.link?.target === './other.md')).toMatchObject({
+      code: 'markdown_target_not_found', resolution: 'unresolved', rule: 'markdown-relative',
+    })
+    expect(graph.diagnostics.find((diagnostic) => diagnostic.link?.target === './missing.js')).toMatchObject({
+      code: 'module_not_found', resolution: 'unresolved', rule: 'ts-relative',
+    })
   })
 })

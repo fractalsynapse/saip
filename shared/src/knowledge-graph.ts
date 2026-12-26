@@ -105,9 +105,39 @@ export interface KnowledgeGraphDiagnostic {
   collection: string
   adapter: 'doclang' | 'code-ast'
   observation_id: string
-  link?: { kind: string; target: string; label?: string; syntax?: string; names?: string[] }
+  /** Reference node whose raw link produced this diagnostic, when there is one. */
+  source_node?: string
+  /** Source range of the raw link or reference occurrence. */
+  char_range?: [number, number]
+  /** Resolution outcome for link diagnostics; unresolved/ambiguous links are not published as edges. */
+  resolution?: 'unresolved' | 'ambiguous'
+  link?: {
+    kind: string
+    target: string
+    label?: string
+    syntax?: string
+    names?: string[]
+    id?: string
+    char_range?: [number, number]
+  }
   rule?: string
   candidates?: string[]
+}
+
+/**
+ * Resolution class of a link diagnostic. New graphs store `resolution` directly;
+ * the code fallback keeps older snapshots readable without migrating them.
+ */
+export function diagnosticLinkResolution(diagnostic: KnowledgeGraphDiagnostic): 'unresolved' | 'ambiguous' | undefined {
+  if (diagnostic.resolution) return diagnostic.resolution
+  if (!diagnostic.link) return undefined
+  if (diagnostic.code.startsWith('ambiguous_')) return 'ambiguous'
+  if (diagnostic.code === 'link_unresolved'
+    || diagnostic.code === 'missing_link_target'
+    || diagnostic.code === 'missing_import_target'
+    || diagnostic.code === 'imported_symbol_not_found'
+    || diagnostic.code.endsWith('_not_found')) return 'unresolved'
+  return undefined
 }
 
 export interface KnowledgeGraphObservation {
@@ -154,6 +184,7 @@ export interface PendingGraphLink {
   link: KnowledgeGraphLink
   code: string
   rule?: string
+  resolution?: 'unresolved' | 'ambiguous'
   first_seen_at: string
   last_attempt_at: string
   candidates?: string[]

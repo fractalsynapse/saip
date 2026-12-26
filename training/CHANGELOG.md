@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Changed
+- **Graph context and quality read link diagnostics (#545).** Per-chunk graph context includes `link_diagnostics` and unresolved/ambiguous coverage counts; graph-quality metrics read unresolved/ambiguous links from diagnostics and treat canonical external targets as external/cross-document.
 ### Added
 - **Sharded unified graph readers (#525).** Training graph-context and graph-quality loaders use the shared sharded reader, preserving single-JSON support.
 - **Graph-aware evaluation and benchmark support (#506).** Added `graph-quality` provider/metrics, aligned recall representations, ablation variants, held-out collection exclusion and snapshot/test-set/reviewer evidence.\n- **Unified graph context for knowledge training (#506).** Added the deterministic graph-context loader/envelope builder, graph metadata sidecar and manifest `graph_context` fields; `knowledge_embedding` now uses DocLang/AST/cross-document context and named stale/missing graph errors.\n- **Train on DocLang (#504).** Knowledge strategies prefer `doclang_key` and the new DocLang XML-aware chunker; documents without DocLang keep the existing Markdown/structure path.
