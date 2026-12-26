@@ -206,7 +206,10 @@ re-evaluate the same two-document held-out set on the rebuilt snapshot. The held
 (#551; sources in `docs/reports/2026-12-26-heldout-recall-expansion-sources.json`, scope evidence
 in `docs/reports/2026-12-26-heldout-recall-expansion-scope-verification.json`) adds four new
 DocLang-backed documents to `engineer-knowledge-eval` and evaluates 24 tests over six held-out
-documents on `snap:9d6b7e57c7047e7b`, while training collections and scopes exclude them.
+documents on `snap:9d6b7e57c7047e7b`, while training collections and scopes exclude them. The
+permanent scope-isolation guard is `tools/verify-training-scope-isolation.mjs` (`--hermetic` for CI,
+default live) and runs inside the training test suite; the invariant and how to extend its selector
+list are recorded in the Phase 2 report.
 
 ## Graph-aware evaluation
 

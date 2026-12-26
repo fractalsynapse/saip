@@ -202,16 +202,79 @@ out `engineer-knowledge-eval` and measured the same 1,280 training documents acr
 (score 0.75522; no training-collection change). Full metrics are in
 `docs/reports/2026-12-26-graph-precision-phase2-recall-comparison.json`.
 
+## Permanent scope-isolation guard (#553)
+
+The #551 fix makes `resolveScopes` subtract evaluation-collection memberships, but a one-off
+verification cannot keep a future collection, library, strategy or scope change from reintroducing
+the leak. The invariant is now executable in two layers:
+
+- **Shared regression (fabricated overlap).** `shared/tests/held-out-scope-invariant.test.ts` builds
+  a fixture with evaluation-role knowledge, session and feedback collections; training collections
+  deliberately contain the evaluation document; a materialized evaluation knowledge collection is
+  deliberately missing a definition; and a `library:` includes both training and evaluation keys.
+  Resolving wide `documents`/`sessions`/`feedback`, the library and named training collections must
+  return only training keys. This is the wide-selector case that previously leaked.
+- **Config-wide verifier.** `tools/verify-training-scope-isolation.mjs` loads the shipped `saip.yaml`
+  plus extension definitions, discovers the engineer strategies from the `engineer` profile (and any
+  `engineer-*` strategy), and for every strategy resolves each non-evaluation named collection,
+  each configured `library:<name>`, all wide `documents`/`sessions`/`feedback` scopes, and any
+  strategy-declared `collections`/`data_scopes`. It compares every resolved key against the set
+  returned by `resolveEvaluationMemberKeys` and fails on any overlap. Default mode reads deployment
+  storage; `--hermetic` builds an in-memory fixture from the same shipped definitions where training
+  manifests deliberately include fabricated evaluation members and evaluation-role sessions,
+  feedback and an unconfigured manifest are seeded.
+- **CI wiring.** `training/tests/training-scope-isolation.test.ts` runs the verifier with
+  `--hermetic --json` in the existing **Test training** step, so a new engineer strategy or selector
+  in the shipped config is checked without a new workflow. The shared regression runs in the
+  existing **Test shared** step.
+
+**Live confirmation on the current deployment** (`node tools/verify-training-scope-isolation.mjs --json`;
+3 engineer strategies × 7 selectors = 21 checks, zero leaks, zero resolution errors):
+
+| Selector | Resolved training keys | Evaluation keys |
+| --- | ---: | ---: |
+| `collection:machine-learning` | 309 | 0 |
+| `collection:fractalsynapse-projects` | 1,327 | 0 |
+| `collection:engineer-sessions` | 2,320 | 0 |
+| `collection:engineer-feedback` | 161 | 0 |
+| `documents` | 1,636 | 0 |
+| `sessions` | 2,320 | 0 |
+| `feedback` | 161 | 0 |
+
+The evaluation-key set contains `engineer-knowledge-eval`'s 6 keys; `engineer-sessions-eval` and
+`engineer-feedback-eval` currently resolve no keys (`empty_scope`), and the shipped config declares no
+`libraries:` entries. The hermetic fixture adds a fabricated `library:scope-guard-fixture` and
+fabricated evaluation-role session/feedback/unconfigured-knowledge collections, resolving **24
+checks (3 strategies × 8 selectors)** with zero evaluation keys. Evidence:
+`docs/reports/2026-12-26-training-scope-isolation-verification.json`.
+
+### Extending the invariant
+
+- Add a new selector form/prefix to `selectorsForConfig` (configuration-derived) or
+  `selectorsForStrategy` (strategy-declared) in `tools/verify-training-scope-isolation.mjs`, update
+  `jobFor` if it needs a different job field, and seed representative keys in `buildHermeticFixture`.
+- Add an engineer strategy to the `engineer` profile (or name it `engineer-*`); it is discovered from
+  the merged definitions, and selectors it declares in `collections`/`data_scopes` are checked
+  automatically. Keep any new strategy fixture data seeded so hermetic mode does not return `empty`.
+- Add evaluation-role collections by setting `evaluation: true` in their definition or materializing
+  a manifest with `evaluation: true`. `resolveEvaluationMemberKeys` discovers both definitions and
+  materialized manifests, so no hard-coded collection list needs updating; named collections now also
+  subtract manifest-only evaluation memberships.
+- Extend `shared/tests/held-out-scope-invariant.test.ts` when a new scope kind or key-selection path
+  needs fabricated-overlap coverage.
+
 ## Verification
 
 - Root build passed; docs build passed with 3,989 valid links.
 - Inference: 75 test files / 523 tests passed.
-- Training: 67 files passed (1 skipped), 614 tests passed (1 skipped).
+- Training: 68 files passed (1 skipped), 615 tests passed (1 skipped), including the hermetic scope-isolation guard.
 - CLI: 54 files, 586 tests passed (1 skipped) with the GPU probe unavailable (CI-equivalent). On this
   GPU host two pre-existing hardware-profile CLI tests fail when the profile probe resolves; they are
-  unrelated to #549/#551.
-- Shared: 25 files passed (1 skipped), 332 tests passed (9 skipped), including the regression that
-  wide `documents`/`sessions`/`feedback` scopes subtract evaluation-collection members.
+  unrelated to #549/#551/#553.
+- Shared: 26 files passed (1 skipped), 333 tests passed (9 skipped), including the fabricated-overlap
+  regression for wide `documents`/`sessions`/`feedback` and library scopes.
 - Extensions: 2 files, 8 tests passed.
 - Live evaluation served `engineer-knowledge@000001`; the two-document runs used 8/8 probes and the expanded
   run used 24/24 probes; the expanded evidence passes `tools/validate-graph-eval-evidence.mjs` (exit 0).
+- Scope verifier: live 21/21 strategy-selector checks and hermetic 24/24 fabricated-fixture checks passed with
+  zero evaluation-key leaks; evidence is in `docs/reports/2026-12-26-training-scope-isolation-verification.json`.

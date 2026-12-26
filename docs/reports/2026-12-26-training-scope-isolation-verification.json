@@ -1,0 +1,655 @@
+{
+  "issue": 553,
+  "followUpTo": 551,
+  "capturedAt": "2026-12-26T19:55:00Z",
+  "commands": {
+    "live": "node tools/verify-training-scope-isolation.mjs --json",
+    "hermetic": "node tools/verify-training-scope-isolation.mjs --hermetic --json"
+  },
+  "live": {
+    "ok": true,
+    "mode": "live",
+    "config": "./saip.yaml",
+    "engineerProfile": "engineer",
+    "strategies": [
+      "engineer-knowledge",
+      "engineer-behavior",
+      "engineer-preference"
+    ],
+    "selectors": [
+      {
+        "kind": "collection",
+        "target": "machine-learning",
+        "label": "collection:machine-learning",
+        "collectionKind": "knowledge",
+        "source": "collections"
+      },
+      {
+        "kind": "collection",
+        "target": "fractalsynapse-projects",
+        "label": "collection:fractalsynapse-projects",
+        "collectionKind": "knowledge",
+        "source": "collections"
+      },
+      {
+        "kind": "collection",
+        "target": "engineer-sessions",
+        "label": "collection:engineer-sessions",
+        "collectionKind": "sessions",
+        "source": "collections"
+      },
+      {
+        "kind": "collection",
+        "target": "engineer-feedback",
+        "label": "collection:engineer-feedback",
+        "collectionKind": "feedback",
+        "source": "collections"
+      },
+      {
+        "kind": "wide",
+        "target": "documents",
+        "label": "documents",
+        "source": "wide"
+      },
+      {
+        "kind": "wide",
+        "target": "sessions",
+        "label": "sessions",
+        "source": "wide"
+      },
+      {
+        "kind": "wide",
+        "target": "feedback",
+        "label": "feedback",
+        "source": "wide"
+      }
+    ],
+    "checks": [
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "collection:machine-learning",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "knowledge",
+        "status": "resolved",
+        "resolvedCount": 309,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "collection:fractalsynapse-projects",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "knowledge",
+        "status": "resolved",
+        "resolvedCount": 1327,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "collection:engineer-sessions",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "sessions",
+        "status": "resolved",
+        "resolvedCount": 2320,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "collection:engineer-feedback",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "feedback",
+        "status": "resolved",
+        "resolvedCount": 161,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "documents",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 1636,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "sessions",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 2320,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "feedback",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 161,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "collection:machine-learning",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "knowledge",
+        "status": "resolved",
+        "resolvedCount": 309,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "collection:fractalsynapse-projects",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "knowledge",
+        "status": "resolved",
+        "resolvedCount": 1327,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "collection:engineer-sessions",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "sessions",
+        "status": "resolved",
+        "resolvedCount": 2320,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "collection:engineer-feedback",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "feedback",
+        "status": "resolved",
+        "resolvedCount": 161,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "documents",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 1636,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "sessions",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 2320,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "feedback",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 161,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "collection:machine-learning",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "knowledge",
+        "status": "resolved",
+        "resolvedCount": 309,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "collection:fractalsynapse-projects",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "knowledge",
+        "status": "resolved",
+        "resolvedCount": 1327,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "collection:engineer-sessions",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "sessions",
+        "status": "resolved",
+        "resolvedCount": 2320,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "collection:engineer-feedback",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "feedback",
+        "status": "resolved",
+        "resolvedCount": 161,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "documents",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 1636,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "sessions",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 2320,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "feedback",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 161,
+        "evalKeyCount": 0
+      }
+    ],
+    "evaluation": {
+      "collections": [
+        "engineer-feedback-eval",
+        "engineer-knowledge-eval",
+        "engineer-sessions-eval"
+      ],
+      "details": [
+        {
+          "name": "engineer-feedback-eval",
+          "kind": "feedback",
+          "status": "empty_scope",
+          "keyCount": 0
+        },
+        {
+          "name": "engineer-knowledge-eval",
+          "kind": "knowledge",
+          "status": "resolved",
+          "keyCount": 6
+        },
+        {
+          "name": "engineer-sessions-eval",
+          "kind": "sessions",
+          "status": "empty_scope",
+          "keyCount": 0
+        }
+      ],
+      "keyCount": 6
+    },
+    "leaks": [],
+    "errors": []
+  },
+  "hermetic": {
+    "ok": true,
+    "mode": "hermetic",
+    "config": "./saip.yaml",
+    "engineerProfile": "engineer",
+    "strategies": [
+      "engineer-knowledge",
+      "engineer-behavior",
+      "engineer-preference"
+    ],
+    "selectors": [
+      {
+        "kind": "collection",
+        "target": "machine-learning",
+        "label": "collection:machine-learning",
+        "collectionKind": "knowledge",
+        "source": "collections"
+      },
+      {
+        "kind": "collection",
+        "target": "fractalsynapse-projects",
+        "label": "collection:fractalsynapse-projects",
+        "collectionKind": "knowledge",
+        "source": "collections"
+      },
+      {
+        "kind": "collection",
+        "target": "engineer-sessions",
+        "label": "collection:engineer-sessions",
+        "collectionKind": "sessions",
+        "source": "collections"
+      },
+      {
+        "kind": "collection",
+        "target": "engineer-feedback",
+        "label": "collection:engineer-feedback",
+        "collectionKind": "feedback",
+        "source": "collections"
+      },
+      {
+        "kind": "wide",
+        "target": "documents",
+        "label": "documents",
+        "source": "wide"
+      },
+      {
+        "kind": "wide",
+        "target": "sessions",
+        "label": "sessions",
+        "source": "wide"
+      },
+      {
+        "kind": "wide",
+        "target": "feedback",
+        "label": "feedback",
+        "source": "wide"
+      },
+      {
+        "kind": "library",
+        "target": "library:scope-guard-fixture",
+        "label": "library:scope-guard-fixture",
+        "source": "hermetic-fixture"
+      }
+    ],
+    "checks": [
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "collection:machine-learning",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "knowledge",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "collection:fractalsynapse-projects",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "knowledge",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "collection:engineer-sessions",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "sessions",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "collection:engineer-feedback",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "feedback",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "documents",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 2,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "sessions",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "feedback",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-knowledge",
+        "selector": "library:scope-guard-fixture",
+        "kind": "library",
+        "source": "hermetic-fixture",
+        "status": "resolved",
+        "resolvedCount": 2,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "collection:machine-learning",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "knowledge",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "collection:fractalsynapse-projects",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "knowledge",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "collection:engineer-sessions",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "sessions",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "collection:engineer-feedback",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "feedback",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "documents",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 2,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "sessions",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "feedback",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-behavior",
+        "selector": "library:scope-guard-fixture",
+        "kind": "library",
+        "source": "hermetic-fixture",
+        "status": "resolved",
+        "resolvedCount": 2,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "collection:machine-learning",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "knowledge",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "collection:fractalsynapse-projects",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "knowledge",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "collection:engineer-sessions",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "sessions",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "collection:engineer-feedback",
+        "kind": "collection",
+        "source": "collections",
+        "collectionKind": "feedback",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "documents",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 2,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "sessions",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "feedback",
+        "kind": "wide",
+        "source": "wide",
+        "status": "resolved",
+        "resolvedCount": 1,
+        "evalKeyCount": 0
+      },
+      {
+        "strategy": "engineer-preference",
+        "selector": "library:scope-guard-fixture",
+        "kind": "library",
+        "source": "hermetic-fixture",
+        "status": "resolved",
+        "resolvedCount": 2,
+        "evalKeyCount": 0
+      }
+    ],
+    "evaluation": {
+      "collections": [
+        "engineer-feedback-eval",
+        "engineer-knowledge-eval",
+        "engineer-sessions-eval",
+        "scope-guard-eval-feedback",
+        "scope-guard-eval-sessions",
+        "scope-guard-eval-unconfigured"
+      ],
+      "details": [
+        {
+          "name": "engineer-feedback-eval",
+          "kind": "feedback",
+          "status": "empty_scope",
+          "keyCount": 0
+        },
+        {
+          "name": "engineer-knowledge-eval",
+          "kind": "knowledge",
+          "status": "resolved",
+          "keyCount": 1
+        },
+        {
+          "name": "engineer-sessions-eval",
+          "kind": "sessions",
+          "status": "empty_scope",
+          "keyCount": 0
+        },
+        {
+          "name": "scope-guard-eval-feedback",
+          "kind": "feedback",
+          "status": "resolved",
+          "keyCount": 1
+        },
+        {
+          "name": "scope-guard-eval-sessions",
+          "kind": "sessions",
+          "status": "resolved",
+          "keyCount": 1
+        },
+        {
+          "name": "scope-guard-eval-unconfigured",
+          "kind": null,
+          "status": "manifest-only",
+          "keyCount": null
+        }
+      ],
+      "keyCount": 5
+    },
+    "leaks": [],
+    "errors": [],
+    "hermeticFixture": {
+      "fabricatedEvaluationCollections": [
+        "scope-guard-eval-unconfigured",
+        "scope-guard-eval-sessions",
+        "scope-guard-eval-feedback"
+      ],
+      "fabricatedLibrary": "scope-guard-fixture"
+    }
+  }
+}

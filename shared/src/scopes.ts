@@ -114,6 +114,18 @@ export async function resolveScopes(
   if (job.collections && job.collections.length > 0) {
     const resolution = await resolveCollections(job.collections, storage, collectionDefinitions, { excludeEvaluation: true })
     if (!resolution.ok) return resolution
+    // A materialized evaluation collection may lack a definition (for example a manifest left by a
+    // previous deployment). Subtract its keys here too so named training collections cannot consume
+    // it through direct membership either.
+    const blocked = await resolveEvaluationMemberKeys(storage, collectionDefinitions)
+    if (blocked.size) {
+      for (const scope of resolution.scopes) {
+        scope.keys = scope.keys.filter((key) => !blocked.has(key))
+        if (scope.keys.length === 0) {
+          return empty(scope.scope, `collection "${scope.collection}" has no training members after excluding evaluation collections.`)
+        }
+      }
+    }
     const ids = job.data_ids?.length ? job.data_ids : undefined
     if (!ids) return resolution
     const scopes = resolution.scopes.map((scope) => ({
@@ -204,7 +216,7 @@ export async function resolveScopes(
   // Wide data scopes (documents/sessions/feedback) and libraries must not consume any member of an
   // evaluation collection. Filtering here makes holdout exclusion an invariant of every training
   // scope path, not only the named-collection branch above.
-  const blocked = await evaluationMemberKeys(storage, collectionDefinitions)
+  const blocked = await resolveEvaluationMemberKeys(storage, collectionDefinitions)
   if (blocked.size) {
     for (const scope of resolved) {
       scope.keys = scope.keys.filter((key) => !blocked.has(key))
@@ -217,7 +229,7 @@ export async function resolveScopes(
 }
 
 /** Resolve every evaluation collection's member keys so wide training scopes cannot consume them. */
-async function evaluationMemberKeys(storage: StorageProvider, definitions: CollectionDefinition[]): Promise<Set<string>> {
+export async function resolveEvaluationMemberKeys(storage: StorageProvider, definitions: CollectionDefinition[]): Promise<Set<string>> {
   const blocked = new Set<string>()
   const resolvedNames = new Set<string>()
   for (const definition of definitions.filter((item) => item.evaluation === true)) {

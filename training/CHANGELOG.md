@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- **Held-out scope-isolation guard (#553).** The training suite now runs `tools/verify-training-scope-isolation.mjs --hermetic`, resolving every shipped engineer strategy selector against fabricated evaluation-role members and failing on any evaluation key.
 - **Training scopes honor held-out collections (#551).** Wide data scopes and libraries resolve no keys from evaluation collections; the expanded held-out recall evaluation runs against the larger six-document set.
 - **Graph quality counts member-resolved calls (#549).** `resolved_member_calls` reports calls resolved through receiver/member rules, and graph context continues to expose symbol/rule/resolution for member edges.
 - **Graph context records edge resolution (#547).** Per-chunk context edge summaries now include `resolution` and confidence alongside rule/symbol/provenance, so workspace/alias/barrel-resolved targets are distinguishable in training context.
