@@ -1,0 +1,82 @@
+{
+  "issue": 557,
+  "snapshotId": "snap:d72124492d8b9b25",
+  "previousSnapshotId": "snap:fa6ced24dcf798ad",
+  "testSetDigest": "b833895bf5e1f3d81d2fd06ca1d009eefd4b65c376cf32533f2a66ccc0c66826",
+  "previousRun": {
+    "resultId": "recall-my4x1ci7",
+    "snapshotId": "snap:fa6ced24dcf798ad",
+    "timestamp": "2026-12-26T21:12:44.431Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "distinctDocuments": 6,
+    "testSetDigest": "fd32b9e0cb4e6d7979ee1c82717d414da7f180f0444ca0a46de67fd97d692f2f",
+    "meanFidelity": 0.23450194693050638,
+    "meanTokenOverlap": 0.15506654656184218,
+    "meanCoverage": 0.23433578089150842,
+    "meanHallucinationRate": 0.9349333382120125,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.21414507146137815,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.25485882239963475,
+        "meanCoverage": 0.34225094937169237,
+        "meanHallucinationRate": 0.8888955478151014,
+        "count": 12,
+        "representation": "doclang"
+      }
+    }
+  },
+  "currentRun": {
+    "resultId": "recall-my4zulxp",
+    "snapshotId": "snap:d72124492d8b9b25",
+    "timestamp": "2026-12-26T22:31:29.154Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "meanFidelity": 0.22407298132126616,
+    "meanCoverage": 0.19949178931377073,
+    "meanHallucinationRate": 0.942781339766828,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.21414507146137815,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.23400089118115422,
+        "meanCoverage": 0.272562966216217,
+        "meanHallucinationRate": 0.9045915509247319,
+        "count": 12,
+        "representation": "doclang"
+      }
+    },
+    "testSetDigest": "b833895bf5e1f3d81d2fd06ca1d009eefd4b65c376cf32533f2a66ccc0c66826"
+  },
+  "comparison": {
+    "meanFidelityDelta": -0.010428965609240226,
+    "meanCoverageDelta": -0.03484399157773768,
+    "meanHallucinationDelta": 0.007848001554815465,
+    "autoFidelityDelta": 0.0,
+    "autoCoverageDelta": 0.0,
+    "autoHallucinationDelta": 0.0,
+    "graphContextFidelityDelta": -0.020857931218480535,
+    "graphContextCoverageDelta": -0.06968798315547536,
+    "graphContextHallucinationDelta": 0.015696003109630485,
+    "graphContextMinusAutoFidelity": 0.01985581971977607,
+    "graphContextMinusAutoCoverage": 0.14614235380489252,
+    "graphContextMinusAutoHallucination": -0.07637957768419201
+  },
+  "validation": "passed (tools/validate-graph-eval-evidence.mjs exit 0)",
+  "notes": [
+    "Same 24-test/6-document held-out set (12 auto + 12 graph_context); test-set digest changes because graph-context prompts include the snapshot identity.",
+    "Auto-arm scores are identical to the previous run; the overall and graph_context deltas coincide with the compact table projection removing row/cell nodes from the graph context.",
+    "Completion probes were 24/24."
+  ]
+}

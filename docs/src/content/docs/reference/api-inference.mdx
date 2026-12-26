@@ -692,8 +692,10 @@ collection status endpoint carries the same graph summary in its `graph` field.
 - `GET /v1/data/graph/snapshots` lists immutable snapshot metadata.
 - `GET /v1/data/graph/snapshots/:id` returns one snapshot.
 - `POST /v1/data/graph/rebuild` materializes or updates the graph; body may include `collections`
-  (default: every knowledge collection) and `snapshot: false` to suppress snapshot storage. The
-  response carries `snapshot_id`, `previous_snapshot_id`, `summary` and `generated_at`.
+  (default: every knowledge collection), `snapshot: false` to suppress snapshot storage, and
+  `tableProjection: "compact" | "expanded"` (default `compact`; `expanded` materializes table
+  row/cell nodes). The response carries `snapshot_id`, `previous_snapshot_id`, `summary` and
+  `generated_at`.
 
 ## GET /v1/data/collections/:name/status
 
