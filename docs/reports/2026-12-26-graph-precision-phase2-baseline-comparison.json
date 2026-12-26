@@ -1,0 +1,40 @@
+{
+  "issue": 549,
+  "snapshot_id": "snap:b5919ef6cbe1e092",
+  "previous_snapshot_id": "snap:459922dbef3ba0f7",
+  "baseline_snapshot_id": "snap:770255b32c005c49",
+  "baseline_precision": { "correct": 45, "total": 52, "rate": 0.8653846153846154 },
+  "phase2_outcomes": {
+    "correct_retained": 45,
+    "corrected_resolved": 1,
+    "corrected_gated": 6,
+    "regressions": 0,
+    "missing": 0,
+    "incorrect_published": 0
+  },
+  "equivalent_published_precision": { "correct": 46, "total": 46, "rate": 1 },
+  "corrected_resolved": [
+    {
+      "sample_id": "P0-038",
+      "cell": "imports|typescript",
+      "pre_label": "incorrect",
+      "post_label": "correct",
+      "pre_rule": "external-ts-package",
+      "post_rule": "workspace-package",
+      "preserved_from_phase": 1
+    }
+  ],
+  "corrected_gated": [
+    { "sample_id": "P0-006", "cell": "calls|javascript", "rule": "call-member", "diagnostic": "call_target_not_found", "resolution": "unresolved", "pending": true },
+    { "sample_id": "P0-007", "cell": "calls|javascript", "rule": "call-member", "diagnostic": "call_target_not_found", "resolution": "unresolved", "pending": true },
+    { "sample_id": "P0-008", "cell": "calls|javascript", "rule": "call-member", "diagnostic": "call_target_not_found", "resolution": "unresolved", "pending": true },
+    { "sample_id": "P0-012", "cell": "calls|python", "rule": "call-local-qualified", "diagnostic": "call_target_not_found", "resolution": "unresolved", "pending": true },
+    { "sample_id": "P0-013", "cell": "calls|python", "rule": "call-member-imported", "diagnostic": "call_target_not_found", "resolution": "unresolved", "pending": true },
+    { "sample_id": "P0-015", "cell": "calls|python", "rule": "call-local-qualified", "diagnostic": "call_target_not_found", "resolution": "unresolved", "pending": true }
+  ],
+  "retained_correct_examples": [
+    { "sample_id": "P0-009", "cell": "calls|javascript", "rule": "call-symbol", "note": "receiverless call retains top-level function target" },
+    { "sample_id": "P0-014", "cell": "calls|python", "rule": "call-member-imported", "note": "receiver call resolves through an imported module member" }
+  ],
+  "method": "Mapped the committed pre-change sample descriptors onto Phase 2 edges and diagnostics. A pre-existing wrong target is corrected by gating when no equivalent incorrect edge is published and an unresolved diagnostic plus pending link remains. Correct targets must retain an equivalent resolved/external edge."
+}

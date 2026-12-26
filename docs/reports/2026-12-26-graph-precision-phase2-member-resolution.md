@@ -1,0 +1,147 @@
+# Graph precision Phase 2: type-aware member resolution rollout
+
+- **Issue:** #549
+- **Branch:** `feat/graph-phase2-member-resolution-549`
+- **Before:** `snap:459922dbef3ba0f7` (251,977 nodes, 311,995 edges, 142 external nodes)
+- **After:** `snap:b5919ef6cbe1e092` (252,770 nodes, 304,803 edges, 142 external nodes)
+- **Previous snapshot:** immutable (`snap:459922dbef3ba0f7`)
+- **Baseline snapshot:** `snap:770255b32c005c49`
+
+The rebuild also backfilled code structures: 832 code documents selected, 794 changed, 832 updated, and
+0 failures. This persists member facts (classes, interfaces, object values and exported values),
+heritage facts (`extends`/`implements`), scoped parameter/local receiver types and the corrected
+member-call marker used for receiver expressions without a simple path.
+
+## What changed
+
+- Code structures now persist class/interface/object/value members, static flags, return/value types,
+  inheritance facts, scoped annotated parameters and locals, and a member marker for member-access
+  calls whose receiver expression is not a simple path.
+- The resolver performs type-aware receiver and member-chain resolution for TypeScript/JavaScript/Python
+  calls: imported/local value symbols, named and namespace bindings, typed parameters/locals,
+  `this`/`self`/`super`, class-valued static receivers, instance receivers, property chains, and
+  members inherited through `extends`/`implements`, including re-exported classes/interfaces.
+- Member calls with an unknown receiver, missing member, static/instance mismatch, ambiguous inherited
+  member or non-path member expression no longer fall back to global `call-symbol` matching. They emit
+  `call_target_not_found` or `ambiguous_call_target` with source node, character range, rule and
+  candidates, and remain in `pending_links`. Receiverless calls keep local/import-binding/global
+  `call-symbol` resolution, excluding class/interface/object member symbols from that fallback.
+- Graph context exposes resolved member edges through the existing symbol/rule/resolution edge summary;
+  graph quality reports `resolved_member_calls` while preserving gated diagnostics/pending counts.
+- The checked-in live evaluation runner now reads sharded unified graphs via
+  `readStoredKnowledgeGraph` and falls back to active training collections for the engineer knowledge
+  graph-quality report when the historical `engineer-knowledge` collection is absent.
+
+## Snapshot accounting
+
+| Metric | Before | After | Delta |
+| --- | ---: | ---: | ---: |
+| Nodes | 251,977 | 252,770 | +793 |
+| Total edges | 311,995 | 304,803 | −7,192 |
+| Declared edges | 253,750 | 254,543 | +793 |
+| Resolved semantic edges | 55,906 | 47,921 | −7,985 |
+| External edges | 2,339 | 2,339 | 0 |
+| Diagnostics | 60,914 | 64,889 | +3,975 |
+| Pending links | 16,408 | 17,784 | +1,376 |
+| External nodes | 142 | 142 | 0 |
+
+The 793 added nodes/declared contains edges are persisted interface-method, object-value and exported
+value symbols; member lookup uses them as real targets. The 7,192 edge reduction is the deliberate
+withdrawal of unproven member-call targets that previously fell back to global name matching; no
+unresolved/ambiguous semantic edge was published. Canonical external identities are unchanged: 142
+nodes (65 `npm:`, 77 `url:`), 2,339 external edges, and no external nodes added or removed.
+
+### Rule-group deltas
+
+| Edge group | Before | After | Delta |
+| --- | ---: | ---: | ---: |
+| `calls` / `call-symbol` / resolved | 10,946 | 894 | −10,052 |
+| `calls` / `call-variable-type` / resolved | 686 | 2,466 | +1,780 |
+| `calls` / `call-qualified-binding` / resolved | 8 | 114 | +106 |
+| `calls` / `call-local` / resolved | 18,378 | 18,504 | +126 |
+| `calls` / `call-local-qualified` / resolved | 790 | 794 | +4 |
+| `calls` / `call-member-imported` / resolved | 0 | 8 | +8 |
+| `calls` / `call-import-binding` / resolved | 11,482 | 11,490 | +8 |
+| `imports` / `ts-relative` / resolved | 4,260 | 4,294 | +34 |
+| `imports` / `workspace-package` / resolved | 648 | 649 | +1 |
+
+The `call-variable-type`, `call-qualified-binding`, `call-local-qualified` and `call-member-imported`
+groups include the new type-aware receiver/member resolutions and inherited members. The
+`call-symbol` reduction is the removal of unproven member-call name matches: receiverless calls remain
+on local/import/global resolution, while member calls must now prove a receiver/member target.
+`call-local` increases because nested local functions are kept eligible while class/interface/object
+member symbols are excluded. The small import increases come from newly resolvable exported const and
+interface member targets.
+
+Diagnostic changes include `call_target_not_found` +9,623, `ambiguous_call_target` −5,613 and
+`imported_symbol_not_found` −35 (+3,975 total). On the final snapshot **64,876** diagnostics carry an
+unresolved/ambiguous resolution (64,092 unresolved, 784 ambiguous), all with source node and
+character range; all 784 ambiguous diagnostics retain candidates. All **17,784** pending links carry
+`source_node`, character range, rule and resolution.
+
+## Baseline re-score
+
+The committed 52-edge Phase 0 baseline was mapped from its pre-change descriptors onto the Phase 2
+graph and diagnostics (artifact:
+`docs/reports/2026-12-26-graph-precision-phase2-baseline-comparison.json`):
+
+- **45** previously correct targets retain an equivalent correct edge.
+- **1** target is corrected by resolution: P0-038 (`@saip/shared`) remains corrected by Phase 1's
+  `workspace-package` fix and is still resolved to the internal module target.
+- **6** previously wrong `call-symbol` targets are corrected by gating: P0-006, P0-007, P0-008,
+  P0-012, P0-013 and P0-015 no longer publish arbitrary map/find/gather_for_metrics/split targets;
+  each has an unresolved diagnostic and pending link. Their rules are `call-member`,
+  `call-local-qualified` or `call-member-imported`.
+- **0** regressions, **0** missing baseline targets, **0** incorrect published targets.
+
+Equivalent published-target precision is **46/46 (100%)** on targets that remain published. Counting
+the six gated wrong targets as correctly handled, **52/52 baseline outcomes are addressed**, up from
+**45/52** in the pre-change baseline and **46/52** after Phase 1. P0-014 (`_compute_loss`) remains
+resolved through the Python imported-module member path; P0-009 remains a receiverless top-level
+function target.
+
+## Fresh held-out recall evaluation
+
+The checked-in live runner evaluated the rebuilt snapshot with the serving stack **`engineer-knowledge@000001`**
+and the held-out collection **`engineer-knowledge-eval`**. Two fresh runs completed on
+`snap:b5919ef6cbe1e092`; both cover the same **8 tests (4 `auto` + 4 `graph_context`) over 2 held-out
+documents** as the stale `snap:ce9c5196f380ca64` evidence, so this is a fresh-snapshot evaluation of the
+same small held-out set, not a larger held-out benchmark. Full metrics are retained in
+`docs/reports/2026-12-26-graph-precision-phase2-recall-comparison.json`.
+
+| Run | Snapshot | Tests | Mean fidelity | Mean coverage | Mean hallucination |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Stale `recall-my39flww` | `snap:ce9c5196f380ca64` | 8 (4+4) | 0.24534 | 0.15046 | 0.97439 |
+| Fresh `recall-my4qhjgw` | `snap:b5919ef6cbe1e092` | 8 (4+4) | 0.24695 | 0.13204 | 0.95482 |
+| Fresh `recall-my4qxh6d` (latest validated) | `snap:b5919ef6cbe1e092` | 8 (4+4) | 0.23037 | 0.16537 | 0.96762 |
+
+| Variant | Stale fidelity | Fresh run 1 | Fresh run 2 |
+| --- | ---: | ---: | ---: |
+| `auto` (doclang) | 0.23407 | 0.23429 | 0.19495 |
+| `graph_context` (doclang) | 0.25661 | 0.25961 | 0.26579 |
+
+The graph-context arm improved in both fresh runs (fidelity +0.0030 and +0.0092 over the stale
+0.25661); its coverage shifted (−0.0368 and +0.0298) and hallucination improved in both runs.
+The `auto` arm was effectively unchanged in run 1 and lower in run 2, and overall fidelity straddles
+the stale value (run 1 +0.0016, run 2 −0.0150). With only four tests per arm and temperature 0.1,
+this variance is expected; it does not establish a general recall improvement. Both fresh result
+records are in `benchmarks/engineer-knowledge/` and the latest summary is
+`var/docling-smoke/live-recall-eval.json`. The test-set digest changed because graph-context prompts
+embed the snapshot identity; the underlying test IDs and holdout membership are unchanged.
+
+The evidence validation now passes for the fresh graph-quality and recall artifacts after the runner
+and validator fixes (the historical `engineer-knowledge` collection name fallback and sharded graph
+read regression).
+
+## Verification
+
+- Root build passed; docs build passed with 3,989 valid links.
+- Inference: 75 test files / 523 tests passed.
+- Training: 67 files passed (1 skipped), 614 tests passed (1 skipped).
+- CLI: 54 files, 586 tests passed (1 skipped) with the GPU probe unavailable (CI-equivalent). On this
+  GPU host two pre-existing hardware-profile CLI tests fail when the profile probe resolves; they are
+  unrelated to #549.
+- Shared: 25 files passed (1 skipped), 332 tests passed (9 skipped).
+- Extensions: 2 files, 8 tests passed.
+- Live evaluation served `engineer-knowledge@000001`; both fresh recall runs used completion probes
+  (8/8) and the fresh evidence passes `tools/validate-graph-eval-evidence.mjs` (exit 0).
