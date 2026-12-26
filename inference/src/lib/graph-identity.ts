@@ -38,3 +38,24 @@ export function sourceDirectory(source: string): string {
 export function stableEdgeId(from: string, to: string, type: string, target?: string, symbol?: string): string {
   return stableNodeId('edge', `${from}|${type}|${to}|${target ?? ''}|${symbol ?? ''}`)
 }
+
+export type ExternalIdentityScheme = 'npm' | 'python' | 'url' | 'cargo' | 'external'
+
+export interface CanonicalExternalIdentity {
+  id: string
+  scheme: ExternalIdentityScheme
+}
+
+/**
+ * Canonical target for an external resolution. Existing external edges keep a
+ * real target after Phase 0 instead of an opaque `external:<hash>` placeholder.
+ * Only outcomes already classified as `external` call this; unresolved and
+ * ambiguous links are diagnostics/pending links and never produce nodes.
+ */
+export function canonicalExternalIdentity(rule: string, target: string): CanonicalExternalIdentity {
+  if (rule === 'external-ts-package') return { id: `npm:${target}`, scheme: 'npm' }
+  if (rule === 'external-python-package' || rule === 'python-package') return { id: `python:${target}`, scheme: 'python' }
+  if (rule === 'external-url') return { id: `url:${target}`, scheme: 'url' }
+  if (rule === 'external-rust-crate') return { id: `cargo:${target}`, scheme: 'cargo' }
+  return { id: `external:${rule}:${target}`, scheme: 'external' }
+}

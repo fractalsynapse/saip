@@ -12,7 +12,7 @@
  * that become resolved when new targets arrive, and writes a new immutable
  * snapshot only when graph content changes.
  */
-import { readStoredKnowledgeGraph, unifiedGraphContentDigest, writeStoredKnowledgeGraph } from '@saip/shared'
+import { diagnosticLinkResolution, readStoredKnowledgeGraph, unifiedGraphContentDigest, writeStoredKnowledgeGraph } from '@saip/shared'
 import type { StorageProvider } from '@saip/shared'
 import type {
   GraphTombstone,
@@ -48,6 +48,8 @@ export interface UnifiedGraphQualityMetrics {
   references: number
   resolved_links: number
   pending_links: number
+  unresolved_links: number
+  ambiguous_links: number
   resolution_rate: number
   diagnostics: number
   parser_versions: Record<string, number>
@@ -66,6 +68,8 @@ export function unifiedGraphQualityMetrics(graph: KnowledgeGraph): UnifiedGraphQ
   const linkTypes = new Set(['imports', 'references', 'calls', 'extends', 'implements'])
   const resolvedEdges = graph.edges.filter((edge) => linkTypes.has(edge.type) && edge.rule && (!edge.resolution || edge.resolution === 'resolved' || edge.resolution === 'external' || edge.resolution === 'asset')).length
   const pending = graph.pending_links?.length ?? 0
+  const unresolved = graph.diagnostics.filter((diagnostic) => diagnosticLinkResolution(diagnostic) === 'unresolved').length
+  const ambiguous = graph.diagnostics.filter((diagnostic) => diagnosticLinkResolution(diagnostic) === 'ambiguous').length
   return {
     parse_success_rate: parseSuccessRate,
     symbols: graph.nodes.filter((node) => SYMBOL_TYPES.has(node.type)).length,
@@ -74,6 +78,8 @@ export function unifiedGraphQualityMetrics(graph: KnowledgeGraph): UnifiedGraphQ
     references: graph.edges.filter((edge) => edge.type === 'references').length,
     resolved_links: resolvedEdges,
     pending_links: pending,
+    unresolved_links: unresolved,
+    ambiguous_links: ambiguous,
     resolution_rate: resolvedEdges + pending > 0 ? resolvedEdges / (resolvedEdges + pending) : 1,
     diagnostics: graph.diagnostics.length,
     parser_versions: Object.fromEntries(Object.entries(parserVersions).sort(([a], [b]) => a.localeCompare(b))),
@@ -111,7 +117,9 @@ function buildPendingEdgeLookup(edges: KnowledgeGraphEdge[]): Map<string, Knowle
 function buildResolvedEdgeLookup(edges: KnowledgeGraphEdge[]): Map<string, KnowledgeGraphEdge> {
   const lookup = new Map<string, KnowledgeGraphEdge>()
   for (const edge of edges) {
-    if (!edge.target || edge.to.startsWith('external:') || !PENDING_EDGE_TYPES.has(edge.type)) continue
+    // Only a proven in-corpus resolution can promote a pending link. External
+    // canonical targets and structural/declared edges must not count as resolved.
+    if (!edge.target || edge.resolution !== 'resolved' || !PENDING_EDGE_TYPES.has(edge.type)) continue
     const key = `${edge.from}\u0000${edge.target}`
     if (!lookup.has(key)) lookup.set(key, edge)
   }
@@ -126,8 +134,10 @@ function derivePendingLinks(
   for (const diagnostic of graph.diagnostics) {
     if (!diagnostic.link?.target) continue
     const edge = edgeLookup.get(`${diagnostic.observation_id}\u0000${diagnostic.link.target}`)
-    const sourceNode = edge?.from ?? `doc:${diagnostic.document_id}`
+    const sourceNode = diagnostic.source_node ?? edge?.from ?? `doc:${diagnostic.document_id}`
     const link = diagnostic.link
+    const charRange = diagnostic.char_range ?? link.char_range
+    const resolution = diagnosticLinkResolution(diagnostic)
     const id = `pending:${diagnostic.observation_id}:${link.kind}:${link.target}:${(link.names ?? []).join(',')}`
     pending.set(id, {
       id,
@@ -136,9 +146,16 @@ function derivePendingLinks(
       document_id: diagnostic.document_id,
       source: diagnostic.source,
       source_node: sourceNode,
-      link: { kind: link.kind, target: link.target, ...(link.label ? { label: link.label } : {}), ...(link.syntax ? { syntax: link.syntax } : {}), ...(link.names ? { names: link.names } : {}) },
+      link: {
+        kind: link.kind, target: link.target,
+        ...(link.label ? { label: link.label } : {}),
+        ...(link.syntax ? { syntax: link.syntax } : {}),
+        ...(link.names ? { names: link.names } : {}),
+        ...(charRange ? { char_range: charRange } : {}),
+      },
       code: diagnostic.code,
       ...(diagnostic.rule ? { rule: diagnostic.rule } : {}),
+      ...(resolution ? { resolution } : {}),
       first_seen_at: graph.generated_at,
       last_attempt_at: graph.generated_at,
       ...(diagnostic.candidates?.length ? { candidates: diagnostic.candidates } : {}),

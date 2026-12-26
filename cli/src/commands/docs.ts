@@ -8,7 +8,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { resolveConfigFile, mergedShellEnv } from '@saip/shared'
+import { diagnosticLinkResolution, resolveConfigFile, mergedShellEnv, type KnowledgeGraphDiagnostic } from '@saip/shared'
 import type { Context } from 'cordis'
 import type { CommandSpec } from '../lib/command-registry.js'
 import { parseProviderArgs, parseProviderOptions } from '../lib/provider-options.js'
@@ -219,15 +219,21 @@ const spec: CommandSpec = {
       const json = parsed.options.json === true || options.json === true
       if (rebuild) {
         const graph = await dataDocuments.rebuildUnifiedGraph(collections.length ? collections : undefined)
-        const report = { snapshot_id: graph.snapshot_id, previous_snapshot_id: graph.previous_snapshot_id, collections: graph.collections, summary: graph.summary, pending_links: graph.pending_links?.length ?? 0, tombstones: graph.tombstones?.length ?? 0 }
+        const unresolvedLinks = graph.diagnostics.filter((diagnostic: KnowledgeGraphDiagnostic) => diagnosticLinkResolution(diagnostic) === 'unresolved').length
+        const ambiguousLinks = graph.diagnostics.filter((diagnostic: KnowledgeGraphDiagnostic) => diagnosticLinkResolution(diagnostic) === 'ambiguous').length
+        const report = {
+          snapshot_id: graph.snapshot_id, previous_snapshot_id: graph.previous_snapshot_id, collections: graph.collections, summary: graph.summary,
+          pending_links: graph.pending_links?.length ?? 0, unresolved_links: unresolvedLinks, ambiguous_links: ambiguousLinks,
+          tombstones: graph.tombstones?.length ?? 0,
+        }
         if (json) ui?.show({ kind: 'raw', lines: JSON.stringify(report, null, 2).split('\n') })
-        else ui?.show({ kind: 'raw', lines: [`unified graph ${graph.snapshot_id ?? '(no snapshot)'}`, `collections: ${graph.collections.join(', ')}`, `documents=${graph.summary.documents} nodes=${graph.summary.nodes} edges=${graph.summary.edges} diagnostics=${graph.summary.diagnostics} pending=${report.pending_links} tombstones=${report.tombstones}`] })
+        else ui?.show({ kind: 'raw', lines: [`unified graph ${graph.snapshot_id ?? '(no snapshot)'}`, `collections: ${graph.collections.join(', ')}`, `documents=${graph.summary.documents} nodes=${graph.summary.nodes} edges=${graph.summary.edges} diagnostics=${graph.summary.diagnostics} unresolved=${report.unresolved_links} ambiguous=${report.ambiguous_links} pending=${report.pending_links} tombstones=${report.tombstones}`] })
         return
       }
       const status = await dataDocuments.unifiedGraphStatus()
       if (json) ui?.show({ kind: 'raw', lines: JSON.stringify(status, null, 2).split('\n') })
       else if (!status.materialized) ui?.show({ kind: 'raw', lines: ['unified graph has not been materialized; run saip docs graph --rebuild'] })
-      else ui?.show({ kind: 'raw', lines: [`unified graph ${status.snapshot_id ?? '(no snapshot)'}`, `collections: ${(status.collections ?? []).join(', ')}`, `documents=${status.summary?.documents} nodes=${status.summary?.nodes} edges=${status.summary?.edges} snapshots=${status.snapshots?.length ?? 0}`, ...(status.quality ? [`quality: parse_success=${status.quality.parse_success_rate} symbols=${status.quality.symbols} imports=${status.quality.imports} calls=${status.quality.calls} resolution_rate=${status.quality.resolution_rate} pending=${status.quality.pending_links} diagnostics=${status.quality.diagnostics}`] : [])] })
+      else ui?.show({ kind: 'raw', lines: [`unified graph ${status.snapshot_id ?? '(no snapshot)'}`, `collections: ${(status.collections ?? []).join(', ')}`, `documents=${status.summary?.documents} nodes=${status.summary?.nodes} edges=${status.summary?.edges} snapshots=${status.snapshots?.length ?? 0}`, ...(status.quality ? [`quality: parse_success=${status.quality.parse_success_rate} symbols=${status.quality.symbols} imports=${status.quality.imports} calls=${status.quality.calls} resolution_rate=${status.quality.resolution_rate} pending=${status.quality.pending_links} unresolved=${status.quality.unresolved_links} ambiguous=${status.quality.ambiguous_links} diagnostics=${status.quality.diagnostics}`] : [])] })
       return
     }
     if (action === 'verify-collection') {

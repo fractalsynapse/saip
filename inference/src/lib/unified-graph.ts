@@ -20,7 +20,7 @@ import type {
 import { adaptDocLang, type DocLangAsset } from './doclang-graph.js'
 import { adaptAstGraph } from './ast-graph.js'
 import { createResolver, resolveGraphLink, type ResolutionDocument } from './graph-resolution.js'
-import { stableEdgeId, stableNodeId } from './graph-identity.js'
+import { canonicalExternalIdentity, stableEdgeId, stableNodeId } from './graph-identity.js'
 import { isCodeGraphFile } from './structure-extractor.js'
 import type { GraphDocumentEntry } from './collection-graph.js'
 
@@ -91,10 +91,6 @@ function observationId(collection: string, docId: string, adapter: 'doclang' | '
   const content = (contentHash ?? 'nohash').replace(/^sha256:/, '').slice(0, 12)
   const parser = (parserVersion ?? 'noparser').replace(/[^\w.@-]/g, '_').slice(0, 24)
   return `obs:${collection}:${docId}:${adapter}:${content}:${parser}`
-}
-
-function externalNodeId(key: string, used: Set<string>): string {
-  return `external:${stableNodeId('ext', key, used).slice(4)}`
 }
 
 async function readContextBase(storage: StorageProvider, entry: GraphDocumentEntry): Promise<DocContext> {
@@ -352,7 +348,6 @@ export async function buildUnifiedKnowledgeGraph(
   const edgeMap = new Map<string, KnowledgeGraphEdge>()
   const observations: KnowledgeGraphObservation[] = []
   const diagnostics: KnowledgeGraphDiagnostic[] = []
-  const usedExternalIds = new Set<string>()
 
   for (const collection of selectedCollections) {
     const ids = members.filter((entry) => entry.collections?.includes(collection)).map((entry) => entry.id).sort()
@@ -409,6 +404,7 @@ export async function buildUnifiedKnowledgeGraph(
             lookup,
           )
           const sourceNode = link.id && nodeMap.has(link.id) ? link.id : docNodeId
+          const evidenceRange = link.char_range ?? nodeMap.get(sourceNode)?.char_range
           const type = edgeTypeForLink(link)
           const resolutionStatus = outcome.status
           const confidence = resolutionStatus === 'resolved'
@@ -416,10 +412,27 @@ export async function buildUnifiedKnowledgeGraph(
             : resolutionStatus === 'external' || resolutionStatus === 'asset' ? 1
               : resolutionStatus === 'ambiguous' ? 0.5 : 0.2
           const linkEdgeFields = { confidence, resolution: resolutionStatus }
-          const addResolutionDiagnostic = (code: string, message: string, severity: 'error' | 'warning' | 'info' = 'warning', candidates?: string[]) => {
+          const addResolutionDiagnostic = (
+            code: string,
+            message: string,
+            severity: 'error' | 'warning' | 'info' = 'warning',
+            candidates?: string[],
+          ) => {
+            const resolution = resolutionStatus === 'unresolved' || resolutionStatus === 'ambiguous'
+              ? resolutionStatus : undefined
             const full: KnowledgeGraphDiagnostic = {
               code, message, severity, document_id: entry.id, source: entry.source, collection, adapter: spec.adapter, observation_id: obsId,
-              link: { kind: link.kind, target: link.target, ...(link.label ? { label: link.label } : {}), ...(link.syntax ? { syntax: link.syntax } : {}), ...(link.names ? { names: link.names } : {}) },
+              source_node: sourceNode,
+              ...(evidenceRange ? { char_range: evidenceRange } : {}),
+              ...(resolution ? { resolution } : {}),
+              link: {
+                kind: link.kind, target: link.target,
+                ...(link.label ? { label: link.label } : {}),
+                ...(link.syntax ? { syntax: link.syntax } : {}),
+                ...(link.names ? { names: link.names } : {}),
+                ...(link.id ? { id: link.id } : {}),
+                ...(link.char_range ? { char_range: link.char_range } : {}),
+              },
               rule: outcome.rule, ...(candidates?.length ? { candidates } : {}),
             }
             state.diagnostics.push(full); diagnostics.push(full); state.observation.diagnostics.push(full)
@@ -466,15 +479,15 @@ export async function buildUnifiedKnowledgeGraph(
               addResolutionDiagnostic('asset_not_found', `stored asset ${outcome.assetKey} is not in the unified graph`)
             }
           } else if (outcome.status === 'external') {
-            const externalId = externalNodeId(`${link.kind}:${link.target}`, usedExternalIds)
-            ensureNode({ id: externalId, type: 'external', title: link.target, doc_id: '', source: link.target, target: link.target, observation_ids: [] })
-            ensureEdge({ id: stableEdgeId(sourceNode, externalId, type, link.target), from: sourceNode, to: externalId, type, source: entry.source, target: link.target, rule: outcome.rule, observation_ids: [], ...linkEdgeFields })
+            const external = canonicalExternalIdentity(outcome.rule, link.target)
+            ensureNode({
+              id: external.id, type: 'external', title: link.target, doc_id: '', source: link.target, target: link.target,
+              attributes: { external_scheme: external.scheme }, observation_ids: [],
+            })
+            ensureEdge({ id: stableEdgeId(sourceNode, external.id, type, link.target), from: sourceNode, to: external.id, type, source: entry.source, target: link.target, rule: outcome.rule, observation_ids: [], ...linkEdgeFields })
           } else {
             const code = outcome.diagnostic?.code ?? 'link_unresolved'
             const message = outcome.diagnostic?.message ?? `unresolved link ${link.target}`
-            const externalId = externalNodeId(`${link.kind}:${link.target}`, usedExternalIds)
-            ensureNode({ id: externalId, type: 'external', title: link.target, doc_id: '', source: link.target, target: link.target, observation_ids: [] })
-            ensureEdge({ id: stableEdgeId(sourceNode, externalId, type, link.target), from: sourceNode, to: externalId, type, source: entry.source, target: link.target, rule: outcome.rule, observation_ids: [], ...linkEdgeFields })
             addResolutionDiagnostic(code, message, outcome.diagnostic?.severity ?? 'warning', outcome.candidates)
           }
         }

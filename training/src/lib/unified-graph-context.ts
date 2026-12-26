@@ -18,7 +18,7 @@ import type {
   PendingGraphLink,
   StorageProvider,
 } from '@saip/shared'
-import { readStoredKnowledgeGraph } from '@saip/shared'
+import { diagnosticLinkResolution, readStoredKnowledgeGraph } from '@saip/shared'
 
 export const UNIFIED_GRAPH_TRAINING_KEY = 'graph/unified/current.json'
 
@@ -70,6 +70,8 @@ export interface GraphContextCoverage {
   cross_document_edges: number
   diagnostics: number
   pending_links: number
+  unresolved_links: number
+  ambiguous_links: number
 }
 
 export interface GraphEntityCounts {
@@ -182,9 +184,10 @@ export async function loadUnifiedGraphContext(
 }
 
 function crossDocumentEdge(edge: KnowledgeGraphEdge, documentId: string, nodeMap: Map<string, KnowledgeGraphNode>): boolean {
-  if (edge.to.startsWith('external:')) return true
-  if (edge.to === `doc:${documentId}`) return false
+  if (edge.resolution === 'external' || edge.to.startsWith('external:')) return true
   const target = nodeMap.get(edge.to)
+  if (target?.type === 'external') return true
+  if (edge.to === `doc:${documentId}`) return false
   return target ? target.doc_id !== documentId : edge.to.startsWith('doc:')
 }
 
@@ -244,6 +247,8 @@ export function graphContextCoverage(loaded: LoadedGraphContext): GraphContextCo
     cross_document_edges: counts.cross_document_edges,
     diagnostics: loaded.diagnostics.length,
     pending_links: loaded.pendingLinks.length,
+    unresolved_links: loaded.diagnostics.filter((diagnostic) => diagnosticLinkResolution(diagnostic) === 'unresolved').length,
+    ambiguous_links: loaded.diagnostics.filter((diagnostic) => diagnosticLinkResolution(diagnostic) === 'ambiguous').length,
   }
 }
 
@@ -301,6 +306,27 @@ function edgeSummary(edge: KnowledgeGraphEdge, nodeMap: Map<string, KnowledgeGra
   }
 }
 
+function linkDiagnosticSummary(diagnostic: KnowledgeGraphDiagnostic): Record<string, unknown> {
+  const link = diagnostic.link
+  const range = diagnostic.char_range ?? link?.char_range
+  return {
+    observation_id: diagnostic.observation_id,
+    code: diagnostic.code,
+    severity: diagnostic.severity,
+    message: diagnostic.message,
+    ...(link?.kind ? { kind: link.kind } : {}),
+    ...(link?.target ? { target: link.target } : {}),
+    ...(link?.label ? { label: link.label } : {}),
+    ...(link?.syntax ? { syntax: link.syntax } : {}),
+    ...(link?.names?.length ? { names: link.names } : {}),
+    ...(diagnostic.rule ? { rule: diagnostic.rule } : {}),
+    ...(diagnostic.resolution ? { resolution: diagnostic.resolution } : {}),
+    ...(diagnostic.source_node ? { source_node: diagnostic.source_node } : {}),
+    ...(range ? { char_range: range } : {}),
+    ...(diagnostic.candidates?.length ? { candidates: diagnostic.candidates } : {}),
+  }
+}
+
 export interface GraphChunkContext {
   header: string
   metadata: Record<string, unknown>
@@ -325,6 +351,9 @@ export function buildUnifiedGraphChunkContexts(input: {
   const ranges = rangesForChunks(input.text, input.chunks)
   const docNodeId = `doc:${input.documentId}`
   const codeDocument = isCodeDocument(document)
+  const docDiagnostics = input.loaded.diagnostics
+    .filter((diagnostic) => diagnostic.document_id === input.documentId && diagnosticLinkResolution(diagnostic) !== undefined)
+    .sort((a, b) => `${a.observation_id}:${a.code}:${a.link?.target ?? ''}`.localeCompare(`${b.observation_id}:${b.code}:${b.link?.target ?? ''}`))
   return input.chunks.map((chunk, index) => {
     const [start, end] = ranges[index]
     const overlapping = document.nodes.filter((node) => node.char_range && node.char_range[0] < end && node.char_range[1] > start)
@@ -335,6 +364,13 @@ export function buildUnifiedGraphChunkContexts(input: {
       .filter((edge) => edge.type !== 'contains' && (nodeIds.has(edge.from) || nodeIds.has(edge.to)))
       .sort((a, b) => a.id.localeCompare(b.id))
     const edgeIds = relatedEdges.map((edge) => edge.id)
+    const relatedDiagnostics = docDiagnostics
+      .filter((diagnostic) => {
+        if (diagnostic.source_node && nodeIds.has(diagnostic.source_node)) return true
+        const range = diagnostic.char_range ?? diagnostic.link?.char_range
+        return !range || (range[0] < end && range[1] > start)
+      })
+      .map(linkDiagnosticSummary)
     const crossDocument = relatedEdges
       .filter((edge) => crossDocumentEdge(edge, input.documentId, nodeMap))
       .map((edge) => edgeSummary(edge, nodeMap))
@@ -369,7 +405,7 @@ export function buildUnifiedGraphChunkContexts(input: {
     ])].sort()
     const links = doclang.references.map((reference) => reference.target).filter((value): value is string => typeof value === 'string').sort()
     const section = sections[0] ?? ''
-    const header = `[graph snapshot=${input.loaded.snapshotId} digest=${input.loaded.digest} doc=${input.documentId} source=${document.source} chunk=${index + 1}/${input.chunks.length} obs=${JSON.stringify(document.observationIds)} parsers=${JSON.stringify(document.parserVersions)} nodes=${JSON.stringify(nodeList)} section=${JSON.stringify(section)} sections=${JSON.stringify(sections)} doclang=${JSON.stringify(doclang)} ${codeDocument ? `code=${JSON.stringify(code)}` : 'code=none'} cross=${JSON.stringify(crossDocument)} assets=${JSON.stringify(assets)} links=${JSON.stringify(links)}]`
+    const header = `[graph snapshot=${input.loaded.snapshotId} digest=${input.loaded.digest} doc=${input.documentId} source=${document.source} chunk=${index + 1}/${input.chunks.length} obs=${JSON.stringify(document.observationIds)} parsers=${JSON.stringify(document.parserVersions)} nodes=${JSON.stringify(nodeList)} section=${JSON.stringify(section)} sections=${JSON.stringify(sections)} doclang=${JSON.stringify(doclang)} ${codeDocument ? `code=${JSON.stringify(code)}` : 'code=none'} cross=${JSON.stringify(crossDocument)} unresolved=${JSON.stringify(relatedDiagnostics)} assets=${JSON.stringify(assets)} links=${JSON.stringify(links)}]`
     const metadata: Record<string, unknown> = {
       row_key: `${input.documentId}#c${index}`,
       snapshot_id: input.loaded.snapshotId,
@@ -387,6 +423,7 @@ export function buildUnifiedGraphChunkContexts(input: {
       doclang,
       ...(codeDocument ? { code } : {}),
       cross_document: crossDocument,
+      link_diagnostics: relatedDiagnostics,
       assets,
       links,
     }
