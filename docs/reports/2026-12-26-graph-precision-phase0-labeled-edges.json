@@ -17,7 +17,7 @@
       "resolved",
       "external"
     ],
-    "excluded": "structural contains/asset, declared references, and edges whose or ambiguous targets were gated",
+    "excluded": "structural contains/asset, declared reference edges without a rule, and edges whose unresolved or ambiguous targets were gated",
     "note": "This is the precision of the edges that survive Phase 0. Unresolved/ambiguous edges are not part of the baseline population; they become diagnostics/pending links."
   },
   "method": {
@@ -352,8 +352,6 @@
         "resolution": "resolved",
         "rule": "call-local",
         "confidence": 1,
-        "target": "info",
-        "symbol": "info",
         "from": "node:doc-20261222-044:call-a15879b76ae71c07",
         "to": "node:doc-20261222-044:sym-28d6f5af7a55cea5",
         "observation_ids": [
@@ -363,10 +361,8 @@
       "language": "bash",
       "source": {
         "doc_id": "doc-20261222-044",
-        "source": "fractalsynapse-projects-0/dev/install/install.sh",
         "node_id": "node:doc-20261222-044:call-a15879b76ae71c07",
         "node_type": "reference",
-        "title": "info",
         "parent": "doc:doc-20261222-044",
         "char_range": [
           8891,
@@ -375,20 +371,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-044",
-        "source": "fractalsynapse-projects-0/dev/install/install.sh",
         "node_id": "node:doc-20261222-044:sym-28d6f5af7a55cea5",
         "node_type": "function",
-        "title": "info",
         "parent": "doc:doc-20261222-044"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-044:code-ast:8be47a2077ec:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0+bash-iswalpha (bash)",
-        "source": "fractalsynapse-projects-0/dev/install/install.sh",
-        "adapter": "code-ast"
-      },
-      "excerpt": "/null || \\\n     grep -q \"default: chapters\" \"$PATCH_FILE\" 2>/dev/null; then\n    ok \"Chapters preset already configured\"\n  else\n    info \"Adding chapters preset selection to cordis.patch.yml...\"\n    cat >> \"$PATCH_FILE\" <<'PRESET'\n\n- id: agent-preset-registry\n  config:\n    selectedDefault: chapters\nPRESET\n    ok \"Chapters preset selection added\"\n  fi\nfi\n\n# \u2500\u2500 S",
-      "excerpt_key": "knowledge/doc-20261222-044/source.sh",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "Target function `info` is defined in the same shell script and matches the call occurrence.",
@@ -403,7 +389,6 @@
         "resolution": "resolved",
         "rule": "call-local",
         "confidence": 1,
-        "target": "start_stub",
         "from": "node:doc-20261222-120:call-f6fffab3a5fb2e83",
         "to": "doc:doc-20261222-120",
         "observation_ids": [
@@ -413,10 +398,8 @@
       "language": "bash",
       "source": {
         "doc_id": "doc-20261222-120",
-        "source": "fractalsynapse-projects-0/scripts/distill-tapes.sh",
         "node_id": "node:doc-20261222-120:call-f6fffab3a5fb2e83",
         "node_type": "reference",
-        "title": "start_stub",
         "parent": "doc:doc-20261222-120",
         "char_range": [
           6839,
@@ -425,20 +408,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-120",
-        "source": "fractalsynapse-projects-0/scripts/distill-tapes.sh",
         "node_id": "doc:doc-20261222-120",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/scripts/distill-tapes.sh",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-120:code-ast:1a06e83d18bc:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0+bash-iswalpha (bash)",
-        "source": "fractalsynapse-projects-0/scripts/distill-tapes.sh",
-        "adapter": "code-ast"
-      },
-      "excerpt": "upstream: the scripted stub, or nothing (see STUB_PROJECTS above).\n  if [[ \" ${STUB_PROJECTS} \" == *\" ${proj} \"* ]]; then\n    if ! start_stub \"${proj}\"; then failed+=(\"${proj}:stub-down\"); continue; fi\n    # #409: the marker travels with the pin \u2014 one coupled source. boot.ts honors E2E_STUB_LEG only\n    # against a stu",
-      "excerpt_key": "knowledge/doc-20261222-120/source.sh",
       "label": "correct",
       "target_granularity": "document",
       "reason": "Target is the same document; `start_stub()` is defined in that file at line 84. Document-level target, no symbol node.",
@@ -453,8 +426,6 @@
         "resolution": "resolved",
         "rule": "call-local",
         "confidence": 1,
-        "target": "die",
-        "symbol": "die",
         "from": "node:doc-20261222-140:call-6107b8205f00f349",
         "to": "node:doc-20261222-140:sym-c51154b1172eef27",
         "observation_ids": [
@@ -464,10 +435,8 @@
       "language": "bash",
       "source": {
         "doc_id": "doc-20261222-140",
-        "source": "fractalsynapse-projects-0/scripts/treedx-local.sh",
         "node_id": "node:doc-20261222-140:call-6107b8205f00f349",
         "node_type": "reference",
-        "title": "die",
         "parent": "node:doc-20261222-140:sym-065cb2925c746b7b",
         "char_range": [
           3157,
@@ -476,20 +445,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-140",
-        "source": "fractalsynapse-projects-0/scripts/treedx-local.sh",
         "node_id": "node:doc-20261222-140:sym-c51154b1172eef27",
         "node_type": "function",
-        "title": "die",
         "parent": "doc:doc-20261222-140"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-140:code-ast:5d5f5ecd93d7:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0+bash-iswalpha (bash)",
-        "source": "fractalsynapse-projects-0/scripts/treedx-local.sh",
-        "adapter": "code-ast"
-      },
-      "excerpt": " daemon socket sits\n# behind group permissions its process lacks (measured 2026-09-21).\npreflight_http() {\n  [ -n \"$(health)\" ] || die \"no TreeDX at $BASE \u2014 run '$0 up' (from a shell that can reach the docker daemon), or set TREEDX_LOCAL_BASE\"\n}\n\ncompose() { docker compose -f \"$COMPOSE_FILE\" \"$@\"; }\n\nhealth() { curl -fsS --max-time 3 \"$BASE/api/v1/health\" 2>/dev/null || true; }\n\nwait_healthy() {\n  local deadl",
-      "excerpt_key": "knowledge/doc-20261222-140/source.sh",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "Target function `die` is defined in the same shell script and matches the call occurrence.",
@@ -504,8 +463,6 @@
         "resolution": "resolved",
         "rule": "call-local",
         "confidence": 1,
-        "target": "info",
-        "symbol": "info",
         "from": "node:doc-20261222-044:call-d68eaa3fca5b79db",
         "to": "node:doc-20261222-044:sym-28d6f5af7a55cea5",
         "observation_ids": [
@@ -515,10 +472,8 @@
       "language": "bash",
       "source": {
         "doc_id": "doc-20261222-044",
-        "source": "fractalsynapse-projects-0/dev/install/install.sh",
         "node_id": "node:doc-20261222-044:call-d68eaa3fca5b79db",
         "node_type": "reference",
-        "title": "info",
         "parent": "doc:doc-20261222-044",
         "char_range": [
           6376,
@@ -527,20 +482,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-044",
-        "source": "fractalsynapse-projects-0/dev/install/install.sh",
         "node_id": "node:doc-20261222-044:sym-28d6f5af7a55cea5",
         "node_type": "function",
-        "title": "info",
         "parent": "doc:doc-20261222-044"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-044:code-ast:8be47a2077ec:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0+bash-iswalpha (bash)",
-        "source": "fractalsynapse-projects-0/dev/install/install.sh",
-        "adapter": "code-ast"
-      },
-      "excerpt": " JSON.stringify(pkg.dependencies, null, 2));\n  \"\nelse\n  # Fresh profile \u2014 create package.json with web bundles + all dev plugins\n  info \"Creating fresh web profile package.json...\"\n  cat > \"$PKG_JSON\" <<PKGJSON\n{\n  \"name\": \"dsh-profile-web\",\n  \"private\": true,\n  \"dependencies\": {\n    \"${CODEGRAPH_PKG}\": \"${CODEGRAPH_SRC}\",\n    \"@fractalsynapse/dsh",
-      "excerpt_key": "knowledge/doc-20261222-044/source.sh",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "Target function `info` is defined in the same shell script and matches the call occurrence.",
@@ -555,7 +500,6 @@
         "resolution": "resolved",
         "rule": "call-local",
         "confidence": 1,
-        "target": "log",
         "from": "node:doc-20261222-118:call-f1bd320a96ef654f",
         "to": "doc:doc-20261222-118",
         "observation_ids": [
@@ -565,10 +509,8 @@
       "language": "bash",
       "source": {
         "doc_id": "doc-20261222-118",
-        "source": "fractalsynapse-projects-0/scripts/distill-in-scratch.sh",
         "node_id": "node:doc-20261222-118:call-f1bd320a96ef654f",
         "node_type": "reference",
-        "title": "log",
         "parent": "doc:doc-20261222-118",
         "char_range": [
           4155,
@@ -577,20 +519,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-118",
-        "source": "fractalsynapse-projects-0/scripts/distill-in-scratch.sh",
         "node_id": "doc:doc-20261222-118",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/scripts/distill-in-scratch.sh",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-118:code-ast:3e991d977315:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0+bash-iswalpha (bash)",
-        "source": "fractalsynapse-projects-0/scripts/distill-in-scratch.sh",
-        "adapter": "code-ast"
-      },
-      "excerpt": "right/\" || die \"browser cache copy failed\"\n  log \"browser cache copied ($(ls \"$SCRATCH/var/ms-playwright\" | wc -l) builds)\"\nelse\n  log \"no workspace browser cache in $SRC \u2014 the run will fail with an explicit Playwright message\"\nfi\n\n# E2E_PROVIDER=harness makes the tape proxy dial the maintainer's route for RECORD. Provider identity is NOT\n# changed (that was the bug that produced a machine-loc",
-      "excerpt_key": "knowledge/doc-20261222-118/source.sh",
       "label": "correct",
       "target_granularity": "document",
       "reason": "Target is the same document; `log()` is defined in that file at line 23. Document-level target, no symbol node.",
@@ -605,7 +537,6 @@
         "resolution": "resolved",
         "rule": "call-symbol",
         "confidence": 0.8,
-        "target": "map",
         "from": "node:doc-20261222-126:call-808da2fd4c274e2a",
         "to": "doc:doc-20261222-1099",
         "observation_ids": [
@@ -615,10 +546,8 @@
       "language": "javascript",
       "source": {
         "doc_id": "doc-20261222-126",
-        "source": "fractalsynapse-projects-0/scripts/home-plugins-report.mjs",
         "node_id": "node:doc-20261222-126:call-808da2fd4c274e2a",
         "node_type": "reference",
-        "title": "map",
         "parent": "node:doc-20261222-126:sym-bbb32f641f575c16",
         "char_range": [
           1530,
@@ -627,20 +556,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-1099",
-        "source": "fractalsynapse-projects-1/shared/src/secrets-store.ts",
         "node_id": "doc:doc-20261222-1099",
         "node_type": "document",
-        "title": "fractalsynapse-projects-1/shared/src/secrets-store.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-126:code-ast:8d570d0a8e79:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (javascript)",
-        "source": "fractalsynapse-projects-0/scripts/home-plugins-report.mjs",
-        "adapter": "code-ast"
-      },
-      "excerpt": "c(d) } catch { return [] } }\nlet idsLine = 'unreadable'\ntry {\n  const text = fs.readFileSync(patchFile, 'utf8')\n  const ids = [...text.matchAll(/^\\s*-?\\s*id:\\s*(\\S+)\\s*$/gm)].map((m) => m[1])\n  idsLine = `count=${String(ids.length)}:${ids.join(',')}`\n} catch { /* the home may already be gone; the absence is itself the answer */ }\n\nconst line = `phase=${suffix}\\nn",
-      "excerpt_key": "knowledge/doc-20261222-126/source.mjs",
       "label": "incorrect",
       "target_granularity": "document",
       "reason": "`Array.prototype.map` call resolved by global name to an unrelated document in another package (`secrets-store.ts`).",
@@ -655,7 +574,6 @@
         "resolution": "resolved",
         "rule": "call-symbol",
         "confidence": 0.8,
-        "target": "find",
         "from": "node:doc-20261222-138:call-35ca9a3a7c3ab27b",
         "to": "doc:doc-20261222-450",
         "observation_ids": [
@@ -665,10 +583,8 @@
       "language": "javascript",
       "source": {
         "doc_id": "doc-20261222-138",
-        "source": "fractalsynapse-projects-0/scripts/recovery/recover-store.cjs",
         "node_id": "node:doc-20261222-138:call-35ca9a3a7c3ab27b",
         "node_type": "reference",
-        "title": "process.argv.find",
         "parent": "node:doc-20261222-138:sym-370a2514d679574e",
         "char_range": [
           1554,
@@ -677,20 +593,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-450",
-        "source": "fractalsynapse-projects-0/tests/integration/find-everything.test.ts",
         "node_id": "doc:doc-20261222-450",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/tests/integration/find-everything.test.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-138:code-ast:0b4e4cafefdb:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (javascript)",
-        "source": "fractalsynapse-projects-0/scripts/recovery/recover-store.cjs",
-        "adapter": "code-ast"
-      },
-      "excerpt": "E = 'session-9a69fbbc-6389-48ad-bfd1-5ba8c0e92a83'\nconst adoptTwins = process.argv.includes('--adopt-twins')\nconst unionSrc = process.argv.find((a) => a.startsWith('--union-from='))?.slice(13)\n\nconst sha = (abs) => crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex')\nconst rowsOf = () => JSON.parse(fs.readFileSync(REG, 'utf8')).tables.",
-      "excerpt_key": "knowledge/doc-20261222-138/source.cjs",
       "label": "incorrect",
       "target_granularity": "document",
       "reason": "`process.argv.find(...)` built-in array method resolved by global name to an unrelated test document (`find-everything.test.ts`).",
@@ -705,8 +611,6 @@
         "resolution": "resolved",
         "rule": "call-symbol",
         "confidence": 0.8,
-        "target": "map",
-        "symbol": "map",
         "from": "node:doc-20261222-138:call-2421cf81eb8d69e2",
         "to": "node:doc-20261222-1099:sym-d9851762b1927d04",
         "observation_ids": [
@@ -716,10 +620,8 @@
       "language": "javascript",
       "source": {
         "doc_id": "doc-20261222-138",
-        "source": "fractalsynapse-projects-0/scripts/recovery/recover-store.cjs",
         "node_id": "node:doc-20261222-138:call-2421cf81eb8d69e2",
         "node_type": "reference",
-        "title": "me.chapters.map",
         "parent": "node:doc-20261222-138:sym-9426d624386028e1-2",
         "char_range": [
           6624,
@@ -728,20 +630,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-1099",
-        "source": "fractalsynapse-projects-1/shared/src/secrets-store.ts",
         "node_id": "node:doc-20261222-1099:sym-d9851762b1927d04",
         "node_type": "function",
-        "title": "map",
         "parent": "node:doc-20261222-1099:sym-e2f5c7d3bc939a24"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-138:code-ast:0b4e4cafefdb:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (javascript)",
-        "source": "fractalsynapse-projects-0/scripts/recovery/recover-store.cjs",
-        "adapter": "code-ast"
-      },
-      "excerpt": "eaddirSync(path.join(STORE, ME, 'chapters')).filter((x) => x.endsWith('.md') && !x.startsWith('plan-'))\nconst cited = new Set(me.chapters.map((c) => String(c.path).split('/').pop()))\nconsole.log(`MY row: ${String(me.chapters.length)} chapters, next ${String(me.nextChapterNumber)} | files ${String(files.length)}, cited ${String(files.filter((f) => cited.",
-      "excerpt_key": "knowledge/doc-20261222-138/source.cjs",
       "label": "incorrect",
       "target_granularity": "symbol",
       "reason": "`.map` on the `chapters` array resolved to an unrelated function named `map` in `secrets-store.ts`.",
@@ -756,8 +648,6 @@
         "resolution": "resolved",
         "rule": "call-symbol",
         "confidence": 0.8,
-        "target": "runRepair",
-        "symbol": "runRepair",
         "from": "node:doc-20261222-112:call-00baa5cd73a14d2a",
         "to": "node:doc-20261222-246:sym-5a969075db097b17",
         "observation_ids": [
@@ -767,10 +657,8 @@
       "language": "javascript",
       "source": {
         "doc_id": "doc-20261222-112",
-        "source": "fractalsynapse-projects-0/scripts/chapters-repair.mjs",
         "node_id": "node:doc-20261222-112:call-00baa5cd73a14d2a",
         "node_type": "reference",
-        "title": "runRepair",
         "parent": "node:doc-20261222-112:sym-8c829351eeab6d08",
         "char_range": [
           13980,
@@ -779,20 +667,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-246",
-        "source": "fractalsynapse-projects-0/src/repair-run.ts",
         "node_id": "node:doc-20261222-246:sym-5a969075db097b17",
         "node_type": "function",
-        "title": "runRepair",
         "parent": "doc:doc-20261222-246"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-112:code-ast:80288f900996:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (javascript)",
-        "source": "fractalsynapse-projects-0/scripts/chapters-repair.mjs",
-        "adapter": "code-ast"
-      },
-      "excerpt": "== 'string' || cwd === '') { console.log(`  ${id}: header carries no cwd \u2014 nowhere to write`); continue }\n  const out = await runRepair({\n    store,\n    readLog: async () => decoded.events,\n    cwd,\n    config: CONFIG,\n    knownRoots: all.map((sid) => (tablesOf(reg).sessions[sid]?.rootSession) ?? sid),\n    log: (m) => console.log(`    + ${m}`),\n    warn: (m) => console.log(`    ! ${m}`),\n  }, { sessionId: id, classes: DRY ? 'all' : classes(), dryRun: DRY })\n  totals.findings += out.findingsBefore.length\n  totals.applied += out.applied.length\n  totals.refused += out.refused.length\n  totals.blind += out.blindSpots.length\n  perSes",
-      "excerpt_key": "knowledge/doc-20261222-112/source.mjs",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "`runRepair` is dynamically imported from `repair-run.js` (line 39); the target function in `repair-run.ts` is the intended callee.",
@@ -807,7 +685,6 @@
         "resolution": "resolved",
         "rule": "call-import-binding",
         "confidence": 1,
-        "target": "classifyExisting",
         "from": "node:doc-20261222-753:call-febcc24f3699d1ab",
         "to": "doc:doc-20261222-752",
         "observation_ids": [
@@ -817,10 +694,8 @@
       "language": "javascript",
       "source": {
         "doc_id": "doc-20261222-753",
-        "source": "fractalsynapse-projects-1/cli/scripts/install-dev.mjs",
         "node_id": "node:doc-20261222-753:call-febcc24f3699d1ab",
         "node_type": "reference",
-        "title": "classifyExisting",
         "parent": "doc:doc-20261222-753",
         "char_range": [
           1677,
@@ -829,20 +704,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-752",
-        "source": "fractalsynapse-projects-1/cli/scripts/install-dev-lib.mjs",
         "node_id": "doc:doc-20261222-752",
         "node_type": "document",
-        "title": "fractalsynapse-projects-1/cli/scripts/install-dev-lib.mjs",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-753:code-ast:dc7fb34ef9ce:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (javascript)",
-        "source": "fractalsynapse-projects-1/cli/scripts/install-dev.mjs",
-        "adapter": "code-ast"
-      },
-      "excerpt": "ocess.env.HOME ?? '')\nconst installed = join(dir, devBinaryName())\n\nconst builtAt = new Date().toISOString()\n\nconst verdict = classifyExisting({ exists: existsSync(installed), meta: readsInstalled(dir) }, { force })\nif (verdict.action === 'refuse') {\n  process.stderr.write(`[install:dev] ${verdict.reason}\\n`)\n  process.exit(1)\n}\n\nmkdirSync(dir, { recursive: true })\n\n/**\n * Provenance is",
-      "excerpt_key": "knowledge/doc-20261222-753/source.mjs",
       "label": "correct",
       "target_granularity": "document",
       "reason": "`classifyExisting` is imported from `install-dev-lib.mjs`; target document is the defining module. Document-level target.",
@@ -857,8 +722,6 @@
         "resolution": "resolved",
         "rule": "call-local",
         "confidence": 1,
-        "target": "main",
-        "symbol": "main",
         "from": "node:doc-20261222-1160:call-273cfd0bd03e3522",
         "to": "node:doc-20261222-1160:sym-f583c61a40c09d3b",
         "observation_ids": [
@@ -868,10 +731,8 @@
       "language": "python",
       "source": {
         "doc_id": "doc-20261222-1160",
-        "source": "fractalsynapse-projects-1/training/scripts/merge_lora.py",
         "node_id": "node:doc-20261222-1160:call-273cfd0bd03e3522",
         "node_type": "reference",
-        "title": "main",
         "parent": "doc:doc-20261222-1160",
         "char_range": [
           9031,
@@ -880,20 +741,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-1160",
-        "source": "fractalsynapse-projects-1/training/scripts/merge_lora.py",
         "node_id": "node:doc-20261222-1160:sym-f583c61a40c09d3b",
         "node_type": "function",
-        "title": "main",
         "parent": "doc:doc-20261222-1160"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-1160:code-ast:b53301e9b05f:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (python)",
-        "source": "fractalsynapse-projects-1/training/scripts/merge_lora.py",
-        "adapter": "code-ast"
-      },
-      "excerpt": "\"gain={args.gain}; out={args.out}\",\n        file=sys.stderr,\n    )\n    return 0\n\n\nif __name__ == \"__main__\":\n    raise SystemExit(main())\n",
-      "excerpt_key": "knowledge/doc-20261222-1160/source.py",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "Target function `main` is defined in the same Python file and matches the call occurrence.",
@@ -908,7 +759,6 @@
         "resolution": "resolved",
         "rule": "call-symbol",
         "confidence": 0.8,
-        "target": "gather_for_metrics",
         "from": "node:doc-20261222-1165:call-09e5b81eff523dc8",
         "to": "doc:doc-20261222-1169",
         "observation_ids": [
@@ -918,10 +768,8 @@
       "language": "python",
       "source": {
         "doc_id": "doc-20261222-1165",
-        "source": "fractalsynapse-projects-1/training/scripts/saip_kto.py",
         "node_id": "node:doc-20261222-1165:call-09e5b81eff523dc8",
         "node_type": "reference",
-        "title": "self.accelerator.gather_for_metrics",
         "parent": "node:doc-20261222-1165:sym-ab32aaa0e9a4cdf2",
         "char_range": [
           16918,
@@ -930,20 +778,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-1169",
-        "source": "fractalsynapse-projects-1/training/scripts/test_saip_kto.py",
         "node_id": "doc:doc-20261222-1169",
         "node_type": "document",
-        "title": "fractalsynapse-projects-1/training/scripts/test_saip_kto.py",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-1165:code-ast:7eba9a94007b:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (python)",
-        "source": "fractalsynapse-projects-1/training/scripts/saip_kto.py",
-        "adapter": "code-ast"
-      },
-      "excerpt": "hosen\n            )\n\n        if all_num_rejected > 0:\n            self._metrics[mode][\"rewards/rejected\"].append(\n                self.accelerator.gather_for_metrics(rejected_rewards.nansum()).nansum().item() / all_num_rejected\n            )\n            self._metrics[mode][\"logps/rejected\"].append(\n                self.accelerator.gather_for_metrics(rejected_l",
-      "excerpt_key": "knowledge/doc-20261222-1165/source.py",
       "label": "incorrect",
       "target_granularity": "document",
       "reason": "`self.accelerator.gather_for_metrics` is an external library method; it resolved to a test helper method in `test_saip_kto.py`, which is unrelated.",
@@ -958,7 +796,6 @@
         "resolution": "resolved",
         "rule": "call-symbol",
         "confidence": 0.8,
-        "target": "split",
         "from": "node:doc-20261222-1160:call-642e322d5497984f",
         "to": "doc:doc-20261222-286",
         "observation_ids": [
@@ -968,10 +805,8 @@
       "language": "python",
       "source": {
         "doc_id": "doc-20261222-1160",
-        "source": "fractalsynapse-projects-1/training/scripts/merge_lora.py",
         "node_id": "node:doc-20261222-1160:call-642e322d5497984f",
         "node_type": "reference",
-        "title": "rest.split",
         "parent": "node:doc-20261222-1160:sym-f583c61a40c09d3b",
         "char_range": [
           5018,
@@ -980,20 +815,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-286",
-        "source": "fractalsynapse-projects-0/tests/e2e/host-matrix-support.ts",
         "node_id": "doc:doc-20261222-286",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/tests/e2e/host-matrix-support.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-1160:code-ast:b53301e9b05f:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (python)",
-        "source": "fractalsynapse-projects-1/training/scripts/merge_lora.py",
-        "adapter": "code-ast"
-      },
-      "excerpt": "is merge handles lora_A/lora_B only\"\n                )\n            mod, rest = key[:i], key[i + len(SUFFIX):]\n            which = rest.split(\".\")[0]\n            if which not in (\"A\", \"B\"):\n                raise SystemExit(f\"{src.name}: unsupported LoRA tensor kind {which!r} in {key!r}\")\n            modules.setdefa",
-      "excerpt_key": "knowledge/doc-20261222-1160/source.py",
       "label": "incorrect",
       "target_granularity": "document",
       "reason": "Built-in `str.split` call resolved by global name to a TypeScript test-support document (`host-matrix-support.ts`).",
@@ -1008,7 +833,6 @@
         "resolution": "resolved",
         "rule": "call-symbol",
         "confidence": 0.8,
-        "target": "_compute_loss",
         "from": "node:doc-20261222-1169:call-52a6a2100a1db2be",
         "to": "doc:doc-20261222-1165",
         "observation_ids": [
@@ -1018,10 +842,8 @@
       "language": "python",
       "source": {
         "doc_id": "doc-20261222-1169",
-        "source": "fractalsynapse-projects-1/training/scripts/test_saip_kto.py",
         "node_id": "node:doc-20261222-1169:call-52a6a2100a1db2be",
         "node_type": "reference",
-        "title": "trainer._compute_loss",
         "parent": "node:doc-20261222-1169:sym-b8c24844343cbab3",
         "char_range": [
           5221,
@@ -1030,20 +852,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-1165",
-        "source": "fractalsynapse-projects-1/training/scripts/saip_kto.py",
         "node_id": "doc:doc-20261222-1165",
         "node_type": "document",
-        "title": "fractalsynapse-projects-1/training/scripts/saip_kto.py",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-1169:code-ast:53a16af67a47:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (python)",
-        "source": "fractalsynapse-projects-1/training/scripts/test_saip_kto.py",
-        "adapter": "code-ast"
-      },
-      "excerpt": "           \"weight\": weights,\n            \"ref_logps\": torch.zeros(4),\n        }\n        trainer = self._trainer()\n        loss = trainer._compute_loss(trainer.model, batch, return_outputs=False)\n        # All log-ratios are 0, so each base KTO loss is 0.5. Class factors are 1.0 / 1.5:\n        # chosen: 0.5 * [0.2, 1.0] = [0.10, 0.50]; rejected: 1.5 * 0.5 * [0.6,",
-      "excerpt_key": "knowledge/doc-20261222-1169/source.py",
       "label": "correct",
       "target_granularity": "document",
       "reason": "Test calls the trainer from `saip_kto.py`; target document is the defining module. Document-level target.",
@@ -1058,8 +870,6 @@
         "resolution": "resolved",
         "rule": "call-symbol",
         "confidence": 0.8,
-        "target": "gather_for_metrics",
-        "symbol": "gather_for_metrics",
         "from": "node:doc-20261222-1165:call-560954b82174e8f0",
         "to": "node:doc-20261222-1169:sym-cc58e9dd8e1e89b7",
         "observation_ids": [
@@ -1069,10 +879,8 @@
       "language": "python",
       "source": {
         "doc_id": "doc-20261222-1165",
-        "source": "fractalsynapse-projects-1/training/scripts/saip_kto.py",
         "node_id": "node:doc-20261222-1165:call-560954b82174e8f0",
         "node_type": "reference",
-        "title": "self.accelerator.gather_for_metrics",
         "parent": "node:doc-20261222-1165:sym-ab32aaa0e9a4cdf2",
         "char_range": [
           15785,
@@ -1081,20 +889,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-1169",
-        "source": "fractalsynapse-projects-1/training/scripts/test_saip_kto.py",
         "node_id": "node:doc-20261222-1169:sym-cc58e9dd8e1e89b7",
         "node_type": "method",
-        "title": "gather_for_metrics",
         "parent": "node:doc-20261222-1169:sym-75f7abaf3d4be52c"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-1165:code-ast:7eba9a94007b:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (python)",
-        "source": "fractalsynapse-projects-1/training/scripts/saip_kto.py",
-        "adapter": "code-ast"
-      },
-      "excerpt": "      total_chosen_tokens = self.accelerator.gather_for_metrics(total_chosen_tokens).sum().item()\n        total_rejected_logits = self.accelerator.gather_for_metrics(total_rejected_logits).sum().item()\n        total_rejected_tokens = self.accelerator.gather_for_metrics(total_rejected_tokens).sum().item()\n        if total_chosen_tokens > 0:\n            self",
-      "excerpt_key": "knowledge/doc-20261222-1165/source.py",
       "label": "incorrect",
       "target_granularity": "symbol",
       "reason": "Same external library method as P0-012; resolved to a test helper method in `test_saip_kto.py`, which is unrelated.",
@@ -1109,8 +907,6 @@
         "resolution": "resolved",
         "rule": "call-local",
         "confidence": 1,
-        "target": "turnEnd",
-        "symbol": "turnEnd",
         "from": "node:doc-20261222-684:call-f097afed7fc08664",
         "to": "node:doc-20261222-684:sym-76b596af26cf9105",
         "observation_ids": [
@@ -1120,10 +916,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-684",
-        "source": "fractalsynapse-projects-0/tests/unit/signature.test.ts",
         "node_id": "node:doc-20261222-684:call-f097afed7fc08664",
         "node_type": "reference",
-        "title": "turnEnd",
         "parent": "doc:doc-20261222-684",
         "char_range": [
           4219,
@@ -1132,20 +926,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-684",
-        "source": "fractalsynapse-projects-0/tests/unit/signature.test.ts",
         "node_id": "node:doc-20261222-684:sym-76b596af26cf9105",
         "node_type": "function",
-        "title": "turnEnd",
         "parent": "doc:doc-20261222-684"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-684:code-ast:63523c453b3e:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/tests/unit/signature.test.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "t runtime context mentions src/engine.ts'),\n    injected(3, 'skill-catalog', 'a skill covers hf-cli in src/skills/x.ts'),\n    turnEnd(4),\n  ]\n  const sig = extractSignature(span)\n  assert.ok(sig.paths.includes('src/sync.ts'))\n  for (const noise of ['docs/contract.md', 'docs/architecture.md', 'AGENTS.md', 'src",
-      "excerpt_key": "knowledge/doc-20261222-684/source.ts",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "Target function `turnEnd` is defined in the same TypeScript file and matches the call occurrence.",
@@ -1160,8 +944,6 @@
         "resolution": "resolved",
         "rule": "call-local",
         "confidence": 1,
-        "target": "plan",
-        "symbol": "plan",
         "from": "node:doc-20261222-591:call-90dacc0c4d65574a",
         "to": "node:doc-20261222-591:sym-103c24f5b02791f3",
         "observation_ids": [
@@ -1171,10 +953,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-591",
-        "source": "fractalsynapse-projects-0/tests/unit/plans-engine.test.ts",
         "node_id": "node:doc-20261222-591:call-90dacc0c4d65574a",
         "node_type": "reference",
-        "title": "plan",
         "parent": "doc:doc-20261222-591",
         "char_range": [
           4896,
@@ -1183,20 +963,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-591",
-        "source": "fractalsynapse-projects-0/tests/unit/plans-engine.test.ts",
         "node_id": "node:doc-20261222-591:sym-103c24f5b02791f3",
         "node_type": "function",
-        "title": "plan",
         "parent": "doc:doc-20261222-591"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-591:code-ast:6b989e1f9a75:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/tests/unit/plans-engine.test.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "n = mapSession([dmsg(0, 'plan'), planCall(1), verdict(2, 'c1')])\n  const rendered = buildFinalizedChapter(session, [0, 1, 2], plan([{ number: 1, startSeq: 0, endSeq: 2 }]), cfg)\n  const rec = engineRecord(plan([{ number: 1, startSeq: 0, endSeq: 2 }]), [0, 1, 2], rendered, '/abs/001-x.md', 'a'.repeat(64))\n  assert.equal(rec.plans?.[0]?.status, ",
-      "excerpt_key": "knowledge/doc-20261222-591/source.ts",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "Target function `plan` is defined in the same TypeScript test file and matches the call occurrence.",
@@ -1211,7 +981,6 @@
         "resolution": "resolved",
         "rule": "call-import-binding",
         "confidence": 1,
-        "target": "toolResultIsError",
         "from": "node:doc-20261222-576:call-699f270cbe983a5b",
         "to": "doc:doc-20261222-227",
         "observation_ids": [
@@ -1221,10 +990,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-576",
-        "source": "fractalsynapse-projects-0/tests/unit/log-shape.test.ts",
         "node_id": "node:doc-20261222-576:call-699f270cbe983a5b",
         "node_type": "reference",
-        "title": "toolResultIsError",
         "parent": "doc:doc-20261222-576",
         "char_range": [
           2491,
@@ -1233,20 +1000,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-227",
-        "source": "fractalsynapse-projects-0/src/log-shape.ts",
         "node_id": "doc:doc-20261222-227",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/src/log-shape.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-576:code-ast:834417829f90:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/tests/unit/log-shape.test.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "content: [{ type: 'text', text: 'Error: exit_plan_mode is only available in plan mode' }],\n      },\n    },\n  }\n  assert.equal(toolResultIsError(failed.data as Record<string, unknown>), true, 'a real failed result is detected')\n  const passed = {\n    type: 'tool/result', seq: 1,\n    data: { message: { role: 'tool', isError: false, source: { kind: 'tool', c",
-      "excerpt_key": "knowledge/doc-20261222-576/source.ts",
       "label": "correct",
       "target_granularity": "document",
       "reason": "`toolResultIsError` is imported from `src/log-shape.ts`; target document is the defining module. Document-level target.",
@@ -1261,8 +1018,6 @@
         "resolution": "resolved",
         "rule": "call-import-binding",
         "confidence": 1,
-        "target": "pushEventsOf",
-        "symbol": "pushEventsOf",
         "from": "node:doc-20261225-612:call-b95501e5d085731e",
         "to": "node:doc-20261222-203:sym-c8d043ff53e568ae",
         "observation_ids": [
@@ -1272,10 +1027,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261225-612",
-        "source": "fractalsynapse-projects-0/src/client/prompt-dock.ts",
         "node_id": "node:doc-20261225-612:call-b95501e5d085731e",
         "node_type": "reference",
-        "title": "pushEventsOf",
         "parent": "node:doc-20261225-612:sym-68976d0f90b65da3",
         "char_range": [
           20287,
@@ -1284,20 +1037,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-203",
-        "source": "fractalsynapse-projects-0/src/client/prompt-bar.ts",
         "node_id": "node:doc-20261222-203:sym-c8d043ff53e568ae",
         "node_type": "function",
-        "title": "pushEventsOf",
         "parent": "doc:doc-20261222-203"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261225-612:code-ast:57069f15adec:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/src/client/prompt-dock.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "ations \u2014 folded through the live\n    // reducer path, so there is no second fold implementation to drift.\n    const pushEvs = pushEventsOf(pushed)\n    if (pushEvs !== null) {\n      return { ...promptBarReducer(promptBarReducer(s, pushEvs.polled), pushEvs.autorun), running: running === true }\n    }\n    const c = cachedS",
-      "excerpt_key": "knowledge/doc-20261225-612/source.ts",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "Target function `pushEventsOf` is defined in `prompt-bar.ts` and matches the imported call occurrence.",
@@ -1312,7 +1055,6 @@
         "resolution": "resolved",
         "rule": "call-local",
         "confidence": 1,
-        "target": "rec",
         "from": "node:doc-20261222-639:call-2a9d0d2274c2ac09",
         "to": "doc:doc-20261222-639",
         "observation_ids": [
@@ -1322,10 +1064,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-639",
-        "source": "fractalsynapse-projects-0/tests/unit/removal.test.ts",
         "node_id": "node:doc-20261222-639:call-2a9d0d2274c2ac09",
         "node_type": "reference",
-        "title": "rec",
         "parent": "doc:doc-20261222-639",
         "char_range": [
           9069,
@@ -1334,20 +1074,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-639",
-        "source": "fractalsynapse-projects-0/tests/unit/removal.test.ts",
         "node_id": "doc:doc-20261222-639",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/tests/unit/removal.test.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-639:code-ast:abca97bed866:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/tests/unit/removal.test.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "ync () => {\n  const f = fixture()\n  const owned = '.dsh-chapters/artifacts/cd/blob.txt'\n  f.write(owned, 'bytes')\n  const a = rec('A', 1)\n  const b = rec('A', 2, { artifacts: [{ path: owned, sha256: sha('bytes'), bytes: 5 }] })\n  f.write(a.path, 'first body'); const bAbs = f.write(b.path, 'doomed')\n  b.sha256 ",
-      "excerpt_key": "knowledge/doc-20261222-639/source.ts",
       "label": "correct",
       "target_granularity": "document",
       "reason": "Target is the same test document; `rec` is a local arrow-function helper defined at line 20. Document-level target.",
@@ -1362,7 +1092,6 @@
         "resolution": "resolved",
         "rule": "type-import-binding",
         "confidence": 1,
-        "target": "ContinueConfig",
         "from": "node:doc-20261225-629:type-ca53c7a3de2f282b",
         "to": "doc:doc-20261225-614",
         "observation_ids": [
@@ -1372,10 +1101,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261225-629",
-        "source": "fractalsynapse-projects-0/src/tools.ts",
         "node_id": "node:doc-20261225-629:type-ca53c7a3de2f282b",
         "node_type": "reference",
-        "title": "ContinueConfig",
         "parent": "node:doc-20261225-629:sym-bc24d8d46ebccd23",
         "char_range": [
           4554,
@@ -1384,20 +1111,10 @@
       },
       "target": {
         "doc_id": "doc-20261225-614",
-        "source": "fractalsynapse-projects-0/src/continue-core.ts",
         "node_id": "doc:doc-20261225-614",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/src/continue-core.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261225-629:code-ast:e274260aeed2:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/src/tools.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "= (exec as unknown as { agent?: CallerAgent }).agent\n  return agent ?? CALLER_MISSING\n}\n\nexport interface ToolsConfig extends ContinueConfig {\n  /** #61: how many warning TEXTS a door prints before `\u2026and M more`. */\n  warningsDisplayCap?: number\n  /** #61: token ceiling on `chapters_segment`'s candidate list (0 =",
-      "excerpt_key": "knowledge/doc-20261225-629/source.ts",
       "label": "correct",
       "target_granularity": "document",
       "reason": "`ToolsConfig extends ContinueConfig`; target document `continue-core.ts` is the defining module. Document-level target.",
@@ -1412,8 +1129,6 @@
         "resolution": "resolved",
         "rule": "type-import-binding",
         "confidence": 1,
-        "target": "VocabOpts",
-        "symbol": "VocabOpts",
         "from": "node:doc-20261225-627:type-edd5ae2e062744b1",
         "to": "node:doc-20261222-268:sym-2ea897be68e14330",
         "observation_ids": [
@@ -1423,10 +1138,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261225-627",
-        "source": "fractalsynapse-projects-0/src/sync.ts",
         "node_id": "node:doc-20261225-627:type-edd5ae2e062744b1",
         "node_type": "reference",
-        "title": "VocabOpts",
         "parent": "node:doc-20261225-627:sym-7f91feba0cfdcb3b",
         "char_range": [
           23755,
@@ -1435,20 +1148,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-268",
-        "source": "fractalsynapse-projects-0/src/vocabulary.ts",
         "node_id": "node:doc-20261222-268:sym-2ea897be68e14330",
         "node_type": "interface",
-        "title": "VocabOpts",
         "parent": "doc:doc-20261222-268"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261225-627:code-ast:96db134680fc:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/src/sync.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "dirSync(path.dirname(out), { recursive: true })\n    fs.writeFileSync(out, text)\n  }\n}\n\nexport interface VocabPassOpts extends VocabOpts {\n  /** write applied aliases? false (shadow) = report only \u2014 the default */\n  apply: boolean\n}\n\n/** one line of the sync report describing the vocabulary pass outcome. */\nf",
-      "excerpt_key": "knowledge/doc-20261225-627/source.ts",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "Target interface `VocabOpts` is the declared supertype in `vocabulary.ts`.",
@@ -1463,7 +1166,6 @@
         "resolution": "resolved",
         "rule": "type-local",
         "confidence": 1,
-        "target": "Gcm",
         "from": "node:doc-20261222-1099:type-d0c4a728222ab51e",
         "to": "doc:doc-20261222-1099",
         "observation_ids": [
@@ -1473,10 +1175,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-1099",
-        "source": "fractalsynapse-projects-1/shared/src/secrets-store.ts",
         "node_id": "node:doc-20261222-1099:type-d0c4a728222ab51e",
         "node_type": "reference",
-        "title": "Gcm",
         "parent": "node:doc-20261222-1099:sym-a75a267dffe92edd",
         "char_range": [
           2520,
@@ -1485,20 +1185,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-1099",
-        "source": "fractalsynapse-projects-1/shared/src/secrets-store.ts",
         "node_id": "doc:doc-20261222-1099",
         "node_type": "document",
-        "title": "fractalsynapse-projects-1/shared/src/secrets-store.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-1099:code-ast:27f5c57ecbb3:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-1/shared/src/secrets-store.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "'passphrase' | 'keyring' | 'unattended'\n\ninterface Gcm { iv: string; tag: string; data: string }\ninterface WrapRecord extends Gcm { id: WrapId; salt?: string }\n\ninterface StoreFileV2 {\n  v: 2\n  /** Each wrap holds the KEK sealed under that method's own key \u2014 there is no separate KEK box. */\n  wraps: Wr",
-      "excerpt_key": "knowledge/doc-20261222-1099/source.ts",
       "label": "correct",
       "target_granularity": "document",
       "reason": "Target is the same document; `Gcm` is defined in that file and is the supertype of `WrapRecord`. Document-level target.",
@@ -1513,7 +1203,6 @@
         "resolution": "resolved",
         "rule": "type-import-binding",
         "confidence": 1,
-        "target": "GitDriver",
         "from": "node:doc-20261222-239:type-8da661f427cc2847",
         "to": "doc:doc-20261222-220",
         "observation_ids": [
@@ -1523,10 +1212,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-239",
-        "source": "fractalsynapse-projects-0/src/provider.ts",
         "node_id": "node:doc-20261222-239:type-8da661f427cc2847",
         "node_type": "reference",
-        "title": "GitDriver",
         "parent": "node:doc-20261222-239:sym-e522117f86964f39",
         "char_range": [
           1335,
@@ -1535,20 +1222,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-220",
-        "source": "fractalsynapse-projects-0/src/gitops.ts",
         "node_id": "doc:doc-20261222-220",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/src/gitops.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-239:code-ast:f295fabd1cd7:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/src/provider.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "t type { ProjectRecord } from './sync.ts'\n\nexport type ProviderKind = 'git' | 'treedx'\n\nexport interface SyncProvider extends GitDriver {\n  readonly kind: ProviderKind\n  /** One human line describing where this project's transport points. */\n  describe(project: ProjectRecord): string\n}\n\n/** The default provi",
-      "excerpt_key": "knowledge/doc-20261222-239/source.ts",
       "label": "correct",
       "target_granularity": "document",
       "reason": "`SyncProvider extends GitDriver`; target document `gitops.ts` is the defining module. Document-level target.",
@@ -1563,7 +1240,6 @@
         "resolution": "resolved",
         "rule": "type-local",
         "confidence": 1,
-        "target": "ModelsModelInfo",
         "from": "node:doc-20261222-228:type-0cc264937150034b",
         "to": "doc:doc-20261222-228",
         "observation_ids": [
@@ -1573,10 +1249,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-228",
-        "source": "fractalsynapse-projects-0/src/models-command.ts",
         "node_id": "node:doc-20261222-228:type-0cc264937150034b",
         "node_type": "reference",
-        "title": "ModelsModelInfo",
         "parent": "node:doc-20261222-228:sym-e6770862f18e75e3",
         "char_range": [
           1676,
@@ -1585,20 +1259,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-228",
-        "source": "fractalsynapse-projects-0/src/models-command.ts",
         "node_id": "doc:doc-20261222-228",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/src/models-command.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-228:code-ast:a252a54f021e:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/src/models-command.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "ost-shaped `LlmResolvedModelInfo` \u2014 the fields this command consumes, no more. */\nexport interface ModelsResolvedInfo extends ModelsModelInfo {\n  readonly context?: { readonly contextWindow?: number } | undefined\n  readonly reasoning?: {\n    readonly efforts?: readonly { readonly id: string; readonly name: string;",
-      "excerpt_key": "knowledge/doc-20261222-228/source.ts",
       "label": "correct",
       "target_granularity": "document",
       "reason": "Target is the same document; `ModelsModelInfo` is defined there and is the supertype of `ModelsResolvedInfo`. Document-level target.",
@@ -1613,8 +1277,6 @@
         "resolution": "resolved",
         "rule": "type-local",
         "confidence": 1,
-        "target": "GpuProbe",
-        "symbol": "GpuProbe",
         "from": "node:doc-20261222-1094:type-4922a28fdef0ac96",
         "to": "node:doc-20261222-1094:sym-84b21ed9d7d2db62",
         "observation_ids": [
@@ -1624,10 +1286,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-1094",
-        "source": "fractalsynapse-projects-1/shared/src/profiles.ts",
         "node_id": "node:doc-20261222-1094:type-4922a28fdef0ac96",
         "node_type": "reference",
-        "title": "GpuProbe",
         "parent": "node:doc-20261222-1094:sym-95dad7402090a46a",
         "char_range": [
           10243,
@@ -1636,20 +1296,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-1094",
-        "source": "fractalsynapse-projects-1/shared/src/profiles.ts",
         "node_id": "node:doc-20261222-1094:sym-84b21ed9d7d2db62",
         "node_type": "interface",
-        "title": "GpuProbe",
         "parent": "doc:doc-20261222-1094"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-1094:code-ast:ed3d5e517f53:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-1/shared/src/profiles.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "romise<GpuInfo>\n}\n\n/** Deterministic stand-in for CI and unit tests. No GPU required. */\nexport class FakeGpuProbe implements GpuProbe {\n  constructor(private readonly info: GpuInfo) {}\n  async probe(): Promise<GpuInfo> {\n    return this.info\n  }\n}\n\n/**\n * Real probe backed by `nvidia-smi`.\n *\n * Compute ca",
-      "excerpt_key": "knowledge/doc-20261222-1094/source.ts",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "Target interface `GpuProbe` is implemented by `FakeGpuProbe` in the same file.",
@@ -1664,7 +1314,6 @@
         "resolution": "resolved",
         "rule": "type-import-binding",
         "confidence": 1,
-        "target": "SecretsProvider",
         "from": "node:doc-20261222-1099:type-f8e0724ab03ab926",
         "to": "doc:doc-20261222-1091",
         "observation_ids": [
@@ -1674,10 +1323,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-1099",
-        "source": "fractalsynapse-projects-1/shared/src/secrets-store.ts",
         "node_id": "node:doc-20261222-1099:type-f8e0724ab03ab926",
         "node_type": "reference",
-        "title": "SecretsProvider",
         "parent": "node:doc-20261222-1099:sym-830335adca06290c",
         "char_range": [
           23201,
@@ -1686,20 +1333,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-1091",
-        "source": "fractalsynapse-projects-1/shared/src/hosting.ts",
         "node_id": "doc:doc-20261222-1091",
         "node_type": "document",
-        "title": "fractalsynapse-projects-1/shared/src/hosting.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-1099:code-ast:27f5c57ecbb3:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-1/shared/src/secrets-store.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": " await this.resolveKek(f)\n    return kek ? this.usedWrap : undefined\n  }\n}\n\n\nexport class EncryptedSecretsProvider implements SecretsProvider {\n  constructor(private readonly store: SecretStore = new SecretStore()) {}\n  async get(name: string): Promise<string | undefined> { return this.store.get(name) }\n  async re",
-      "excerpt_key": "knowledge/doc-20261222-1099/source.ts",
       "label": "correct",
       "target_granularity": "document",
       "reason": "`EncryptedSecretsProvider implements SecretsProvider`; target document `hosting.ts` is the defining module. Document-level target.",
@@ -1714,8 +1351,6 @@
         "resolution": "resolved",
         "rule": "type-import-binding",
         "confidence": 1,
-        "target": "ArchiveFs",
-        "symbol": "ArchiveFs",
         "from": "node:doc-20261222-508:type-d80c45d33f4dc168",
         "to": "node:doc-20261222-195:sym-49e7aa2ba52d8c60",
         "observation_ids": [
@@ -1725,10 +1360,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-508",
-        "source": "fractalsynapse-projects-0/tests/unit/continue-plans.test.ts",
         "node_id": "node:doc-20261222-508:type-d80c45d33f4dc168",
         "node_type": "reference",
-        "title": "ArchiveFs",
         "parent": "node:doc-20261222-508:sym-fe11aed50a69bd94",
         "char_range": [
           3380,
@@ -1737,20 +1370,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-195",
-        "source": "fractalsynapse-projects-0/src/archive.ts",
         "node_id": "node:doc-20261222-195:sym-49e7aa2ba52d8c60",
         "node_type": "interface",
-        "title": "ArchiveFs",
         "parent": "doc:doc-20261222-195"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-508:code-ast:7153ce955ee2:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/tests/unit/continue-plans.test.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "return evs\n}\n\nconst RANGES = [{ title: 'Planning', summary: 'one chapter', startSeq: 0, endSeq: 8 }]\n\nclass FakeFs implements ArchiveFs {\n  files = new Map<string, string>()\n  async write(path: string, content: string) { this.files.set(path, content) }\n  async read(path: string) { return this.files.get(path)",
-      "excerpt_key": "knowledge/doc-20261222-508/source.ts",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "Target interface `ArchiveFs` is implemented by `FakeFs` and matches the import.",
@@ -1765,8 +1388,6 @@
         "resolution": "resolved",
         "rule": "type-import-binding",
         "confidence": 1,
-        "target": "StorageProvider",
-        "symbol": "StorageProvider",
         "from": "node:doc-20261222-1104:type-b7dfe74b33faf497",
         "to": "node:doc-20261222-1101:sym-85ee4076a7302b04",
         "observation_ids": [
@@ -1776,10 +1397,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-1104",
-        "source": "fractalsynapse-projects-1/shared/src/testing/namespaced.ts",
         "node_id": "node:doc-20261222-1104:type-b7dfe74b33faf497",
         "node_type": "reference",
-        "title": "StorageProvider",
         "parent": "node:doc-20261222-1104:sym-cdff59e3dfcab6a3",
         "char_range": [
           805,
@@ -1788,20 +1407,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-1101",
-        "source": "fractalsynapse-projects-1/shared/src/storage.ts",
         "node_id": "node:doc-20261222-1101:sym-85ee4076a7302b04",
         "node_type": "interface",
-        "title": "StorageProvider",
         "parent": "doc:doc-20261222-1101"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-1104:code-ast:b57dd7c07fa9:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-1/shared/src/testing/namespaced.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "e root is its own prefix.\n */\nimport type { StorageProvider } from '../storage.js'\n\nexport class NamespacedStorage implements StorageProvider {\n  /** Always ends with `/`, so a prefix boundary is a real directory edge, not a string accident. */\n  private readonly root: string\n\n  constructor(private readonly inner:",
-      "excerpt_key": "knowledge/doc-20261222-1104/source.ts",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "Target interface `StorageProvider` is implemented by `NamespacedStorage` and matches the import.",
@@ -1816,8 +1425,6 @@
         "resolution": "resolved",
         "rule": "type-import-binding",
         "confidence": 1,
-        "target": "Runner",
-        "symbol": "Runner",
         "from": "node:doc-20261222-828:type-1a213fc7de3705ef",
         "to": "node:doc-20261222-782:sym-138e6b90d206ea88",
         "observation_ids": [
@@ -1827,10 +1434,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-828",
-        "source": "fractalsynapse-projects-1/cli/tests/local-provider.test.ts",
         "node_id": "node:doc-20261222-828:type-1a213fc7de3705ef",
         "node_type": "reference",
-        "title": "Runner",
         "parent": "node:doc-20261222-828:sym-aa57f55e44c89bd8",
         "char_range": [
           453,
@@ -1839,20 +1444,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-782",
-        "source": "fractalsynapse-projects-1/cli/src/lib/providers/local.ts",
         "node_id": "node:doc-20261222-782:sym-138e6b90d206ea88",
         "node_type": "interface",
-        "title": "Runner",
         "parent": "doc:doc-20261222-782"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-828:code-ast:72aea4d938bf:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-1/cli/tests/local-provider.test.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "\nconst bothHost: HostConfig = { name: 'default', kind: 'local', role: 'both', compose_dir: '.' }\n\nclass FakeRunner implements Runner {\n  public calls: string[][] = []\n  run(cmd: string, args: string[]): string { this.calls.push([cmd, ...args]); return '' }\n  capture(cmd: string, args: string[]): string { ",
-      "excerpt_key": "knowledge/doc-20261222-828/source.ts",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "Target interface `Runner` is implemented by `FakeRunner` and matches the import.",
@@ -1867,7 +1462,6 @@
         "resolution": "external",
         "rule": "external-ts-package",
         "confidence": 1,
-        "target": "node:path",
         "from": "node:doc-20261222-132:imp-2f2f756ff5db2ab3",
         "to": "external:c6da00c11d465a66-179",
         "observation_ids": [
@@ -1877,10 +1471,8 @@
       "language": "javascript",
       "source": {
         "doc_id": "doc-20261222-132",
-        "source": "fractalsynapse-projects-0/scripts/mining-probe.mjs",
         "node_id": "node:doc-20261222-132:imp-2f2f756ff5db2ab3",
         "node_type": "reference",
-        "title": "node:path",
         "parent": "doc:doc-20261222-132",
         "char_range": [
           1018,
@@ -1889,19 +1481,10 @@
       },
       "target": {
         "doc_id": "",
-        "source": "node:path",
         "node_id": "external:c6da00c11d465a66-179",
         "node_type": "external",
-        "title": "node:path"
+        "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-132:code-ast:7cd3e19e6de1:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (javascript)",
-        "source": "fractalsynapse-projects-0/scripts/mining-probe.mjs",
-        "adapter": "code-ast"
-      },
-      "excerpt": "  node scripts/mining-probe.mjs path/a.md path/b.md # explicit chapters\n */\nimport fs from 'node:fs'\nimport os from 'node:os'\nimport path from 'node:path'\nimport { callChat, resolve, apiKeySource } from './llm.mjs'\nimport { buildMineInput, parseMinedRules, ENRICH_MAX_TOKENS_DEFAULT } from '../src/enrich.ts'\nimport { humanBytes",
-      "excerpt_key": "knowledge/doc-20261222-132/source.mjs",
       "label": "correct",
       "target_granularity": "external",
       "reason": "`node:path` is imported as a Node builtin; canonical external target is correct in the pre-change scheme.",
@@ -1916,7 +1499,6 @@
         "resolution": "external",
         "rule": "external-ts-package",
         "confidence": 1,
-        "target": "node:child_process",
         "from": "node:doc-20261222-122:imp-46714136de38041c",
         "to": "external:54bc957c0f62d16b-39",
         "observation_ids": [
@@ -1926,10 +1508,8 @@
       "language": "javascript",
       "source": {
         "doc_id": "doc-20261222-122",
-        "source": "fractalsynapse-projects-0/scripts/e2e-coverage.mjs",
         "node_id": "node:doc-20261222-122:imp-46714136de38041c",
         "node_type": "reference",
-        "title": "node:child_process",
         "parent": "doc:doc-20261222-122",
         "char_range": [
           1505,
@@ -1938,19 +1518,10 @@
       },
       "target": {
         "doc_id": "",
-        "source": "node:child_process",
         "node_id": "external:54bc957c0f62d16b-39",
         "node_type": "external",
-        "title": "node:child_process"
+        "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-122:code-ast:dd6e811e17e9:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (javascript)",
-        "source": "fractalsynapse-projects-0/scripts/e2e-coverage.mjs",
-        "adapter": "code-ast"
-      },
-      "excerpt": "docs/verify.md COV row; neither is a reason to go back to guessing.\n */\nimport fs from 'node:fs'\nimport path from 'node:path'\nimport { spawnSync } from 'node:child_process'\nimport { fileURLToPath } from 'node:url'\n\nconst ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')\nconst COV_ROOT = path.join(ROOT, 'var', 'e2e-cov')\nco",
-      "excerpt_key": "knowledge/doc-20261222-122/source.mjs",
       "label": "correct",
       "target_granularity": "external",
       "reason": "`node:child_process` is imported as a Node builtin; canonical external target is correct in the pre-change scheme.",
@@ -1965,8 +1536,6 @@
         "resolution": "resolved",
         "rule": "ts-relative",
         "confidence": 1,
-        "target": "./install-dev-lib.mjs",
-        "symbol": "classifyExisting",
         "from": "node:doc-20261222-753:imp-5314298c4473c656",
         "to": "node:doc-20261222-752:sym-e18e27006f108c33",
         "observation_ids": [
@@ -1976,10 +1545,8 @@
       "language": "javascript",
       "source": {
         "doc_id": "doc-20261222-753",
-        "source": "fractalsynapse-projects-1/cli/scripts/install-dev.mjs",
         "node_id": "node:doc-20261222-753:imp-5314298c4473c656",
         "node_type": "reference",
-        "title": "./install-dev-lib.mjs",
         "parent": "doc:doc-20261222-753",
         "char_range": [
           1009,
@@ -1988,20 +1555,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-752",
-        "source": "fractalsynapse-projects-1/cli/scripts/install-dev-lib.mjs",
         "node_id": "node:doc-20261222-752:sym-e18e27006f108c33",
         "node_type": "function",
-        "title": "classifyExisting",
         "parent": "doc:doc-20261222-752"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-753:code-ast:dc7fb34ef9ce:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (javascript)",
-        "source": "fractalsynapse-projects-1/cli/scripts/install-dev.mjs",
-        "adapter": "code-ast"
-      },
-      "excerpt": "node:path'\nimport { fileURLToPath } from 'node:url'\nimport { artifactName, devBinaryName, hostTarget } from './build-lib.mjs'\nimport { binDir, classifyExisting, metaPath, parseBuilt, provenanceMismatch, readsInstalled } from './install-dev-lib.mjs'\n\nconst pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')\n\nconst argv = process.argv.slice(2)\nconst force = argv.includes('--force')\nconst target = (() => {\n  ",
-      "excerpt_key": "knowledge/doc-20261222-753/source.mjs",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "`classifyExisting` is imported from `./install-dev-lib.mjs`; target function matches the named import.",
@@ -2016,7 +1573,6 @@
         "resolution": "external",
         "rule": "external-ts-package",
         "confidence": 1,
-        "target": "node:fs",
         "from": "doc:doc-20261222-150",
         "to": "external:cf594a08988ee982-217",
         "observation_ids": [
@@ -2026,10 +1582,8 @@
       "language": "javascript",
       "source": {
         "doc_id": "doc-20261222-150",
-        "source": "fractalsynapse-projects-0/site/scripts/check-stale-versions.mjs",
         "node_id": "doc:doc-20261222-150",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/site/scripts/check-stale-versions.mjs",
         "parent": null,
         "char_range": [
           0,
@@ -2038,19 +1592,10 @@
       },
       "target": {
         "doc_id": "",
-        "source": "node:fs",
         "node_id": "external:cf594a08988ee982-217",
         "node_type": "external",
-        "title": "node:fs"
+        "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-150:code-ast:891eb0fcaf9c:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (javascript)",
-        "source": "fractalsynapse-projects-0/site/scripts/check-stale-versions.mjs",
-        "adapter": "code-ast"
-      },
-      "excerpt": "/**\n * Stale-version guard \u2014 run by `npm run build` before Astro builds the site.\n *\n * Why this exists: an install instruction with a version typed into it is a\n * sentence that goes wrong the moment a release ships, and it actively tells a\n * reader to install an outdated plugin. The site's rule is therefore:\n *\n *   instructions a human runs  \u2192 `@latest` (cannot go stale)\n *   naming the current release \u2192 interpolated at build time from the repo's own\n *                                package.json (`src/data/plugin-version.mjs`)\n *   the changelog (\u00a726)        \u2192 literal versions, forever: it is the record\n *\n * So a pinned `@fractalsynapse/dsh-chapters@1.2.3` or a \"latest is 1.2.3\" anywhere\n * outside the changelog is a defect, and the build says so with the file and\n * line rather than shipping the lie. Patterns are narrow on purpose: a historical\n * attribution (\"since 0.1.4 \u2026\") in a concepts or evidence page is a true record\n * of when something shipped, not an instruction, and stays legal.\n */\nimport { readdirSync, readFileSync, statSync } from 'node:fs'\nimport { join, relative } from 'node:path'\n\nconst HERE = new URL('.', import.meta.url).pathname\nconst DOCS = join(HERE, '..', 'src', 'content', 'docs')\n/** The record pages: version literals are the point of them. */\nconst EXEMPT = [join(DOCS, 'operations', 'changelog.md')]\n\nconst RULES = [\n  { re: /@(?:fractalsynapse|treeseed)\\/dsh-chapters@\\d/, why: 'a pinned install/update instruction \u2014 say `@latest`, or interpolate the build-time version' },\n  { re: /\\b(?:latest|current) (?:release|version) is [v\\d]/i, why: 'a hand-typed \"latest is X\" claim \u2014 it goes stale on the next ship' },\n]\n\n/** @returns {string[]} human-readable violations */\nfunction scan(dir, out = []) {\n  for (const entry of readdirSync(dir)) {\n    const abs = join(dir, entry)\n    if (statSync(abs).isDirectory()) { scan(abs, out); continue }\n    if (!/\\.mdx?$/.test(entry) || EXEMPT.includes(abs)) continue\n    const lines = readFileSync(abs, 'utf8').split('\\n')\n    lines.forEach((line, i) => {\n      for (const rule of RULES) {\n        if (rule.re.test(line)) out.push(`${relative(join(HERE, '..'), abs)}:${i + 1}: ${rule.re} \u2014 ${rule.why}\\n    ${line.trim().slice(0, 140)}`)\n      }\n    })\n  }\n  return out\n}\n\nconst violations = scan(DOCS)\nif (violations.length > 0) {\n  console.error(`\\n[dsh-versions] ${violations.length} hand-typed version(s) in instructional pages:\\n\\n${violations.join('\\n')}\\n`)\n  process.exit(1)\n}\n",
-      "excerpt_key": "knowledge/doc-20261222-150/source.mjs",
       "label": "correct",
       "target_granularity": "external",
       "reason": "`node:fs` is imported as a Node builtin; canonical external target is correct in the pre-change scheme.",
@@ -2065,7 +1610,6 @@
         "resolution": "external",
         "rule": "external-ts-package",
         "confidence": 1,
-        "target": "node:path",
         "from": "node:doc-20261222-113:imp-2f2f756ff5db2ab3",
         "to": "external:c6da00c11d465a66-65",
         "observation_ids": [
@@ -2075,10 +1619,8 @@
       "language": "javascript",
       "source": {
         "doc_id": "doc-20261222-113",
-        "source": "fractalsynapse-projects-0/scripts/check-env-parity.mjs",
         "node_id": "node:doc-20261222-113:imp-2f2f756ff5db2ab3",
         "node_type": "reference",
-        "title": "node:path",
         "parent": "doc:doc-20261222-113",
         "char_range": [
           996,
@@ -2087,19 +1629,10 @@
       },
       "target": {
         "doc_id": "",
-        "source": "node:path",
         "node_id": "external:c6da00c11d465a66-65",
         "node_type": "external",
-        "title": "node:path"
+        "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-113:code-ast:ec229cc6ade1:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (javascript)",
-        "source": "fractalsynapse-projects-0/scripts/check-env-parity.mjs",
-        "adapter": "code-ast"
-      },
-      "excerpt": "iner's host is tracked\n * separately; what burned us was the PLUGIN copy, so that is what gates.\n */\nimport fs from 'node:fs'\nimport path from 'node:path'\nimport os from 'node:os'\n\nconst ROOT = path.resolve(import.meta.dirname, '..')\nconst readVersion = (p) => {\n  try { return JSON.parse(fs.readFileSync(p, 'utf8')).version ?? ",
-      "excerpt_key": "knowledge/doc-20261222-113/source.mjs",
       "label": "correct",
       "target_granularity": "external",
       "reason": "`node:path` is imported as a Node builtin; canonical external target is correct in the pre-change scheme.",
@@ -2114,7 +1647,6 @@
         "resolution": "resolved",
         "rule": "python-package-suffix",
         "confidence": 1,
-        "target": "saip_kto",
         "from": "node:doc-20261222-1169:imp-565da2d04739ad83",
         "to": "doc:doc-20261222-1165",
         "observation_ids": [
@@ -2124,10 +1656,8 @@
       "language": "python",
       "source": {
         "doc_id": "doc-20261222-1169",
-        "source": "fractalsynapse-projects-1/training/scripts/test_saip_kto.py",
         "node_id": "node:doc-20261222-1169:imp-565da2d04739ad83",
         "node_type": "reference",
-        "title": "saip_kto",
         "parent": "doc:doc-20261222-1169",
         "char_range": [
           349,
@@ -2136,20 +1666,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-1165",
-        "source": "fractalsynapse-projects-1/training/scripts/saip_kto.py",
         "node_id": "doc:doc-20261222-1165",
         "node_type": "document",
-        "title": "fractalsynapse-projects-1/training/scripts/saip_kto.py",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-1169:code-ast:53a16af67a47:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (python)",
-        "source": "fractalsynapse-projects-1/training/scripts/test_saip_kto.py",
-        "adapter": "code-ast"
-      },
-      "excerpt": "HONPATH pointing at the directory containing saip_kto.py.\n\"\"\"\n\nimport unittest\nfrom collections import defaultdict\n\nimport torch\n\nimport saip_kto\n\n\nclass WeightedKTOLossesTest(unittest.TestCase):\n    def test_weights_follow_chosen_and_rejected_indices_before_global_factors(self):\n        # labels [True, False, Tru",
-      "excerpt_key": "knowledge/doc-20261222-1169/source.py",
       "label": "correct",
       "target_granularity": "document",
       "reason": "`import saip_kto` resolves to the local module `saip_kto.py`.",
@@ -2164,7 +1684,6 @@
         "resolution": "resolved",
         "rule": "python-package-suffix",
         "confidence": 1,
-        "target": "saip_kto",
         "from": "doc:doc-20261222-1169",
         "to": "doc:doc-20261222-1165",
         "observation_ids": [
@@ -2174,10 +1693,8 @@
       "language": "python",
       "source": {
         "doc_id": "doc-20261222-1169",
-        "source": "fractalsynapse-projects-1/training/scripts/test_saip_kto.py",
         "node_id": "doc:doc-20261222-1169",
         "node_type": "document",
-        "title": "fractalsynapse-projects-1/training/scripts/test_saip_kto.py",
         "parent": null,
         "char_range": [
           0,
@@ -2186,20 +1703,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-1165",
-        "source": "fractalsynapse-projects-1/training/scripts/saip_kto.py",
         "node_id": "doc:doc-20261222-1165",
         "node_type": "document",
-        "title": "fractalsynapse-projects-1/training/scripts/saip_kto.py",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-1169:code-ast:53a16af67a47:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (python)",
-        "source": "fractalsynapse-projects-1/training/scripts/test_saip_kto.py",
-        "adapter": "code-ast"
-      },
-      "excerpt": "\"\"\"CPU fixture for SAIP's weighted KTO trainer helper (#422).\n\nRun inside the worker image (it needs torch/TRL):\n\n    python -m unittest training/scripts/test_saip_kto.py\n\nwith the worker image's PYTHONPATH pointing at the directory containing saip_kto.py.\n\"\"\"\n\nimport unittest\nfrom collections import defaultdict\n\nimport torch\n\nimport saip_kto\n\n\nclass WeightedKTOLossesTest(unittest.TestCase):\n    def test_weights_follow_chosen_and_rejected_indices_before_global_factors(self):\n        # labels [True, False, True, False] -> chosen_idx [0, 2], rejected_idx [1, 3]\n        weights = torch.tensor([0.2, 0.6, 1.0, 0.4])\n        losses = saip_kto.weighted_kto_losses(\n            torch.tensor([0.1, 0.2]),\n            torch.tensor([0.3, 0.4]),\n            weights,\n            torch.tensor([0, 2]),\n            torch.tensor([1, 3]),\n            desirable_weight=1.0,\n            undesirable_weight=1.5,\n        )\n        self.assertTrue(torch.allclose(losses, torch.tensor([0.02, 0.20, 0.27, 0.24])))\n        self.assertTrue(torch.allclose(losses.nanmean(), torch.tensor(0.1825)))\n\n    def test_collator_carries_row_weights(self):\n        collator = saip_kto.SaipWeightedKTODataCollator(pad_token_id=0)\n        batch = collator(\n            [\n                {\"prompt_ids\": [1, 2], \"completion_ids\": [3], \"label\": True, \"weight\": 0.5},\n                {\"prompt_ids\": [4], \"completion_ids\": [5, 6], \"label\": False, \"weight\": 0.2},\n                {\"prompt_ids\": [7], \"completion_ids\": [8], \"label\": True, \"weight\": 1.0},\n            ]\n        )\n        self.assertTrue(torch.allclose(batch[\"weight\"], torch.tensor([0.5, 0.2, 1.0])))\n        self.assertEqual(batch[\"label\"].tolist(), [True, False, True])\n\n    def test_collator_rejects_a_row_without_a_weight(self):\n        collator = saip_kto.SaipWeightedKTODataCollator(pad_token_id=0)\n        with self.assertRaises(ValueError):\n            collator(\n                [\n                    {\"prompt_ids\": [1], \"completion_ids\": [2], \"label\": True},\n                ]\n            )\n\n    def test_collator_rejects_invalid_weights(self):\n        collator = saip_kto.SaipWeightedKTODataCollator(pad_token_id=0)\n        with self.assertRaises(ValueError):\n            collator(\n                [\n                    {\"prompt_ids\": [1], \"completion_ids\": [2], \"label\": True, \"weight\": -0.1},\n                ]\n            )\n\n\nclass _Outputs:\n    def __init__(self, batch: int, tokens: int):\n        self.log_probs = torch.zeros(batch, tokens)\n        self.entropy = torch.zeros(batch, tokens)\n        self.mean_logits = torch.zeros(batch, tokens)\n\n\nclass _FakeModel:\n    training = True\n\n    def __call__(self, **kwargs):\n        batch, tokens = kwargs[\"input_ids\"].shape\n        return _Outputs(batch, tokens)\n\n\nclass _FakeAccelerator:\n    device = torch.device(\"cpu\")\n\n    def gather_for_metrics(self, value):\n        return value\n\n    def unwrap_model(self, model):\n        return model\n\n\nclass ComputeLossTest(unittest.TestCase):\n    def _trainer(self, desirable_weight=1.0, undesirable_weight=1.5):\n        trainer = saip_kto.SaipKTOTrainer.__new__(saip_kto.SaipKTOTrainer)\n        trainer.model = _FakeModel()\n        trainer.accelerator = _FakeAccelerator()\n        trainer.args = object()\n        trainer.precompute_ref_logps = True\n        trainer.calculate_KL = False\n        trainer.loss_type = \"kto\"\n        trainer.beta = 0.1\n        trainer.desirable_weight = desirable_weight\n        trainer.undesirable_weight = undesirable_weight\n        trainer.aux_loss_enabled = False\n        trainer._metrics = {\"train\": defaultdict(list), \"eval\": defaultdict(list)}\n        trainer._total_train_tokens = 0\n        trainer._tp_size = 1\n        trainer._compute_kl_logps = lambda model, batch: torch.zeros(1)\n        return trainer\n\n    def test_kl_pass_excludes_per_example_weight(self):\n        trainer = saip_kto.SaipKTOTrainer.__new__(saip_kto.SaipKTOTrainer)\n        trainer.calculate_KL = True\n        seen = {}\n\n        class Model:\n            def __call__(self, **kwargs):\n                seen.update(kwargs)\n                batch, tokens = kwargs[\"input_ids\"].shape\n                return _Outputs(batch, tokens)\n\n        batch = {\n            \"KL_input_ids\": torch.tensor([[1, 2, 3], [4, 5, 6]]),\n            \"KL_attention_mask\": torch.ones(2, 3, dtype=torch.long),\n            \"KL_completion_mask\": torch.tensor([[0, 1, 1], [0, 1, 1]]),\n            \"weight\": torch.tensor([0.5, 1.0]),\n            \"label\": torch.tensor([True, False]),\n        }\n        out = trainer._compute_kl_logps(Model(), batch)\n        self.assertNotIn(\"weight\", seen)\n        self.assertEqual(out.shape, (2,))\n\n    def test_compute_loss_multiplies_each_row_loss_before_the_batch_mean(self):\n        labels = torch.tensor([True, False, True, False])\n        weights = torch.tensor([0.2, 0.6, 1.0, 0.4])\n        batch = {\n            \"input_ids\": torch.tensor([[1, 2, 3, 4]] * 4),\n            \"attention_mask\": torch.ones(4, 4, dtype=torch.long),\n            \"completion_mask\": torch.tensor([[0, 0, 1, 1]] * 4),\n            \"label\": labels,\n            \"weight\": weights,\n            \"ref_logps\": torch.zeros(4),\n        }\n        trainer = self._trainer()\n        loss = trainer._compute_loss(trainer.model, batch, return_outputs=False)\n        # All log-ratios are 0, so each base KTO loss is 0.5. Class factors are 1.0 / 1.5:\n        # chosen: 0.5 * [0.2, 1.0] = [0.10, 0.50]; rejected: 1.5 * 0.5 * [0.6, 0.4] = [0.45, 0.30].\n        self.assertTrue(torch.allclose(loss, torch.tensor(0.3375)))\n\n    def test_global_class_factor_still_multiplies_the_row_weight(self):\n        labels = torch.tensor([True, False, True, False])\n        weights = torch.tensor([0.2, 0.6, 1.0, 0.4])\n        batch = {\n            \"input_ids\": torch.tensor([[1, 2, 3, 4]] * 4),\n            \"attention_mask\": torch.ones(4, 4, dtype=torch.long),\n            \"completion_mask\": torch.tensor([[0, 0, 1, 1]] * 4),\n            \"label\": labels,\n            \"weight\": weights,\n            \"ref_logps\": torch.zeros(4),\n        }\n        trainer = self._trainer(desirable_weight=2.0, undesirable_weight=1.5)\n        loss = trainer._compute_loss(trainer.model, batch, return_outputs=False)\n        # chosen: 2.0 * 0.5 * [0.2, 1.0] = [0.20, 1.00]; rejected: 0.45, 0.30.\n        self.assertTrue(torch.allclose(loss, torch.tensor(0.4875)))\n\n    def test_missing_weight_batch_is_rejected(self):\n        batch = {\n            \"input_ids\": torch.tensor([[1, 2, 3, 4]] * 2),\n            \"attention_mask\": torch.ones(2, 4, dtype=torch.long),\n            \"completion_mask\": torch.tensor([[0, 0, 1, 1]] * 2),\n            \"label\": torch.tensor([True, False]),\n            \"ref_logps\": torch.zeros(2),\n        }\n        trainer = self._trainer()\n        with self.assertRaises(ValueError):\n            trainer._compute_loss(trainer.model, batch, return_outputs=False)\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
-      "excerpt_key": "knowledge/doc-20261222-1169/source.py",
       "label": "correct",
       "target_granularity": "document",
       "reason": "Duplicate observation of the same resolved import (`saip_kto` from `saip_kto.py`); target is correct.",
@@ -2214,7 +1721,6 @@
         "resolution": "external",
         "rule": "external-ts-package",
         "confidence": 1,
-        "target": "@saip/shared",
         "from": "node:doc-20261222-769:imp-8d19df06016635d9",
         "to": "external:8a77585d1ce04a49-212",
         "observation_ids": [
@@ -2224,10 +1730,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-769",
-        "source": "fractalsynapse-projects-1/cli/src/commands/ssh.ts",
         "node_id": "node:doc-20261222-769:imp-8d19df06016635d9",
         "node_type": "reference",
-        "title": "@saip/shared",
         "parent": "doc:doc-20261222-769",
         "char_range": [
           856,
@@ -2236,19 +1740,10 @@
       },
       "target": {
         "doc_id": "",
-        "source": "@saip/shared",
         "node_id": "external:8a77585d1ce04a49-212",
         "node_type": "external",
-        "title": "@saip/shared"
+        "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-769:code-ast:2c386c2afc03:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-1/cli/src/commands/ssh.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "ileSync, unlinkSync } from 'node:fs'\nimport { spawnSync } from 'node:child_process'\nimport { dirname, join } from 'node:path'\nimport { sshConnectionArgs, type HostConfig, type SecretStore } from '@saip/shared'\nimport type { CommandSpec } from '../lib/command-registry.js'\nimport { lineBlock, listBlock, type Block } from '../ui/blocks.js'\nimport { plainRenderer } from '../ui/plain.j",
-      "excerpt_key": "knowledge/doc-20261222-769/source.ts",
       "label": "incorrect",
       "target_granularity": "external",
       "reason": "`@saip/shared` is the internal workspace package (`shared/package.json` name), not an external package; it should resolve to the corpus module, so the external target is wrong.",
@@ -2263,7 +1758,6 @@
         "resolution": "resolved",
         "rule": "ts-relative",
         "confidence": 1,
-        "target": "../src/plugins/learning-api.js",
         "from": "doc:doc-20261222-1233",
         "to": "doc:doc-20261222-1199",
         "observation_ids": [
@@ -2273,10 +1767,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-1233",
-        "source": "fractalsynapse-projects-1/training/tests/job-routes-auth.test.ts",
         "node_id": "doc:doc-20261222-1233",
         "node_type": "document",
-        "title": "fractalsynapse-projects-1/training/tests/job-routes-auth.test.ts",
         "parent": null,
         "char_range": [
           0,
@@ -2285,20 +1777,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-1199",
-        "source": "fractalsynapse-projects-1/training/src/plugins/learning-api.ts",
         "node_id": "doc:doc-20261222-1199",
         "node_type": "document",
-        "title": "fractalsynapse-projects-1/training/src/plugins/learning-api.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-1233:code-ast:a4b5ddeff384:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-1/training/tests/job-routes-auth.test.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "/**\n * The auth hole the read routes would otherwise open (#197a, design record \u00a72.5).\n *\n * `learning-api.ts:59` mounts auth as `app.use('/v1/learning/jobs', mw)`. In Hono an exact path\n * does **not** cover subpaths, so the moment `GET /v1/learning/jobs/:id` exists it is reachable\n * without a token: every persisted job \u2014 adapter, strategy, dataset hash, parameters \u2014 readable by\n * anyone who can reach the port. The fix belongs with the route, not after it.\n *\n * These assertions are written against the assembled app rather than the middleware, because the\n * defect is the mount pattern. A unit test of `BearerTokenAuth` passes happily while the route is\n * wide open.\n */\nimport { describe, it, expect, beforeEach } from 'vitest'\nimport { Context } from 'cordis'\nimport { MemoryStorage, BearerTokenAuth } from '@saip/shared'\nimport { seededStore } from './helpers/corpus.js'\nimport { LearningApiService } from '../src/plugins/learning-api.js'\nimport { createMiddleware } from 'hono/factory'\n\nconst adapters = [\n  { name: 'coding', scope: 'global' as const, trainable: true, training: { strategy: 'corrective_sft', data_scopes: ['sessions', 'feedback'] } },\n]\n\nclass FakeSecrets {\n  constructor(private map: Record<string, string>) {}\n  async get(n: string) { return this.map[n] }\n  async require(n: string) { const v = this.map[n]; if (!v) throw new Error(`missing ${n}`); return v }\n}\n\nfunction authMiddleware(token: string) {\n  const provider = new BearerTokenAuth([{ caller: 'alice', token_secret: 'SAIP_TOKEN_ALICE' }], new FakeSecrets({ SAIP_TOKEN_ALICE: token }))\n  return createMiddleware(async (c: any, next: any) => {\n    const principal = await provider.verifyApi({ headers: { authorization: c.req.header('authorization') ?? '' } })\n    if (!principal) return c.json({ error: { message: 'authentication required', code: 'unauthorized' } }, 401)\n    c.set('principal', principal)\n    await next()\n  })\n}\n\nconst TOKEN = 'a-real-bearer-token-value'\nlet app: any\nlet storage: MemoryStorage\n\nbeforeEach(async () => {\n  storage = await seededStore()\n  const ctx = new Context()\n  await ctx.plugin(LearningApiService, {\n    adapters, registeredStrategies: ['corrective_sft'], storage, authMiddleware: authMiddleware(TOKEN),\n  })\n  app = (ctx as any).learningApi.app\n})\n\nconst anon = (path: string, init?: Record<string, unknown>) => app.request(path, init)\nconst authed = (path: string, init: Record<string, unknown> = {}) => app.request(path, {\n  ...init, headers: { authorization: `Bearer ${TOKEN}`, ...(init.headers as object | undefined) },\n})\n\ndescribe('Learning API auth covers the whole jobs subtree', () => {\n  it('POST /v1/learning/jobs is already fail-closed', async () => {\n    const res = await anon('/v1/learning/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })\n    expect(res.status).toBe(401)\n  })\n\n  it('GET /v1/learning/jobs refuses an unauthenticated list', async () => {\n    expect((await anon('/v1/learning/jobs')).status).toBe(401)\n    // And a token that is merely present is not enough \u2014 it has to be the right one.\n    expect((await app.request('/v1/learning/jobs', { headers: { authorization: 'Bearer wrong' } })).status).toBe(401)\n  })\n\n  it('GET /v1/learning/jobs/:id refuses an unauthenticated read of a single record', async () => {\n    const created = await authed('/v1/learning/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'coding' }) })\n    const { id } = await created.json()\n    expect(created.status).toBe(202)\n    const res = await anon(`/v1/learning/jobs/${id}`)\n    // 404 here would be the bug: an unknown-route path is not an authenticated refusal, and the\n    // record does exist \u2014 it would simply have been served to anyone.\n    expect(res.status).toBe(401)\n  })\n\n  it('profile run, status and list routes are fail-closed', async () => {\n    const run = await anon('/v1/learning/profiles/engineer/run', {\n      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',\n    })\n    expect(run.status).toBe(401)\n    expect((await anon('/v1/learning/profile-runs/prun-unknown')).status).toBe(401)\n    expect((await anon('/v1/learning/profiles/engineer/runs')).status).toBe(401)\n  })\n\n  it('the record is not disclosed in the refusal body', async () => {\n    const created = await authed('/v1/learning/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'coding' }) })\n    const { id } = await created.json()\n    const res = await anon(`/v1/learning/jobs/${id}`)\n    const text = await res.text()\n    expect(text).not.toContain('corrective_sft')\n    expect(text).not.toContain(id)\n  })\n\n  it('an authenticated read returns the record', async () => {\n    const created = await authed('/v1/learning/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ adapter: 'coding' }) })\n    const { id } = await created.json()\n    const res = await authed(`/v1/learning/jobs/${id}`)\n    expect(res.status).toBe(200)\n    expect((await res.json()).id).toBe(id)\n  })\n\n  it('the strategies route stays public, as documented', async () => {\n    expect((await anon('/v1/learning/strategies')).status).toBe(200)\n  })\n\n  it('no route under /v1/learning/jobs/ is reachable anonymously, whatever its depth', async () => {\n    // Guards the mount pattern itself: an exact-path `use()` would let a future\n    // /v1/learning/jobs/<id>/logs through the same way.\n    for (const path of ['/v1/learning/jobs/anything', '/v1/learning/jobs/anything/deeper', '/v1/learning/jobs?status=queued']) {\n      expect((await anon(path)).status, path).toBe(401)\n    }\n  })\n})\n\ndescribe('GET /v1/learning/jobs?order=desc pages newest-first (#365)', () => {\n  it('returns the newest jobs on page 1, where the default returns the oldest', async () => {\n    for (const [i, adapter] of [[0, 'coding'], [1, 'coding'], [2, 'coding']] as const) {\n      void i; void adapter\n    }\n    const ids: string[] = []\n    for (let i = 0; i < 3; i++) {\n      const res = await authed('/v1/learning/jobs', {\n        method: 'POST', headers: { 'content-type': 'application/json' },\n        body: JSON.stringify({ adapter: 'coding', caller: 'alice' }),\n      })\n      expect(res.status).toBe(202)\n      ids.push((await res.json()).id)\n      // Distinct created_at values: the store stamps at creation, and same-millisecond ties would make\n      // the ordering assertion ambiguous rather than wrong.\n      await new Promise((r) => setTimeout(r, 5))\n    }\n    const asc = await authed('/v1/learning/jobs?limit=2')\n    const ascBody = await asc.json()\n    expect(ascBody.entries.map((e: any) => e.id)).toEqual(ids.slice(0, 2))\n    const desc = await authed('/v1/learning/jobs?limit=2&order=desc')\n    const descBody = await desc.json()\n    expect(descBody.entries.map((e: any) => e.id), 'the API ignored order=desc').toEqual([ids[2], ids[1]])\n    expect(descBody.total).toBe(3)\n  })\n})\n",
-      "excerpt_key": "knowledge/doc-20261222-1233/source.ts",
       "label": "correct",
       "target_granularity": "document",
       "reason": "`../src/plugins/learning-api.js` resolves to `learning-api.ts`; target document is the imported module. Document-level target.",
@@ -2313,8 +1795,6 @@
         "resolution": "resolved",
         "rule": "ts-relative",
         "confidence": 1,
-        "target": "../tests/e2e/session.ts",
-        "symbol": "typeComposer",
         "from": "node:doc-20261222-123:imp-bc47da68686d7871",
         "to": "node:doc-20261222-305:sym-eef741e5dc978c15",
         "observation_ids": [
@@ -2324,10 +1804,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-123",
-        "source": "fractalsynapse-projects-0/scripts/e2e-dom-probe.ts",
         "node_id": "node:doc-20261222-123:imp-bc47da68686d7871",
         "node_type": "reference",
-        "title": "../tests/e2e/session.ts",
         "parent": "doc:doc-20261222-123",
         "char_range": [
           1060,
@@ -2336,20 +1814,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-305",
-        "source": "fractalsynapse-projects-0/tests/e2e/session.ts",
         "node_id": "node:doc-20261222-305:sym-eef741e5dc978c15",
         "node_type": "function",
-        "title": "typeComposer",
         "parent": "doc:doc-20261222-305"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-123:code-ast:894486083177:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/scripts/e2e-dom-probe.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "wright/test'\nimport fs from 'node:fs'\nimport path from 'node:path'\nimport { bootE2eServer, ROOT } from '../tests/e2e/boot.ts'\nimport { dismissTestingNotice, typeComposer, openSessionByRow, durableLogExists, E2E_SESS_DIR, sessionLogFileFor } from '../tests/e2e/session.ts'\n\nconst port = Number(process.env.E2E_PROBE_PORT ?? 41799)\nconst boot = await bootE2eServer(port, { thresholdRatio: '0.9' })\nconst browser = await chromium.launch({ executabl",
-      "excerpt_key": "knowledge/doc-20261222-123/source.ts",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "`typeComposer` is imported from `../tests/e2e/session.ts`; target function matches the named import.",
@@ -2364,7 +1832,6 @@
         "resolution": "resolved",
         "rule": "ts-relative",
         "confidence": 1,
-        "target": "../../src/continue-core.ts",
         "from": "doc:doc-20261222-541",
         "to": "doc:doc-20261225-614",
         "observation_ids": [
@@ -2374,10 +1841,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-541",
-        "source": "fractalsynapse-projects-0/tests/unit/enrich-planner-branches.test.ts",
         "node_id": "doc:doc-20261222-541",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/tests/unit/enrich-planner-branches.test.ts",
         "parent": null,
         "char_range": [
           0,
@@ -2386,20 +1851,10 @@
       },
       "target": {
         "doc_id": "doc-20261225-614",
-        "source": "fractalsynapse-projects-0/src/continue-core.ts",
         "node_id": "doc:doc-20261225-614",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/src/continue-core.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-541:code-ast:1ee01a7b2161:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/tests/unit/enrich-planner-branches.test.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "/**\n * Third pure sweep: the enrichment validator/merger, the size-based range\n * planner, and the scoring helpers \u2014 every `null`-return, cap, and age band\n * is an explicit decision the code makes, and each deserves a witness.\n * (The ladder itself is pinned in enrich-wire.test.ts; this is the pure\n * material the ladder stands on.)\n */\nimport { test } from 'node:test'\nimport assert from 'node:assert/strict'\nimport { buildEnrichInput, parseEnrichResult, applyEnrich, type CurrentValues } from '../../src/enrich.ts'\nimport { deriveRanges, refusalResult, Refusal } from '../../src/continue-core.ts'\nimport { baseScore, scoreEntry } from '../../src/search.ts'\nimport type { IndexEntry } from '../../src/indexing.ts'\nimport type { SessionEventLike } from '../../src/types.ts'\n\n// ---------------------------------------------------------- parseEnrichResult\n\ntest('parseEnrichResult: the tolerant reader and its hard gates', () => {\n  const good = parseEnrichResult('{\"title\":\"Auth work\",\"summary\":\"Bearer rotation\",\"topics\":[\"auth\",\"tokens\"]}')\n  assert.ok(good !== null)\n  assert.deepEqual(good.topics, ['auth', 'tokens'])\n  // code fences + surrounding prose are extracted, not rejected\n  assert.ok(parseEnrichResult('Sure! ```json\\n{\"title\":\"T\",\"summary\":\"S here\",\"topics\":[\"x\",\"y\"]}\\n``` hope that helps') !== null)\n  // every rejection arm\n  assert.equal(parseEnrichResult('no json at all here'), null)\n  assert.equal(parseEnrichResult('{this, is, not, json}'), null)\n  assert.equal(parseEnrichResult('[\"an\",\"array\"]'), null, 'non-object JSON rejected')\n  assert.equal(parseEnrichResult('{\"title\":\"T\",\"summary\":\"S\"}'), null, 'topics missing')\n  assert.equal(parseEnrichResult('{\"title\":\"  \",\"summary\":\"S\",\"topics\":[\"a\"]}'), null, 'empty title')\n  assert.equal(parseEnrichResult('{\"title\":\"T\",\"summary\":\"S\",\"topics\":[\"unusable \\\"quoted\\\"\"]}'), null, 'only-illegal topics \u2192 null')\n  // caps clamp, never reject\n  const long = parseEnrichResult(JSON.stringify({ title: 't'.repeat(300), summary: 's'.repeat(3000), topics: ['a'] })) // #188: fixture past the 2400 cap\n  assert.ok(long !== null)\n  assert.ok(long.title.length <= 160 && long.summary.length <= 2400 && long.topics.length <= 10)\n})\n\n// ---------------------------------------------------------- applyEnrich\n\nconst cur = (over: Partial<CurrentValues> = {}): CurrentValues =>\n  ({ title: 'given', summary: 'det summary', topics: ['src/a.ts'], ...over })\n\ntest('applyEnrich: null bottoms out as a PURE no-op; first model stamps provenance', () => {\n  const noop = applyEnrich(cur(), null, 'm/1', 'at')\n  assert.equal(noop.changed, false)\n  assert.deepEqual(noop.values, cur(), 'values untouched byte-identically')\n  const first = applyEnrich(cur(), { title: 'Fresh', summary: 'Better summary', topics: ['x'] }, 'm/1', '2026-01-01T00:00:00Z')\n  assert.equal(first.changed, true)\n  assert.equal(first.values.generated?.title[0]?.by, 'model')\n  assert.equal(first.values.generated?.title[1]?.by, undefined, 'first model entry has no predecessor chain')\n  // idempotent re-run by the same author: no-op\n  const idem = applyEnrich(first.values, { title: 'Fresh', summary: 'Better summary', topics: ['x'] }, 'm/1', '2026-01-02T00:00:00Z')\n  assert.equal(idem.changed, false, 'same values + same newest author')\n  // a NEWER model re-annotating: chain grows newest-first, same-model duplicates pruned\n  const second = applyEnrich(first.values, { title: 'Fresher', summary: 'Better summary', topics: ['x'] }, 'm/2', '2026-01-02T00:00:00Z')\n  assert.equal(second.changed, true)\n  assert.equal(second.values.generated?.title[0]?.by, 'model')\n  assert.equal((second.values.generated?.title[0] as { model?: string }).model, 'm/2')\n  assert.equal((second.values.generated?.title[1] as { model?: string }).model, 'm/1', 'history preserved newest-first')\n})\n\n// ---------------------------------------------------------- buildEnrichInput\n\ntest('buildEnrichInput: optional slices included only when present; hard budget holds', () => {\n  const lean = buildEnrichInput({ title: 'T' }, { requests: [] }, 'body head text')\n  assert.ok(!lean.includes('FIRST ASSISTANT') && !lean.includes('LAST ASSISTANT'), 'absent fields never appear')\n  assert.ok(!lean.includes('REQUEST 1'))\n  const rich = buildEnrichInput({ title: 'T' }, { requests: ['r1', 'r2', 'r3', 'r4'], firstAssistant: 'fa', lastAssistant: 'la' }, 'b')\n  assert.ok(rich.includes('FIRST ASSISTANT') && rich.includes('LAST ASSISTANT'))\n  assert.ok(rich.includes('REQUEST 1: r2') && rich.includes('REQUEST 3: r4'), 'the LAST 3 requests ride, renumbered from 1')\n  assert.ok(!rich.includes('r1 '), 'oldest request dropped')\n  // every field is capped at its own limit and truncation is EXPLICIT there\n  const huge = buildEnrichInput({ title: 'T'.repeat(5000) }, { requests: ['x'.repeat(2000)], firstAssistant: 'y'.repeat(2000) }, 'z'.repeat(20000))\n  assert.match(huge, /CURRENT TITLE: T+ \u2026\\[truncated\\]/, 'per-field caps, not silent clips')\n  assert.ok(huge.length <= 8000, 'the per-field caps make the 8K total-cut UNREACHABLE (dead defense)')\n  // NOTE: the `text.length > TOTAL_IN_CAP` branch is provably dead \u2014 every\n  // part is cap()'d (PART_CAP 1200, body 800, title 160) so the sum stays\n  // under 8000. It is kept as a belt-and-braces guard; flagged here so the\n  // reader knows the uncovered branch is intentional, not a testing gap.\n})\n\n// ---------------------------------------------------------- deriveRanges\n\nconst turn = (seq: number): SessionEventLike => ({ type: 'turn/end', seq, data: {} })\nconst msg = (seq: number, text: string, type = 'user/message'): SessionEventLike =>\n  ({ type, seq, data: { content: [{ type: 'text', text }], source: { kind: 'user' } } })\n\ntest('deriveRanges: refusal arms read truthfully for both watermark states', () => {\n  assert.throws(() => deriveRanges([msg(0, 'hello')], 0, 4000), /no completed turn/)\n  assert.throws(() => deriveRanges([msg(0, 'hello'), turn(1)], 1, 4000, 2), /nothing new to archive/)\n  // note emitted when the anchor sits inside an unfinished turn\n  const events = [msg(0, 'a'), turn(1), msg(2, 'b'), msg(3, 'c')]\n  const r = deriveRanges(events, 2, 4000)\n  assert.equal(r.chapters.length, 1)\n  assert.ok(r.notes.some((n) => /not a turn boundary/.test(n)))\n  assert.equal(r.chapters[0].endSeq, 1, 'segmentation ran to the last real boundary')\n  // multi-boundary splitting under a tiny target\n  const many = [msg(0, 'x'.repeat(400)), turn(1), msg(2, 'y'.repeat(400)), turn(3), msg(4, 'z'), turn(5)]\n  const split = deriveRanges(many, 5, 10)\n  assert.ok(split.chapters.length >= 2, `tiny target forces cuts: ${split.chapters.length}`)\n  // titles numbered by position, summaries carry the event span\n  assert.match(split.chapters[0].title, /\\(1\\)$/)\n  assert.match(split.chapters[0].summary, /^events \\d+-\\d+; /)\n})\n\n// ---------------------------------------------------------- refusalResult\n\ntest('refusalResult separates our refusals from foreign errors', () => {\n  assert.equal(refusalResult(new Error('boom')), null)\n  const ref = new Refusal({ ok: false, reason: 'because' })\n  assert.equal(refusalResult(ref)?.reason, 'because')\n})\n\n// ---------------------------------------------------------- search scoring\n\nconst entry = (over: Partial<IndexEntry>): IndexEntry =>\n  ({ path: 'chapters/K/s/1.md', title: 'Auth token rotation', topics: ['auth'], kind: 'chapter', ...over })\n\ntest('baseScore: topic\u00d72, category\u00d71.5, title\u00d71, summary\u00d71 \u2014 zeros stay zeros', () => {\n  const terms = ['auth', 'rotation', 'deep']\n  assert.equal(baseScore(entry({ topics: ['unrelated'] }), ['zzz'], ''), 0, 'no match is a hard zero')\n  const s = baseScore(entry({}), terms, 'deep details here')\n  assert.ok(s >= 2 + 1 + 1, 'topic + title + summary all land')\n  const cat = baseScore(entry({ kind: 'rule', category: 'auth' }), ['auth'], '')\n  assert.ok(cat > baseScore(entry({}), ['auth'], '')), 'category adds its 1.5'\n})\n\ntest('scoreEntry recency bands: \u226430 days, \u2264180, older, and missing mtime', () => {\n  const now = Date.now()\n  const DAY = 86_400_000\n  const base = { terms: ['auth'], summary: '' }\n  const fresh = scoreEntry(entry({ mtime: now - 2 * DAY }), base.terms, now, base.summary)\n  const mid = scoreEntry(entry({ mtime: now - 100 * DAY }), base.terms, now, base.summary)\n  const old = scoreEntry(entry({ mtime: now - 400 * DAY }), base.terms, now, base.summary)\n  const noMtime = scoreEntry(entry({}), base.terms, now, base.summary)\n  assert.ok(fresh > mid && mid > old, 'recency decays in bands')\n  assert.ok(old < fresh && noMtime <= old + 0.0001, 'missing mtime gets no bonus')\n})\n",
-      "excerpt_key": "knowledge/doc-20261222-541/source.ts",
       "label": "correct",
       "target_granularity": "document",
       "reason": "`../../src/continue-core.ts` resolves to `continue-core.ts`; target document is the imported module. Document-level target.",
@@ -2414,7 +1869,6 @@
         "resolution": "external",
         "rule": "external-ts-package",
         "confidence": 1,
-        "target": "vitest",
         "from": "doc:doc-20261222-1108",
         "to": "external:9b9d2a9ac599ab64-100",
         "observation_ids": [
@@ -2424,10 +1878,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-1108",
-        "source": "fractalsynapse-projects-1/shared/tests/auth.test.ts",
         "node_id": "doc:doc-20261222-1108",
         "node_type": "document",
-        "title": "fractalsynapse-projects-1/shared/tests/auth.test.ts",
         "parent": null,
         "char_range": [
           0,
@@ -2436,19 +1888,10 @@
       },
       "target": {
         "doc_id": "",
-        "source": "vitest",
         "node_id": "external:9b9d2a9ac599ab64-100",
         "node_type": "external",
-        "title": "vitest"
+        "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-1108:code-ast:df1a09ee7dcc:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-1/shared/tests/auth.test.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "import { describe, it, expect } from 'vitest'\nimport { BearerTokenAuth, PasswordSessionAuth, AllowAllDevAuth, type SecretsReader } from '../src/auth.js'\n\nconst secrets = (map: Record<string, string>): SecretsReader => ({\n  async require(name) { if (!(name in map)) throw new Error(`missing secret ${name}`); return map[name] },\n})\n\ndescribe('BearerTokenAuth', () => {\n  const auth = new BearerTokenAuth(\n    [{ caller: 'alice', token_secret: 'SAIP_TOKEN_ALICE' }, { caller: 'bob', token_secret: 'SAIP_TOKEN_BOB' }],\n    secrets({ SAIP_TOKEN_ALICE: 'tok-alice-123', SAIP_TOKEN_BOB: 'tok-bob-456' }),\n  )\n\n  it('accepts a valid bearer and returns its principal', async () => {\n    const p = await auth.verifyApi({ headers: { authorization: 'Bearer tok-alice-123' } })\n    expect(p).toEqual({ callerId: 'alice' })\n  })\n  it('rejects missing header with null', async () => {\n    expect(await auth.verifyApi({ headers: {} })).toBeNull()\n  })\n  it('rejects unknown token with null', async () => {\n    expect(await auth.verifyApi({ headers: { authorization: 'Bearer nope' } })).toBeNull()\n  })\n  it('rejects malformed (non-Bearer) header with null', async () => {\n    expect(await auth.verifyApi({ headers: { authorization: 'Basic xyz' } })).toBeNull()\n  })\n})\n\ndescribe('PasswordSessionAuth (UI guard)', () => {\n  const auth = new PasswordSessionAuth(secrets({ SAIP_UI_ADMIN: 'pw' }), 'SAIP_UI_ADMIN')\n  it('verifies correct password, rejects wrong', async () => {\n    expect(await auth.verifyUi!({ password: 'pw' })).toBe(true)\n    expect(await auth.verifyUi!({ password: 'bad' })).toBe(false)\n  })\n})\n\ndescribe('AllowAllDevAuth', () => {\n  it('returns a fixed dev principal regardless of headers', async () => {\n    const p = await new AllowAllDevAuth().verifyApi({ headers: {} })\n    expect(p?.callerId).toBe('dev')\n  })\n})\n",
-      "excerpt_key": "knowledge/doc-20261222-1108/source.ts",
       "label": "correct",
       "target_granularity": "external",
       "reason": "`vitest` is an external test dependency; canonical external target is correct.",
@@ -2463,7 +1906,6 @@
         "resolution": "resolved",
         "rule": "markdown-relative",
         "confidence": 1,
-        "target": "../../../docs/verify.md",
         "from": "node:doc-20261222-1536:ref-ecad19d7666f3afd",
         "to": "doc:doc-20261225-568",
         "observation_ids": [
@@ -2473,10 +1915,8 @@
       "language": "markdown",
       "source": {
         "doc_id": "doc-20261222-1536",
-        "source": "fractalsynapse-projects-0/.dsh/skills/dsh-verification/SKILL.md",
         "node_id": "node:doc-20261222-1536:ref-ecad19d7666f3afd",
         "node_type": "reference",
-        "title": "../../../docs/verify.md",
         "parent": "node:doc-20261222-1536:paragraph-0a3f86e26471d738",
         "char_range": [
           305,
@@ -2485,20 +1925,10 @@
       },
       "target": {
         "doc_id": "doc-20261225-568",
-        "source": "fractalsynapse-projects-0/docs/verify.md",
         "node_id": "doc:doc-20261225-568",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/docs/verify.md",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-1536:doclang:c5c8818db371:doclang@0.11",
-        "parser_version": "doclang@0.11",
-        "source": "fractalsynapse-projects-0/.dsh/skills/dsh-verification/SKILL.md",
-        "adapter": "doclang"
-      },
-      "excerpt": "iness.\n---\n\n# Verify the claim at the right boundary\n\nFollow the [project instructions](../../../AGENTS.md) and\n[Scaffold verification procedure](../verification-before-completion/SKILL.md).\nThe [verification record](../../../docs/verify.md) owns claim-specific assertions.\nUse the [rig procedure](../../../docs/development.md) for curre",
-      "excerpt_key": "knowledge/doc-20261222-1536/source.md",
       "label": "correct",
       "target_granularity": "document",
       "reason": "Relative Markdown link `../../../docs/verify.md` resolves to the corresponding document.",
@@ -2513,7 +1943,6 @@
         "resolution": "external",
         "rule": "external-url",
         "confidence": 1,
-        "target": "https://github.com/fractalsynapse/dsh-chapters/blob/main/dev/install/sdk-embedding-analysis.md",
         "from": "node:doc-20261222-177:ref-ea2d1549052661dc",
         "to": "external:d5c28355834d5bac",
         "observation_ids": [
@@ -2523,10 +1952,8 @@
       "language": "markdown",
       "source": {
         "doc_id": "doc-20261222-177",
-        "source": "fractalsynapse-projects-0/site/src/content/docs/operations/development.md",
         "node_id": "node:doc-20261222-177:ref-ea2d1549052661dc",
         "node_type": "reference",
-        "title": "https://github.com/fractalsynapse/dsh-chapters/blob/main/dev/install/sdk-embedding-analysis.md",
         "parent": "node:doc-20261222-177:paragraph-de385724042eb6bd",
         "char_range": [
           5758,
@@ -2535,19 +1962,10 @@
       },
       "target": {
         "doc_id": "",
-        "source": "https://github.com/fractalsynapse/dsh-chapters/blob/main/dev/install/sdk-embedding-analysis.md",
         "node_id": "external:d5c28355834d5bac",
         "node_type": "external",
-        "title": "https://github.com/fractalsynapse/dsh-chapters/blob/main/dev/install/sdk-embedding-analysis.md"
+        "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-177:doclang:d352c4813020:doclang@0.11",
-        "parser_version": "doclang@0.11",
-        "source": "fractalsynapse-projects-0/site/src/content/docs/operations/development.md",
-        "adapter": "doclang"
-      },
-      "excerpt": " Instead of running dozens\nof grep/glob/read round-trips to find a function or trace a flow, the agent calls `codegraph_explore`\nwith a natural-language description and gets back verbatim source plus call paths \u2014 including\ndynamic-dispatch hops that text search cannot follow.\n\nThe plugin is configured with `surface: core` (four tools: `status`, `init`, `sync`, `explore`) and\n`frontload: true` (injects str",
-      "excerpt_key": "knowledge/doc-20261222-177/source.md",
       "label": "correct",
       "target_granularity": "external",
       "reason": "Absolute GitHub URL is an external target.",
@@ -2562,7 +1980,6 @@
         "resolution": "external",
         "rule": "external-url",
         "confidence": 1,
-        "target": "https://github.com/fractalsynapse/scaffold",
         "from": "node:doc-20261222-862:ref-06fca8e7b8af2310",
         "to": "external:d19963469c761453",
         "observation_ids": [
@@ -2572,10 +1989,8 @@
       "language": "markdown",
       "source": {
         "doc_id": "doc-20261222-862",
-        "source": "fractalsynapse-projects-1/docs/agent-guidance-migration.md",
         "node_id": "node:doc-20261222-862:ref-06fca8e7b8af2310",
         "node_type": "reference",
-        "title": "https://github.com/fractalsynapse/scaffold",
         "parent": "node:doc-20261222-862:paragraph-13db55207e26150a",
         "char_range": [
           465,
@@ -2584,19 +1999,10 @@
       },
       "target": {
         "doc_id": "",
-        "source": "https://github.com/fractalsynapse/scaffold",
         "node_id": "external:d19963469c761453",
         "node_type": "external",
-        "title": "https://github.com/fractalsynapse/scaffold"
+        "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-862:doclang:664c61e03436:doclang@0.11",
-        "parser_version": "doclang@0.11",
-        "source": "fractalsynapse-projects-1/docs/agent-guidance-migration.md",
-        "adapter": "doclang"
-      },
-      "excerpt": "commit 92cf2d08fa28a7f4383bd34f4500193bcdfdb31a from\n[its canonical repository](https://github.com/fractalsynapse/scaffold).\nImport its twelve self-contained skills into SAIP's existing .dsh/skills location,\npreserving root references and adding no agent-host dependency. Keep the SAIP local-model\nskill as the thirteenth entry. Adapt root links to this di",
-      "excerpt_key": "knowledge/doc-20261222-862/source.md",
       "label": "correct",
       "target_granularity": "external",
       "reason": "Absolute GitHub URL is an external target.",
@@ -2611,7 +2017,6 @@
         "resolution": "external",
         "rule": "external-url",
         "confidence": 1,
-        "target": "https://fractalsynapse.github.io/dsh-chapters/evidence/comparison/",
         "from": "node:doc-20261225-562:ref-e4ae50a74b9c81d4",
         "to": "external:462a20de4d650995",
         "observation_ids": [
@@ -2621,10 +2026,8 @@
       "language": "markdown",
       "source": {
         "doc_id": "doc-20261225-562",
-        "source": "fractalsynapse-projects-0/README.md",
         "node_id": "node:doc-20261225-562:ref-e4ae50a74b9c81d4",
         "node_type": "reference",
-        "title": "https://fractalsynapse.github.io/dsh-chapters/evidence/comparison/",
         "parent": "node:doc-20261225-562:table-cc49762e16d1d075",
         "char_range": [
           12980,
@@ -2633,19 +2036,10 @@
       },
       "target": {
         "doc_id": "",
-        "source": "https://fractalsynapse.github.io/dsh-chapters/evidence/comparison/",
         "node_id": "external:462a20de4d650995",
         "node_type": "external",
-        "title": "https://fractalsynapse.github.io/dsh-chapters/evidence/comparison/"
+        "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261225-562:doclang:2eddc0b9de07:doclang@0.11",
-        "parser_version": "doclang@0.11",
-        "source": "fractalsynapse-projects-0/README.md",
-        "adapter": "doclang"
-      },
-      "excerpt": "",
-      "excerpt_key": "knowledge/doc-20261225-562/source.md",
       "label": "correct",
       "target_granularity": "external",
       "reason": "Absolute URL from the README table is an external target.",
@@ -2660,7 +2054,6 @@
         "resolution": "resolved",
         "rule": "markdown-relative",
         "confidence": 1,
-        "target": "../../../inference/docker-compose.yml",
         "from": "node:doc-20261222-722:ref-2309c1bb3fec0cdf",
         "to": "doc:doc-20261222-958",
         "observation_ids": [
@@ -2670,10 +2063,8 @@
       "language": "markdown",
       "source": {
         "doc_id": "doc-20261222-722",
-        "source": "fractalsynapse-projects-1/.dsh/skills/local-llm/SKILL.md",
         "node_id": "node:doc-20261222-722:ref-2309c1bb3fec0cdf",
         "node_type": "reference",
-        "title": "../../../inference/docker-compose.yml",
         "parent": "node:doc-20261222-722:paragraph-ad590f6510baf64e",
         "char_range": [
           1652,
@@ -2682,20 +2073,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-958",
-        "source": "fractalsynapse-projects-1/inference/docker-compose.yml",
         "node_id": "doc:doc-20261222-958",
         "node_type": "document",
-        "title": "fractalsynapse-projects-1/inference/docker-compose.yml",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-722:doclang:6a85c5c1b539:doclang@0.11",
-        "parser_version": "doclang@0.11",
-        "source": "fractalsynapse-projects-1/.dsh/skills/local-llm/SKILL.md",
-        "adapter": "doclang"
-      },
-      "excerpt": "local output, not committed configuration; regenerate it after relevant profile changes.\nThe [inference stack](../../../inference/docker-compose.yml) records the generate-before-start\ncontract, gateway-to-engine network address, cache volumes, health windows and runtime adapter\nsupport. The [engine image](../../../inference/vllm.Dockerfile) owns sta",
-      "excerpt_key": "knowledge/doc-20261222-722/source.md",
       "label": "correct",
       "target_granularity": "document",
       "reason": "Relative Markdown link `../../../inference/docker-compose.yml` resolves to the corresponding document.",
@@ -2710,7 +2091,6 @@
         "resolution": "resolved",
         "rule": "type-local",
         "confidence": 1,
-        "target": "EngineConfig",
         "from": "node:doc-20261222-212:type-e56024ee74d5cc26",
         "to": "doc:doc-20261222-212",
         "observation_ids": [
@@ -2720,10 +2100,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-212",
-        "source": "fractalsynapse-projects-0/src/engine-core.ts",
         "node_id": "node:doc-20261222-212:type-e56024ee74d5cc26",
         "node_type": "reference",
-        "title": "EngineConfig",
         "parent": "node:doc-20261222-212:sym-6083011bb20cbd07",
         "char_range": [
           23419,
@@ -2732,20 +2110,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-212",
-        "source": "fractalsynapse-projects-0/src/engine-core.ts",
         "node_id": "doc:doc-20261222-212",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/src/engine-core.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-212:code-ast:14c6803a157f:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/src/engine-core.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "istant messages`,\n  }\n}\n\n/** Workspace-relative chapter path for a reserved number. */\nexport const chapterPathFor = (config: EngineConfig, rootSession: string, number: number, title: string): string =>\n  // #69: normalized at the mint. The realm resolves an ABSOLUTE store root to reach the filesystem, but\n  //",
-      "excerpt_key": "knowledge/doc-20261222-212/source.ts",
       "label": "correct",
       "target_granularity": "document",
       "reason": "`EngineConfig` type annotation is defined in the same file; target document is the defining module. Document-level target.",
@@ -2760,8 +2128,6 @@
         "resolution": "resolved",
         "rule": "type-local",
         "confidence": 1,
-        "target": "Ev",
-        "symbol": "Ev",
         "from": "node:doc-20261222-489:type-07f8b1d4e939a13a",
         "to": "node:doc-20261222-489:sym-a797e6dc2343befa",
         "observation_ids": [
@@ -2771,10 +2137,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-489",
-        "source": "fractalsynapse-projects-0/tests/unit/arrival.test.ts",
         "node_id": "node:doc-20261222-489:type-07f8b1d4e939a13a",
         "node_type": "reference",
-        "title": "Ev",
         "parent": "doc:doc-20261222-489",
         "char_range": [
           9584,
@@ -2783,20 +2147,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-489",
-        "source": "fractalsynapse-projects-0/tests/unit/arrival.test.ts",
         "node_id": "node:doc-20261222-489:sym-a797e6dc2343befa",
         "node_type": "interface",
-        "title": "Ev",
         "parent": "doc:doc-20261222-489"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-489:code-ast:1a2b19d08fc4:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/tests/unit/arrival.test.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "   const big = 'retrieved chapter body '.repeat(3000) // well over the 300-tok floor below\n    const events = new Map<number, Ev>([\n      [1, { type: 'user/message', data: { message: { content: [{ type: 'text', text: 'query the store' }] } } }],\n      [2, { type: 'tool/call', data: { callId: 'c-read',",
-      "excerpt_key": "knowledge/doc-20261222-489/source.ts",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "Target interface `Ev` is defined in the same test file and matches the type annotation.",
@@ -2811,8 +2165,6 @@
         "resolution": "resolved",
         "rule": "type-import-binding",
         "confidence": 1,
-        "target": "SessionEventLike",
-        "symbol": "SessionEventLike",
         "from": "node:doc-20261222-257:type-23376c27a5f9762a",
         "to": "node:doc-20261222-266:sym-8022941ebb23bfb3",
         "observation_ids": [
@@ -2822,10 +2174,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-257",
-        "source": "fractalsynapse-projects-0/src/session-rules.ts",
         "node_id": "node:doc-20261222-257:type-23376c27a5f9762a",
         "node_type": "reference",
-        "title": "SessionEventLike",
         "parent": "node:doc-20261222-257:sym-ddbff0544176d2f7",
         "char_range": [
           2956,
@@ -2834,20 +2184,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-266",
-        "source": "fractalsynapse-projects-0/src/types.ts",
         "node_id": "node:doc-20261222-266:sym-8022941ebb23bfb3",
         "node_type": "interface",
-        "title": "SessionEventLike",
         "parent": "doc:doc-20261222-266"
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-257:code-ast:f96eaff29817:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/src/session-rules.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "ot (\u00a715\n *     amendment, \"host-injected context is not conversation\").\n */\nexport function humanRuleMarkers(events: readonly SessionEventLike[], prefix: string): CapturedRule[] {\n  const out: CapturedRule[] = []\n  const seen = new Set<string>()\n  for (const ev of events) {\n    if (ev.type !== 'user/message') conti",
-      "excerpt_key": "knowledge/doc-20261222-257/source.ts",
       "label": "correct",
       "target_granularity": "symbol",
       "reason": "Target interface `SessionEventLike` is imported from `types.ts` and matches the type reference.",
@@ -2862,7 +2202,6 @@
         "resolution": "resolved",
         "rule": "type-import-binding",
         "confidence": 1,
-        "target": "CardSpec",
         "from": "node:doc-20261222-760:type-357de5a43d6a8bf5",
         "to": "doc:doc-20261222-787",
         "observation_ids": [
@@ -2872,10 +2211,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-760",
-        "source": "fractalsynapse-projects-1/cli/src/commands/config-init.ts",
         "node_id": "node:doc-20261222-760:type-357de5a43d6a8bf5",
         "node_type": "reference",
-        "title": "CardSpec",
         "parent": "node:doc-20261222-760:sym-106cb97e2d0b8653",
         "char_range": [
           9825,
@@ -2884,20 +2221,10 @@
       },
       "target": {
         "doc_id": "doc-20261222-787",
-        "source": "fractalsynapse-projects-1/cli/src/ui/card.ts",
         "node_id": "doc:doc-20261222-787",
         "node_type": "document",
-        "title": "fractalsynapse-projects-1/cli/src/ui/card.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-760:code-ast:fbcca75c59e2:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-1/cli/src/commands/config-init.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": " wizard had a private renderer that\n * bypassed capability selection (#106).\n */\nexport function cardSpecFor(item: InitItem): CardSpec {\n  const fields = [\n    { label: 'what', value: item.purpose },\n    { label: 'how', value: item.how },\n    ...(item.scope ? [{ label: 'scoping', value: item.scope }] : []),",
-      "excerpt_key": "knowledge/doc-20261222-760/source.ts",
       "label": "correct",
       "target_granularity": "document",
       "reason": "`CardSpec` is imported from `ui/card.ts`; target document is the defining module. Document-level target.",
@@ -2912,7 +2239,6 @@
         "resolution": "resolved",
         "rule": "type-local",
         "confidence": 1,
-        "target": "EngineSession",
         "from": "node:doc-20261222-212:type-70e9448475c3164a",
         "to": "doc:doc-20261222-212",
         "observation_ids": [
@@ -2922,10 +2248,8 @@
       "language": "typescript",
       "source": {
         "doc_id": "doc-20261222-212",
-        "source": "fractalsynapse-projects-0/src/engine-core.ts",
         "node_id": "node:doc-20261222-212:type-70e9448475c3164a",
         "node_type": "reference",
-        "title": "EngineSession",
         "parent": "node:doc-20261222-212:sym-cef3eae3ff9592cc",
         "char_range": [
           15809,
@@ -2934,25 +2258,16 @@
       },
       "target": {
         "doc_id": "doc-20261222-212",
-        "source": "fractalsynapse-projects-0/src/engine-core.ts",
         "node_id": "doc:doc-20261222-212",
         "node_type": "document",
-        "title": "fractalsynapse-projects-0/src/engine-core.ts",
         "parent": null
       },
-      "observation": {
-        "id": "obs:fractalsynapse-projects:doc-20261222-212:code-ast:14c6803a157f:tree-sitter-wasms@0.1.13",
-        "parser_version": "tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0 (typescript)",
-        "source": "fractalsynapse-projects-0/src/engine-core.ts",
-        "adapter": "code-ast"
-      },
-      "excerpt": "\n  /** Total `compaction/summary` events, ours and theirs. */\n  total: number\n}\n\nexport function summarizeProvenance(session: EngineSession): SummaryProvenance {\n  const acc: SummaryProvenance = { ours: 0, foreign: 0, foreignProviders: [], foreignSeqs: [], total: 0 }\n  for (let seq = 0; seq < session.seq; seq +=",
-      "excerpt_key": "knowledge/doc-20261222-212/source.ts",
       "label": "correct",
       "target_granularity": "document",
       "reason": "`EngineSession` type annotation is defined in the same file; target document is the defining module. Document-level target.",
       "verification": "stored source + target definition"
     }
   ],
-  "prior_evidence_note": "The checked-in live recall evidence (var/docling-smoke/live-recall-eval.json) is for an older snapshot, snap:ce9c5196f380ca64, and evaluated only 4 tests over 2 held-out documents; it is not evidence for this snapshot or for this change."
+  "prior_evidence_note": "The checked-in live recall evidence (var/docling-smoke/live-recall-eval.json) is for an older snapshot, snap:ce9c5196f380ca64, and evaluated only 4 tests over 2 held-out documents; it is not evidence for this snapshot or for this change.",
+  "evidence_note": "Full edge targets, source excerpts and target titles are intentionally omitted from this committed artifact; re-query the immutable snapshot by edge_id/node_id to inspect them. The target strings remain in the snapshot, not in this file."
 }
