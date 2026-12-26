@@ -1,0 +1,83 @@
+{
+  "issue": 555,
+  "snapshotId": "snap:fa6ced24dcf798ad",
+  "previousSnapshotId": "snap:9d6b7e57c7047e7b",
+  "testSetDigest": "fd32b9e0cb4e6d7979ee1c82717d414da7f180f0444ca0a46de67fd97d692f2f",
+  "previousExpandedRun": {
+    "resultId": "recall-my4t4s9d",
+    "snapshotId": "snap:9d6b7e57c7047e7b",
+    "timestamp": "2026-12-26T19:23:26.353Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "distinctDocuments": 6,
+    "testSetDigest": "8b8e082291d325274b29272a7be8d9a91eb1501d80c215686c3e23f8911f359c",
+    "meanFidelity": 0.2172429432773353,
+    "meanTokenOverlap": 0.12084062677257272,
+    "meanCoverage": 0.21944290802649935,
+    "meanHallucinationRate": 0.9522145351917968,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.2021287685311859,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.23235711802348472,
+        "meanCoverage": 0.31246520364167424,
+        "meanHallucinationRate": 0.9234579417746699,
+        "count": 12,
+        "representation": "doclang"
+      }
+    },
+    "heldOutExcludedFromTraining": true,
+    "evidenceValidation": "passed (tools/validate-graph-eval-evidence.mjs exit 0; snapshot snap:9d6b7e57c7047e7b)"
+  },
+  "currentRun": {
+    "resultId": "recall-my4x1ci7",
+    "snapshotId": "snap:fa6ced24dcf798ad",
+    "timestamp": "2026-12-26T21:12:44.431Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "distinctDocuments": 6,
+    "testSetDigest": "fd32b9e0cb4e6d7979ee1c82717d414da7f180f0444ca0a46de67fd97d692f2f",
+    "meanFidelity": 0.23450194693050638,
+    "meanTokenOverlap": 0.15506654656184218,
+    "meanCoverage": 0.23433578089150842,
+    "meanHallucinationRate": 0.9349333382120125,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.21414507146137815,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.25485882239963475,
+        "meanCoverage": 0.34225094937169237,
+        "meanHallucinationRate": 0.8888955478151014,
+        "count": 12,
+        "representation": "doclang"
+      }
+    }
+  },
+  "comparison": {
+    "meanFidelityDelta": 0.017259003653171096,
+    "meanCoverageDelta": 0.014892872865009066,
+    "meanHallucinationDelta": -0.017281196979784252,
+    "autoFidelityDelta": 0.012016302930192263,
+    "graphContextFidelityDelta": 0.02250170437615004,
+    "graphContextCoverageDelta": 0.02978574573001813,
+    "graphContextHallucinationDelta": -0.034562393959568505,
+    "graphContextMinusAutoFidelity": 0.040713750938256604,
+    "graphContextMinusAutoCoverage": 0.21583033696036788,
+    "graphContextMinusAutoHallucination": -0.0920755807938225
+  },
+  "validation": "passed (tools/validate-graph-eval-evidence.mjs exit 0)",
+  "notes": [
+    "Same six-document/24-test held-out set and test-set composition as the expanded #551 run; test-set digest changes because graph-context prompts include the snapshot identity.",
+    "All 24 completion probes succeeded. Graph-context fidelity/coverage increased and hallucination decreased versus the previous expanded run; auto coverage/hallucination were unchanged while auto fidelity moved from 0.20213 to 0.21415."
+  ]
+}

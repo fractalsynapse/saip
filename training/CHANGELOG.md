@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- **Phase 3 graph consumer support (#555).** Graph quality and graph context recognize table row/cell DocLang nodes; recall/evidence validation runs on the Phase 3 snapshot.
 - **Held-out scope-isolation guard (#553).** The training suite now runs `tools/verify-training-scope-isolation.mjs --hermetic`, resolving every shipped engineer strategy selector against fabricated evaluation-role members and failing on any evaluation key.
 - **Training scopes honor held-out collections (#551).** Wide data scopes and libraries resolve no keys from evaluation collections; the expanded held-out recall evaluation runs against the larger six-document set.
 - **Graph quality counts member-resolved calls (#549).** `resolved_member_calls` reports calls resolved through receiver/member rules, and graph context continues to expose symbol/rule/resolution for member edges.

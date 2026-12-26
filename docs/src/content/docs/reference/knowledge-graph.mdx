@@ -24,8 +24,9 @@ links and missing imported symbols are recorded as named diagnostics rather than
 The shared schema (`@saip/shared/knowledge-graph`) defines one node/edge contract used by both
 document and code adapters:
 
-- **DocLang adapter** projects headings, text/list paragraphs, tables, formulas, pictures/figures,
-  stored assets and `href` references.
+- **DocLang adapter** projects headings, text/list paragraphs, tables and their structured rows/cells,
+  display and inline formulas, labelled equation references, citation reference entries and in-text
+  citation occurrences, pictures/figures, stored assets and `href` references.
 - **Code AST adapter** projects code modules/symbols, imports, references, call references, type
   references, normalized comments, assets and intra-document edges from the stored AST structure. Calls are extracted for
   TypeScript/JavaScript, Python, Elixir, Rust and Bash; type references are extracted for
@@ -67,9 +68,36 @@ bindings through arrival, removal and tombstone handling.
 
 External targets use canonical identities: `npm:` for TypeScript/JavaScript package imports
 (including Node builtins), `python:` for Python package targets when classified external, `url:` for
-external URLs, and `cargo:` for Rust crate targets. Existing external edges therefore keep a real
-target node instead of an opaque `external:<hash>` placeholder; unresolved/ambiguous links produce no
-external placeholder node at all.
+external URLs, `cargo:` for Rust crate targets, `arxiv:` for arXiv identifiers and `doi:` for DOI
+identifiers. Existing external edges therefore keep a real target node instead of an opaque
+`external:<hash>` placeholder; unresolved/ambiguous links produce no external placeholder node at all.
+
+
+### DocLang citations, equations and table structure (#555)
+
+The DocLang adapter keeps cross-document resolution and gating in the unified builder:
+
+- **Citations.** A `References`/`Bibliography` section becomes `reference` nodes with
+  `attributes.role: "reference-entry"`, `entry_index`, `text`, parsed `identifiers` and canonical
+  `targets`. In-text citations (`Author et al., year`, `Author and Author, year`, numeric `[n]`
+  markers when reference labels are numeric, and ranges) become `reference` nodes with
+  `attributes.role: "citation-occurrence"`. When a citation matches exactly one reference entry and
+  that entry carries exactly one canonical identifier (arXiv ID, DOI or URL), the adapter emits a
+  `citation` link and the builder publishes a `cites` edge to the canonical `arxiv:`, `doi:` or
+  `url:` external node. Unmatched (`citation_unmatched`), missing-identifier
+  (`citation_identifier_missing`) and ambiguous (`ambiguous_citation`) outcomes stay on the
+  diagnostic and pending-link path with source node, range, rule and candidates; no edge is published.
+- **Equations.** Top-level DocLang formulas are display formulas (`attributes.display: true`,
+  `inline: false`); formulas nested in text/list/table content are inline (`display: false`,
+  `inline: true`). Explicit labels from `\tag{…}`, `\label{…}`, attributes or nested `<label>` nodes
+  are recorded on the formula node. `Eq.`/`Equation`/`Eqs.` references (including numeric ranges)
+  resolve to a uniquely labelled display formula as a `references` link/edge with rule
+  `equation-label`; unmatched or ambiguous labels produce `equation_label_not_found` /
+  `ambiguous_equation_reference` diagnostics and pending links.
+- **Tables.** Each DocLang table also projects `table_row` and `table_cell` nodes with containment
+  edges table → row → cell. Cells carry `row`, `column`, `marker`, `header`, `continuation`/`empty`
+  and text attributes; `lcel`/`ucel`/`srow` structures in real DocLang stay addressable instead of
+  being flattened into one table string.
 
 ### Module and export index (#547)
 
@@ -206,10 +234,13 @@ re-evaluate the same two-document held-out set on the rebuilt snapshot. The held
 (#551; sources in `docs/reports/2026-12-26-heldout-recall-expansion-sources.json`, scope evidence
 in `docs/reports/2026-12-26-heldout-recall-expansion-scope-verification.json`) adds four new
 DocLang-backed documents to `engineer-knowledge-eval` and evaluates 24 tests over six held-out
-documents on `snap:9d6b7e57c7047e7b`, while training collections and scopes exclude them. The
-permanent scope-isolation guard is `tools/verify-training-scope-isolation.mjs` (`--hermetic` for CI,
-default live) and runs inside the training test suite; the invariant and how to extend its selector
-list are recorded in the Phase 2 report.
+documents, while training collections and scopes exclude them. Phase 3 citation, equation and table
+semantics, the snapshot accounting and the held-out rerun are recorded in
+`docs/reports/2026-12-26-graph-precision-phase3-doclang-semantics.md` with baseline and recall
+comparison artifacts. The permanent scope-isolation guard is
+`tools/verify-training-scope-isolation.mjs` (`--hermetic` for CI, default live) and runs inside the
+training test suite; the invariant and how to extend its selector list are recorded in the Phase 2
+report.
 
 ## Graph-aware evaluation
 
