@@ -16,7 +16,8 @@ The deployment's `saip.yaml` owns the collections these definitions reference:
 
 | Collection | Kind | Used by |
 |------------|------|---------|
-| `engineer-knowledge` | knowledge | knowledge leg |
+| `machine-learning` | knowledge | knowledge leg (merged arxiv searches and uploads) |
+| `fractalsynapse-projects` | knowledge | knowledge leg (project repositories) |
 | `engineer-sessions` | sessions | behavior and preference legs |
 | `engineer-feedback` | feedback | behavior and preference legs; both review tasks |
 | `engineer-knowledge-eval` | knowledge (evaluation) | `engineer-knowledge-suite` |
