@@ -13,6 +13,8 @@ export type KnowledgeNodeType =
   | 'paragraph'
   | 'code'
   | 'table'
+  | 'table_row'
+  | 'table_cell'
   | 'formula'
   | 'figure'
   | 'page'
@@ -95,6 +97,8 @@ export interface KnowledgeGraphLink {
   syntax?: string
   /** True for a member-access call whose receiver has no simple path (#549). */
   member?: boolean
+  /** Candidate targets retained for an ambiguous adapter-level link (for example citations). */
+  candidates?: string[]
   char_range?: [number, number]
 }
 
@@ -121,6 +125,7 @@ export interface KnowledgeGraphDiagnostic {
     names?: string[]
     member?: boolean
     id?: string
+    candidates?: string[]
     char_range?: [number, number]
   }
   rule?: string

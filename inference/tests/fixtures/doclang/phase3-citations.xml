@@ -1,0 +1,121 @@
+<!-- Phase 3 citation fixture: real DocLang excerpts from doc-20261222-002 (2602.15056v1) and doc-20261222-001 (2602.07590v1). Matched, missing-identifier and unmatched citations are preserved from the stored XML. -->
+<doclang version="0.11">
+<heading level="2">
+    <location value="60"/>
+    <location value="257"/>
+    <location value="130"/>
+    <location value="264"/>
+    1 Introduction
+  </heading>
+<text>
+    <location value="59"/>
+    <location value="281"/>
+    <location value="452"/>
+    <location value="329"/>
+    The Copernicus Atmosphere Monitoring Service (CAMS) global atmospheric composition (AC) reanalysis (EAC4) (Inness et al., 2019) assimilates multiple satellite retrievals of aerosol optical depth, ozone, and nitrogen dioxide, as well as total column carbon monoxide (TCCO) from the MOPITT instrument (Deeter et al., 2003), which serves as the only observational CO data source in the system. EAC4 spans the period from 2003 to near present and has been widely used for the analysis of AC anomalies and long-term trends. The termination of MOPITT operations in January 2025 led to a substantial shift in CO fields in the subsequent EAC4 reanalysis, preventing its direct use for diagnosing TCCO anomalies in 2025.
+  </text>
+<text>
+    <location value="59"/>
+    <location value="373"/>
+    <location value="453"/>
+    <location value="428"/>
+    Recent studies have demonstrated the potential of machine learning to correct systematic biases in atmospheric and chemistry-climate model outputs by learning nonlinear relationships between model simulations and observational or reanalysis data (Lary et al., 2009; Zhang et al., 2024). Such approaches have been applied to improve simulations of ozone, aerosols, and air-quality fields, as well as to reduce biases in satellite retrievals (Ni et al., 2026; Liu et al., 2025; Kim, 2024). Here, we assess the ability of the ML approach to reproduce EAC4 TCCO trends and annual anomalies. This study represents a first step toward emulating AC data assimilation with machine learning, with the potential of broader applicability to improve the continuity and robustness of long-term atmospheric composition datasets in the presence of observational gaps.
+  </text>
+<list>
+    <ldiv>
+      <marker>•</marker>
+    </ldiv>
+    <location value="83"/>
+    <location value="407"/>
+    <location value="175"/>
+    <location value="413"/>
+    Linear Regression (LR)
+    <ldiv>
+      <marker>•</marker>
+    </ldiv>
+    <location value="83"/>
+    <location value="417"/>
+    <location value="236"/>
+    <location value="424"/>
+    Gradient Boosting (GB) (Friedman, 2001)
+    <ldiv>
+      <marker>•</marker>
+    </ldiv>
+    <location value="83"/>
+    <location value="428"/>
+    <location value="221"/>
+    <location value="434"/>
+    Random Forest (RF) (Breiman, 2001)
+    <ldiv>
+      <marker>•</marker>
+    </ldiv>
+    <location value="83"/>
+    <location value="439"/>
+    <location value="300"/>
+    <location value="445"/>
+    A feedforward Neural Network (NN) (Rumelhart et al., 1986)
+  </list>
+<text>
+    <location value="51"/>
+    <location value="380"/>
+    <location value="476"/>
+    <location value="452"/>
+    Despite the advances in rock joint trace segmentation using supervised ML, existing models are primarily trained on limited, case-specific datasets, hindering their broader applicability. The Rockbench repository (Lato et al., 2013) provides 3D point cloud representations of rock masses, but its use in the literature has been limited to methodological studies, and it does not constitute a curated, large-scale dataset for supervised rock joint mapping. There is no open access, large-scale curated database dedicated to rock joint mapping, as seen in other domains, such as COCO Stuff for general pixel-level annotated images (Caesar et al., 2016), Cityscapes (Cordts et al., 2016), ADE20K (Zhou et al., 2017, 2019), and Pascal VOC (Everingham et al., 2009). Datasets that are more closely related to rock engineering, such as FIND for maps of cracks from bridge and road images (Zhou et al., 2022) and Digital Rocks Portal for porous microstructure images (Prodanović et al., 2023), address fracture-related features but at different scales and for different applications..
+  </text>
+<heading level="2">
+    <location value="60"/>
+    <location value="337"/>
+    <location value="107"/>
+    <location value="345"/>
+    References
+  </heading>
+<text>
+    <location value="60"/>
+    <location value="350"/>
+    <location value="279"/>
+    <location value="356"/>
+    Breiman, L.: Random forests, Machine Learning, 45, 5-32, 2001.
+  </text>
+<text>
+    <location value="60"/>
+    <location value="360"/>
+    <location value="453"/>
+    <location value="387"/>
+    Deeter, M. N., Emmons, L. K., Francis, G. L., Edwards, D. P., Gille, J. C., Warner, J. X., Khattatov, B., Ziskin, D., Lamarque, J.-F., Ho, S.-P., Mao, D., Chen, J., and Drummond, J. R.: Operational carbon monoxide retrieval algorithm and selected results for the MOPITT instrument, Journal of Geophysical Research: Atmospheres, 108, 4399, https://doi.org/10.1029/2002JD003186, 2003.
+  </text>
+<text>
+    <location value="60"/>
+    <location value="422"/>
+    <location value="453"/>
+    <location value="436"/>
+    Friedman, J. H.: Greedy function approximation: a gradient boosting machine, Annals of statistics, 29, 1189-1232, 2001.
+  </text>
+<text>
+    <location value="60"/>
+    <location value="439"/>
+    <location value="453"/>
+    <location value="467"/>
+    Inness, A., Ades, M., Agustí-Parnareda, A., Barré, J., Benedictow, A., Blechschmidt, A.-M., Domingues, A., Engelen, R., Eskes, H., Flemming, J., Huijnen, V., Jones, L., Kipling, Z., Massart, S., Parrington, M., Peuch, V.-H., Razinger, M., Remy, S., Schulz, M., Suttie, M., and Thépaut, J.-N.: The CAMS reanalysis of atmospheric composition, Atmospheric Chemistry and Physics, 19, 3515-3556, https://doi.org/10.5194/acp-19-3515-2019, 2019.
+  </text>
+<text>
+    <location value="60"/>
+    <location value="102"/>
+    <location value="453"/>
+    <location value="123"/>
+    Lary, D. J., Remer, L. A., MacNeill, D., Roscoe, B., and Paradise, S.: Machine Learning and Bias Correction of MODIS Aerosol Optical Depth, IEEE Geoscience and Remote Sensing Letters, 6, 694-698, https://doi.org/ 10.1109/LGRS.2009.2023605, 2009.
+  </text>
+<text>
+    <location value="60"/>
+    <location value="174"/>
+    <location value="453"/>
+    <location value="187"/>
+    Rumelhart, D. E., Hinton, G. E., and Williams, R. J.: Learning representations by back-propagating errors, Nature, 323, 533-536, 1986.
+  </text>
+<text>
+    <location value="60"/>
+    <location value="190"/>
+    <location value="453"/>
+    <location value="211"/>
+    Zhang, S., Harrop, B. E., Leung, L. R., Charalampopoulos, A., Sorensen, B. B., Xu, W., and Sapsis, T.: A Machine Learning Bias Correction of Large-Scale Environment of High-Impact Weather Systems in E3SM Atmosphere Model, Journal of Advances in Modeling Earth Systems, 16, https://doi.org/10.1029/2023MS004138, 2024.
+  </text>
+</doclang>

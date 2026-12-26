@@ -1,0 +1,409 @@
+<!-- Phase 3 table fixture: real DocLang tables from doc-20261222-1335 (2603.07655v1), including header cells, merged cells and a spanning srow. -->
+<doclang version="0.11">
+<table>
+    <location value="62"/>
+    <location value="81"/>
+    <location value="457"/>
+    <location value="316"/>
+    <caption>
+      <location value="61"/>
+      <location value="44"/>
+      <location value="452"/>
+      <location value="76"/>
+      Table 1: Machine learning method families for PDE solving: core principles, computational complexity, and data scaling. Complexity reflects the typical computational cost per forward evaluation; actual performance depends on problem-specific factors including resolution, dimensionality, and architecture choices.
+    </caption>
+    <ched/>
+    Method Family
+    <ched/>
+    Core Principle
+    <ched/>
+    Complexity
+    <ched/>
+    Data Needs
+    <nl/>
+    <fcel/>
+    Pure Data-Driven Surrogates
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <nl/>
+    <fcel/>
+    Generic Deep Surrogates (CNNs, MLPs, U-Nets, RNNs)
+    <fcel/>
+    Black-box regression from inputs to solution fields
+    <fcel/>
+    O(N)-O(N2)
+    <fcel/>
+    High
+    <nl/>
+    <fcel/>
+    Graph Neural Networks
+    <fcel/>
+    Message passing on meshes and point clouds
+    <fcel/>
+    O(|V|+|E|)
+    <fcel/>
+    Moderate
+    <nl/>
+    <fcel/>
+    Transformers
+    <fcel/>
+    Global attention over spatial tokens
+    <fcel/>
+    O(N2); O(N log N) with efficient attention
+    <fcel/>
+    High
+    <nl/>
+    <fcel/>
+    Generative Models
+    <fcel/>
+    Probabilistic distribution over solutions
+    <fcel/>
+    Problem-dependent
+    <fcel/>
+    Moderate
+    <nl/>
+    <fcel/>
+    Physics-Embedded Methods
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <nl/>
+    <fcel/>
+    Physics-Informed NNs
+    <fcel/>
+    PDE residual enforced in loss function
+    <fcel/>
+    O(N pts · P)
+    <fcel/>
+    Minimal
+    <nl/>
+    <fcel/>
+    Neural Operators
+    <fcel/>
+    Function-to-function operator maps
+    <fcel/>
+    O(N log N)-O(N2)
+    <fcel/>
+    Moderate-High
+    <nl/>
+    <fcel/>
+    Hybrid Methods
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <nl/>
+    <fcel/>
+    ML-Solver Coupling
+    <fcel/>
+    Learned components embedded in classical solvers
+    <fcel/>
+    Varies
+    <fcel/>
+    Moderate
+    <nl/>
+    <fcel/>
+    Neural Differential Equations
+    <fcel/>
+    Continuous-time learned dynamics via neural ODE Nonlinear dynamics lifted to linear latent space
+    <fcel/>
+    O(T · P) (adjoint)
+    <fcel/>
+    Low-Moderate Moderate
+    <nl/>
+    <fcel/>
+    Koopman / EDMD
+    <lcel/>
+    <fcel/>
+    O(m3) (online)
+    <fcel/>
+    Moderate
+    <nl/>
+  </table>
+<table>
+    <location value="62"/>
+    <location value="62"/>
+    <location value="447"/>
+    <location value="436"/>
+    <ched/>
+    Method
+    <ched/>
+    Architecture
+    <ched/>
+    Complexity
+    <ched/>
+    UQ
+    <ched/>
+    Multiscale
+    <ched/>
+    Nonlin.
+    <ched/>
+    Inference
+    <ched/>
+    Accuracy
+    <ched/>
+    Notes
+    <nl/>
+    <fcel/>
+    Fourier Trans.
+    <fcel/>
+    Structal attention
+    <fcel/>
+    O(k·d2)
+    <fcel/>
+    Not native
+    <fcel/>
+    Good
+    <fcel/>
+    Good
+    <fcel/>
+    Medium
+    <fcel/>
+    10-2-10-1
+    <fcel/>
+    Mode truncation
+    <nl/>
+    <fcel/>
+    Factorized
+    <fcel/>
+    Axial attention
+    <fcel/>
+    O(N4/3)
+    <fcel/>
+    Not native
+    <fcel/>
+    Good
+    <fcel/>
+    Good
+    <fcel/>
+    Medium
+    <fcel/>
+    10-2-10-1
+    <fcel/>
+    3D tractable
+    <nl/>
+    <fcel/>
+    Operator Trans.
+    <fcel/>
+    Cross-attention
+    <fcel/>
+    O(Ns·Nq)
+    <fcel/>
+    Not native
+    <fcel/>
+    Good
+    <fcel/>
+    Good
+    <fcel/>
+    Medium
+    <fcel/>
+    10-2-10-1
+    <fcel/>
+    Mesh-free output
+    <nl/>
+    <srow/>
+    Generative Models
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <nl/>
+    <fcel/>
+    Diffusion
+    <fcel/>
+    Score-based
+    <fcel/>
+    O(T·N)
+    <fcel/>
+    Native
+    <fcel/>
+    Limited
+    <fcel/>
+    Stochastic
+    <fcel/>
+    Slow
+    <fcel/>
+    10-2-10-1
+    <fcel/>
+    Full distributions
+    <nl/>
+    <fcel/>
+    VAE
+    <fcel/>
+    Lateent encoding
+    <fcel/>
+    O(d2z)
+    <fcel/>
+    Native
+    <fcel/>
+    Good
+    <fcel/>
+    Moderate
+    <fcel/>
+    Fast
+    <fcel/>
+    10-2-10-1
+    <fcel/>
+    Fast sampling
+    <nl/>
+    <fcel/>
+    Flow
+    <fcel/>
+    Inventible
+    <fcel/>
+    O(L·N)
+    <fcel/>
+    Native
+    <fcel/>
+    Limited
+    <fcel/>
+    Good
+    <fcel/>
+    Medium
+    <fcel/>
+    10-2-10-1
+    <fcel/>
+    Exact likelihood
+    <nl/>
+    <fcel/>
+    BNN
+    <fcel/>
+    Posterior
+    <fcel/>
+    O(S·N·P)
+    <fcel/>
+    Native
+    <fcel/>
+    Moderate
+    <fcel/>
+    Good
+    <fcel/>
+    Slow
+    <fcel/>
+    10-2-10-1
+    <fcel/>
+    Epistemic UQ
+    <nl/>
+    <srow/>
+    Hybrid Methods
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <nl/>
+    <fcel/>
+    Neural-FEM
+    <fcel/>
+    FEM+NN
+    <fcel/>
+    Varies
+    <fcel/>
+    Limited
+    <fcel/>
+    Very
+    <fcel/>
+    Good
+    <fcel/>
+    Medium
+    <fcel/>
+    10-4-10-2
+    <fcel/>
+    Conservation exact
+    <nl/>
+    <fcel/>
+    PEDS
+    <fcel/>
+    LF solver + NN
+    <fcel/>
+    O(NLF+P)
+    <fcel/>
+    Limited
+    <fcel/>
+    Good
+    <fcel/>
+    Moderate
+    <fcel/>
+    Fast
+    <fcel/>
+    10-3-10-1
+    <fcel/>
+    10-100× data efficient
+    <nl/>
+    <fcel/>
+    DeePoly
+    <fcel/>
+    NN+ polynomial
+    <fcel/>
+    O(P+pd)
+    <fcel/>
+    No
+    <fcel/>
+    Good
+    <fcel/>
+    Moderate
+    <fcel/>
+    Fast
+    <fcel/>
+    10-10-10-4†
+    <fcel/>
+    Smooth problems only
+    <nl/>
+    <fcel/>
+    Random Features
+    <fcel/>
+    Fixed basis
+    <fcel/>
+    O(M·N)
+    <fcel/>
+    Limited
+    <fcel/>
+    Moderate
+    <fcel/>
+    Linear
+    <fcel/>
+    Fast
+    <fcel/>
+    10-3-10-2
+    <fcel/>
+    Convex, stable
+    <nl/>
+    <fcel/>
+    Neural Precon.
+    <fcel/>
+    Learned inverse
+    <fcel/>
+    O(N·P)
+    <fcel/>
+    No
+    <fcel/>
+    Good
+    <fcel/>
+    Linear
+    <fcel/>
+    Fast
+    <fcel/>
+    N/A
+    <fcel/>
+    Accelerates solvers
+    <nl/>
+    <fcel/>
+    Meta-Learning
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <lcel/>
+    <nl/>
+  </table>
+</doclang>
