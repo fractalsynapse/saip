@@ -16,6 +16,7 @@ describe('saip docs command', () => {
     await ctx.plugin(docsPlugin as any)
     const spec = ctx.commandRegistry!.get('docs')
     expect(spec).toMatchObject({ name: 'docs', positional: '<action>' })
+    expect(spec?.positionalDescription).toContain('repair')
     const flags = (spec?.options ?? []).map((option) => option.flag)
     expect(flags).toEqual(expect.arrayContaining([
       '--comparison <path>', '--batch-size <n>', '--dry-run', '--provider <name>', '--rebuild',
@@ -42,6 +43,7 @@ describe('saip docs command', () => {
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).toContain('saip docs')
     expect(result.stdout).toContain('process, status, backfill-structure or')
+    expect(result.stdout).toContain('repair')
     expect(result.stdout).toContain('--batch-size')
     expect(result.stdout).toContain('--status')
   })

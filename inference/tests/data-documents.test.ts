@@ -424,7 +424,7 @@ describe('Data API documents — binary uploads and rejections (#422)', () => {
     expect(index === undefined || Object.keys(JSON.parse(index).documents).length === 0).toBe(true)
   })
 
-  it('records an oversized upload as a metadata-only rejection', async () => {
+  it('retains an oversized upload rejection for local repair', async () => {
     const { app, storage } = await boot()
     const huge = new Uint8Array(50 * 1024 * 1024 + 1)
     const form = new FormData()
@@ -441,9 +441,11 @@ describe('Data API documents — binary uploads and rejections (#422)', () => {
       manifest_key: expect.stringContaining('knowledge/_rejected/'),
     })
     const manifest = JSON.parse((await storage.get(body.error.rejection.manifest_key))!)
-    expect(manifest).toMatchObject({ bytes_retained: false, error: { code: 'too_large' } })
-    expect(manifest.source_key).toBeUndefined()
-    expect(body.error.rejection.source_key).toBeUndefined()
+    expect(manifest).toMatchObject({ bytes_retained: true, error: { code: 'too_large' } })
+    expect(manifest.source_key).toContain('/source.pdf')
+    expect(body.error.rejection.source_key).toBe(manifest.source_key)
+    const retained = await storage.getBytes(manifest.source_key)
+    expect(retained?.byteLength).toBe(huge.byteLength)
   })
 
   it('preserves license and upload origin on the knowledge manifest', async () => {

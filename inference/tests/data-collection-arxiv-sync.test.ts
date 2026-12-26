@@ -53,6 +53,20 @@ collections:
             max_results: 5
 `
 
+const ARXIV_LIMITED_FULLTEXT_COLLECTION_YAML = `
+collections:
+  - name: arxiv-knowledge
+    kind: knowledge
+    sources:
+      - type: arxiv
+        searches:
+          - query: parameter-efficient fine-tuning
+            categories: [cs.CL, cs.LG]
+            max_results: 5
+            max_file_bytes: 100
+            full_text: true
+`
+
 const ARXIV_FULLTEXT_COLLECTION_YAML = `
 collections:
   - name: arxiv-knowledge
@@ -201,6 +215,60 @@ describe('arxiv collection sync', () => {
     expect(secondReport).toMatchObject({ ingested: 0, duplicates: 1, failed: 0 })
     expect(secondReport.sources[0].searches[0]).toMatchObject({ fetched: 1, ingested: 0, duplicates: 1 })
     expect(secondFetch.mock.calls).toHaveLength(1)
+  })
+
+  it('retains an over-limit full-text PDF rejection for local repair with a rejection key', async () => {
+    const storage = new MemoryStorage()
+    const { app } = await bootAuthed({ configPath: configWithArxivCollection(ARXIV_LIMITED_FULLTEXT_COLLECTION_YAML), storage, env: doclingEnv })
+    const pdf = readFileSync(new URL('./fixtures/sample.pdf', import.meta.url))
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(atomResponse(ATOM_SECOND))
+      .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength) })
+    for (const response of doclingChain()) fetchMock.mockResolvedValueOnce(response)
+    globalThis.fetch = fetchMock as any
+
+    const res = await app.request('/v1/data/collections/arxiv-knowledge/sync', { method: 'POST' })
+    expect(res.status).toBe(200)
+    const report = await res.json()
+    expect(report).toMatchObject({ collection: 'arxiv-knowledge', ingested: 1, failed: 1 })
+    expect(report.sources[0].searches[0].errors[0]).toMatchObject({
+      code: 'pdf_too_large',
+      source: 'arxiv-knowledge-0/2402.00001v1.pdf',
+      rejection_key: expect.stringContaining('knowledge/_rejected/'),
+    })
+    const index = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    expect(Object.values(index.documents)).toHaveLength(1)
+    expect(Object.values(index.documents)[0]).toMatchObject({ source: 'arxiv-knowledge-0/2402.00001v1.md', ext: '.md' })
+    const keys = (await storage.list('knowledge/_rejected/')).filter((key) => key.endsWith('/manifest.json'))
+    expect(keys).toHaveLength(1)
+    const rejection = JSON.parse((await storage.get(keys[0]))!)
+    expect(rejection).toMatchObject({
+      source: 'arxiv-knowledge-0/2402.00001v1.pdf',
+      collection: 'arxiv-knowledge',
+      origin: 'source',
+      bytes_retained: true,
+      error: { code: 'pdf_too_large' },
+    })
+    expect(rejection.tags).toContain('fulltext:pdf')
+    expect(Buffer.from(await storage.getBytes(rejection.source_key)!).equals(pdf)).toBe(true)
+
+    for (const response of doclingChain()) fetchMock.mockResolvedValueOnce(response)
+    const callsBeforeRepair = fetchMock.mock.calls.length
+    const repair = await app.request('/v1/data/collections/arxiv-knowledge/repair', { method: 'POST' })
+    expect(repair.status).toBe(200)
+    const repairReport = await repair.json()
+    expect(repairReport.rejected).toMatchObject({ repaired: 1, failed: 0 })
+    expect(fetchMock.mock.calls.slice(callsBeforeRepair).every(([url]) => String(url).startsWith('http://docling.test:5001'))).toBe(true)
+    const repairedIndex = JSON.parse((await storage.get('knowledge/_index.json'))!)
+    const repairedDocs = Object.values(repairedIndex.documents) as any[]
+    expect(repairedDocs).toHaveLength(1)
+    expect(repairedDocs[0]).toMatchObject({
+      source: 'arxiv-knowledge-0/2402.00001v1.pdf',
+      ext: '.pdf',
+      processed_by: 'pdf-docling-processor+docling-markdown-formatter',
+    })
+    expect(repairedDocs[0].tags).toContain('fulltext:pdf')
+    expect(await storage.get('knowledge/_rejected/' + String(rejection.source_key).split('/')[2] + '/source.pdf')).toBeUndefined()
   })
 
   it('resets a saved search cursor when full_text changes', async () => {
