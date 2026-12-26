@@ -648,7 +648,7 @@ collections:
         url: https://github.com/fractalsynapse/saip.git
         ref: main
         max_files: 2000
-        max_file_bytes: 1048576
+        max_file_bytes: 52428800
       - type: arxiv
         searches:
           - query: parameter-efficient fine-tuning
@@ -744,7 +744,7 @@ them through the same document processors as uploads. The default selection incl
 | `url` | `string` | Yes | Public HTTPS repository URL. Credentials, SSH and local paths are refused. |
 | `ref` | `string` | No | Branch or tag to clone. Omitted uses the remote's default branch. The resolved commit is recorded in sync state. |
 | `max_files` | `positive integer` | No | Maximum number of files ingested from this source; remaining files are recorded as skipped. |
-| `max_file_bytes` | `positive integer` | No | Per-file size ceiling in bytes; larger files are recorded as skipped. |
+| `max_file_bytes` | `positive integer` | No | Per-file size ceiling in bytes; defaults to 50 MiB; larger files are recorded as skipped. |
 
 Repeated syncs are idempotent by content hash: an unchanged document adds no new storage and is
 reported as a duplicate. Each sync writes per-source state under

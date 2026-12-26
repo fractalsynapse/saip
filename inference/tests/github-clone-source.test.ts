@@ -118,6 +118,22 @@ describe('GitHub clone ingestion source — basic cloning', () => {
     rmSync(repoDir, { recursive: true, force: true })
   })
 
+  it('includes files above the former 10 MB default under the 50 MB default', async () => {
+    const repoDir = mkdtempSync(join(tmpdir(), 'saip-test-repo-'))
+    try {
+      execSync('git init -b main', { cwd: repoDir, stdio: 'pipe' })
+      execSync('git config user.email "test@test.com"', { cwd: repoDir, stdio: 'pipe' })
+      execSync('git config user.name "Test"', { cwd: repoDir, stdio: 'pipe' })
+      writeFileSync(join(repoDir, 'book.txt'), 'x'.repeat(10 * 1024 * 1024 + 1))
+      execSync('git add -A && git commit -m "large book"', { cwd: repoDir, stdio: 'pipe' })
+      const batch = await githubCloneSource.poll!({ url: repoDir, name: 'default-size-repo' })
+      expect(batch.documents.map((d) => d.source)).toContain('default-size-repo/book.txt')
+      expect(batch.skipped).toBeUndefined()
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true })
+    }
+  })
+
   it('skips files exceeding maxFileSize', async () => {
     const largeContent = 'x'.repeat(200)
     repoDir = createTestRepo({

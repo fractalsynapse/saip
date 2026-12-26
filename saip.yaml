@@ -154,7 +154,7 @@ collections:
         url: "https://github.com/fractalsynapse/saip.git"
         ref: main
         max_files: 1500
-        max_file_bytes: 524288
+        max_file_bytes: 52428800
       - type: arxiv
         searches:
           - query: "large language model continual learning"

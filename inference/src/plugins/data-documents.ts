@@ -326,7 +326,7 @@ interface CollectionSyncReport {
   parse_jobs?: { queued: number; processed: number; parsed: number; noop: number; failed: number }
 }
 
-const MAX_BYTES = 10 * 1024 * 1024 // 10 MB text guard (MVP)
+const MAX_BYTES = 50 * 1024 * 1024 // 50 MB upload guard
 const doclangVersionOf = (xml: string): string | undefined => /<(?:doclang|dclg)\b[^>]*\bversion="([^"]+)"/i.exec(xml)?.[1]
 /** Docling conversions are long-running; the default seconds buckets top out too low. */
 const DOCLING_DURATION_BUCKETS = [1, 5, 15, 30, 60, 120, 300, 600, 1200, 1800] as const
