@@ -265,13 +265,21 @@ recovered (0 still missed, 0 incorrect resolutions)**, 52-edge baseline 46/46. F
 `snap:1dec759ffcc12696` -> `snap:8ae9d757f6add49b` in
 `docs/reports/2026-12-27-graph-precision-phase7-snapshot-deltas.json`.
 
-The semantic benchmark is an automated CI regression: `tools/score-graph-semantic-benchmark.mjs` accepts
-`--graph` and `--ci`, the committed labeled set is rescored against
-`inference/tests/fixtures/graph-semantic-regression.json.gz` on every CI build (`.github/workflows/ci.yml`
-and `inference/tests/graph-semantic-regression.test.ts`), and
-`tools/build-graph-semantic-regression-fixture.mjs` refreshes that projection after each unified-graph
-rebuild. `tools/run-graph-eval.mjs --repeats <n>` reports per-arm mean and spread for repeated live
-recall runs.
+The semantic benchmark is an automated **hermetic** CI regression: the committed corpus
+`inference/tests/fixtures/graph-semantic-regression-corpus.json.gz` carries representative source text
+(all code/config documents) and DocLang XML for the labeled benchmark documents. CI
+(`.github/workflows/ci.yml`, `inference/tests/graph-semantic-regression.test.ts` and
+`tools/run-hermetic-semantic-regression.mjs`) rebuilds the unified graph in-process at test time with the
+current tree-sitter adapters, DocLang adapter and resolver, rescoring the committed labeled set with
+`tools/lib/hermetic-semantic-regression.mjs`. The gate fails on any changed, missing, incorrect or newly
+published target, any regressed gated target, any labeled source document missing from the projection, any
+unresolved/ambiguous published edge, or any noncanonical `npm:`/`python:`/`arxiv:`/`doi:`/`url:` external
+identity. A meta-test deliberately injects resolver regressions and proves the gate catches them.
+`tools/build-graph-semantic-regression-corpus.mjs` only refreshes the committed source inputs when the
+corpus changes; it is not required for correctness and no captured graph snapshot is used.
+`tools/score-graph-semantic-benchmark.mjs --graph`/`--ci` remains available for diagnostic scoring of an
+existing graph, and `tools/run-graph-eval.mjs --repeats <n>` reports per-arm mean and spread for repeated
+live recall runs.
 
 The Phase 4 evidence and the 52-edge baseline rescore are in
 `docs/reports/2026-12-27-graph-precision-phase4-return-type-module-resolution.md`,
