@@ -20,6 +20,8 @@ describe('saip docs command', () => {
     const flags = (spec?.options ?? []).map((option) => option.flag)
     expect(flags).toEqual(expect.arrayContaining([
       '--comparison <path>', '--batch-size <n>', '--dry-run', '--provider <name>', '--rebuild',
+      '--prune', '--apply', '--keep-snapshots <n>', '--tombstone-age-days <n>',
+      '--node <id>', '--neighbors <id>', '--subgraph <id>', '--direction <both|in|out>', '--limit <n>', '--depth <n>', '--edge-types <csv>',
     ]))
     expect(spec?.allowUnknownOptions).toBe(true)
   })
@@ -46,5 +48,7 @@ describe('saip docs command', () => {
     expect(result.stdout).toContain('repair')
     expect(result.stdout).toContain('--batch-size')
     expect(result.stdout).toContain('--status')
+    expect(result.stdout).toContain('--prune')
+    expect(result.stdout).toContain('--subgraph')
   })
 })

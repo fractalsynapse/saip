@@ -12,7 +12,7 @@
  * that become resolved when new targets arrive, and writes a new immutable
  * snapshot only when graph content changes.
  */
-import { diagnosticLinkResolution, readStoredKnowledgeGraph, unifiedGraphContentDigest, writeStoredKnowledgeGraph } from '@saip/shared'
+import { diagnosticLinkResolution, markGraphFresh, readGraphFreshness, readStoredKnowledgeGraph, unifiedGraphContentDigest, writeStoredKnowledgeGraph } from '@saip/shared'
 import type { StorageProvider } from '@saip/shared'
 import type {
   GraphTombstone,
@@ -30,6 +30,8 @@ import type { GraphDocumentEntry } from './collection-graph.js'
 export const UNIFIED_GRAPH_CURRENT_KEY = 'graph/unified/current.json'
 export const UNIFIED_GRAPH_SNAPSHOT_PREFIX = 'graph/unified/snapshots/'
 export const UNIFIED_GRAPH_SNAPSHOT_INDEX_KEY = 'graph/unified/snapshots/_index.json'
+export const DEFAULT_GRAPH_SNAPSHOT_RETENTION = 10
+export const DEFAULT_GRAPH_TOMBSTONE_AGE_DAYS = 30
 
 export interface UnifiedGraphSnapshotMeta {
   id: string
@@ -351,5 +353,140 @@ export async function materializeUnifiedKnowledgeGraph(
     }
   }
   await writeStoredKnowledgeGraph(storage, UNIFIED_GRAPH_CURRENT_KEY, graph)
+  await markGraphFresh(storage, { snapshot_id: snapshotId, now })
   return graph
+}
+
+export interface PruneUnifiedKnowledgeGraphOptions {
+  /** Dry-run by default; true writes a compaction snapshot/current graph and deletes retired snapshots. */
+  apply?: boolean
+  /** Number of newest snapshots to retain, always including the current snapshot. */
+  keepSnapshots?: number
+  /** Tombstones retired more than this many days before `now` are removed from the current graph. */
+  tombstoneAgeDays?: number
+  now?: Date
+}
+
+export interface PruneUnifiedKnowledgeGraphReport {
+  apply: boolean
+  dry_run: boolean
+  checked_at: string
+  keep_snapshots: number
+  tombstone_age_days: number
+  current_snapshot_before?: string
+  current_snapshot_after?: string
+  compaction_snapshot?: string
+  tombstones_before: number
+  tombstones_kept: number
+  tombstones_removed: number
+  snapshots_before: number
+  snapshots_kept: string[]
+  snapshots_removed: string[]
+}
+
+function invalidPruneOptions(message: string): Error {
+  return Object.assign(new Error(message), { code: 'invalid_prune_options' })
+}
+
+/**
+ * Snapshot retention + safe tombstone compaction (#561).
+ *
+ * Policy: keep the newest `keepSnapshots` snapshots (default 10), always including the
+ * current snapshot; retire older snapshot objects after the index is updated. Tombstones
+ * older than `tombstoneAgeDays` (default 30) are compacted from the current graph; malformed
+ * timestamps are kept. Compaction writes a new content-addressed snapshot before the old
+ * current snapshot can be retired. Dry-run is the default.
+ */
+export async function pruneUnifiedKnowledgeGraph(
+  storage: StorageProvider,
+  options: PruneUnifiedKnowledgeGraphOptions = {},
+): Promise<PruneUnifiedKnowledgeGraphReport> {
+  const apply = options.apply === true
+  const keepSnapshots = options.keepSnapshots ?? DEFAULT_GRAPH_SNAPSHOT_RETENTION
+  const tombstoneAgeDays = options.tombstoneAgeDays ?? DEFAULT_GRAPH_TOMBSTONE_AGE_DAYS
+  if (!Number.isSafeInteger(keepSnapshots) || keepSnapshots < 1) throw invalidPruneOptions('keepSnapshots must be a positive integer')
+  if (!Number.isFinite(tombstoneAgeDays) || tombstoneAgeDays < 0) throw invalidPruneOptions('tombstoneAgeDays must be a non-negative number')
+  const now = options.now ?? new Date()
+  const nowIso = now.toISOString()
+  const current = await readUnifiedKnowledgeGraph(storage)
+  if (!current) throw Object.assign(new Error('unified graph has not been materialized'), { code: 'graph_not_materialized' })
+  const beforeEntries = await listUnifiedGraphSnapshots(storage)
+  const tombstonesBefore = current.tombstones?.length ?? 0
+  const cutoff = now.getTime() - tombstoneAgeDays * 86_400_000
+  const keptTombstones: NonNullable<KnowledgeGraph['tombstones']> = []
+  let tombstonesRemoved = 0
+  for (const stone of current.tombstones ?? []) {
+    const retiredAt = Date.parse(stone.retired_at)
+    if (Number.isFinite(retiredAt) && retiredAt < cutoff) tombstonesRemoved += 1
+    else keptTombstones.push(stone)
+  }
+
+  let currentSnapshotAfter = current.snapshot_id
+  let compactionSnapshot: string | undefined
+  let graphToWrite: KnowledgeGraph | undefined
+  if (tombstonesRemoved > 0) {
+    const candidate: KnowledgeGraph = { ...current, tombstones: keptTombstones, previous_snapshot_id: current.snapshot_id }
+    const digest = unifiedGraphContentDigest(candidate)
+    compactionSnapshot = `snap:${digest.slice(0, 16)}`
+    currentSnapshotAfter = compactionSnapshot
+    graphToWrite = {
+      ...candidate,
+      generated_at: nowIso,
+      snapshot_id: compactionSnapshot,
+      ...(current.snapshot_id ? { previous_snapshot_id: current.snapshot_id } : {}),
+    }
+  }
+
+  // Hypothetical index includes the compaction snapshot so dry-run retention counts match apply.
+  const entries = [...beforeEntries]
+  if (compactionSnapshot && !entries.some((entry) => entry.id === compactionSnapshot)) {
+    entries.push({
+      id: compactionSnapshot,
+      key: `${UNIFIED_GRAPH_SNAPSHOT_PREFIX}${compactionSnapshot}.json`,
+      generated_at: nowIso,
+      ...(current.snapshot_id ? { previous_snapshot_id: current.snapshot_id } : {}),
+      collections: current.collections,
+      summary: current.summary,
+    })
+  }
+  const currentId = currentSnapshotAfter ?? current.snapshot_id
+  const keep = new Set<string>()
+  if (currentId) keep.add(currentId)
+  const sortedEntries = [...entries].sort((a, b) => b.generated_at.localeCompare(a.generated_at) || b.id.localeCompare(a.id))
+  for (const entry of sortedEntries) {
+    if (keep.size >= keepSnapshots) break
+    keep.add(entry.id)
+  }
+  const removedEntries = entries.filter((entry) => !keep.has(entry.id) && entry.id !== currentId)
+  const finalEntries = entries.filter((entry) => keep.has(entry.id) || entry.id === currentId)
+    .sort((a, b) => a.generated_at.localeCompare(b.generated_at) || a.id.localeCompare(b.id))
+  const report: PruneUnifiedKnowledgeGraphReport = {
+    apply, dry_run: !apply, checked_at: nowIso, keep_snapshots: keepSnapshots, tombstone_age_days: tombstoneAgeDays,
+    ...(current.snapshot_id ? { current_snapshot_before: current.snapshot_id } : {}),
+    ...(currentSnapshotAfter ? { current_snapshot_after: currentSnapshotAfter } : {}),
+    ...(compactionSnapshot ? { compaction_snapshot: compactionSnapshot } : {}),
+    tombstones_before: tombstonesBefore, tombstones_kept: keptTombstones.length, tombstones_removed: tombstonesRemoved,
+    snapshots_before: beforeEntries.length,
+    snapshots_kept: [...keep].sort(),
+    snapshots_removed: removedEntries.map((entry) => entry.id).sort(),
+  }
+  if (!apply) return report
+
+  if (compactionSnapshot && graphToWrite) {
+    await writeStoredKnowledgeGraph(storage, `${UNIFIED_GRAPH_SNAPSHOT_PREFIX}${compactionSnapshot}.json`, graphToWrite)
+  }
+  // Update the index before deleting retired snapshot objects so it never references a missing object.
+  await storage.put(UNIFIED_GRAPH_SNAPSHOT_INDEX_KEY, JSON.stringify({ snapshots: finalEntries }, null, 2))
+  if (compactionSnapshot && graphToWrite) {
+    await writeStoredKnowledgeGraph(storage, UNIFIED_GRAPH_CURRENT_KEY, graphToWrite)
+    try {
+      const freshness = await readGraphFreshness(storage)
+      if (freshness?.status === 'fresh') await markGraphFresh(storage, { snapshot_id: compactionSnapshot, now })
+    } catch { /* an unreadable freshness record is already a consumer-visible stale condition */ }
+  }
+  for (const entry of removedEntries) {
+    if (entry.id === currentId) continue
+    await storage.delete(entry.key)
+  }
+  return report
 }

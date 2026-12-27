@@ -7,7 +7,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { CollectionDefinition, KnowledgeGraph, KnowledgeGraphDiagnostic, KnowledgeGraphEdge, KnowledgeGraphNode, KnowledgeGraphObservation, StorageProvider } from '@saip/shared'
-import { diagnosticLinkResolution, readStoredKnowledgeGraph } from '@saip/shared'
+import { diagnosticLinkResolution, graphFreshnessIsStale, readGraphFreshness, readStoredKnowledgeGraph } from '@saip/shared'
 import { GraphContextError, UNIFIED_GRAPH_TRAINING_KEY } from './unified-graph-context.js'
 
 const SYMBOL_TYPES = new Set(['function', 'class', 'method', 'interface', 'type', 'struct', 'enum', 'const', 'macro', 'module'])
@@ -87,6 +87,16 @@ export async function evaluateGraphQuality(
     throw new GraphContextError('graph_schema_unsupported', `unified graph schema is not supported (version=${String(graph?.version)}, kind=${String(graph?.kind)})`)
   }
   if (!graph.snapshot_id) throw new GraphContextError('graph_snapshot_missing', 'materialized graph has no snapshot_id; rematerialize before evaluation')
+  let freshness: Awaited<ReturnType<typeof readGraphFreshness>>
+  try { freshness = await readGraphFreshness(storage) } catch (error) {
+    throw new GraphContextError('graph_stale', `materialized unified graph freshness state is unreadable: ${error instanceof Error ? error.message : String(error)}`, { snapshot_id: graph.snapshot_id })
+  }
+  if (graphFreshnessIsStale(freshness, graph.snapshot_id)) {
+    const causes = freshness?.causes.map((cause) => `${cause.category}:${cause.reason}`).join(', ') ?? 'unknown'
+    throw new GraphContextError('graph_stale', `materialized unified graph ${graph.snapshot_id} is stale (${causes}); rematerialize before evaluation`, {
+      snapshot_id: graph.snapshot_id, freshness, invalidated_edges: freshness?.invalidated_edges.length ?? 0,
+    })
+  }
   const heldOut = [...new Set(options.heldOutCollections ?? [])].sort()
   const allCollections = [...new Set(graph.collections ?? [])].sort()
   const training = (options.collections?.length ? [...new Set(options.collections)] : allCollections)

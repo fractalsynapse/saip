@@ -21,12 +21,19 @@ import {
 } from '../lib/ingestion-sources.js'
 import {
   applyGraphTableProjection,
+  expandGraphNeighbors,
+  graphFreshnessIsStale,
+  GraphQueryError,
   isTableProjection,
   knowledgeCollectionInputDigest,
+  lookupGraphNode,
   markCollectionDirty,
+  markGraphStale,
   readCollectionInputSnapshot,
   readCollectionRuntimeStatus,
+  readGraphFreshness,
   selectKnowledgeObject,
+  traverseGraphSubgraph,
   updateCollectionInputSnapshot,
   type ArxivCollectionSource,
   type CollectionDefinition,
@@ -36,7 +43,14 @@ import {
   type LibraryDefinition,
   type LibraryIndex,
   type LibraryManifest,
+  type GraphFreshnessState,
+  type GraphInvalidationCategory,
+  type GraphNeighborResult,
+  type GraphQueryOptions,
+  type GraphSubgraphResult,
   type KnowledgeGraph,
+  type KnowledgeGraphNode,
+  type TableProjection,
 } from '@saip/shared'
 import type {
   ChunkerContribution,
@@ -61,8 +75,10 @@ import { gitSourceStaleIds, legacyDocumentIds, referencedAssetKeys } from '../li
 import { collectionGraphKey, rebuildCollectionGraph, type GraphDocumentEntry } from '../lib/collection-graph.js'
 import { ReprocessPreviewError, type ReprocessPreview } from '../lib/reprocess-types.js'
 import {
-  listUnifiedGraphSnapshots, materializeUnifiedKnowledgeGraph, readUnifiedGraphSnapshot,
-  readUnifiedKnowledgeGraph, unifiedGraphQualityMetrics, type UnifiedGraphQualityMetrics, type UnifiedGraphSnapshotMeta,
+  listUnifiedGraphSnapshots, materializeUnifiedKnowledgeGraph, pruneUnifiedKnowledgeGraph, readUnifiedGraphSnapshot,
+  readUnifiedKnowledgeGraph, unifiedGraphQualityMetrics,
+  type PruneUnifiedKnowledgeGraphOptions, type PruneUnifiedKnowledgeGraphReport,
+  type UnifiedGraphQualityMetrics, type UnifiedGraphSnapshotMeta,
 } from '../lib/unified-graph-store.js'
 
 /** Filters a document's index entry against a library's selector clause. */
@@ -225,6 +241,12 @@ interface IngestionBatch {
   index: { documents: Record<string, DocIndexEntry> }
   /** Documents added or modified by this batch, for parse-job submission. */
   changed?: Map<string, 'document_added' | 'document_modified'>
+}
+
+function graphInvalidationCategory(reason: string): GraphInvalidationCategory {
+  if (/parse|reprocess|backfill|structure/.test(reason)) return 'parse'
+  if (/document/.test(reason)) return 'document'
+  return 'collection'
 }
 
 interface ParseRequirement {
@@ -419,6 +441,12 @@ export class DataDocumentsService extends Service {
     this.app.get('/v1/data/graph/snapshots', (c) => this.unifiedGraphSnapshots(c))
     this.app.get('/v1/data/graph/snapshots/:id', (c) => this.unifiedGraphSnapshot(c))
     this.app.post('/v1/data/graph/rebuild', (c) => this.rebuildUnifiedGraphRoute(c))
+    this.app.post('/v1/data/graph/prune', (c) => this.pruneUnifiedGraphRoute(c))
+    this.app.get('/v1/data/graph/node', (c) => this.unifiedGraphNodeQuery(c))
+    this.app.get('/v1/data/graph/nodes/:id', (c) => this.unifiedGraphNodeQuery(c))
+    this.app.get('/v1/data/graph/neighbors', (c) => this.unifiedGraphNeighborsQuery(c))
+    this.app.get('/v1/data/graph/nodes/:id/neighbors', (c) => this.unifiedGraphNeighborsQuery(c))
+    this.app.get('/v1/data/graph/subgraph', (c) => this.unifiedGraphSubgraphQuery(c))
   }
 
   /**
@@ -702,6 +730,7 @@ export class DataDocumentsService extends Service {
     index?: { documents: Record<string, DocIndexEntry> },
     at = new Date().toISOString(),
     dirtyReason?: string,
+    documentIds?: string[],
   ): Promise<CollectionManifest | undefined> {
     const current = index ?? await this.readIndex()
     const manifest = this.collectionManifest(name, current, at)
@@ -716,6 +745,10 @@ export class DataDocumentsService extends Service {
     if (dirtyReason && updated.changed) {
       await markCollectionDirty(this.cfg.storage, {
         collection: name, kind: manifest.kind, reason: dirtyReason, snapshot_id: updated.snapshot.id,
+      })
+      await markGraphStale(this.cfg.storage, {
+        category: graphInvalidationCategory(dirtyReason), reason: dirtyReason, collection: name,
+        ...(documentIds?.length ? { document_ids: documentIds } : {}),
       })
     }
     return manifest
@@ -986,7 +1019,7 @@ export class DataDocumentsService extends Service {
         await this.cfg.storage.put(`knowledge/${existing.id}/manifest.json`, JSON.stringify(existing, null, 2))
         if (!batch) {
           await this.writeIndex(index)
-          await this.writeCollectionManifest(collection, index, undefined, 'document_stored')
+          await this.writeCollectionManifest(collection, index, undefined, 'document_stored', [existing.id])
           if (!this.syncing.has(collection)) await this.rebuildGraph(collection, index)
         }
       }
@@ -1154,7 +1187,7 @@ export class DataDocumentsService extends Service {
       await this.writeIndex(index)
       await this.materializeLibraries()
       if (collection) {
-        await this.writeCollectionManifest(collection, index, undefined, 'document_stored')
+        await this.writeCollectionManifest(collection, index, undefined, 'document_stored', [id])
         if (!this.syncing.has(collection)) await this.rebuildGraph(collection, index)
       }
     }
@@ -1604,6 +1637,7 @@ export class DataDocumentsService extends Service {
     let parsed = 0
     let noop = 0
     let failed = 0
+    const parsedByCollection = new Map<string, Set<string>>()
     const results: ParseJobDrainReport['jobs'] = []
     let pendingDone: ParseJob[] = []
     const flushIndexAndJobs = async (): Promise<void> => {
@@ -1633,7 +1667,12 @@ export class DataDocumentsService extends Service {
         job.updated_at = new Date().toISOString()
         job.finished_at = job.updated_at
         processed += 1
-        if (result === 'parsed') { parsed += 1; indexDirty = true } else noop += 1
+        if (result === 'parsed') {
+          parsed += 1; indexDirty = true
+          const docs = parsedByCollection.get(job.collection) ?? new Set<string>()
+          docs.add(job.document_id)
+          parsedByCollection.set(job.collection, docs)
+        } else noop += 1
         pendingDone.push(job)
         if (pendingDone.length >= 20) await flushIndexAndJobs()
       } catch (error: any) {
@@ -1648,6 +1687,11 @@ export class DataDocumentsService extends Service {
       }
     }
     await flushIndexAndJobs()
+    for (const [collection, documents] of [...parsedByCollection].sort(([a], [b]) => a.localeCompare(b))) {
+      await markGraphStale(this.cfg.storage, {
+        category: 'parse', reason: 'parse_jobs_applied', collection, document_ids: [...documents].sort(),
+      })
+    }
     return { queued: candidates.length, processed, parsed, noop, failed, jobs: results }
   }
 
@@ -1668,7 +1712,7 @@ export class DataDocumentsService extends Service {
     report.parse_jobs = { queued, processed: drained.processed, parsed: drained.parsed, noop: drained.noop, failed: drained.failed }
     report.failed += drained.failed
     const afterIndex = await this.readIndex()
-    await this.writeCollectionManifest(collectionName, afterIndex, undefined, reason)
+    await this.writeCollectionManifest(collectionName, afterIndex, undefined, reason, [...(batch.changed?.keys() ?? [])])
     await this.rebuildGraph(collectionName, afterIndex)
   }
 
@@ -1779,6 +1823,7 @@ export class DataDocumentsService extends Service {
           await markCollectionDirty(this.cfg.storage, {
             collection: collectionName, kind: collection.kind, reason: 'structure_backfill', snapshot_id: snapshot.snapshot.id,
           })
+          await markGraphStale(this.cfg.storage, { category: 'parse', reason: 'structure_backfill', collection: collectionName })
         }
       } catch (error) {
         process.stderr.write(`[saip-inference] WARNING: could not record ${collectionName} structure backfill snapshot: ${(error as Error).message}\n`)
@@ -1864,6 +1909,7 @@ export class DataDocumentsService extends Service {
           await markCollectionDirty(this.cfg.storage, {
             collection: collectionName, kind: collection.kind, reason: 'code_structure_backfill', snapshot_id: snapshot.snapshot.id,
           })
+          await markGraphStale(this.cfg.storage, { category: 'parse', reason: 'code_structure_backfill', collection: collectionName })
         }
       } catch (error) {
         process.stderr.write(`[saip-inference] WARNING: could not record ${collectionName} code structure backfill snapshot: ${(error as Error).message}\n`)
@@ -2146,7 +2192,7 @@ export class DataDocumentsService extends Service {
     await this.writeIndex(index)
     await this.materializeLibraries()
     for (const name of memberships) {
-      if (this.knowledgeCollections.has(name)) await this.writeCollectionManifest(name, index, undefined, 'document_removed')
+      if (this.knowledgeCollections.has(name)) await this.writeCollectionManifest(name, index, undefined, 'document_removed', [id])
     }
     for (const name of memberships) {
       if (this.knowledgeCollections.has(name)) await this.rebuildGraph(name, index)
@@ -2227,10 +2273,22 @@ export class DataDocumentsService extends Service {
     summary?: KnowledgeGraph['summary']
     quality?: UnifiedGraphQualityMetrics
     snapshots?: UnifiedGraphSnapshotMeta[]
+    freshness?: GraphFreshnessState
+    freshness_error?: string
+    stale?: boolean
   }> {
     const graph = await readUnifiedKnowledgeGraph(this.cfg.storage)
     const snapshots = await listUnifiedGraphSnapshots(this.cfg.storage)
-    if (!graph) return { materialized: false, snapshots }
+    let freshness: GraphFreshnessState | undefined
+    let freshnessError: string | undefined
+    try { freshness = await readGraphFreshness(this.cfg.storage) } catch (error) { freshnessError = error instanceof Error ? error.message : String(error) }
+    const stale = graph ? (freshnessError !== undefined || graphFreshnessIsStale(freshness, graph.snapshot_id)) : freshness?.status === 'stale'
+    if (!graph) return {
+      materialized: false, snapshots,
+      ...(freshness ? { freshness } : {}),
+      ...(freshnessError ? { freshness_error: freshnessError } : {}),
+      stale: Boolean(stale),
+    }
     return {
       materialized: true,
       ...(graph.snapshot_id ? { snapshot_id: graph.snapshot_id } : {}),
@@ -2240,6 +2298,9 @@ export class DataDocumentsService extends Service {
       summary: graph.summary,
       quality: unifiedGraphQualityMetrics(graph),
       snapshots,
+      ...(freshness ? { freshness } : {}),
+      ...(freshnessError ? { freshness_error: freshnessError } : {}),
+      stale: Boolean(stale),
     }
   }
 
@@ -2247,14 +2308,61 @@ export class DataDocumentsService extends Service {
     return c.json(await this.unifiedGraphStatus(), 200)
   }
 
-  private async unifiedGraph(c: any) {
-    const rawProjection = c.req.query('tableProjection')
-    if (rawProjection !== undefined && !isTableProjection(rawProjection)) {
-      return c.json({ error: { code: 'invalid_table_projection', message: 'tableProjection must be "compact" or "expanded"' } }, 400)
+  /** Validate table projection, load the current graph and refuse stale/unreadable freshness state. */
+  async graphQueryView(tableProjection?: string | TableProjection): Promise<{ graph: KnowledgeGraph; freshness?: GraphFreshnessState }> {
+    if (tableProjection !== undefined && !isTableProjection(tableProjection)) {
+      throw new GraphQueryError('invalid_table_projection', 'tableProjection must be "compact" or "expanded"', undefined, 400)
     }
     const graph = await readUnifiedKnowledgeGraph(this.cfg.storage)
-    if (!graph) return c.json({ error: { message: 'unified knowledge graph has not been materialized', code: 'graph_not_materialized' } }, 404)
-    return c.json(applyGraphTableProjection(graph, rawProjection === 'expanded' ? 'expanded' : 'compact'))
+    if (!graph) throw new GraphQueryError('graph_not_materialized', 'unified knowledge graph has not been materialized', undefined, 404)
+    let freshness: GraphFreshnessState | undefined
+    try { freshness = await readGraphFreshness(this.cfg.storage) } catch (error) {
+      throw new GraphQueryError('graph_stale', `materialized unified graph freshness state is unreadable: ${error instanceof Error ? error.message : String(error)}`, { snapshot_id: graph.snapshot_id }, 409)
+    }
+    if (graphFreshnessIsStale(freshness, graph.snapshot_id)) {
+      throw new GraphQueryError('graph_stale', `materialized unified graph ${graph.snapshot_id ?? ''} is stale; rebuild before querying`, {
+        snapshot_id: graph.snapshot_id, freshness, invalidated_edges: freshness?.invalidated_edges.length ?? 0,
+      }, 409)
+    }
+    return { graph: applyGraphTableProjection(graph, tableProjection === 'expanded' ? 'expanded' : 'compact'), ...(freshness ? { freshness } : {}) }
+  }
+
+  async lookupUnifiedGraphNode(id: string, options: { tableProjection?: TableProjection | string } = {}): Promise<KnowledgeGraphNode> {
+    const view = await this.graphQueryView(options.tableProjection)
+    return lookupGraphNode(view.graph, id)
+  }
+
+  async expandUnifiedGraphNeighbors(
+    id: string, options: GraphQueryOptions & { tableProjection?: TableProjection | string } = {},
+  ): Promise<GraphNeighborResult> {
+    const view = await this.graphQueryView(options.tableProjection)
+    return expandGraphNeighbors(view.graph, id, options)
+  }
+
+  async traverseUnifiedGraphSubgraph(
+    id: string, options: GraphQueryOptions & { tableProjection?: TableProjection | string } = {},
+  ): Promise<GraphSubgraphResult> {
+    const view = await this.graphQueryView(options.tableProjection)
+    return traverseGraphSubgraph(view.graph, id, options)
+  }
+
+  async pruneUnifiedGraph(options: PruneUnifiedKnowledgeGraphOptions = {}): Promise<PruneUnifiedKnowledgeGraphReport> {
+    return pruneUnifiedKnowledgeGraph(this.cfg.storage, options)
+  }
+
+  private graphQueryError(c: any, error: unknown) {
+    const code = error instanceof GraphQueryError ? error.code : 'graph_query_failed'
+    const status = error instanceof GraphQueryError ? error.status : 500
+    const message = error instanceof Error ? error.message : String(error)
+    return c.json({ error: { code, message, ...(error instanceof GraphQueryError && error.details ? { details: error.details } : {}) } }, status)
+  }
+
+  private async unifiedGraph(c: any) {
+    try {
+      const view = await this.graphQueryView(c.req.query('tableProjection'))
+      c.header('X-Graph-Freshness', view.freshness?.status ?? 'unknown')
+      return c.json(view.graph)
+    } catch (error) { return this.graphQueryError(c, error) }
   }
 
   private async unifiedGraphSnapshots(c: any) {
@@ -2268,7 +2376,54 @@ export class DataDocumentsService extends Service {
     }
     const graph = await readUnifiedGraphSnapshot(this.cfg.storage, c.req.param('id'))
     if (!graph) return c.json({ error: { message: 'snapshot not found', code: 'not_found' } }, 404)
+    let freshness: GraphFreshnessState | undefined
+    try { freshness = await readGraphFreshness(this.cfg.storage) } catch (error) {
+      return c.json({ error: { code: 'graph_stale', message: `materialized unified graph freshness state is unreadable: ${error instanceof Error ? error.message : String(error)}` } }, 409)
+    }
+    if (freshness?.status === 'stale') {
+      return c.json({ error: { code: 'graph_stale', message: 'current unified graph is stale; rebuild before reading graph snapshots', details: { freshness, invalidated_edges: freshness.invalidated_edges.length } } }, 409)
+    }
+    c.header('X-Graph-Freshness', freshness?.status ?? 'unknown')
     return c.json(applyGraphTableProjection(graph, rawProjection === 'expanded' ? 'expanded' : 'compact'))
+  }
+
+  private async unifiedGraphNodeQuery(c: any) {
+    try {
+      const id = c.req.param('id') ?? c.req.query('id')
+      const view = await this.graphQueryView(c.req.query('tableProjection'))
+      const node = lookupGraphNode(view.graph, id ?? '')
+      c.header('X-Graph-Freshness', view.freshness?.status ?? 'unknown')
+      return c.json({ node, freshness: view.freshness?.status ?? 'unknown' })
+    } catch (error) { return this.graphQueryError(c, error) }
+  }
+
+  private async unifiedGraphNeighborsQuery(c: any) {
+    try {
+      const id = c.req.param('id') ?? c.req.query('id')
+      const view = await this.graphQueryView(c.req.query('tableProjection'))
+      const result = expandGraphNeighbors(view.graph, id ?? '', {
+        direction: c.req.query('direction'),
+        limit: c.req.query('limit'),
+        edge_types: c.req.query('edgeTypes') ?? c.req.query('edge_types'),
+      })
+      c.header('X-Graph-Freshness', view.freshness?.status ?? 'unknown')
+      return c.json({ ...result, freshness: view.freshness?.status ?? 'unknown' })
+    } catch (error) { return this.graphQueryError(c, error) }
+  }
+
+  private async unifiedGraphSubgraphQuery(c: any) {
+    try {
+      const start = c.req.query('start') ?? c.req.query('id')
+      const view = await this.graphQueryView(c.req.query('tableProjection'))
+      const result = traverseGraphSubgraph(view.graph, start ?? '', {
+        direction: c.req.query('direction'),
+        depth: c.req.query('depth'),
+        limit: c.req.query('limit'),
+        edge_types: c.req.query('edgeTypes') ?? c.req.query('edge_types'),
+      })
+      c.header('X-Graph-Freshness', view.freshness?.status ?? 'unknown')
+      return c.json({ ...result, freshness: view.freshness?.status ?? 'unknown' })
+    } catch (error) { return this.graphQueryError(c, error) }
   }
 
   private async rebuildUnifiedGraphRoute(c: any) {
@@ -2287,6 +2442,23 @@ export class DataDocumentsService extends Service {
       return c.json({ snapshot_id: graph.snapshot_id, previous_snapshot_id: graph.previous_snapshot_id, summary: graph.summary, generated_at: graph.generated_at })
     } catch (error) {
       return c.json({ error: { code: 'graph_rebuild_failed', message: (error as Error).message } }, 400)
+    }
+  }
+
+  private async pruneUnifiedGraphRoute(c: any) {
+    let body: any = {}
+    try { body = await c.req.json() } catch { body = {} }
+    try {
+      const report = await this.pruneUnifiedGraph({
+        apply: body?.apply === true,
+        ...(body?.keepSnapshots !== undefined ? { keepSnapshots: Number(body.keepSnapshots) } : {}),
+        ...(body?.tombstoneAgeDays !== undefined ? { tombstoneAgeDays: Number(body.tombstoneAgeDays) } : {}),
+      })
+      return c.json(report)
+    } catch (error: any) {
+      const code = String(error?.code ?? 'graph_prune_failed')
+      const status = code === 'graph_not_materialized' ? 404 : code === 'invalid_prune_options' ? 400 : 500
+      return c.json({ error: { code, message: error instanceof Error ? error.message : String(error) } }, status)
     }
   }
 
