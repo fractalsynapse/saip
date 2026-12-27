@@ -1,6 +1,7 @@
 /** Phase 5 training integration: unified graph context, provenance, sidecars and failures (#506). */
 import { describe, expect, it } from 'vitest'
 import { Context } from 'cordis'
+import { asPlugin } from '../src/plugins/strategy-corrective-sft.js'
 import { MemoryStorage, markGraphFresh, markGraphStale, type LearningJobRecord } from '@saip/shared'
 import { loadUnifiedGraphContext } from '../src/lib/unified-graph-context.js'
 import { evaluateGraphQuality } from '../src/lib/graph-quality-benchmark.js'
@@ -296,7 +297,7 @@ describe('unified graph context for knowledge_embedding (#506)', () => {
     const storage = await fixtureStorage()
     const ke = await service()
     const { exportDataset } = await import('../src/index.js')
-    const res = await exportDataset({ job: resolvedJob(), storage, strategies: [ke], config: { training: { methods: { knowledge_embedding: {} } } } } as never) as any
+    const res = await exportDataset({ job: resolvedJob(), storage, strategies: [asPlugin(ke as never)], config: { training: { methods: { knowledge_embedding: {} } } } } as never) as any
     expect(res.graph_context).toMatchObject({ snapshot_id: 'snap:phase5graph', graph_digest: 'phase5graph', table_projection: 'expanded' })
     expect(res.graph_context.context_fingerprint).toMatch(/^[0-9a-f]{64}$/)
     expect(res.graph_context.metadata_sidecar.key).toContain('graph_metadata.jsonl')
@@ -320,5 +321,27 @@ describe('unified graph context for knowledge_embedding (#506)', () => {
     expect(records.some((record: any) => record.document_id === 'b' && record.link_diagnostics.some((diagnostic: any) => diagnostic.link_target === undefined && diagnostic.target === 'missing'))).toBe(true)
     expect(records.some((record: any) => record.document_id === 'b' && record.link_diagnostics.some((diagnostic: any) => diagnostic.target === 'dup' && diagnostic.candidates?.length === 2))).toBe(true)
     expect(records.some((record: any) => record.document_id === 'd')).toBe(false)
+  })
+
+  it('records non-graph-supported collection documents as uncovered without failing graph_context', async () => {
+    const storage = await fixtureStorage()
+    await storage.put('knowledge/e/manifest.json', JSON.stringify({ id: 'e', source: 'config/e.yml', ext: '.yml', hash: 'h-e', processed_key: 'knowledge/e/processed.md' }))
+    await storage.put('knowledge/e/processed.md', 'name: unsupported config\n')
+    const ke = await service()
+    const { exportDataset } = await import('../src/index.js')
+    const customJob = job({
+      resolved_collections: [{ name: 'train', kind: 'knowledge', keys: ['knowledge/a/doclang.dclg.xml', 'knowledge/b/processed.md', 'knowledge/e/processed.md'] }],
+      params: { graph_context: true, chunk_chars: 1200 },
+    })
+    const res = await exportDataset({ job: customJob, storage, strategies: [ke], config: { training: { methods: { knowledge_embedding: {} } } } } as never) as any
+    const manifest = JSON.parse((await storage.get(res.key))!)
+    expect(manifest.graph_context.coverage).toMatchObject({ documents_requested: 3, documents_covered: 2, documents_missing: 1 })
+    const sidecar = await storage.get(manifest.graph_context.metadata_sidecar.key)
+    expect(sidecar).toBeTruthy()
+    expect(sidecar).not.toContain('"document_id":"e"')
+    // The unsupported document still contributes a training row, without a graph envelope.
+    const payload = await storage.get('jobs/' + customJob.id + '/dataset/dataset/knowledge_embedding.jsonl')
+    expect(payload).toContain('unsupported config')
+    expect(manifest.files.some((file: any) => file.key.endsWith('knowledge_embedding.jsonl'))).toBe(true)
   })
 })
