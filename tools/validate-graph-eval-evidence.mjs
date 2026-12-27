@@ -189,6 +189,34 @@ export function validateGraphEvidence(graphQuality, recall, options = {}) {
   }
   if (Array.isArray(recall.variants) && requiredVariants.some((variant) => !recall.variants.includes(variant))) add('unmeasured_arm', 'recall.variants', `variants list must include ${requiredVariants.join(', ')}`)
   if (Array.isArray(recall.representations) && !recall.representations.includes('doclang')) add('unaligned_representation', 'recall.representations', 'DocLang representation is missing')
+  if (recall.repeats !== undefined) {
+    if (!isObject(recall.repeats)) add('invalid_field', 'recall.repeats', 'repeat metadata must be an object')
+    else {
+      const repeats = recall.repeats
+      if (!Number.isInteger(repeats.count) || repeats.count < 1) add('invalid_field', 'recall.repeats.count', 'repeat count must be a positive integer')
+      if (!Number.isInteger(repeats.completed) || repeats.completed !== repeats.count) add('inconsistent_scores', 'recall.repeats.completed', `completed repeats ${repeats.completed} differ from count ${repeats.count}`)
+      if (!Array.isArray(repeats.runs) || repeats.runs.length !== repeats.count) add('inconsistent_scores', 'recall.repeats.runs', `expected ${repeats.count} per-run records`)
+      if (isObject(repeats.overall)) {
+        for (const metric of ['fidelity', 'coverage', 'hallucination']) {
+          const stats = repeats.overall[metric]
+          if (!isObject(stats) || typeof stats.mean !== 'number' || typeof stats.stdDev !== 'number' || typeof stats.min !== 'number' || typeof stats.max !== 'number') {
+            add('unmeasured_arm', `recall.repeats.overall.${metric}`, 'repeat mean/spread statistics are missing')
+          }
+        }
+      } else add('missing_field', 'recall.repeats.overall', 'repeat overall statistics are missing')
+      if (!isObject(repeats.perArm)) add('missing_field', 'recall.repeats.perArm', 'per-arm repeat statistics are missing')
+      else for (const variant of requiredVariants) {
+        const arm = repeats.perArm[variant]
+        if (!isObject(arm)) { add('unmeasured_arm', `recall.repeats.perArm.${variant}`, `repeat statistics for arm ${variant} are missing`); continue }
+        for (const metric of ['fidelity', 'coverage', 'hallucination']) {
+          const stats = arm[metric]
+          if (!isObject(stats) || typeof stats.mean !== 'number' || typeof stats.stdDev !== 'number' || typeof stats.min !== 'number' || typeof stats.max !== 'number') {
+            add('unmeasured_arm', `recall.repeats.perArm.${variant}.${metric}`, `repeat mean/spread is missing for ${variant}.${metric}`)
+          }
+        }
+      }
+    }
+  }
 
   return { ok: found.length === 0, errors: found }
 }
@@ -217,6 +245,13 @@ export function formatIssueSummary(graphQuality, recall) {
   for (const variant of Object.keys(r.scoresByVariant ?? {}).sort()) {
     const bucket = r.scoresByVariant[variant]
     lines.push(`  - \`${variant}\` (${bucket.representation}, n=${bucket.count}): fidelity ${bucket.meanFidelity}, coverage ${bucket.meanCoverage}, hallucination ${bucket.meanHallucinationRate}`)
+  }
+  if (r.repeats) {
+    const armSummary = Object.keys(r.repeats.perArm ?? {}).sort().map((variant) => {
+      const arm = r.repeats.perArm[variant]
+      return `${variant} fidelity ${arm.fidelity.mean.toFixed(6)}±${arm.fidelity.stdDev.toFixed(6)} (range ${arm.fidelity.min.toFixed(6)}–${arm.fidelity.max.toFixed(6)})`
+    }).join('; ')
+    lines.push(`- **Repeated runs:** ${r.repeats.completed}/${r.repeats.count} completed; per-arm mean±stdDev: ${armSummary}`)
   }
   lines.push('', `- **Answer/evidence file:** \`var/docling-smoke/live-recall-eval.json\`, result \`${r.resultId}\` at \`${r.resultKey}\``)
   return lines.join('\n')

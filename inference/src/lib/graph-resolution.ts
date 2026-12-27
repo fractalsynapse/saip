@@ -32,6 +32,8 @@ export interface ResolutionBinding {
 export interface ResolutionVariable {
   name: string
   type: string
+  /** Callable whose return type resolves this variable (#569). */
+  call_return?: string
   /** Enclosing function/class range for scoped receiver lookup (#549). */
   scope_range?: [number, number]
 }
@@ -934,6 +936,13 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
     })))
     if (directMatches.length === 1) return { status: 'resolved', match: directMatches[0] }
     if (directMatches.length > 1) {
+      // Interface/class method overload declarations share one member identity.
+      // Select the first declaration deterministically instead of treating the
+      // overload signatures as competing unrelated members (#569).
+      if (directMatches.every((match) => match.member.kind === 'method')) {
+        const first = [...directMatches].sort((a, b) => (a.symbol?.char_range?.[0] ?? 0) - (b.symbol?.char_range?.[0] ?? 0))[0]
+        return { status: 'resolved', match: first }
+      }
       return { status: 'ambiguous', candidates: [...new Set(directMatches.map((match) => match.document.source))].sort(), reason: `${owner.name}.${memberName} has multiple members` }
     }
     const facts = (document.heritage ?? []).filter((fact) => fact.owner_id === owner.node_id)
@@ -1014,6 +1023,27 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
   const resolveTypeAwareMemberCall = (): ResolutionOutcome => {
     if (!qualifier && link.member) return unresolvedMember(`${kind}-member`, `${kind} target ${name} is a member access without a resolvable receiver path`)
 
+    const callReturnStates = (calleeName: string): { states: ReceiverState[]; candidates?: string[] } => {
+      const states: ReceiverState[] = []
+      const candidates: string[] = []
+      const addFunction = (document: ResolutionDocument, symbol: ResolutionSymbol): void => {
+        if (!symbol.return_type) return
+        const result = typeMatches(document, symbol.return_type)
+        if (result.candidates?.length) candidates.push(...result.candidates)
+        for (const match of result.matches) states.push({ kind: 'symbol', document: match.entry, symbol: match.symbol, mode: 'instance', rule: `${kind}-variable-return-type` })
+      }
+      for (const symbol of (entry.symbols ?? []).filter((candidate) => candidate.name === calleeName && candidate.kind === 'function')) addFunction(entry, symbol)
+      for (const binding of (entry.bindings ?? []).filter((candidate) => candidate.local === calleeName)) {
+        const module = moduleDocumentsFor(entry, binding)
+        if (module.candidates?.length) candidates.push(...module.candidates)
+        for (const target of module.documents) {
+          const exported = resolveExportMatches(target, (binding.imported && binding.imported !== '*') ? binding.imported : calleeName, lookup)
+          if (exported.status === 'ambiguous' && exported.candidates) candidates.push(...exported.candidates)
+          for (const match of exported.matches) addFunction(match.entry, match.symbol)
+        }
+      }
+      return { states, ...(candidates.length ? { candidates: [...new Set(candidates)].sort() } : {}) }
+    }
     const variableStates = (variableName: string): { found: boolean; states: ReceiverState[]; candidates?: string[]; rule: string } => {
       const variables = (entry.variables ?? []).filter((variable) => variable.name === variableName)
       if (!variables.length) return { found: false, states: [], rule: `${kind}-variable-type` }
@@ -1032,7 +1062,14 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
       const types = [...new Set(selected.filter((variable) => width(variable) === minWidth).map((variable) => variable.type))]
       const states: ReceiverState[] = []
       const candidates: string[] = []
-      for (const type of types) {
+      let variableRule = `${kind}-variable-type`
+      for (const variable of selected.filter((candidate) => width(candidate) === minWidth && candidate.call_return)) {
+        const result = callReturnStates(variable.call_return!)
+        if (result.candidates?.length) candidates.push(...result.candidates)
+        if (result.states.length) variableRule = `${kind}-variable-return-type`
+        states.push(...result.states)
+      }
+      for (const type of types.filter((candidate) => !selected.some((variable) => variable.call_return && variable.type === candidate))) {
         const result = typeMatches(entry, type)
         if (result.candidates?.length) candidates.push(...result.candidates)
         for (const match of result.matches) states.push({ kind: 'symbol', document: match.entry, symbol: match.symbol, mode: 'instance', rule: `${kind}-variable-type` })
@@ -1047,7 +1084,7 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
           }
         }
       }
-      return { found: true, states, rule: `${kind}-variable-type`, ...(candidates.length ? { candidates: [...new Set(candidates)].sort() } : {}) }
+      return { found: true, states, rule: variableRule, ...(candidates.length ? { candidates: [...new Set(candidates)].sort() } : {}) }
     }
 
     const resolveBase = (segment: string): { applied: boolean; states: ReceiverState[]; rule: string; candidates?: string[] } => {

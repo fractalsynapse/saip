@@ -119,4 +119,21 @@ describe('semantic graph benchmark labels', () => {
     expect(rescore.gated.still_missed_ids).toEqual(['G4-006', 'G4-012'])
     expect(rescore.gated.incorrect_resolution).toBe(0)
   })
+
+  it('records the Phase 7 final code-gap rescore with all gated misses recovered', () => {
+    const rescore = JSON.parse(readFileSync(
+      join(import.meta.dirname, '..', '..', 'docs', 'reports', '2026-12-27-graph-precision-phase7-semantic-rescore.json'),
+      'utf8',
+    )) as {
+      snapshot_id: string
+      published: { correct_retained: number; incorrect_retained: number; corrected_total: number; changed_target: number; gated_or_missing: number; semantic_precision: { correct: number; incorrect: number; rate: number } }
+      gated: { fixed: number; still_missed: number; incorrect_resolution: number; fixed_ids: string[]; still_missed_ids: string[]; target_recovery_rate: number }
+    }
+    expect(rescore.snapshot_id).toBe('snap:8ae9d757f6add49b')
+    expect(rescore.published).toMatchObject({ correct_retained: 245, incorrect_retained: 0, corrected_total: 7, changed_target: 0, gated_or_missing: 0 })
+    expect(rescore.published.semantic_precision).toMatchObject({ correct: 250, incorrect: 0, rate: 1 })
+    expect(rescore.gated).toMatchObject({ fixed: 26, still_missed: 0, incorrect_resolution: 0, target_recovery_rate: 1 })
+    expect(rescore.gated.fixed_ids).toEqual(expect.arrayContaining(['G4-006', 'G4-012']))
+    expect(rescore.gated.still_missed_ids).toEqual([])
+  })
 })

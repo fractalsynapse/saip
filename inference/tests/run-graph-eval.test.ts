@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { invokeValidator, parseRunGraphEvalArgs, resolveEngineerEvaluationCollections, resolveServingEndpoints, runLiveEvaluation } from '../../tools/run-graph-eval.mjs'
+import { aggregateRepeatedRecall, invokeValidator, parseRunGraphEvalArgs, resolveEngineerEvaluationCollections, resolveServingEndpoints, runLiveEvaluation } from '../../tools/run-graph-eval.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../../tools/run-graph-eval.mjs', import.meta.url))
 const VALIDATOR = fileURLToPath(new URL('../../tools/validate-graph-eval-evidence.mjs', import.meta.url))
@@ -135,5 +135,62 @@ describe('live graph evaluation command (#506)', () => {
   it('falls back to active training collections when the historical engineer-knowledge collection is gone', () => {
     expect(resolveEngineerEvaluationCollections(['machine-learning', 'fractalsynapse-projects', 'engineer-knowledge-eval'], ['engineer-knowledge-eval'])).toEqual(['machine-learning', 'fractalsynapse-projects'])
     expect(resolveEngineerEvaluationCollections(['engineer-knowledge', 'engineer-knowledge-eval'], ['engineer-knowledge-eval'])).toEqual(['engineer-knowledge'])
+  })
+
+  it('parses --repeats, runs each repeat and reports per-arm mean and spread', async () => {
+    expect(parseRunGraphEvalArgs(['--repeats', '3'])).toMatchObject({ repeats: 3 })
+    expect(parseRunGraphEvalArgs(['--repeats=2'])).toMatchObject({ repeats: 2 })
+    expect(() => parseRunGraphEvalArgs(['--repeats', '0'])).toThrow(/positive integer/)
+    expect(() => parseRunGraphEvalArgs(['--repeats', '1.5'])).toThrow(/positive integer/)
+    const run = (fidelity: number) => ({
+      resultId: `r-${fidelity}`, resultKey: `benchmarks/engineer-knowledge/r-${fidelity}.json`, at: `2026-12-27T17:00:0${Math.round(fidelity * 10)}.000Z`,
+      totalTests: 4, completionProbeCount: 4, testSetDigest: 'digest',
+      meanFidelity: fidelity, meanCoverage: 0.5, meanHallucinationRate: 0.2,
+      scoresByVariant: {
+        auto: { meanFidelity: fidelity, meanCoverage: 0.4, meanHallucinationRate: 0.3, count: 2, representation: 'doclang' },
+        graph_context: { meanFidelity: fidelity - 0.1, meanCoverage: 0.6, meanHallucinationRate: 0.1, count: 2, representation: 'doclang' },
+      },
+    })
+    const aggregated = aggregateRepeatedRecall([run(0.8), run(0.9), run(1.0)], 3)
+    expect(aggregated.meanFidelity).toBeCloseTo(0.9)
+    expect(aggregated.repeats).toMatchObject({ count: 3, completed: 3 })
+    expect(aggregated.repeats.overall.fidelity).toMatchObject({ mean: 0.9, min: 0.8, max: 1.0, range: expect.closeTo(0.2), n: 3 })
+    expect(aggregated.repeats.overall.fidelity.stdDev).toBeCloseTo(Math.sqrt(0.02 / 3))
+    expect(aggregated.repeats.perArm.auto.fidelity).toMatchObject({ mean: 0.9, min: 0.8, max: 1.0 })
+    expect(aggregated.repeats.perArm.graph_context.coverage.mean).toBeCloseTo(0.6)
+    expect(aggregated.repeats.runs).toHaveLength(3)
+    expect(aggregated.scoresByVariant.auto.meanFidelity).toBeCloseTo(0.9)
+    expect(aggregated.scoresByVariant.auto.count).toBe(2)
+
+    const order: string[] = []
+    let call = 0
+    const deps = {
+      readBackfill: async () => ({ completed: 1, failed: 0, total: 1, finishedAt: '2026-12-27T17:00:00.000Z' }),
+      evaluateGraph: async () => ({ snapshot: { snapshot_id: 'snap:x' } }),
+      evaluateRecall: async () => { call += 1; order.push(`recall:${call}`); return run(0.8 + call / 10) },
+      writeJson: async (path: string) => { order.push(`write:${path}`) },
+      validate: async () => { order.push('validate'); return { ok: true, stdout: '', stderr: '' } },
+    }
+    const result = await runLiveEvaluation(options({ repeats: 3 }), deps)
+    expect(order).toEqual(['write:/tmp/graph.json', 'recall:1', 'recall:2', 'recall:3', 'write:/tmp/recall.json', 'validate'])
+    // graph-quality is written before the repeats; recall repeats run after it.
+    expect(order.indexOf('write:/tmp/graph.json')).toBe(0)
+    expect(order.filter((entry) => entry.startsWith('recall:'))).toEqual(['recall:1', 'recall:2', 'recall:3'])
+    expect(result.recall.repeats.count).toBe(3)
+  })
+
+  it('validates repeat metadata along with the single-run evidence shape', () => {
+    const dir = tempDir()
+    const { graphQuality, recall } = validEvidence()
+    const run = (fidelity: number) => ({ ...recall, resultId: `recall-${fidelity}`, meanFidelity: fidelity })
+    const aggregated = aggregateRepeatedRecall([run(0.8), run(0.9)], 2)
+    const graphPath = join(dir, 'graph.json'); const recallPath = join(dir, 'recall.json')
+    writeFileSync(graphPath, JSON.stringify(graphQuality)); writeFileSync(recallPath, JSON.stringify(aggregated))
+    const ok = invokeValidator(VALIDATOR, graphPath, recallPath)
+    expect(ok.ok, ok.stderr).toBe(true)
+    expect(ok.stdout).toContain('- **Repeated runs:** 2/2 completed')
+    const broken = JSON.parse(JSON.stringify(aggregated)); broken.repeats.completed = 1
+    writeFileSync(recallPath, JSON.stringify(broken))
+    expect(invokeValidator(VALIDATOR, graphPath, recallPath).stderr).toContain('[inconsistent_scores]')
   })
 })
