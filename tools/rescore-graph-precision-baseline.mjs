@@ -143,7 +143,7 @@ async function main(argv = process.argv.slice(2)) {
       } else if (sample.label === 'incorrect') {
         if (validReplacement) {
           outcome = 'corrected_resolved'
-          post = { edge_id: validReplacement.id, rule: validReplacement.rule, resolution: validReplacement.resolution, to: validReplacement.to }
+          post = { edge_id: validReplacement.id, rule: validReplacement.rule, resolution: validReplacement.resolution }
         } else if (candidate.pending.length || candidate.diagnostics.length) {
           const gate = candidate.pending[0] ?? candidate.diagnostics[0]
           outcome = 'corrected_gated'
@@ -157,7 +157,7 @@ async function main(argv = process.argv.slice(2)) {
       } else if (validReplacement || documentLevelCandidates.length) {
         outcome = 'correct_retained'
         const replacement = validReplacement ?? documentLevelCandidates[0]
-        post = { edge_id: replacement.id, rule: replacement.rule, resolution: replacement.resolution, to: replacement.to, remapped: true }
+        post = { edge_id: replacement.id, rule: replacement.rule, resolution: replacement.resolution, remapped: true }
       } else if (candidate.pending.length || candidate.diagnostics.length) {
         const gate = candidate.pending[0] ?? candidate.diagnostics[0]
         outcome = 'regressed_gated'

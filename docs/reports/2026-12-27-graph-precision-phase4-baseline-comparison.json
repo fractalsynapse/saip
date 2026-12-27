@@ -30,8 +30,7 @@
       "outcome": "corrected_resolved",
       "edge_id": "edge-11390b66359beb38",
       "rule": "workspace-package",
-      "resolution": "resolved",
-      "to": "node:doc-20261222-1099:sym-e2f5c7d3bc939a24"
+      "resolution": "resolved"
     }
   ],
   "corrected_gated": [
@@ -395,7 +394,6 @@
       "edge_id": "edge-5266e7bbf9f73bfc",
       "rule": "external-ts-package",
       "resolution": "external",
-      "to": "npm:node:path",
       "remapped": true
     },
     {
@@ -406,7 +404,6 @@
       "edge_id": "edge-93f65d482c1e7340",
       "rule": "external-ts-package",
       "resolution": "external",
-      "to": "npm:node:child_process",
       "remapped": true
     },
     {
@@ -426,7 +423,6 @@
       "edge_id": "edge-8db9c2ee0fb22531",
       "rule": "external-ts-package",
       "resolution": "external",
-      "to": "npm:node:fs",
       "remapped": true
     },
     {
@@ -437,7 +433,6 @@
       "edge_id": "edge-19da3ed28e42763b",
       "rule": "external-ts-package",
       "resolution": "external",
-      "to": "npm:node:path",
       "remapped": true
     },
     {
@@ -457,7 +452,6 @@
       "edge_id": "edge-b7872f4af8bd8af8",
       "rule": "python-package-suffix",
       "resolution": "resolved",
-      "to": "doc:doc-20261222-1165",
       "remapped": true
     },
     {
@@ -467,8 +461,7 @@
       "outcome": "corrected_resolved",
       "edge_id": "edge-11390b66359beb38",
       "rule": "workspace-package",
-      "resolution": "resolved",
-      "to": "node:doc-20261222-1099:sym-e2f5c7d3bc939a24"
+      "resolution": "resolved"
     },
     {
       "sample_id": "P0-039",
@@ -478,7 +471,6 @@
       "edge_id": "edge-1bae705c63155f66",
       "rule": "workspace-package",
       "resolution": "resolved",
-      "to": "node:doc-20261222-1101:sym-c66c6ecf5a0f183b",
       "remapped": true
     },
     {
@@ -498,7 +490,6 @@
       "edge_id": "edge-0000bd60a8aac5f5",
       "rule": "ts-relative",
       "resolution": "resolved",
-      "to": "node:doc-20261225-614:sym-c87db272d7de37b1",
       "remapped": true
     },
     {
@@ -509,7 +500,6 @@
       "edge_id": "edge-fe9e06981d4d9dac",
       "rule": "external-ts-package",
       "resolution": "external",
-      "to": "npm:vitest",
       "remapped": true
     },
     {
@@ -529,7 +519,6 @@
       "edge_id": "edge-47e472689d4dcce9",
       "rule": "external-url",
       "resolution": "external",
-      "to": "url:https://github.com/fractalsynapse/dsh-chapters/blob/main/dev/install/sdk-embedding-analysis.md",
       "remapped": true
     },
     {
@@ -540,7 +529,6 @@
       "edge_id": "edge-ce3f1483632a3fa5",
       "rule": "external-url",
       "resolution": "external",
-      "to": "url:https://github.com/fractalsynapse/scaffold",
       "remapped": true
     },
     {
@@ -551,7 +539,6 @@
       "edge_id": "edge-1c0f75bf2fcf7e09",
       "rule": "external-url",
       "resolution": "external",
-      "to": "url:https://fractalsynapse.github.io/dsh-chapters/evidence/comparison/",
       "remapped": true
     },
     {

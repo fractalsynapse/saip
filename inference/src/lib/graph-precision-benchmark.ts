@@ -389,20 +389,17 @@ function selectSamples(
           id: edge.id, ...(edge.type ? { type: edge.type } : {}), ...(edge.rule ? { rule: edge.rule } : {}),
           ...(edge.resolution ? { resolution: edge.resolution } : {}),
           from: edge.from, to: edge.to,
-          ...(edge.source ? { source: edge.source } : {}),
           ...(edge.target !== undefined ? { target: edge.target } : {}),
           ...(edge.symbol !== undefined ? { symbol: edge.symbol } : {}),
         },
         source: {
           node_id: edge.from, ...(sourceNode?.doc_id ? { doc_id: sourceNode.doc_id } : {}),
-          ...(sourceNode?.source ? { source: sourceNode.source } : {}),
           ...(sourceNode?.type ? { node_type: sourceNode.type } : {}),
           ...(sourceNode?.title ? { title: sourceNode.title } : {}),
         },
         target: {
           node_id: edge.to, ...(labelled.target?.type ? { type: labelled.target.type } : {}),
           ...(labelled.target?.doc_id ? { doc_id: labelled.target.doc_id } : {}),
-          ...(labelled.target?.source ? { source: labelled.target.source } : {}),
           ...(labelled.target?.title ? { title: labelled.target.title } : {}),
         },
       })
@@ -447,11 +444,10 @@ function selectGatedSamples(graph: PrecisionGraph, seed: string, quota: number):
         ...(item.code ? { diagnostic: item.code } : {}),
         ...(item.resolution ? { resolution: item.resolution } : {}),
         pending: true,
-        ...(item.link ? { link: { ...(item.link.kind ? { kind: item.link.kind } : {}), ...(item.link.target ? { target: item.link.target } : {}), ...(item.link.label ? { label: item.link.label } : {}), ...(item.link.names ? { names: item.link.names } : {}) } } : {}),
+        ...(item.link ? { link: { ...(item.link.kind ? { kind: item.link.kind } : {}), ...(item.link.target ? { target: item.link.target } : {}), ...(item.link.label ? { label: item.link.label } : {}) } } : {}),
         source: {
           ...(item.source_node ? { node_id: item.source_node } : {}),
           ...(item.document_id ? { doc_id: item.document_id } : {}),
-          ...(item.source ? { source: item.source } : {}),
         },
       })
     }
