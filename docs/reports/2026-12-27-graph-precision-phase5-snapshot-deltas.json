@@ -1,0 +1,2084 @@
+{
+  "old_snapshot_id": "snap:2a7ff7997eaf8d1c",
+  "new_snapshot_id": "snap:3d00867e8d31cc00",
+  "summary": {
+    "before": {
+      "collections": 3,
+      "documents": 1301,
+      "observations": 1286,
+      "doclang_observations": 454,
+      "ast_observations": 832,
+      "nodes": 270845,
+      "edges": 326325,
+      "assets": 3213,
+      "diagnostics": 82386
+    },
+    "after": {
+      "collections": 3,
+      "documents": 1301,
+      "observations": 1286,
+      "doclang_observations": 454,
+      "ast_observations": 832,
+      "nodes": 271113,
+      "edges": 327439,
+      "assets": 3213,
+      "diagnostics": 81869
+    }
+  },
+  "node_type_delta": {
+    "reference": {
+      "before": 115336,
+      "after": 115384,
+      "delta": 48
+    },
+    "const": {
+      "before": 1279,
+      "after": 1460,
+      "delta": 181
+    },
+    "function": {
+      "before": 3146,
+      "after": 3155,
+      "delta": 9
+    },
+    "method": {
+      "before": 3429,
+      "after": 3453,
+      "delta": 24
+    },
+    "interface": {
+      "before": 730,
+      "after": 732,
+      "delta": 2
+    },
+    "type": {
+      "before": 157,
+      "after": 161,
+      "delta": 4
+    }
+  },
+  "edge_type_counts": {
+    "references": {
+      "before": 25746,
+      "after": 25952,
+      "delta": 206
+    },
+    "imports": {
+      "before": 11229,
+      "after": 11495,
+      "delta": 266
+    },
+    "calls": {
+      "before": 34284,
+      "after": 34702,
+      "delta": 418
+    }
+  },
+  "edge_rule_delta": {
+    "(none)": {
+      "before": 20091,
+      "after": 20135,
+      "delta": 44
+    },
+    "ts-relative": {
+      "before": 4294,
+      "after": 4530,
+      "delta": 236
+    },
+    "call-local": {
+      "before": 18504,
+      "after": 18518,
+      "delta": 14
+    },
+    "type-import-binding": {
+      "before": 4180,
+      "after": 4318,
+      "delta": 138
+    },
+    "type-local": {
+      "before": 4278,
+      "after": 4320,
+      "delta": 42
+    },
+    "call-variable-type": {
+      "before": 2466,
+      "after": 2704,
+      "delta": 238
+    },
+    "call-import-binding": {
+      "before": 11490,
+      "after": 11690,
+      "delta": 200
+    },
+    "call-local-qualified": {
+      "before": 794,
+      "after": 796,
+      "delta": 2
+    },
+    "workspace-package": {
+      "before": 649,
+      "after": 672,
+      "delta": 23
+    },
+    "call-symbol": {
+      "before": 894,
+      "after": 858,
+      "delta": -36
+    },
+    "ts-export": {
+      "before": 80,
+      "after": 87,
+      "delta": 7
+    },
+    "type-symbol": {
+      "before": 38,
+      "after": 20,
+      "delta": -18
+    }
+  },
+  "diagnostics_delta": {
+    "call-member|call_target_not_found|.mjs": {
+      "before": 814,
+      "after": 812,
+      "delta": -2
+    },
+    "call-symbol|ambiguous_call_target|.ts": {
+      "before": 447,
+      "after": 454,
+      "delta": 7
+    },
+    "call-variable-type|call_target_not_found|.ts": {
+      "before": 5531,
+      "after": 5421,
+      "delta": -110
+    },
+    "call-symbol|call_target_not_found|.ts": {
+      "before": 2522,
+      "after": 2485,
+      "delta": -37
+    },
+    "call-member|call_target_not_found|.ts": {
+      "before": 22442,
+      "after": 22420,
+      "delta": -22
+    },
+    "call-local-qualified|call_target_not_found|.ts": {
+      "before": 529,
+      "after": 534,
+      "delta": 5
+    },
+    "type-symbol|type_target_not_found|.ts": {
+      "before": 3459,
+      "after": 3471,
+      "delta": 12
+    },
+    "call-import-binding|call_target_not_found|.ts": {
+      "before": 12768,
+      "after": 12673,
+      "delta": -95
+    },
+    "ts-relative|imported_symbol_not_found|.ts": {
+      "before": 243,
+      "after": 11,
+      "delta": -232
+    },
+    "type-import-binding|type_target_not_found|.ts": {
+      "before": 177,
+      "after": 169,
+      "delta": -8
+    },
+    "workspace-package|imported_symbol_not_found|.ts": {
+      "before": 23,
+      "after": 0,
+      "delta": -23
+    },
+    "ts-export|imported_symbol_not_found|.ts": {
+      "before": 7,
+      "after": 0,
+      "delta": -7
+    },
+    "call-local-qualified|call_target_not_found|.mjs": {
+      "before": 2,
+      "after": 4,
+      "delta": 2
+    },
+    "ts-relative|imported_symbol_not_found|.mjs": {
+      "before": 4,
+      "after": 0,
+      "delta": -4
+    },
+    "ast-parse|ast_syntax_error|.ts": {
+      "before": 11,
+      "after": 2,
+      "delta": -9
+    },
+    "call-symbol|ambiguous_call_target|.mjs": {
+      "before": 13,
+      "after": 14,
+      "delta": 1
+    },
+    "call-variable-type|ambiguous_call_target|.ts": {
+      "before": 16,
+      "after": 17,
+      "delta": 1
+    },
+    "type-import-binding|type_target_not_found|.tsx": {
+      "before": 3,
+      "after": 4,
+      "delta": 1
+    },
+    "type-local|ambiguous_type_target|.ts": {
+      "before": 0,
+      "after": 3,
+      "delta": 3
+    }
+  },
+  "pending_delta": {
+    "call-member|call_target_not_found|.mjs": {
+      "before": 376,
+      "after": 375,
+      "delta": -1
+    },
+    "call-variable-type|call_target_not_found|.ts": {
+      "before": 1729,
+      "after": 1699,
+      "delta": -30
+    },
+    "call-symbol|call_target_not_found|.ts": {
+      "before": 869,
+      "after": 867,
+      "delta": -2
+    },
+    "call-member|call_target_not_found|.ts": {
+      "before": 7261,
+      "after": 7255,
+      "delta": -6
+    },
+    "call-symbol|ambiguous_call_target|.ts": {
+      "before": 155,
+      "after": 156,
+      "delta": 1
+    },
+    "call-local-qualified|call_target_not_found|.ts": {
+      "before": 236,
+      "after": 239,
+      "delta": 3
+    },
+    "type-symbol|type_target_not_found|.ts": {
+      "before": 1268,
+      "after": 1265,
+      "delta": -3
+    },
+    "call-import-binding|call_target_not_found|.ts": {
+      "before": 1991,
+      "after": 1949,
+      "delta": -42
+    },
+    "ts-relative|imported_symbol_not_found|.ts": {
+      "before": 170,
+      "after": 9,
+      "delta": -161
+    },
+    "type-import-binding|type_target_not_found|.ts": {
+      "before": 89,
+      "after": 86,
+      "delta": -3
+    },
+    "workspace-package|imported_symbol_not_found|.ts": {
+      "before": 16,
+      "after": 0,
+      "delta": -16
+    },
+    "ts-export|imported_symbol_not_found|.ts": {
+      "before": 2,
+      "after": 0,
+      "delta": -2
+    },
+    "call-local-qualified|call_target_not_found|.mjs": {
+      "before": 2,
+      "after": 3,
+      "delta": 1
+    },
+    "ts-relative|imported_symbol_not_found|.mjs": {
+      "before": 3,
+      "after": 0,
+      "delta": -3
+    },
+    "call-variable-type|ambiguous_call_target|.ts": {
+      "before": 3,
+      "after": 4,
+      "delta": 1
+    },
+    "type-import-binding|type_target_not_found|.tsx": {
+      "before": 2,
+      "after": 3,
+      "delta": 1
+    },
+    "type-local|ambiguous_type_target|.ts": {
+      "before": 0,
+      "after": 1,
+      "delta": 1
+    }
+  },
+  "by_rule": [
+    {
+      "rule": "(none)",
+      "edges": {
+        "before": 20091,
+        "after": 20135,
+        "delta": 44
+      },
+      "diagnostics": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      },
+      "pending": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      }
+    },
+    {
+      "rule": "ast-parse",
+      "edges": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      },
+      "diagnostics": {
+        "before": 13,
+        "after": 4,
+        "delta": -9
+      },
+      "pending": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      }
+    },
+    {
+      "rule": "call-import-binding",
+      "edges": {
+        "before": 11490,
+        "after": 11690,
+        "delta": 200
+      },
+      "diagnostics": {
+        "before": 13050,
+        "after": 12955,
+        "delta": -95
+      },
+      "pending": {
+        "before": 2136,
+        "after": 2094,
+        "delta": -42
+      }
+    },
+    {
+      "rule": "call-local",
+      "edges": {
+        "before": 18504,
+        "after": 18518,
+        "delta": 14
+      },
+      "diagnostics": {
+        "before": 248,
+        "after": 248,
+        "delta": 0
+      },
+      "pending": {
+        "before": 29,
+        "after": 29,
+        "delta": 0
+      }
+    },
+    {
+      "rule": "call-local-qualified",
+      "edges": {
+        "before": 794,
+        "after": 796,
+        "delta": 2
+      },
+      "diagnostics": {
+        "before": 593,
+        "after": 600,
+        "delta": 7
+      },
+      "pending": {
+        "before": 262,
+        "after": 266,
+        "delta": 4
+      }
+    },
+    {
+      "rule": "call-member",
+      "edges": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      },
+      "diagnostics": {
+        "before": 24247,
+        "after": 24223,
+        "delta": -24
+      },
+      "pending": {
+        "before": 8049,
+        "after": 8042,
+        "delta": -7
+      }
+    },
+    {
+      "rule": "call-member-imported",
+      "edges": {
+        "before": 8,
+        "after": 8,
+        "delta": 0
+      },
+      "diagnostics": {
+        "before": 69,
+        "after": 69,
+        "delta": 0
+      },
+      "pending": {
+        "before": 30,
+        "after": 30,
+        "delta": 0
+      }
+    },
+    {
+      "rule": "call-member-return",
+      "edges": {
+        "before": 6,
+        "after": 6,
+        "delta": 0
+      },
+      "diagnostics": {
+        "before": 3,
+        "after": 3,
+        "delta": 0
+      },
+      "pending": {
+        "before": 2,
+        "after": 2,
+        "delta": 0
+      }
+    },
+    {
+      "rule": "call-module-member",
+      "edges": {
+        "before": 8,
+        "after": 8,
+        "delta": 0
+      },
+      "diagnostics": {
+        "before": 2,
+        "after": 2,
+        "delta": 0
+      },
+      "pending": {
+        "before": 1,
+        "after": 1,
+        "delta": 0
+      }
+    },
+    {
+      "rule": "call-qualified-binding",
+      "edges": {
+        "before": 106,
+        "after": 106,
+        "delta": 0
+      },
+      "diagnostics": {
+        "before": 13135,
+        "after": 13135,
+        "delta": 0
+      },
+      "pending": {
+        "before": 2443,
+        "after": 2443,
+        "delta": 0
+      }
+    },
+    {
+      "rule": "call-return-type",
+      "edges": {
+        "before": 8,
+        "after": 8,
+        "delta": 0
+      },
+      "diagnostics": {
+        "before": 19,
+        "after": 19,
+        "delta": 0
+      },
+      "pending": {
+        "before": 1,
+        "after": 1,
+        "delta": 0
+      }
+    },
+    {
+      "rule": "call-symbol",
+      "edges": {
+        "before": 894,
+        "after": 858,
+        "delta": -36
+      },
+      "diagnostics": {
+        "before": 3637,
+        "after": 3608,
+        "delta": -29
+      },
+      "pending": {
+        "before": 1285,
+        "after": 1284,
+        "delta": -1
+      }
+    },
+    {
+      "rule": "call-variable-type",
+      "edges": {
+        "before": 2466,
+        "after": 2704,
+        "delta": 238
+      },
+      "diagnostics": {
+        "before": 5705,
+        "after": 5596,
+        "delta": -109
+      },
+      "pending": {
+        "before": 1801,
+        "after": 1772,
+        "delta": -29
+      }
+    },
+    {
+      "rule": "citation-arxiv",
+      "edges": {
+        "before": 1815,
+        "after": 1815,
+        "delta": 0
+      },
+      "diagnostics": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      },
+      "pending": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      }
+    },
+    {
+      "rule": "citation-doi",
+      "edges": {
+        "before": 2188,
+        "after": 2188,
+        "delta": 0
+      },
+      "diagnostics": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      },
+      "pending": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      }
+    },
+    {
+      "rule": "citation-url",
+      "edges": {
+        "before": 838,
+        "after": 838,
+        "delta": 0
+      },
+      "diagnostics": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      },
+      "pending": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      }
+    },
+    {
+      "rule": "equation-label",
+      "edges": {
+        "before": 1040,
+        "after": 1040,
+        "delta": 0
+      },
+      "diagnostics": {
+        "before": 175,
+        "after": 175,
+        "delta": 0
+      },
+      "pending": {
+        "before": 103,
+        "after": 103,
+        "delta": 0
+      }
+    },
+    {
+      "rule": "external-ts-package",
+      "edges": {
+        "before": 2246,
+        "after": 2246,
+        "delta": 0
+      },
+      "diagnostics": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      },
+      "pending": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      }
+    },
+    {
+      "rule": "ts-export",
+      "edges": {
+        "before": 80,
+        "after": 87,
+        "delta": 7
+      },
+      "diagnostics": {
+        "before": 7,
+        "after": 0,
+        "delta": -7
+      },
+      "pending": {
+        "before": 2,
+        "after": 0,
+        "delta": -2
+      }
+    },
+    {
+      "rule": "ts-relative",
+      "edges": {
+        "before": 4294,
+        "after": 4530,
+        "delta": 236
+      },
+      "diagnostics": {
+        "before": 252,
+        "after": 16,
+        "delta": -236
+      },
+      "pending": {
+        "before": 178,
+        "after": 14,
+        "delta": -164
+      }
+    },
+    {
+      "rule": "type-import-binding",
+      "edges": {
+        "before": 4180,
+        "after": 4318,
+        "delta": 138
+      },
+      "diagnostics": {
+        "before": 182,
+        "after": 175,
+        "delta": -7
+      },
+      "pending": {
+        "before": 93,
+        "after": 91,
+        "delta": -2
+      }
+    },
+    {
+      "rule": "type-local",
+      "edges": {
+        "before": 4278,
+        "after": 4320,
+        "delta": 42
+      },
+      "diagnostics": {
+        "before": 0,
+        "after": 3,
+        "delta": 3
+      },
+      "pending": {
+        "before": 0,
+        "after": 1,
+        "delta": 1
+      }
+    },
+    {
+      "rule": "type-qualified-binding",
+      "edges": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      },
+      "diagnostics": {
+        "before": 28,
+        "after": 28,
+        "delta": 0
+      },
+      "pending": {
+        "before": 10,
+        "after": 10,
+        "delta": 0
+      }
+    },
+    {
+      "rule": "type-symbol",
+      "edges": {
+        "before": 38,
+        "after": 20,
+        "delta": -18
+      },
+      "diagnostics": {
+        "before": 3509,
+        "after": 3521,
+        "delta": 12
+      },
+      "pending": {
+        "before": 1291,
+        "after": 1288,
+        "delta": -3
+      }
+    },
+    {
+      "rule": "workspace-package",
+      "edges": {
+        "before": 649,
+        "after": 672,
+        "delta": 23
+      },
+      "diagnostics": {
+        "before": 23,
+        "after": 0,
+        "delta": -23
+      },
+      "pending": {
+        "before": 16,
+        "after": 0,
+        "delta": -16
+      }
+    }
+  ],
+  "new_edges_by_rule": [
+    {
+      "rule": "(none)",
+      "count": 1595
+    },
+    {
+      "rule": "external-ts-package",
+      "count": 885
+    },
+    {
+      "rule": "ts-relative",
+      "count": 266
+    },
+    {
+      "rule": "call-import-binding",
+      "count": 202
+    },
+    {
+      "rule": "call-variable-type",
+      "count": 238
+    },
+    {
+      "rule": "type-import-binding",
+      "count": 130
+    },
+    {
+      "rule": "workspace-package",
+      "count": 23
+    },
+    {
+      "rule": "type-local",
+      "count": 48
+    },
+    {
+      "rule": "call-local",
+      "count": 15
+    },
+    {
+      "rule": "type-symbol",
+      "count": 10
+    },
+    {
+      "rule": "ts-export",
+      "count": 7
+    },
+    {
+      "rule": "call-local-qualified",
+      "count": 2
+    }
+  ],
+  "removed_edges_by_rule": [
+    {
+      "rule": "(none)",
+      "count": 1327
+    },
+    {
+      "rule": "external-ts-package",
+      "count": 885
+    },
+    {
+      "rule": "type-symbol",
+      "count": 20
+    },
+    {
+      "rule": "ts-relative",
+      "count": 30
+    },
+    {
+      "rule": "type-local",
+      "count": 6
+    },
+    {
+      "rule": "call-symbol",
+      "count": 36
+    },
+    {
+      "rule": "call-import-binding",
+      "count": 2
+    },
+    {
+      "rule": "call-local",
+      "count": 1
+    }
+  ],
+  "freshness": {
+    "version": 1,
+    "status": "fresh",
+    "snapshot_id": "snap:3d00867e8d31cc00",
+    "checked_at": "2026-12-27T09:38:57.118Z",
+    "last_materialized_at": "2026-12-27T09:38:57.118Z",
+    "causes": [],
+    "affected_collections": [],
+    "affected_documents": [],
+    "invalidated_edges": []
+  },
+  "status_by_rule": {
+    "references|markdown-relative|.md": {
+      "before": {
+        "total": 127,
+        "resolved": 127,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 127,
+        "resolved": 127,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "references|(none)|.pdf": {
+      "before": {
+        "total": 15782,
+        "resolved": 0,
+        "external": 0,
+        "declared": 15782,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 15782,
+        "resolved": 0,
+        "external": 0,
+        "declared": 15782,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|ts-relative|.ts": {
+      "before": {
+        "total": 4194,
+        "resolved": 4194,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 4426,
+        "resolved": 4426,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "cites|citation-doi|.pdf": {
+      "before": {
+        "total": 2188,
+        "resolved": 0,
+        "external": 2188,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 2188,
+        "resolved": 0,
+        "external": 2188,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-local|.ts": {
+      "before": {
+        "total": 17204,
+        "resolved": 17204,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 17218,
+        "resolved": 17218,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "references|type-import-binding|.tsx": {
+      "before": {
+        "total": 50,
+        "resolved": 50,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 50,
+        "resolved": 50,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "references|type-local|.ts": {
+      "before": {
+        "total": 4170,
+        "resolved": 4170,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 4212,
+        "resolved": 4212,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-variable-type|.ts": {
+      "before": {
+        "total": 2442,
+        "resolved": 2442,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 2680,
+        "resolved": 2680,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-import-binding|.ts": {
+      "before": {
+        "total": 11340,
+        "resolved": 11340,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 11540,
+        "resolved": 11540,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|(none)|.ts": {
+      "before": {
+        "total": 3737,
+        "resolved": 0,
+        "external": 0,
+        "declared": 3737,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 3737,
+        "resolved": 0,
+        "external": 0,
+        "declared": 3737,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-local-qualified|.ts": {
+      "before": {
+        "total": 748,
+        "resolved": 748,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 750,
+        "resolved": 750,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "references|equation-label|.pdf": {
+      "before": {
+        "total": 1040,
+        "resolved": 1040,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 1040,
+        "resolved": 1040,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "references|type-import-binding|.ts": {
+      "before": {
+        "total": 4024,
+        "resolved": 4024,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 4162,
+        "resolved": 4162,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|external-ts-package|.ts": {
+      "before": {
+        "total": 2117,
+        "resolved": 0,
+        "external": 2117,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 2117,
+        "resolved": 0,
+        "external": 2117,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-local|.mts": {
+      "before": {
+        "total": 420,
+        "resolved": 420,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 420,
+        "resolved": 420,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "references|(none)|.md": {
+      "before": {
+        "total": 350,
+        "resolved": 0,
+        "external": 0,
+        "declared": 350,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 350,
+        "resolved": 0,
+        "external": 0,
+        "declared": 350,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|(none)|.py": {
+      "before": {
+        "total": 48,
+        "resolved": 0,
+        "external": 0,
+        "declared": 48,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 48,
+        "resolved": 0,
+        "external": 0,
+        "declared": 48,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "cites|citation-arxiv|.pdf": {
+      "before": {
+        "total": 1815,
+        "resolved": 0,
+        "external": 1815,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 1815,
+        "resolved": 0,
+        "external": 1815,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-local|.sh": {
+      "before": {
+        "total": 262,
+        "resolved": 262,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 262,
+        "resolved": 262,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|workspace-package|.ts": {
+      "before": {
+        "total": 649,
+        "resolved": 649,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 672,
+        "resolved": 672,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-symbol|.ts": {
+      "before": {
+        "total": 788,
+        "resolved": 788,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 754,
+        "resolved": 754,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|ts-export|.tsx": {
+      "before": {
+        "total": 21,
+        "resolved": 21,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 21,
+        "resolved": 21,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-local|.mjs": {
+      "before": {
+        "total": 358,
+        "resolved": 358,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 358,
+        "resolved": 358,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|ts-export|.ts": {
+      "before": {
+        "total": 59,
+        "resolved": 59,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 66,
+        "resolved": 66,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-qualified-binding|.ts": {
+      "before": {
+        "total": 106,
+        "resolved": 106,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 106,
+        "resolved": 106,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|external-ts-package|.mts": {
+      "before": {
+        "total": 22,
+        "resolved": 0,
+        "external": 22,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 22,
+        "resolved": 0,
+        "external": 22,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "cites|citation-url|.pdf": {
+      "before": {
+        "total": 838,
+        "resolved": 0,
+        "external": 838,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 838,
+        "resolved": 0,
+        "external": 838,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-import-binding|.mjs": {
+      "before": {
+        "total": 128,
+        "resolved": 128,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 128,
+        "resolved": 128,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|external-ts-package|.cjs": {
+      "before": {
+        "total": 10,
+        "resolved": 0,
+        "external": 10,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 10,
+        "resolved": 0,
+        "external": 10,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-member-return|.ts": {
+      "before": {
+        "total": 6,
+        "resolved": 6,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 6,
+        "resolved": 6,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-local|.cjs": {
+      "before": {
+        "total": 58,
+        "resolved": 58,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 58,
+        "resolved": 58,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|(none)|.mts": {
+      "before": {
+        "total": 23,
+        "resolved": 0,
+        "external": 0,
+        "declared": 23,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 23,
+        "resolved": 0,
+        "external": 0,
+        "declared": 23,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "implements|type-import-binding|.ts": {
+      "before": {
+        "total": 88,
+        "resolved": 88,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 88,
+        "resolved": 88,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "references|type-local|.tsx": {
+      "before": {
+        "total": 42,
+        "resolved": 42,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 42,
+        "resolved": 42,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-local|.tsx": {
+      "before": {
+        "total": 162,
+        "resolved": 162,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 162,
+        "resolved": 162,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-symbol|.mts": {
+      "before": {
+        "total": 26,
+        "resolved": 26,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 26,
+        "resolved": 26,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "references|type-symbol|.ts": {
+      "before": {
+        "total": 36,
+        "resolved": 36,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 18,
+        "resolved": 18,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|external-ts-package|.mjs": {
+      "before": {
+        "total": 89,
+        "resolved": 0,
+        "external": 89,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 89,
+        "resolved": 0,
+        "external": 89,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-symbol|.sh": {
+      "before": {
+        "total": 48,
+        "resolved": 48,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 48,
+        "resolved": 48,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|(none)|.mjs": {
+      "before": {
+        "total": 105,
+        "resolved": 0,
+        "external": 0,
+        "declared": 105,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 105,
+        "resolved": 0,
+        "external": 0,
+        "declared": 105,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-local|.py": {
+      "before": {
+        "total": 40,
+        "resolved": 40,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 40,
+        "resolved": 40,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|(none)|.tsx": {
+      "before": {
+        "total": 33,
+        "resolved": 0,
+        "external": 0,
+        "declared": 33,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 33,
+        "resolved": 0,
+        "external": 0,
+        "declared": 33,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|ts-relative|.mts": {
+      "before": {
+        "total": 2,
+        "resolved": 2,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 2,
+        "resolved": 2,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|ts-relative|.tsx": {
+      "before": {
+        "total": 53,
+        "resolved": 53,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 53,
+        "resolved": 53,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "extends|type-local|.ts": {
+      "before": {
+        "total": 14,
+        "resolved": 14,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 14,
+        "resolved": 14,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-member-imported|.py": {
+      "before": {
+        "total": 8,
+        "resolved": 8,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 8,
+        "resolved": 8,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "references|external-url|.md": {
+      "before": {
+        "total": 93,
+        "resolved": 0,
+        "external": 93,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 93,
+        "resolved": 0,
+        "external": 93,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-symbol|.mjs": {
+      "before": {
+        "total": 30,
+        "resolved": 30,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 28,
+        "resolved": 28,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-import-binding|.tsx": {
+      "before": {
+        "total": 22,
+        "resolved": 22,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 22,
+        "resolved": 22,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-variable-type|.tsx": {
+      "before": {
+        "total": 24,
+        "resolved": 24,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 24,
+        "resolved": 24,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|external-ts-package|.tsx": {
+      "before": {
+        "total": 8,
+        "resolved": 0,
+        "external": 8,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 8,
+        "resolved": 0,
+        "external": 8,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|ts-relative|.mjs": {
+      "before": {
+        "total": 45,
+        "resolved": 45,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 49,
+        "resolved": 49,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-local-qualified|.tsx": {
+      "before": {
+        "total": 34,
+        "resolved": 34,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 34,
+        "resolved": 34,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-module-member|.py": {
+      "before": {
+        "total": 8,
+        "resolved": 8,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 8,
+        "resolved": 8,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "references|type-import-binding|.mts": {
+      "before": {
+        "total": 4,
+        "resolved": 4,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 4,
+        "resolved": 4,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "implements|type-local|.ts": {
+      "before": {
+        "total": 28,
+        "resolved": 28,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 28,
+        "resolved": 28,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "references|type-local|.mts": {
+      "before": {
+        "total": 24,
+        "resolved": 24,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 24,
+        "resolved": 24,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-local-qualified|.py": {
+      "before": {
+        "total": 12,
+        "resolved": 12,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 12,
+        "resolved": 12,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-symbol|.cjs": {
+      "before": {
+        "total": 2,
+        "resolved": 2,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 2,
+        "resolved": 2,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|(none)|.cjs": {
+      "before": {
+        "total": 11,
+        "resolved": 0,
+        "external": 0,
+        "declared": 11,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 11,
+        "resolved": 0,
+        "external": 0,
+        "declared": 11,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "references|markdown-root-fallback|.md": {
+      "before": {
+        "total": 4,
+        "resolved": 4,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 4,
+        "resolved": 4,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "extends|type-import-binding|.ts": {
+      "before": {
+        "total": 14,
+        "resolved": 14,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 14,
+        "resolved": 14,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "calls|call-return-type|.ts": {
+      "before": {
+        "total": 8,
+        "resolved": 8,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 8,
+        "resolved": 8,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "implements|type-symbol|.ts": {
+      "before": {
+        "total": 2,
+        "resolved": 2,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 2,
+        "resolved": 2,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|(none)|.sh": {
+      "before": {
+        "total": 2,
+        "resolved": 0,
+        "external": 0,
+        "declared": 2,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 2,
+        "resolved": 0,
+        "external": 0,
+        "declared": 2,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "imports|python-package-suffix|.py": {
+      "before": {
+        "total": 1,
+        "resolved": 1,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      },
+      "after": {
+        "total": 1,
+        "resolved": 1,
+        "external": 0,
+        "declared": 0,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "references|(none)|.ts": {
+      "before": null,
+      "after": {
+        "total": 43,
+        "resolved": 0,
+        "external": 0,
+        "declared": 43,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    },
+    "references|(none)|.tsx": {
+      "before": null,
+      "after": {
+        "total": 1,
+        "resolved": 0,
+        "external": 0,
+        "declared": 1,
+        "unresolved": 0,
+        "ambiguous": 0
+      }
+    }
+  },
+  "issue": 565,
+  "phase": "phase5"
+}
