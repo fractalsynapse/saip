@@ -18,7 +18,7 @@ import type {
   PendingGraphLink,
   StorageProvider,
 } from '@saip/shared'
-import { diagnosticLinkResolution, readStoredKnowledgeGraph } from '@saip/shared'
+import { applyGraphTableProjection, diagnosticLinkResolution, isTableProjection, readStoredKnowledgeGraph, type TableProjection } from '@saip/shared'
 
 export const UNIFIED_GRAPH_TRAINING_KEY = 'graph/unified/current.json'
 
@@ -46,6 +46,10 @@ export interface LoadedDocumentGraphContext {
 export interface LoadedGraphContext {
   snapshotId: string
   digest: string
+  /** Consumer-side table projection applied to this in-memory graph view. */
+  tableProjection: TableProjection
+  /** Snapshot + projection + selected collections/documents fingerprint. */
+  contextFingerprint: string
   collections: string[]
   graph: KnowledgeGraph
   observations: KnowledgeGraphObservation[]
@@ -109,8 +113,12 @@ function manifestHashOf(manifest: Record<string, unknown> | undefined): string |
  */
 export async function loadUnifiedGraphContext(
   storage: StorageProvider,
-  options: { collections?: string[]; documentIds: string[] },
+  options: { collections?: string[]; documentIds: string[]; tableProjection?: TableProjection },
 ): Promise<LoadedGraphContext> {
+  const tableProjection: TableProjection = options.tableProjection ?? 'expanded'
+  if (!isTableProjection(tableProjection)) {
+    throw new GraphContextError('graph_projection_invalid', `table projection must be compact or expanded (received ${String(tableProjection)})`)
+  }
   let graph: KnowledgeGraph | undefined
   try {
     graph = await readStoredKnowledgeGraph(storage, UNIFIED_GRAPH_TRAINING_KEY)
@@ -126,6 +134,9 @@ export async function loadUnifiedGraphContext(
   if (!graph.snapshot_id) {
     throw new GraphContextError('graph_snapshot_missing', 'materialized unified graph has no snapshot_id; rematerialize it before using graph_context')
   }
+  const snapshotId = graph.snapshot_id
+  // Consumer-side projection: stored compact tables stay compact; this view may expand them in memory.
+  graph = applyGraphTableProjection(graph, tableProjection)
   const collections = options.collections?.length ? [...new Set(options.collections)].sort() : [...new Set(graph.collections ?? [])].sort()
   const allowed = new Set(collections)
   const observations = graph.observations.filter((observation) => allowed.has(observation.collection))
@@ -177,9 +188,13 @@ export async function loadUnifiedGraphContext(
     if (stale.length) reasons.push(`stale documents (manifest hash differs from graph observation): ${stale.slice(0, 8).join(', ')}${stale.length > 8 ? '…' : ''}`)
     throw new GraphContextError('graph_stale', `materialized unified graph does not cover the current training documents — ${reasons.join('; ')}; rematerialize with POST /v1/data/graph/rebuild or saip docs graph --rebuild`, { missing_documents: missing, stale_documents: stale, collections })
   }
-  const digest = graph.snapshot_id.startsWith('snap:') ? graph.snapshot_id.slice('snap:'.length) : hash(graph.snapshot_id)
+  const digest = snapshotId.startsWith('snap:') ? snapshotId.slice('snap:'.length) : hash(snapshotId)
+  const contextFingerprint = hash(JSON.stringify({
+    snapshot: snapshotId, table_projection: tableProjection, collections,
+    documents: [...documents.keys()].sort(), nodes: nodes.length, edges: edges.length,
+  }))
   return {
-    snapshotId: graph.snapshot_id, digest, collections, graph, observations, nodes, edges, nodeMap, diagnostics, pendingLinks, documents,
+    snapshotId, digest, tableProjection, contextFingerprint, collections, graph, observations, nodes, edges, nodeMap, diagnostics, pendingLinks, documents,
   }
 }
 
@@ -276,14 +291,25 @@ function sectionPathFor(node: KnowledgeGraphNode, nodeMap: Map<string, Knowledge
   return path
 }
 
+function contextAttributes(node: KnowledgeGraphNode): Record<string, unknown> | undefined {
+  if (!node.attributes) return undefined
+  if (node.type !== 'table') return node.attributes
+  // Context tables keep the pre-projection shape (rows/columns/caption/text). The compact
+  // summary/projection/table_data fields are materialization metadata, not prompt evidence;
+  // row/cell projection is represented by the expanded nodes and the metadata fingerprint.
+  const { summary: _summary, projection: _projection, table_data: _tableData, ...attributes } = node.attributes
+  return attributes
+}
+
 function compactNode(node: KnowledgeGraphNode): Record<string, unknown> {
+  const attributes = contextAttributes(node)
   return {
     id: node.id,
     type: node.type,
     ...(node.title ? { title: node.title } : {}),
     ...(node.asset_key ? { asset_key: node.asset_key } : {}),
     ...(node.target ? { target: node.target } : {}),
-    ...(node.attributes ? { attributes: node.attributes } : {}),
+    ...(attributes ? { attributes } : {}),
   }
 }
 
@@ -412,6 +438,11 @@ export function buildUnifiedGraphChunkContexts(input: {
       row_key: `${input.documentId}#c${index}`,
       snapshot_id: input.loaded.snapshotId,
       graph_digest: input.loaded.digest,
+      table_projection: input.loaded.tableProjection,
+      context_fingerprint: hash(JSON.stringify({
+        context: input.loaded.contextFingerprint, document_id: input.documentId, chunk: index + 1,
+        table_projection: input.loaded.tableProjection, node_ids: nodeList, edge_ids: edgeIds,
+      })),
       document_id: input.documentId,
       source: document.source,
       chunk: index + 1,

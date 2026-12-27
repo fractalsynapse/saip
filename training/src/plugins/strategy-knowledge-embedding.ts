@@ -103,11 +103,16 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     const keys = [...new Set(documentScopes.flatMap((scope) => scope.keys))].sort()
     const resolvedCollections = [...new Set(documentScopes.map((scope) => scope.collection).filter((name): name is string => Boolean(name)))].sort()
     const graphContextEnabled = job.params?.graph_context === true
+    const graphTableProjection = job.params?.graph_table_projection
+    if (graphTableProjection !== undefined && graphTableProjection !== 'compact' && graphTableProjection !== 'expanded') {
+      throw new Error(`${this.name}: graph_table_projection must be compact or expanded (received ${String(graphTableProjection)})`)
+    }
     let loadedGraph: LoadedGraphContext | undefined
     if (graphContextEnabled) {
       loadedGraph = await loadUnifiedGraphContext(storage, {
         ...(resolvedCollections.length ? { collections: resolvedCollections } : {}),
         documentIds: [...new Set(keys.map(docId))].sort(),
+        ...(graphTableProjection ? { tableProjection: graphTableProjection } : {}),
       })
     }
 
@@ -220,6 +225,8 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
         snapshot_id: loadedGraph.snapshotId,
         ...(loadedGraph.graph.previous_snapshot_id ? { previous_snapshot_id: loadedGraph.graph.previous_snapshot_id } : {}),
         graph_digest: loadedGraph.digest,
+        table_projection: loadedGraph.tableProjection,
+        context_fingerprint: loadedGraph.contextFingerprint,
         collections: loadedGraph.collections,
         coverage: { ...coverage, documents_requested: documentIds.length, documents_covered: loadedGraph.documents.size, documents_missing: 0 },
         available: availableCounts,

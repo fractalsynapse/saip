@@ -652,4 +652,62 @@ describe('Data API documents — frontmatter preservation (#376 Phase 1c)', () =
     void storage
   })
 
+
+  it('projects compact table rows/cells on demand for graph query and snapshot consumers (#559)', async () => {
+    const { app, storage } = await bootAuthed()
+    const observationIds = ['obs:doc1:doclang']
+    const table = {
+      id: 'node:doc1:table-abc', type: 'table', title: 'Table 1', doc_id: 'doc1', source: 'docs/doc1.pdf',
+      char_range: [10, 80], children: [], observation_ids: observationIds,
+      attributes: {
+        rows: 2, columns: 2, projection: 'compact',
+        table_data: { rows: [
+          { char_range: [10, 30], cells: [
+            { marker: 'ched', text: 'A', char_range: [10, 18] },
+            { marker: 'ched', text: 'B', char_range: [18, 30] },
+          ] },
+          { char_range: [30, 60], cells: [
+            { marker: 'fcel', text: '1', char_range: [30, 40] },
+            { marker: 'fcel', text: '2', char_range: [40, 60] },
+          ] },
+        ] },
+      },
+    }
+    const graph = {
+      version: '3.0', id_scheme: 'stable-v3', kind: 'unified', collections: ['machine-learning'],
+      generated_at: '2026-01-01T00:00:00.000Z', snapshot_id: 'snap:compact', summary: {
+        collections: 1, documents: 1, observations: 1, doclang_observations: 1, ast_observations: 0,
+        nodes: 1, edges: 0, assets: 0, diagnostics: 0,
+      },
+      nodes: [table], edges: [], observations: [], diagnostics: [], pending_links: [], re_resolved_links: [], tombstones: [],
+    }
+    await storage.put('graph/unified/current.json', JSON.stringify(graph))
+    await storage.put('graph/unified/snapshots/snap:compact.json', JSON.stringify(graph))
+
+    const compact = await (await app.request('/v1/data/graph')).json()
+    expect(compact.nodes.some((node: any) => node.type === 'table_row' || node.type === 'table_cell')).toBe(false)
+    expect(compact.nodes[0].attributes.table_data.rows).toHaveLength(2)
+
+    const expandedRes = await app.request('/v1/data/graph?tableProjection=expanded')
+    expect(expandedRes.status).toBe(200)
+    const expanded = await expandedRes.json()
+    expect(expanded.nodes.filter((node: any) => node.type === 'table_row')).toHaveLength(2)
+    expect(expanded.nodes.filter((node: any) => node.type === 'table_cell')).toHaveLength(4)
+    expect(expanded.edges.filter((edge: any) => edge.type === 'contains')).toHaveLength(6)
+    expect(expanded.nodes.find((node: any) => node.type === 'table').attributes.table_data).toBeUndefined()
+    expect(expanded.summary).toMatchObject({ nodes: 7, edges: 6 })
+
+    const stored = JSON.parse((await storage.get('graph/unified/current.json'))!)
+    expect(stored.nodes.some((node: any) => node.type === 'table_row' || node.type === 'table_cell')).toBe(false)
+    expect(stored.nodes[0].attributes.table_data).toBeDefined()
+
+    const snapshot = await app.request('/v1/data/graph/snapshots/snap%3Acompact?tableProjection=expanded')
+    expect(snapshot.status).toBe(200)
+    const snapshotBody = await snapshot.json()
+    expect(snapshotBody.nodes.some((node: any) => node.type === 'table_cell')).toBe(true)
+
+    const invalid = await app.request('/v1/data/graph?tableProjection=bogus')
+    expect(invalid.status).toBe(400)
+    expect((await invalid.json()).error.code).toBe('invalid_table_projection')
+  })
 })

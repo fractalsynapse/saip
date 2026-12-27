@@ -20,6 +20,8 @@ import {
   type RejectedDocument,
 } from '../lib/ingestion-sources.js'
 import {
+  applyGraphTableProjection,
+  isTableProjection,
   knowledgeCollectionInputDigest,
   markCollectionDirty,
   readCollectionInputSnapshot,
@@ -2246,9 +2248,13 @@ export class DataDocumentsService extends Service {
   }
 
   private async unifiedGraph(c: any) {
+    const rawProjection = c.req.query('tableProjection')
+    if (rawProjection !== undefined && !isTableProjection(rawProjection)) {
+      return c.json({ error: { code: 'invalid_table_projection', message: 'tableProjection must be "compact" or "expanded"' } }, 400)
+    }
     const graph = await readUnifiedKnowledgeGraph(this.cfg.storage)
     if (!graph) return c.json({ error: { message: 'unified knowledge graph has not been materialized', code: 'graph_not_materialized' } }, 404)
-    return c.json(graph)
+    return c.json(applyGraphTableProjection(graph, rawProjection === 'expanded' ? 'expanded' : 'compact'))
   }
 
   private async unifiedGraphSnapshots(c: any) {
@@ -2256,9 +2262,13 @@ export class DataDocumentsService extends Service {
   }
 
   private async unifiedGraphSnapshot(c: any) {
+    const rawProjection = c.req.query('tableProjection')
+    if (rawProjection !== undefined && !isTableProjection(rawProjection)) {
+      return c.json({ error: { code: 'invalid_table_projection', message: 'tableProjection must be "compact" or "expanded"' } }, 400)
+    }
     const graph = await readUnifiedGraphSnapshot(this.cfg.storage, c.req.param('id'))
     if (!graph) return c.json({ error: { message: 'snapshot not found', code: 'not_found' } }, 404)
-    return c.json(graph)
+    return c.json(applyGraphTableProjection(graph, rawProjection === 'expanded' ? 'expanded' : 'compact'))
   }
 
   private async rebuildUnifiedGraphRoute(c: any) {

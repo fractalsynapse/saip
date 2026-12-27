@@ -92,7 +92,7 @@ function edgeTypeForLink(link: Pick<KnowledgeGraphLink, 'kind' | 'syntax'>): Kno
 }
 
 /** Bump when the DocLang adapter's emitted nodes/links change so incremental reuse re-runs it. */
-const DOCLANG_ADAPTER_VERSION = 'phase3b'
+const DOCLANG_ADAPTER_VERSION = 'phase3c'
 
 function observationId(collection: string, docId: string, adapter: 'doclang' | 'code-ast', contentHash: string | undefined, parserVersion: string | undefined): string {
   const content = (contentHash ?? 'nohash').replace(/^sha256:/, '').slice(0, 12)
