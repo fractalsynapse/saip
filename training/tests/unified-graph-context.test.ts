@@ -34,7 +34,24 @@ function graphFixture(): Record<string, any> {
     node('doc:a', 'document', { doc_id: 'a', source: 'docs/a.md', title: 'docs/a.md', parent: null, children: [], char_range: [0, DOCLANG_A.length] }, [obsA, obsAEval]),
     node('node:a:heading-a', 'heading', { doc_id: 'a', source: 'docs/a.md', title: 'Doc A', parent: 'doc:a', children: ['node:a:paragraph-a', 'node:a:table-a', 'node:a:figure-a', 'node:a:code-a'], char_range: [0, DOCLANG_A.length] }, [obsA]),
     node('node:a:paragraph-a', 'paragraph', { doc_id: 'a', source: 'docs/a.md', title: 'Paragraph A', parent: 'node:a:heading-a', children: ['node:a:ref-a'], char_range: [0, DOCLANG_A.length] }, [obsA]),
-    node('node:a:table-a', 'table', { doc_id: 'a', source: 'docs/a.md', title: 'Table 1', parent: 'node:a:heading-a', children: [], char_range: [0, DOCLANG_A.length], attributes: { rows: 2, columns: 2 } }, [obsA]),
+    node('node:a:table-a', 'table', {
+      doc_id: 'a', source: 'docs/a.md', title: 'Table 1', parent: 'node:a:heading-a', children: [], char_range: [0, DOCLANG_A.length],
+      attributes: {
+        rows: 2, columns: 2, projection: 'compact',
+        table_data: {
+          rows: [
+            { char_range: [0, DOCLANG_A.length], cells: [
+              { marker: 'ched', text: 'A', char_range: [0, DOCLANG_A.length] },
+              { marker: 'ched', text: 'B', char_range: [0, DOCLANG_A.length] },
+            ] },
+            { char_range: [0, DOCLANG_A.length], cells: [
+              { marker: 'fcel', text: '1', char_range: [0, DOCLANG_A.length] },
+              { marker: 'fcel', text: '2', char_range: [0, DOCLANG_A.length] },
+            ] },
+          ],
+        },
+      },
+    }, [obsA]),
     node('node:a:formula-a', 'formula', { doc_id: 'a', source: 'docs/a.md', title: 'x^2', parent: 'node:a:paragraph-a', children: [], char_range: [0, DOCLANG_A.length], attributes: { formula: 'x^2' } }, [obsA]),
     node('node:a:figure-a', 'figure', { doc_id: 'a', source: 'docs/a.md', title: 'Figure 1', parent: 'node:a:heading-a', children: [], char_range: [0, DOCLANG_A.length], asset_key: 'fig.png' }, [obsA]),
     node('node:a:asset-a', 'asset', { doc_id: 'a', source: 'docs/a.md', title: 'Figure 1', parent: 'doc:a', children: [], char_range: [0, DOCLANG_A.length], asset_key: 'fig.png' }, [obsA]),
@@ -195,6 +212,43 @@ describe('unified graph context for knowledge_embedding (#506)', () => {
     expect((first.metadata as any).graph_rows.map((row: any) => row.row_key)).toEqual([...new Set((first.metadata as any).graph_rows.map((row: any) => row.row_key))].sort())
   })
 
+  it('materializes compact tables on demand for graph_context while the stored graph stays compact', async () => {
+    const storage = await fixtureStorage()
+    const storedBefore = JSON.parse((await storage.get('graph/unified/current.json'))!)
+    expect(storedBefore.nodes.some((node: any) => node.type === 'table_row' || node.type === 'table_cell')).toBe(false)
+    expect(storedBefore.nodes.find((node: any) => node.id === 'node:a:table-a').attributes.table_data).toBeDefined()
+
+    const expanded = await loadUnifiedGraphContext(storage, { collections: ['train', 'other'], documentIds: ['a'] })
+    expect(expanded.tableProjection).toBe('expanded')
+    expect(expanded.nodes.some((node) => node.type === 'table_row')).toBe(true)
+    expect(expanded.nodes.some((node) => node.type === 'table_cell')).toBe(true)
+    expect(expanded.contextFingerprint).toMatch(/^[0-9a-f]{64}$/)
+    const compact = await loadUnifiedGraphContext(storage, { collections: ['train', 'other'], documentIds: ['a'], tableProjection: 'compact' })
+    expect(compact.tableProjection).toBe('compact')
+    expect(compact.nodes.some((node) => node.type === 'table_row' || node.type === 'table_cell')).toBe(false)
+    expect(compact.contextFingerprint).not.toBe(expanded.contextFingerprint)
+
+    const storedAfter = JSON.parse((await storage.get('graph/unified/current.json'))!)
+    expect(storedAfter.nodes.some((node: any) => node.type === 'table_row' || node.type === 'table_cell')).toBe(false)
+
+    const ke = await service()
+    const result = await ke.buildWithMetadata({ storage, job: resolvedJob() })
+    const graphContext = result.metadata.graph_context as any
+    expect(graphContext).toMatchObject({ table_projection: 'expanded' })
+    expect(graphContext.context_fingerprint).toMatch(/^[0-9a-f]{64}$/)
+    const rows = result.metadata.graph_rows as any[]
+    expect(rows.some((row) => row.table_projection === 'expanded' && row.node_ids.some((id: string) => id.includes('table_row-') || id.includes('table_cell-')))).toBe(true)
+    expect(rows.every((row) => row.context_fingerprint)).toBe(true)
+
+    const compactResult = await ke.buildWithMetadata({ storage, job: resolvedJob({ graph_table_projection: 'compact' }) })
+    const compactContext = compactResult.metadata.graph_context as any
+    expect(compactContext.table_projection).toBe('compact')
+    expect(compactContext.context_fingerprint).not.toBe(graphContext.context_fingerprint)
+    expect((compactResult.metadata.graph_rows as any[]).every((row) => !row.node_ids.some((id: string) => id.includes('table_row-') || id.includes('table_cell-')))).toBe(true)
+
+    await expect(ke.buildWithMetadata({ storage, job: resolvedJob({ graph_table_projection: 'bogus' }) })).rejects.toThrow(/graph_table_projection/)
+  })
+
   it('fails explicitly for missing or stale graph state', async () => {
     const ke = await service()
     const missingStorage = new MemoryStorage()
@@ -221,7 +275,8 @@ describe('unified graph context for knowledge_embedding (#506)', () => {
     const ke = await service()
     const { exportDataset } = await import('../src/index.js')
     const res = await exportDataset({ job: resolvedJob(), storage, strategies: [ke], config: { training: { methods: { knowledge_embedding: {} } } } } as never) as any
-    expect(res.graph_context).toMatchObject({ snapshot_id: 'snap:phase5graph', graph_digest: 'phase5graph' })
+    expect(res.graph_context).toMatchObject({ snapshot_id: 'snap:phase5graph', graph_digest: 'phase5graph', table_projection: 'expanded' })
+    expect(res.graph_context.context_fingerprint).toMatch(/^[0-9a-f]{64}$/)
     expect(res.graph_context.metadata_sidecar.key).toContain('graph_metadata.jsonl')
     expect(res.graph_context.metadata_sidecar.records).toBeGreaterThan(0)
     const manifest = JSON.parse((await storage.get(res.key))!)
@@ -238,6 +293,7 @@ describe('unified graph context for knowledge_embedding (#506)', () => {
     expect(records.length).toBe(manifest.graph_context.metadata_sidecar.records)
     expect(records[0]).toMatchObject({ snapshot_id: 'snap:phase5graph', graph_digest: 'phase5graph' })
     expect(records.some((record: any) => record.document_id === 'a' && record.observation_ids.includes('obs:train:a:doclang:contentA:doclang@0.11'))).toBe(true)
+    expect(records.some((record: any) => record.document_id === 'a' && record.table_projection === 'expanded' && record.node_ids.some((id: string) => id.includes('table_row-') || id.includes('table_cell-')))).toBe(true)
     expect(records.some((record: any) => record.document_id === 'b' && record.code?.symbols.length)).toBe(true)
     expect(records.some((record: any) => record.document_id === 'b' && record.link_diagnostics.some((diagnostic: any) => diagnostic.link_target === undefined && diagnostic.target === 'missing'))).toBe(true)
     expect(records.some((record: any) => record.document_id === 'b' && record.link_diagnostics.some((diagnostic: any) => diagnostic.target === 'dup' && diagnostic.candidates?.length === 2))).toBe(true)

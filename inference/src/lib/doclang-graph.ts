@@ -10,7 +10,7 @@
 import { createHash } from 'node:crypto'
 import { stableEdgeId, stableNodeId } from './graph-identity.js'
 import type { GraphAdapterResult, AdaptedNode, AdaptedEdge } from './unified-graph-types.js'
-import type { KnowledgeGraphLink } from '@saip/shared'
+import type { CompactTableData, KnowledgeGraphLink } from '@saip/shared'
 
 export interface DocLangDocument {
   id: string
@@ -690,10 +690,17 @@ export function adaptDocLang(
       const tableKey = caption || body.slice(0, 120)
       const local = stableNodeId('table', `table:${tableKey}`, usedIds)
       const summary = summarizeTableRows(rows, shape)
+      const tableData: CompactTableData = {
+        rows: rows.map((rowInfo) => ({
+          char_range: rowInfo.char_range,
+          cells: rowInfo.cells.map((cellInfo) => ({ marker: cellInfo.marker, text: cellInfo.text, char_range: cellInfo.char_range })),
+        })),
+      }
       const node = adapterNode(doc, local, 'table', {
         title: caption || body.slice(0, 160), char_range: [element.start, element.end], parent: currentSection.id, children: [],
         attributes: {
           rows: shape.rows, columns: shape.columns, projection: tableProjection, summary,
+          ...(tableProjection === 'compact' ? { table_data: tableData } : {}),
           ...(caption ? { caption } : {}), ...(body ? { text: body } : {}),
         },
       })

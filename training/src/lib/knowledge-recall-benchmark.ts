@@ -20,7 +20,7 @@
  */
 
 import { readFileSync } from 'node:fs'
-import type { StorageProvider } from '@saip/shared'
+import type { StorageProvider, TableProjection } from '@saip/shared'
 import {
   buildUnifiedGraphChunkContexts, loadUnifiedGraphContext, type LoadedGraphContext,
 } from './unified-graph-context.js'
@@ -261,6 +261,8 @@ export async function generateRecallTests(
     variants?: RecallVariant[]
     /** Collections allowed when loading the unified graph for graph_context arms. */
     graphCollections?: string[]
+    /** Consumer-side table projection for graph_context arms; defaults to expanded from compact storage. */
+    tableProjection?: TableProjection
   } = {},
 ): Promise<RecallTestCase[]> {
   const maxTestsPerDoc = options.maxTestsPerDoc ?? 3
@@ -277,6 +279,7 @@ export async function generateRecallTests(
   if (variants.includes('graph_context')) {
     graphLoaded = await loadUnifiedGraphContext(storage, {
       ...(options.graphCollections?.length ? { collections: options.graphCollections } : {}),
+      ...(options.tableProjection ? { tableProjection: options.tableProjection } : {}),
       documentIds: entries.map(([docId]) => docId),
     })
   }

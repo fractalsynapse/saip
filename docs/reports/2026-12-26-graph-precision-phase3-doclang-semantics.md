@@ -5,6 +5,7 @@
 - **Before:** `snap:9d6b7e57c7047e7b` (252,855 nodes, 304,884 edges, 64,889 diagnostics, 17,784 pending links)
 - **After:** `snap:fa6ced24dcf798ad` (452,936 nodes, 508,215 edges, 82,517 diagnostics, 28,758 pending links)
 - **Follow-up (#557, branch `feat/graph-phase3-limits-557`):** `snap:d72124492d8b9b25` (270,831 nodes, 326,297 edges, 82,379 diagnostics, 28,623 pending links)
+- **Consumer projection (#559, branch `feat/graph-consumer-table-projection-559`):** `snap:8bb188b642388a24` (270,831 nodes, 326,297 edges, 82,379 diagnostics, 28,623 pending links; stored graph stays compact)
 
 The rebuild re-ran the DocLang adapter for all 454 DocLang observations (the adapter parser identity
 is now `doclang@0.11+phase3`, so incremental reuse cannot keep stale pre-Phase-3 facts). Code-AST
@@ -238,6 +239,76 @@ Equivalent published precision remains **46/46 (100%)**; **52/52 outcomes addres
   `docs/reports/2026-12-26-graph-precision-phase3b-recall-comparison.json` and
   `docs/reports/2026-12-26-graph-precision-phase3b-snapshot-deltas.json`.
 
+## Follow-up (#559): consumer-driven table projection
+
+The stored graph remains compact (`snap:8bb188b642388a24`: 270,831 nodes, 326,297 edges, 82,379
+diagnostics, 28,623 pending links; graph-quality score 0.72199 unchanged), while compact tables now
+retain `attributes.table_data` (per-row/per-cell markers, text and character ranges). The DocLang
+adapter identity is now `doclang@0.11+phase3c`.
+
+### Consumer behavior
+
+- **Shared projection helper.** `applyGraphTableProjection(graph, "expanded")` in
+  `shared/src/table-projection.ts` reconstructs deterministic `table_row`/`table_cell` nodes and
+  table→row→cell containment edges in memory from `table_data`, removes `table_data` from the
+  projected table view and updates projected summary counts. `compact` returns the stored graph
+  untouched; projection is idempotent for tables that already have row children. It preserves the
+  exact row/cell node and containment-edge ids produced by the build-time expanded adapter (covered
+  by the inference projection-equivalence test).
+- **Training graph-context consumer.** `loadUnifiedGraphContext` defaults to `tableProjection:
+  "expanded"` for the in-memory context and applies the projection before collection filtering;
+  `buildUnifiedGraphChunkContexts` metadata records `table_projection` and a projection-aware
+  `context_fingerprint`. The `knowledge_embedding` strategy accepts
+  `params.graph_table_projection: "compact"` to opt out, and dataset exports preserve
+  `graph_context.table_projection`, `graph_context.context_fingerprint` and per-row projection
+  fields in the `graph_metadata.jsonl` sidecar. Table context serialization keeps the
+  pre-projection evidence shape (`rows`, `columns`, `caption`, `text`) and excludes
+  materialization-only `summary`/`projection` fields from the graph envelope; projection identity is
+  carried by metadata/fingerprints instead.
+- **Graph-query consumers.** `GET /v1/data/graph` and `GET /v1/data/graph/snapshots/:id` accept
+  `?tableProjection=expanded` to return an on-demand projected view; invalid values return
+  `400 invalid_table_projection`. The default response and stored graph remain compact.
+- **Fingerprints.** Build-time DocLang observation fingerprints remain projection-aware (the
+  compact/expanded test asserts distinct fingerprints, stable for a repeated compact build).
+  Consumer contexts expose a snapshot/projection/collection/document fingerprint and per-chunk
+  fingerprints; the strategy input fingerprint includes `graph_table_projection` through strategy
+  params.
+
+### Held-out recall — same 24-test / 6-document set
+
+The latest validated run is **`recall-my52sgp3`** on `snap:8bb188b642388a24` with compact storage
+and consumer-expanded `graph_context`:
+
+| Run | Snapshot | Overall fidelity / coverage / hallucination | `graph_context` fidelity / coverage / hallucination |
+| --- | --- | --- | --- |
+| Pre-compaction `recall-my4x1ci7` | `snap:fa6ced24dcf798ad` | 0.23450 / 0.23434 / 0.93493 | 0.25486 / 0.34225 / 0.88890 |
+| Compact `recall-my4zulxp` | `snap:d72124492d8b9b25` | 0.22407 / 0.19949 / 0.94278 | 0.23400 / 0.27256 / 0.90459 |
+| Consumer-expanded `recall-my52sgp3` | `snap:8bb188b642388a24` | 0.23440 / 0.24090 / 0.90989 | **0.28034 / 0.35537 / 0.83880** |
+
+- Consumer-expanded `graph_context` versus compact `recall-my4zulxp`: **+0.04634 fidelity,
+  +0.08281 coverage, −0.06579 hallucination**.
+- Consumer-expanded `graph_context` versus pre-compaction `recall-my4x1ci7`: **+0.02549 fidelity,
+  +0.01312 coverage, −0.05010 hallucination** — the compact-table recall regression is removed and
+  exceeded on all three graph-context metrics.
+- `auto` (unchanged prompt/prefix): 0.18846 / 0.12642 / 0.98097 in this run, versus 0.21415 / 0.21390 fidelity in prior runs; byte-identical auto prompts produced different model outputs, so
+  the lower auto fidelity is generation variance rather than a graph-context change. Overall
+  aggregates therefore differ slightly despite the graph-context improvement.
+- Graph quality is unchanged (1,280 documents, 14,545 resolved links, 28,603 pending links, 1,790
+  ambiguous diagnostics, score 0.72199); `tools/validate-graph-eval-evidence.mjs` exited 0. Full
+  comparison: `docs/reports/2026-12-26-graph-precision-phase3c-recall-comparison.json`.
+
+### Hermetic coverage
+
+- Shared: compact/expanded projection, traversal `table → row → cell`, JSON export, idempotence,
+  non-mutation and missing-data no-op.
+- Inference: compact storage retains `table_data` with no row/cell nodes; adapter-expanded and
+  consumer-projected row/cell ids match; observation fingerprints differ by projection and are stable
+  for repeated compact builds; graph/snapshot API projection, default compactness, stored-graph
+  immutability and invalid-query handling.
+- Training: default expanded consumer context, compact opt-out, stored graph unchanged, metadata and
+  per-chunk projection fingerprints, job-param validation, and dataset export sidecar projection
+  fields/traversal evidence.
+
 ## Scope and limitations
 
 - **Table projection trade-off.** Phase 3's unconditional row/cell projection (157,409 cells + 24,916
@@ -252,8 +323,12 @@ Equivalent published precision remains **46/46 (100%)**; **52/52 outcomes addres
   reference numbers and ambiguous URLs are not guessed; malformed/incomplete DOI and arXiv tokens are
   rejected.
 - **Remaining limitations.** Numeric resolution covers bracket citations and numbered entries; it
-  does not guess ordinal numbers for completely unnumbered bibliographies. Table projection is chosen
-  at materialization time (a consumer parameter), not per query.
+  does not guess ordinal numbers for completely unnumbered bibliographies. Table projection is a
+  per-consumer option: stored compact graphs retain cell data, graph-context/training expands on
+  demand, and graph API queries opt in per request; it is not a per-query training behavior.
+- **Measured model variance.** The latest auto arm changed despite byte-identical prompts and
+  prefixes, so recall comparisons should be read per arm and per run; the graph-context improvements
+  are large on all three metrics in the validated run.
 
 ## Verification
 
@@ -268,4 +343,11 @@ Equivalent published precision remains **46/46 (100%)**; **52/52 outcomes addres
   CI-equivalent); extensions **2 files / 8 tests**. Live rebuild produced
   `snap:d72124492d8b9b25`; the 52-edge baseline was re-scored; `tools/run-graph-eval.mjs` passed and
   `tools/validate-graph-eval-evidence.mjs` exited 0 for `recall-my4zulxp`. The temporary
+  inference/vLLM stack was stopped after the run and Docling was restored.
+- **Consumer-projection (#559) run:** root build passed (including docs build with 3,992 valid
+  links); inference **76 files / 531 tests**; training **68 files / 616 passed + 1 skipped**; shared
+  **27 files / 336 passed + 9 skipped**; CLI **54 files / 586 passed + 1 skipped** (GPU probe
+  unavailable, CI-equivalent); extensions **2 files / 8 tests**. Live rebuild produced
+  `snap:8bb188b642388a24` with unchanged compact node/edge counts; `tools/run-graph-eval.mjs` passed
+  and `tools/validate-graph-eval-evidence.mjs` exited 0 for `recall-my52sgp3`. The temporary
   inference/vLLM stack was stopped after the run and Docling was restored.

@@ -99,13 +99,20 @@ The DocLang adapter keeps cross-document resolution and gating in the unified bu
   `ambiguous_equation_reference` diagnostics and pending links.
 - **Tables.** Table projection is consumer-driven. The default (`tableProjection: "compact"`) keeps
   compact table attributes (`rows`, `columns`, caption/text) plus a deterministic `summary`
-  (`rows`, `columns`, `headers`, `markers`, `cell_count`, `merged_cells`) and emits no row/cell
-  nodes. Consumers that need structured table topology opt into `tableProjection: "expanded"` (build
-  option, `POST /v1/data/graph/rebuild` body field `tableProjection`, or
-  `saip docs graph --rebuild --table-projection expanded`); that mode additionally projects
+  (`rows`, `columns`, `headers`, `markers`, `cell_count`, `merged_cells`) and retained compact
+  `table_data` (per-row/per-cell marker, text and character range); it emits no row/cell nodes.
+  Consumers that need structured table topology opt into `tableProjection: "expanded"` either at
+  build time (`POST /v1/data/graph/rebuild` body field `tableProjection`, or
+  `saip docs graph --rebuild --table-projection expanded`) or on demand in memory:
+  `GET /v1/data/graph?tableProjection=expanded` and
+  `GET /v1/data/graph/snapshots/:id?tableProjection=expanded` return a projected view, and the
+  training graph-context consumer defaults to expanded on-demand projection (with
+  `params.graph_table_projection: "compact"` available to opt out). Expanded views project
   `table_row` and `table_cell` nodes with containment edges table → row → cell, row/column/marker/
-  header/continuation/empty/text attributes, and `lcel`/`ucel`/`srow` structures. Projection is part
-  of the DocLang observation fingerprint, so switching modes re-materializes the affected projection.
+  header/continuation/empty/text attributes, and `lcel`/`ucel`/`srow` structures. Stored graphs stay
+  compact by default; build-time projection is part of the DocLang observation fingerprint, and
+  consumer context metadata carries `table_projection` and a projection-aware
+  `context_fingerprint`.
 
 ### Module and export index (#547)
 
@@ -199,9 +206,9 @@ unchanged content produce the same snapshot and do not create duplicates.
 
 Current state and snapshots are available through:
 
-- `GET /v1/data/graph`
+- `GET /v1/data/graph` (optional `?tableProjection=expanded` for an on-demand consumer view)
 - `GET /v1/data/graph/snapshots`
-- `GET /v1/data/graph/snapshots/:id`
+- `GET /v1/data/graph/snapshots/:id` (optional `?tableProjection=expanded`)
 - `POST /v1/data/graph/rebuild` with optional `{ "collections": ["name"], "tableProjection": "compact|expanded" }`
 - `GET /v1/data/graph/status` — snapshot/collections/summary plus `quality` metrics (parse success,
   symbols, published imports/calls/references, resolved/pending/unresolved/ambiguous links, resolution
@@ -216,8 +223,11 @@ the DocLang or structure artifacts used by a running backfill.
 ## Training graph context
 
 `knowledge_embedding` with `params.graph_context: true` loads this materialized graph for its resolved
-training collections. It emits deterministic per-chunk graph envelopes and a `graph_metadata.jsonl`
-sidecar, and records snapshot id, graph digest, coverage and used/unused context counts in the dataset
+training collections. By default it materializes compact table rows/cells on demand for the
+in-memory graph context (opting out with `params.graph_table_projection: "compact"`), while the
+stored graph remains compact. It emits deterministic per-chunk graph envelopes and a
+`graph_metadata.jsonl` sidecar, and records snapshot id, graph digest, table projection,
+projection-aware context fingerprint, coverage and used/unused context counts in the dataset
 manifest. Per-chunk envelopes and metadata include `link_diagnostics`/`unresolved` entries (code,
 target, rule, resolution, reference node, character range and candidates) so gated unresolved and
 ambiguous links remain visible without being edges. Evaluation collections are filtered out, and

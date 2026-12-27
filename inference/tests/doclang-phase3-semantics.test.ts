@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { MemoryStorage, type KnowledgeGraph } from '@saip/shared'
+import { MemoryStorage, applyGraphTableProjection, type KnowledgeGraph } from '@saip/shared'
 import { materializeUnifiedKnowledgeGraph } from '../src/lib/unified-graph-store.js'
 import { canonicalExternalIdentity } from '../src/lib/graph-identity.js'
 import type { GraphDocumentEntry } from '../src/lib/collection-graph.js'
@@ -47,7 +47,7 @@ describe('Phase 3 DocLang citations, equations and tables (#555)', () => {
 
     const graph = await materializeFixture('cites', 'phase3-citations.xml')
     noGatedEdges(graph)
-    expect(graph.observations.find((observation) => observation.adapter === 'doclang')?.parser_version).toContain('+phase3b')
+    expect(graph.observations.find((observation) => observation.adapter === 'doclang')?.parser_version).toContain('+phase3c')
     expect(graph.nodes.some((node) => node.type === 'reference' && node.attributes?.role === 'reference-entry')).toBe(true)
     expect(graph.nodes.some((node) => node.type === 'reference' && node.attributes?.role === 'citation-occurrence')).toBe(true)
 
@@ -149,7 +149,7 @@ describe('Phase 3 DocLang citations, equations and tables (#555)', () => {
   })
 
   it('defaults tables to compact attributes+summary and materializes rows/cells only when expanded is requested', async () => {
-    const compact = await materializeFixture('tables-compact', 'phase3-tables.xml')
+    const compact = await materializeFixture('tables', 'phase3-tables.xml')
     noGatedEdges(compact)
     expect(compact.nodes.some((node) => node.type === 'table_row' || node.type === 'table_cell')).toBe(false)
     const compactTables = compact.nodes.filter((node) => node.type === 'table')
@@ -161,9 +161,13 @@ describe('Phase 3 DocLang citations, equations and tables (#555)', () => {
       expect(table.attributes?.summary).toMatchObject({ rows: table.attributes?.rows, columns: table.attributes?.columns })
       expect(table.attributes?.summary?.markers).toEqual(expect.arrayContaining(['ched', 'fcel']))
       expect(table.attributes?.summary?.cell_count).toBeGreaterThan(0)
+      const data = table.attributes?.table_data as { rows?: Array<{ cells?: Array<{ marker?: string; text?: string }> }> } | undefined
+      expect(data?.rows).toHaveLength(table.attributes?.rows)
+      expect(data?.rows?.[0]?.cells?.some((cell) => cell.marker === 'ched' && typeof cell.text === 'string')).toBe(true)
+      expect(data?.rows?.flatMap((row) => row.cells ?? []).length).toBe(table.attributes?.summary?.cell_count)
     }
 
-    const expanded = await materializeFixture('tables-expanded', 'phase3-tables.xml', { tableProjection: 'expanded' })
+    const expanded = await materializeFixture('tables', 'phase3-tables.xml', { tableProjection: 'expanded' })
     noGatedEdges(expanded)
     const tables = expanded.nodes.filter((node) => node.type === 'table')
     const rows = expanded.nodes.filter((node) => node.type === 'table_row')
@@ -186,7 +190,26 @@ describe('Phase 3 DocLang citations, equations and tables (#555)', () => {
       expect(table.attributes?.rows).toBeGreaterThan(0)
       expect(table.attributes?.columns).toBeGreaterThan(0)
       expect(table.attributes?.summary?.cell_count).toBeGreaterThan(0)
+      expect(table.attributes?.table_data).toBeUndefined()
     }
+
+    const compactObservation = compact.observations.find((observation) => observation.adapter === 'doclang')
+    const expandedObservation = expanded.observations.find((observation) => observation.adapter === 'doclang')
+    expect(compactObservation?.fingerprint).toBeTruthy()
+    expect(compactObservation?.fingerprint).not.toBe(expandedObservation?.fingerprint)
+    const repeatedCompact = await materializeFixture('tables', 'phase3-tables.xml')
+    expect(repeatedCompact.observations.find((observation) => observation.adapter === 'doclang')?.fingerprint).toBe(compactObservation?.fingerprint)
+
+    // A consumer can materialize the same expanded view from compact storage without changing the stored graph.
+    const projected = applyGraphTableProjection(compact, 'expanded')
+    expect(projected).not.toBe(compact)
+    expect(compact.nodes.some((node) => node.type === 'table_row' || node.type === 'table_cell')).toBe(false)
+    const projectedRows = projected.nodes.filter((node) => node.type === 'table_row').map((node) => node.id).sort()
+    const projectedCells = projected.nodes.filter((node) => node.type === 'table_cell').map((node) => node.id).sort()
+    expect(projectedRows).toEqual(rows.map((row) => row.id).sort())
+    expect(projectedCells).toEqual(cells.map((cell) => cell.id).sort())
+    expect(projected.nodes.some((node) => node.type === 'table' && node.attributes?.table_data !== undefined)).toBe(false)
+    expect(applyGraphTableProjection(projected, 'expanded')).toBe(projected)
   })
 
   it('lets a consumer switch projection modes on the same storage and drop expanded row/cell nodes', async () => {

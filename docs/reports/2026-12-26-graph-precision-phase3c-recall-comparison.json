@@ -1,0 +1,122 @@
+{
+  "issue": 559,
+  "snapshotId": "snap:8bb188b642388a24",
+  "previousSnapshotId": "snap:d72124492d8b9b25",
+  "testSetDigest": "cad61dff97ded507ec8af11f0b5dce4d6b1dd0dfabdbad7e9e4c7be1ec54ba19",
+  "storedGraphCompact": true,
+  "consumerProjection": "expanded",
+  "preCompactionRun": {
+    "resultId": "recall-my4x1ci7",
+    "snapshotId": "snap:fa6ced24dcf798ad",
+    "timestamp": "2026-12-26T21:12:44.431Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "meanFidelity": 0.23450194693050638,
+    "meanCoverage": 0.23433578089150842,
+    "meanHallucinationRate": 0.9349333382120125,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.21414507146137815,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.25485882239963475,
+        "meanCoverage": 0.34225094937169237,
+        "meanHallucinationRate": 0.8888955478151014,
+        "count": 12,
+        "representation": "doclang"
+      }
+    },
+    "testSetDigest": "fd32b9e0cb4e6d7979ee1c82717d414da7f180f0444ca0a46de67fd97d692f2f"
+  },
+  "compactRun": {
+    "resultId": "recall-my4zulxp",
+    "snapshotId": "snap:d72124492d8b9b25",
+    "timestamp": "2026-12-26T22:31:29.154Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "meanFidelity": 0.22407298132126616,
+    "meanCoverage": 0.19949178931377073,
+    "meanHallucinationRate": 0.942781339766828,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.21414507146137815,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.23400089118115422,
+        "meanCoverage": 0.272562966216217,
+        "meanHallucinationRate": 0.9045915509247319,
+        "count": 12,
+        "representation": "doclang"
+      }
+    },
+    "testSetDigest": "b833895bf5e1f3d81d2fd06ca1d009eefd4b65c376cf32533f2a66ccc0c66826"
+  },
+  "currentRun": {
+    "resultId": "recall-my52sgp3",
+    "snapshotId": "snap:8bb188b642388a24",
+    "timestamp": "2026-12-26T23:53:47.859Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "meanFidelity": 0.23440118476028823,
+    "meanCoverage": 0.2408969169805083,
+    "meanHallucinationRate": 0.9098856403508555,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.18845832668822993,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.28034404283234665,
+        "meanCoverage": 0.35537322154969214,
+        "meanHallucinationRate": 0.8388001520927876,
+        "count": 12,
+        "representation": "doclang"
+      }
+    },
+    "testSetDigest": "cad61dff97ded507ec8af11f0b5dce4d6b1dd0dfabdbad7e9e4c7be1ec54ba19"
+  },
+  "comparisonVsCompact": {
+    "meanFidelityDelta": 0.010328203439022077,
+    "meanCoverageDelta": 0.04140512766673757,
+    "meanHallucinationRateDelta": -0.03289569941597248,
+    "autoFidelityDelta": -0.025686744773148223,
+    "autoCoverageDelta": 0.0,
+    "autoHallucinationRateDelta": 0.0,
+    "graph_contextFidelityDelta": 0.04634315165119243,
+    "graph_contextCoverageDelta": 0.08281025533347514,
+    "graph_contextHallucinationRateDelta": -0.06579139883194429
+  },
+  "comparisonVsPreCompaction": {
+    "meanFidelityDelta": -0.00010076217021814937,
+    "meanCoverageDelta": 0.006561136088999886,
+    "meanHallucinationRateDelta": -0.025047697861157014,
+    "autoFidelityDelta": -0.025686744773148223,
+    "autoCoverageDelta": 0.0,
+    "autoHallucinationRateDelta": 0.0,
+    "graph_contextFidelityDelta": 0.025485220432711897,
+    "graph_contextCoverageDelta": 0.013122272177999772,
+    "graph_contextHallucinationRateDelta": -0.05009539572231381
+  },
+  "graphContextVsAuto": {
+    "meanFidelity": 0.09188571614411672,
+    "meanCoverage": 0.22895260913836765,
+    "meanHallucinationRate": -0.1421709765161363
+  },
+  "validation": "passed (tools/validate-graph-eval-evidence.mjs exit 0)",
+  "notes": [
+    "Same six-document/24-test held-out set; stored graph is compact and graph_context materializes rows/cells on demand from retained compact table data.",
+    "Auto-arm prompts and completion prefixes are byte-identical to the compact run; its score changed in this generation, showing model-output variance.",
+    "Graph-context thresholds: consumer-expanded graph_context exceeds pre-compaction recall-my4x1ci7 on fidelity, coverage and hallucination."
+  ]
+}

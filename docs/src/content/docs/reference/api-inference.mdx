@@ -684,13 +684,16 @@ collection status endpoint carries the same graph summary in its `graph` field.
   imports resolve internal workspace packages, tsconfig `paths`/`baseUrl`, relative modules and barrel
   re-exports before external classification; receiver member calls resolve through exported/typed values,
   member chains and inheritance, and unresolved/ambiguous member accesses remain diagnostics and pending
-  links. `404 graph_not_materialized` means no materialization has run.
+  links. `404 graph_not_materialized` means no materialization has run. Optional
+  `?tableProjection=expanded` expands retained compact table data into `table_row`/`table_cell` nodes
+  for the response only; the stored graph stays compact.
 - `GET /v1/data/graph/status` returns materialized status: `snapshot_id`, `previous_snapshot_id`,
   `generated_at`, `collections`, `summary`, `snapshots` and `quality` (`parse_success_rate`,
   `symbols`, `imports`, `calls`, `references`, `resolved_links`, `pending_links`, `unresolved_links`,
   `ambiguous_links`, `resolution_rate`, `diagnostics`, `parser_versions`).
 - `GET /v1/data/graph/snapshots` lists immutable snapshot metadata.
-- `GET /v1/data/graph/snapshots/:id` returns one snapshot.
+- `GET /v1/data/graph/snapshots/:id` returns one snapshot; optional `?tableProjection=expanded`
+  projects it on demand. Invalid `tableProjection` query values return `400 invalid_table_projection`.
 - `POST /v1/data/graph/rebuild` materializes or updates the graph; body may include `collections`
   (default: every knowledge collection), `snapshot: false` to suppress snapshot storage, and
   `tableProjection: "compact" | "expanded"` (default `compact`; `expanded` materializes table
