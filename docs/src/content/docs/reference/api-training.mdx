@@ -149,7 +149,10 @@ context counts. Per-chunk graph metadata is written to a
 ids, node ids, observation ids, parser versions, sections and edge/symbol details. The loader filters
 observations to resolved training collections (so evaluation/held-out collections cannot leak) and
 fails explicitly with `graph_not_materialized`, `graph_unreadable`, `graph_schema_unsupported`,
-`graph_snapshot_missing` or `graph_stale` rather than emitting silently un-enriched rows.
+`graph_snapshot_missing` or `graph_stale` rather than emitting silently un-enriched rows. A durable
+stale freshness record (`collection`/`document`/`parse`/`dependency` invalidation) raises
+`graph_stale` with freshness causes and invalidated dependency-edge details before graph context or
+graph-quality evaluation consumes the graph.
 
 The default unified-graph materialization excludes knowledge collections marked
 `evaluation: true`; explicitly rebuilding an evaluation collection is possible through the API but

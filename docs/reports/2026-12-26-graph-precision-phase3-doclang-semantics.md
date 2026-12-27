@@ -6,6 +6,7 @@
 - **After:** `snap:fa6ced24dcf798ad` (452,936 nodes, 508,215 edges, 82,517 diagnostics, 28,758 pending links)
 - **Follow-up (#557, branch `feat/graph-phase3-limits-557`):** `snap:d72124492d8b9b25` (270,831 nodes, 326,297 edges, 82,379 diagnostics, 28,623 pending links)
 - **Consumer projection (#559, branch `feat/graph-consumer-table-projection-559`):** `snap:8bb188b642388a24` (270,831 nodes, 326,297 edges, 82,379 diagnostics, 28,623 pending links; stored graph stays compact)
+- **Lifecycle/freshness (#561, branch `feat/graph-lifecycle-freshness-561`):** same compact `snap:8bb188b642388a24`, freshness state fresh; live recall `recall-my55lhtx`
 
 The rebuild re-ran the DocLang adapter for all 454 DocLang observations (the adapter parser identity
 is now `doclang@0.11+phase3`, so incremental reuse cannot keep stale pre-Phase-3 facts). Code-AST
@@ -309,6 +310,35 @@ and consumer-expanded `graph_context`:
   per-chunk projection fingerprints, job-param validation, and dataset export sidecar projection
   fields/traversal evidence.
 
+## Follow-up (#561): graph lifecycle, freshness and bounded traversal
+
+Dedicated report: `docs/reports/2026-12-27-graph-lifecycle-freshness.md`.
+
+- **Freshness.** `graph/unified/freshness.json` now records fresh/stale status, snapshot identity,
+  causes, affected collections/documents, and dependency-invalidated edges. Materialization writes
+  fresh state; sync/import, document upload/removal, parse-job application, reprocess and backfills
+  mark stale. Training graph-context/quality consumers and graph API/query consumers refuse stale
+  state (`graph_stale`, API 409); status reports freshness.
+- **Dependency invalidation.** Changes to a document/collection record resolved `imports`, `calls`,
+  `extends`/`implements` and resolved type/symbol/export edges whose source or target document is
+  affected, including incoming edges from dependent documents. Unresolved/external/containment and
+  Markdown edges are excluded.
+- **Retention/compaction.** Latest-10 snapshot retention and 30-day tombstone compaction policy with a
+  dry-run-by-default `saip docs graph --prune` command (`--apply`, `--keep-snapshots`,
+  `--tombstone-age-days`) and `POST /v1/data/graph/prune`. Compaction writes the new snapshot first,
+  updates the index before deleting old objects, keeps the current snapshot, keeps malformed
+  timestamps, and never clears stale status. Live dry-run: 14 snapshots → keep 10 (would remove 4
+  older snapshots); 360,194 tombstones, 0 old enough at the 30-day policy.
+- **Traversal.** Graph API and CLI now support node lookup, neighbor expansion and bounded subgraph
+  BFS with direction/edge-type/limit/depth bounds and distinct `graph_node_not_found`/
+  `invalid_graph_query`/`graph_stale` errors.
+- **Live evidence.** Snapshot stayed `snap:8bb188b642388a24` with unchanged counts/quality; freshness
+  is fresh. `recall-my55lhtx` on the same 24 tests: graph_context 0.24194/0.35524/0.89444 vs compact
+  0.23400/0.27256/0.90459 and pre-compaction 0.25486/0.34225/0.88890; auto 0.21459/0.12642/0.98097.
+  Generation variance (also visible across auto runs) remains; the #559 run on the same snapshot
+  exceeded pre-compaction on all three graph_context metrics. Full comparison:
+  `docs/reports/2026-12-27-graph-lifecycle-recall-comparison.json`.
+
 ## Scope and limitations
 
 - **Table projection trade-off.** Phase 3's unconditional row/cell projection (157,409 cells + 24,916
@@ -351,3 +381,9 @@ and consumer-expanded `graph_context`:
   `snap:8bb188b642388a24` with unchanged compact node/edge counts; `tools/run-graph-eval.mjs` passed
   and `tools/validate-graph-eval-evidence.mjs` exited 0 for `recall-my52sgp3`. The temporary
   inference/vLLM stack was stopped after the run and Docling was restored.
+- **Lifecycle/freshness (#561) run:** root build and docs build passed; inference **77 files / 535
+  tests**; training **68 files / 617 passed + 1 skipped**; shared **29 files / 341 passed + 9 skipped**;
+  CLI **54 files / 586 passed + 1 skipped** (GPU probe unavailable, CI-equivalent); extensions **2
+  files / 8 tests**. Live rebuild kept `snap:8bb188b642388a24` with fresh state; graph quality was
+  unchanged; `tools/run-graph-eval.mjs` passed and `tools/validate-graph-eval-evidence.mjs` exited 0
+  for `recall-my55lhtx`. Docling was restored after stopping the temporary vLLM stack.

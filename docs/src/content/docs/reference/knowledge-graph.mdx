@@ -220,6 +220,48 @@ unresolved/ambiguous diagnostic counts) and `saip docs graph --rebuild [collecti
 materialize or update the graph. Materialization writes only under `graph/unified/`; it does not touch
 the DocLang or structure artifacts used by a running backfill.
 
+## Freshness, invalidation, retention and traversal (#561)
+
+- **Durable freshness state.** Materialization writes `graph/unified/freshness.json` (`version: 1`,
+  `status: "fresh" | "stale"`, `snapshot_id`, `checked_at`, `stale_at`, `last_materialized_at`,
+  `causes`, `affected_collections`, `affected_documents`, `invalidated_edges`). Successful
+  materialization marks it fresh and clears causes. `GET /v1/data/graph/status` and
+  `saip docs graph` report it (`freshness`, `stale`).
+- **Automatic invalidation.** Collection sync/import changes, document uploads/removals, collection
+  reprocess and structure/code backfills, and applied parse jobs mark the graph stale with the
+  originating reason (`collection_*`, `document_stored`/`document_removed`, `parse_jobs_applied`,
+  `collection_reprocess`, `*backfill`). A failed/partial mutation leaves the graph stale rather than
+  silently fresh.
+- **Dependency-aware invalidation.** When a document or collection changes, the freshness record
+  lists resolved `imports`, `calls`, `extends`/`implements`, and resolved `type-*`/`*-symbol`/
+  `ts-export` edges whose source or target document changed—including incoming edges from other
+  documents that depend on the changed provider. Unresolved, external citation, containment and
+  Markdown target edges are not dependency-invalidated. The edge list is durable until a successful
+  rebuild.
+- **Consumer refusal.** Training graph-context, graph-quality evaluation, graph API reads and graph
+  lookup/traversal queries refuse a stale graph with code `graph_stale` (HTTP 409 on API routes; the
+  error carries freshness details and invalidated edge count). Status, rebuild and prune remain
+  available. A missing legacy freshness record is treated as unknown and consumers still perform
+  their existing dynamic manifest/hash coverage checks.
+- **Snapshot retention and safe tombstone compaction.** Policy defaults to keeping the newest
+  `10` snapshots including the current snapshot, and compacting current-graph tombstones retired
+  more than `30` days ago (malformed timestamps are kept). Snapshot objects are immutable;
+  compaction writes a new content-addressed snapshot, updates the snapshot index before any old
+  object is deleted, never deletes the current snapshot, and leaves stale freshness stale. Enforce or
+  preview with `saip docs graph --prune [--apply] [--keep-snapshots N] [--tombstone-age-days N]`
+  (dry-run default; `POST /v1/data/graph/prune` accepts `{ "apply", "keepSnapshots",
+  "tombstoneAgeDays" }`). Dry-run reports `tombstones_removed`, `snapshots_removed` and the would-be
+  `compaction_snapshot` without writes.
+- **Node lookup and bounded traversal.** Graph API: `GET /v1/data/graph/node?id=<id>` (alias
+  `GET /v1/data/graph/nodes/:id`), `GET /v1/data/graph/neighbors?id=<id>` (alias
+  `GET /v1/data/graph/nodes/:id/neighbors`), and `GET /v1/data/graph/subgraph?start=<id>`. Options:
+  `direction=both|in|out`, `edgeTypes=<csv>`, neighbor `limit` (default 50, max 500), subgraph
+  `depth` (default 2, max 5) and `limit` (default 200, max 1000), plus optional
+  `tableProjection=expanded`. CLI equivalents: `saip docs graph --node <id>`,
+  `--neighbors <id>`, `--subgraph <id>`, `--direction`, `--limit`, `--depth`, `--edge-types`, with
+  `--json`. Missing nodes return `404 graph_node_not_found`; invalid bounds/direction return
+  `400 invalid_graph_query`; stale graphs return `409 graph_stale`.
+
 ## Training graph context
 
 `knowledge_embedding` with `params.graph_context: true` loads this materialized graph for its resolved
