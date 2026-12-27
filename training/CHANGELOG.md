@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- **Consumer-expanded graph context (#559).** `graph_context` materializes compact table rows/cells on demand for the in-memory context (default expanded; `params.graph_table_projection: "compact"` opts out), while the stored graph stays compact. Graph metadata and per-chunk rows carry `table_projection` and projection-aware `context_fingerprint`; recall benchmark accepts a `tableProjection` consumer option.
 - **Phase 3 graph consumer support (#555).** Graph quality and graph context recognize table row/cell DocLang nodes; recall/evidence validation runs on the Phase 3 snapshot.
 - **Held-out scope-isolation guard (#553).** The training suite now runs `tools/verify-training-scope-isolation.mjs --hermetic`, resolving every shipped engineer strategy selector against fabricated evaluation-role members and failing on any evaluation key.
 - **Training scopes honor held-out collections (#551).** Wide data scopes and libraries resolve no keys from evaluation collections; the expanded held-out recall evaluation runs against the larger six-document set.

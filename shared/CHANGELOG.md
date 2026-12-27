@@ -8,6 +8,7 @@
 - **Member-call link marker (#549).** `KnowledgeGraphLink` retains the optional `member` marker used to distinguish member-access calls without a simple receiver path.
 - **Diagnostics-only unresolved links (#545).** Added diagnostic `source_node`, `char_range`, `resolution` and link location fields, pending-link `resolution`, and the `diagnosticLinkResolution` helper so consumers can read gated links without edges.
 ### Added
+- **Shared consumer table projection (#559).** Added `table-projection` exports (`TableProjection`, `CompactTableData`, `applyGraphTableProjection`) that reconstruct deterministic `table_row`/`table_cell` nodes and containment edges in memory from retained compact table data without mutating stored graphs.
 - **Sharded unified graph storage helpers (#525).** Added `readStoredKnowledgeGraph`, `writeStoredKnowledgeGraph` and incremental `unifiedGraphContentDigest` with backward-compatible small-graph JSON.
 - **Graph confidence and resolution fields (#506).** Added optional `confidence` to nodes/edges and `resolution` status to edges.
 - **Knowledge-graph observation fingerprints (#506).** Added optional observation `links` and `fingerprint` fields used by incremental unified-graph materialization.

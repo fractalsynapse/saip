@@ -134,16 +134,17 @@ R2 (processed data) ──→ Training Strategy Plugins
 **Nothing is discarded.** Chunking is a formatting decision: concatenating a document's rows reproduces its source text, which the test suite asserts directly. A document whose processed text is empty is **reported** — it means the processor produced nothing, which is a data fault, not an empty corpus to train on.
 
 With `params.graph_context: true` (enabled for the engineer knowledge leg), the strategy loads the
-materialized unified DocLang + AST graph for its resolved training collections. Each row begins with
+materialized unified DocLang + AST graph for its resolved training collections. `params.graph_table_projection` selects `expanded` (default) or `compact` consumer-side table projection; expanded materializes row/cell nodes on demand from retained compact table data while the stored graph stays compact. Each row begins with
 a deterministic graph envelope containing the graph snapshot/digest, document id/source, chunk
 position, observation ids, parser identity, node ids, section/symbol paths, DocLang facts (headings,
 paragraphs, tables, formulas, figures, code blocks, assets, references), code symbols/imports and
 resolved call/type references when the document is source code, and cross-document relationships. The envelope is outside the chunk body,
 so stripping it still reproduces the source text.
 
-The dataset manifest records `graph_context` with the snapshot id, `graph_digest`, collections,
-coverage (requested/covered documents, nodes, edges, assets, symbols, imports, cross-document edges,
-diagnostics, pending links) and used/unused context counts. Per-chunk graph metadata is written to a
+The dataset manifest records `graph_context` with the snapshot id, `graph_digest`,
+`table_projection`, `context_fingerprint`, collections, coverage (requested/covered documents, nodes,
+edges, assets, symbols, imports, cross-document edges, diagnostics, pending links) and used/unused
+context counts. Per-chunk graph metadata is written to a
 `graph_metadata.jsonl` sidecar referenced by `graph_context.metadata_sidecar`; it carries document
 ids, node ids, observation ids, parser versions, sections and edge/symbol details. The loader filters
 observations to resolved training collections (so evaluation/held-out collections cannot leak) and
@@ -969,7 +970,7 @@ The recall suite the promotion gate decides on, exposed for operators. All four 
 
 `{ "adapterId"?: string = "general", "sampleSize"?: number = 30, "version"?: number, "maxTokens"?: number, "documents"?: string[], "variants"?: string[], "ablation"?: string, "representation"?: string, "graphCollections"?: string[], "heldOutCollections"?: string[] }` — generates the deterministic recall sample from the knowledge corpus, probes the adapter (completion probes pinned to `adapterId@version` when `version` is given, chat fallback otherwise), and returns the full `RecallBenchmarkResult`: `{ id, adapterId, totalTests, meanFidelity, meanCoverage, meanHallucinationRate, scoresByVariant, graphSnapshotId, reviewer, heldOutCollections, results[] }`, persisted under `benchmarks/<adapterId>/`.
 
-Recall tests now align to the training representation: Markdown/Office documents with stored DocLang use the DocLang representation, source-code documents use processed code, and other documents fall back to processed text. `variants` (or `ablation`: `flat`/`doclang`/`graph_context`/`all`) runs representation or graph-context ablation arms on the same corpus; `scoresByVariant` records each arm's fidelity/coverage/hallucination. The `graph_context` arm loads the materialized unified graph for `graphCollections` and prefixes the per-section graph envelope; it requires the evaluation documents to be present in the materialized graph. Results carry `graphSnapshotId`, `reviewer: "recall-benchmark"` and `heldOutCollections` evidence.
+Recall tests now align to the training representation: Markdown/Office documents with stored DocLang use the DocLang representation, source-code documents use processed code, and other documents fall back to processed text. `variants` (or `ablation`: `flat`/`doclang`/`graph_context`/`all`) runs representation or graph-context ablation arms on the same corpus; `scoresByVariant` records each arm's fidelity/coverage/hallucination. The `graph_context` arm loads the materialized unified graph for `graphCollections` and prefixes the per-section graph envelope; it requires the evaluation documents to be present in the materialized graph. The consumer projects `table_row`/`table_cell` nodes from retained compact table data on demand by default (`tableProjection: "expanded"` option), while the stored graph stays compact. Results carry `graphSnapshotId`, `reviewer: "recall-benchmark"` and `heldOutCollections` evidence.
 
 `graph-quality` is also registered as a suite provider: it evaluates parser and graph metrics over `graph/unified/current.json` (documents, observations, DocLang/AST coverage, symbols, imports, cross-document edges, parse successes/errors, pending/resolved links, diagnostics and parser versions). Evaluation knowledge collections declared with `evaluation: true` are held out by default (`held_out_collections`/`collections` override). Its evidence includes `snapshotId`, `graphDigest`, `testSetDigest`, `reviewer: "graph-quality"`, `heldOutCollections`, `representation: "graph"` and `ablation: "none"`; each run is persisted under `benchmarks/graph-quality/`.
 
