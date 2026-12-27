@@ -37,7 +37,7 @@ const LANGUAGE_BY_EXT: Record<string, CodeLanguage> = {
 }
 
 /** Grammar/source extraction versions recorded in structure.json. */
-export const CODE_PARSER_VERSION = 'tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.0.0'
+export const CODE_PARSER_VERSION = 'tree-sitter-wasms@0.1.13/web-tree-sitter@0.22.6+code-ast@2.1.0'
 
 const parsers = new Map<CodeLanguage, Parser>()
 let ready: Promise<void> | undefined

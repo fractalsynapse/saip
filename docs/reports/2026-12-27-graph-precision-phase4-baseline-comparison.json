@@ -1,0 +1,600 @@
+{
+  "issue": 563,
+  "snapshot_id": "snap:2a7ff7997eaf8d1c",
+  "previous_snapshot_id": "snap:8bb188b642388a24",
+  "baseline_snapshot_id": "snap:770255b32c005c49",
+  "baseline_precision": {
+    "correct": 45,
+    "total": 52,
+    "rate": 0.8653846153846154
+  },
+  "phase4_outcomes": {
+    "correct_retained": 45,
+    "corrected_resolved": 1,
+    "corrected_gated": 6,
+    "regressions": 0,
+    "incorrect_published": 0,
+    "changed_target": 0,
+    "missing": 0
+  },
+  "equivalent_published_precision": {
+    "correct": 46,
+    "total": 46,
+    "rate": 1
+  },
+  "corrected_resolved": [
+    {
+      "sample_id": "P0-038",
+      "cell": "imports|typescript",
+      "pre_label": "incorrect",
+      "outcome": "corrected_resolved",
+      "edge_id": "edge-11390b66359beb38",
+      "rule": "workspace-package",
+      "resolution": "resolved"
+    }
+  ],
+  "corrected_gated": [
+    {
+      "sample_id": "P0-006",
+      "cell": "calls|javascript",
+      "pre_label": "incorrect",
+      "outcome": "corrected_gated",
+      "rule": "call-member",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": true,
+      "source_node": "node:doc-20261222-126:call-808da2fd4c274e2a"
+    },
+    {
+      "sample_id": "P0-007",
+      "cell": "calls|javascript",
+      "pre_label": "incorrect",
+      "outcome": "corrected_gated",
+      "rule": "call-member",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": false,
+      "source_node": "node:doc-20261222-138:call-35ca9a3a7c3ab27b"
+    },
+    {
+      "sample_id": "P0-008",
+      "cell": "calls|javascript",
+      "pre_label": "incorrect",
+      "outcome": "corrected_gated",
+      "rule": "call-member",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": true,
+      "source_node": "node:doc-20261222-138:call-2421cf81eb8d69e2"
+    },
+    {
+      "sample_id": "P0-012",
+      "cell": "calls|python",
+      "pre_label": "incorrect",
+      "outcome": "corrected_gated",
+      "rule": "call-member",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": false,
+      "source_node": "node:doc-20261222-1165:call-a67552d5d129e689"
+    },
+    {
+      "sample_id": "P0-013",
+      "cell": "calls|python",
+      "pre_label": "incorrect",
+      "outcome": "corrected_gated",
+      "rule": "call-member-imported",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": true,
+      "source_node": "node:doc-20261222-1160:call-642e322d5497984f"
+    },
+    {
+      "sample_id": "P0-015",
+      "cell": "calls|python",
+      "pre_label": "incorrect",
+      "outcome": "corrected_gated",
+      "rule": "call-local-qualified",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": false,
+      "source_node": "node:doc-20261222-1165:call-560954b82174e8f0"
+    }
+  ],
+  "regressions": [],
+  "changed_targets": [],
+  "rows": [
+    {
+      "sample_id": "P0-001",
+      "cell": "calls|bash",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-8d611395d08b60a8",
+      "rule": "call-local",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-002",
+      "cell": "calls|bash",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-a8404d72deaea076",
+      "rule": "call-local",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-003",
+      "cell": "calls|bash",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-2c49c5d02f25fcad",
+      "rule": "call-local",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-004",
+      "cell": "calls|bash",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-640f28a17c50d3b2",
+      "rule": "call-local",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-005",
+      "cell": "calls|bash",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-2bec194e940e3e65",
+      "rule": "call-local",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-006",
+      "cell": "calls|javascript",
+      "pre_label": "incorrect",
+      "outcome": "corrected_gated",
+      "rule": "call-member",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": true,
+      "source_node": "node:doc-20261222-126:call-808da2fd4c274e2a"
+    },
+    {
+      "sample_id": "P0-007",
+      "cell": "calls|javascript",
+      "pre_label": "incorrect",
+      "outcome": "corrected_gated",
+      "rule": "call-member",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": false,
+      "source_node": "node:doc-20261222-138:call-35ca9a3a7c3ab27b"
+    },
+    {
+      "sample_id": "P0-008",
+      "cell": "calls|javascript",
+      "pre_label": "incorrect",
+      "outcome": "corrected_gated",
+      "rule": "call-member",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": true,
+      "source_node": "node:doc-20261222-138:call-2421cf81eb8d69e2"
+    },
+    {
+      "sample_id": "P0-009",
+      "cell": "calls|javascript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-3a3e0890600bb265",
+      "rule": "call-symbol",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-010",
+      "cell": "calls|javascript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-7b79734e032e6160",
+      "rule": "call-import-binding",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-011",
+      "cell": "calls|python",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-2208357ac584350e",
+      "rule": "call-local",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-012",
+      "cell": "calls|python",
+      "pre_label": "incorrect",
+      "outcome": "corrected_gated",
+      "rule": "call-member",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": false,
+      "source_node": "node:doc-20261222-1165:call-a67552d5d129e689"
+    },
+    {
+      "sample_id": "P0-013",
+      "cell": "calls|python",
+      "pre_label": "incorrect",
+      "outcome": "corrected_gated",
+      "rule": "call-member-imported",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": true,
+      "source_node": "node:doc-20261222-1160:call-642e322d5497984f"
+    },
+    {
+      "sample_id": "P0-014",
+      "cell": "calls|python",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-69805237824ba504",
+      "rule": "call-member-imported",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-015",
+      "cell": "calls|python",
+      "pre_label": "incorrect",
+      "outcome": "corrected_gated",
+      "rule": "call-local-qualified",
+      "diagnostic": "call_target_not_found",
+      "resolution": "unresolved",
+      "pending": false,
+      "source_node": "node:doc-20261222-1165:call-560954b82174e8f0"
+    },
+    {
+      "sample_id": "P0-016",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-e666b21874360098",
+      "rule": "call-local",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-017",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-84e907e4a27e8ac4",
+      "rule": "call-local",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-018",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-5222704e67d29296",
+      "rule": "call-import-binding",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-019",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-fb013a14301fd6ea",
+      "rule": "call-import-binding",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-020",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-adc82b812d7fffca",
+      "rule": "call-local",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-021",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-faf0cfff5ee01049",
+      "rule": "type-import-binding",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-022",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-770dd04ce03c47a5",
+      "rule": "type-import-binding",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-023",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-acd5e805d93d29b2",
+      "rule": "type-local",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-024",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-45e5e29a3d690d22",
+      "rule": "type-import-binding",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-025",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-777eeff8b662fb6e",
+      "rule": "type-local",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-026",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-adf14cc31bafdf21",
+      "rule": "type-local",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-027",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-abbde4d92dfa9f86",
+      "rule": "type-import-binding",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-028",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-8ef5e70abec844c4",
+      "rule": "type-import-binding",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-029",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-cc5cdc3690a77192",
+      "rule": "type-import-binding",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-030",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-cd1cb3491be60be3",
+      "rule": "type-import-binding",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-031",
+      "cell": "imports|javascript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-5266e7bbf9f73bfc",
+      "rule": "external-ts-package",
+      "resolution": "external",
+      "remapped": true
+    },
+    {
+      "sample_id": "P0-032",
+      "cell": "imports|javascript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-93f65d482c1e7340",
+      "rule": "external-ts-package",
+      "resolution": "external",
+      "remapped": true
+    },
+    {
+      "sample_id": "P0-033",
+      "cell": "imports|javascript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-761b3047d8287db0",
+      "rule": "ts-relative",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-034",
+      "cell": "imports|javascript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-8db9c2ee0fb22531",
+      "rule": "external-ts-package",
+      "resolution": "external",
+      "remapped": true
+    },
+    {
+      "sample_id": "P0-035",
+      "cell": "imports|javascript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-19da3ed28e42763b",
+      "rule": "external-ts-package",
+      "resolution": "external",
+      "remapped": true
+    },
+    {
+      "sample_id": "P0-036",
+      "cell": "imports|python",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-b7872f4af8bd8af8",
+      "rule": "python-package-suffix",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-037",
+      "cell": "imports|python",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-b7872f4af8bd8af8",
+      "rule": "python-package-suffix",
+      "resolution": "resolved",
+      "remapped": true
+    },
+    {
+      "sample_id": "P0-038",
+      "cell": "imports|typescript",
+      "pre_label": "incorrect",
+      "outcome": "corrected_resolved",
+      "edge_id": "edge-11390b66359beb38",
+      "rule": "workspace-package",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-039",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-1bae705c63155f66",
+      "rule": "workspace-package",
+      "resolution": "resolved",
+      "remapped": true
+    },
+    {
+      "sample_id": "P0-040",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-65195c10de554868",
+      "rule": "ts-relative",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-041",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-0000bd60a8aac5f5",
+      "rule": "ts-relative",
+      "resolution": "resolved",
+      "remapped": true
+    },
+    {
+      "sample_id": "P0-042",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-fe9e06981d4d9dac",
+      "rule": "external-ts-package",
+      "resolution": "external",
+      "remapped": true
+    },
+    {
+      "sample_id": "P0-043",
+      "cell": "references|markdown",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-9dd6fef211f66d6e",
+      "rule": "markdown-relative",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-044",
+      "cell": "references|markdown",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-47e472689d4dcce9",
+      "rule": "external-url",
+      "resolution": "external",
+      "remapped": true
+    },
+    {
+      "sample_id": "P0-045",
+      "cell": "references|markdown",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-ce3f1483632a3fa5",
+      "rule": "external-url",
+      "resolution": "external",
+      "remapped": true
+    },
+    {
+      "sample_id": "P0-046",
+      "cell": "references|markdown",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-1c0f75bf2fcf7e09",
+      "rule": "external-url",
+      "resolution": "external",
+      "remapped": true
+    },
+    {
+      "sample_id": "P0-047",
+      "cell": "references|markdown",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-bde4679ff70c347f",
+      "rule": "markdown-relative",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-048",
+      "cell": "references|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-ca0d0a16fb06288a",
+      "rule": "type-local",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-049",
+      "cell": "references|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-6d0f67151bc5a8c5",
+      "rule": "type-local",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-050",
+      "cell": "references|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-104c7b156695d58b",
+      "rule": "type-import-binding",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-051",
+      "cell": "references|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-89f76ed99efff382",
+      "rule": "type-import-binding",
+      "resolution": "resolved"
+    },
+    {
+      "sample_id": "P0-052",
+      "cell": "references|typescript",
+      "pre_label": "correct",
+      "outcome": "correct_retained",
+      "edge_id": "edge-2b10c5f44c9e7b14",
+      "rule": "type-local",
+      "resolution": "resolved"
+    }
+  ],
+  "method": "Exact old edge id retained when present. Because canonical external ids, parser node ids and document-level import projections changed across phases, a missing old edge is matched to the current source node (or overlapping reference node by document/char_range, or document-level semantic edges for old document sources) and scored structurally. Correct samples remain retained when a structurally valid equivalent published edge exists; missing incorrect edges become corrected_resolved when valid or corrected_gated when the source remains pending. This preserves the Phase 0 baseline sample rather than resampling it."
+}

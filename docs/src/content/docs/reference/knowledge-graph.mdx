@@ -173,6 +173,37 @@ edge is published. Canonical external identities are unaffected because member r
 an external node. Receiverless calls retain the existing local/import-binding/global `call-symbol`
 resolution rules.
 
+### Return-type, namespace and module-member resolution (#563)
+
+Code structures now persist declared return types for TypeScript/JavaScript, Python and Rust
+functions/methods, typed Python parameters, Rust associated functions and struct fields, and scoped
+facts needed to chain calls. Resolution extends in three deterministic directions:
+
+- **Call-result types.** A function or method call followed by a member access resolves through the
+  declared return type (`call-return-type`) or the intermediate member's return type
+  (`call-member-return`); class/struct constructors produce an instance of that type. A missing or
+  unresolved return type never falls back to global name matching.
+- **Namespaces and re-exports.** Namespace imports (`import * as ns`) and namespace re-exports
+  (`export * as ns from`) resolve through their target module before member lookup; re-exported
+  functions/classes carry their return types into chained calls. Namespace import/export facts no
+  longer produce spurious missing-symbol import diagnostics.
+- **Module members for Python, Elixir and Rust.** Qualified module paths (`pkg.mod.fn`,
+  `Foo.Bar.run`, `crate::b::Client::new`) resolve by the longest existing module prefix and then
+  through that module's symbols, with Python typed receivers and Rust `Self`/associated-function
+  members handled as instances or static members respectively. These paths use the
+  `call-module-member` rule; unresolved module/member accesses stay on the existing diagnostic and
+  pending-link path.
+
+A deterministic labeled benchmark (`saip.graph-precision-benchmark.v1`) samples published semantic
+edges by relation type and language, records structural labels and target granularity, and samples
+gated links separately. The phase 4 evidence and the 52-edge baseline rescore are in
+`docs/reports/2026-12-27-graph-precision-phase4-return-type-module-resolution.md`,
+`docs/reports/2026-12-27-graph-precision-phase4-labeled-edges.json`,
+`docs/reports/2026-12-27-graph-precision-phase4-benchmark-rescore.json`,
+`docs/reports/2026-12-27-graph-precision-phase4-baseline-comparison.json` and
+`docs/reports/2026-12-27-graph-precision-phase4-snapshot-deltas.json`. The live snapshot comparison
+is against `snap:8bb188b642388a24`.
+
 The document node (`doc:<id>`) and canonical asset nodes are shared by both adapters, so overlap is
 visible as multiple observations on one node. A document that belongs to several collections has one
 observation per collection and adapter. Nodes, edges, observations and diagnostics are sorted by

@@ -53,6 +53,8 @@ export interface StructureNode {
   text?: string
   /** Original id from a legacy structure entry when this node was rebuilt (#506). */
   legacy_id?: string
+  /** Declared return type for callable symbols (#563). */
+  return_type?: string
 }
 
 /** An edge in the document structure graph representing a relationship between nodes. */
@@ -263,6 +265,7 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
       id, type: sym.kind as StructureNode['type'], title: sym.name,
       char_range: [Math.max(0, sym.char_range[0]), Math.min(text.length, sym.char_range[1])],
       parent: null, children: [],
+      ...(sym.return_type ? { return_type: sym.return_type } : {}),
     }
     symbolNodes.push(node)
     nodes.push(node)
@@ -383,7 +386,7 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
     })
   }
   const includeExports = result.language === 'typescript' || result.language === 'javascript'
-  return { version: '3.0', id_scheme: 'stable-v3', structured_by: `code-structure-extractor@2.0.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links, ...(result.bindings.length ? { bindings: result.bindings } : {}), ...(result.variables.length ? { variables: result.variables } : {}), ...(result.comments.length ? { comments: result.comments } : {}), ...(includeExports ? { exports: structureExports } : {}), ...(structureMembers.length ? { members: structureMembers } : {}), ...(structureHeritage.length ? { heritage: structureHeritage } : {}) }
+  return { version: '3.0', id_scheme: 'stable-v3', structured_by: `code-structure-extractor@2.1.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links, ...(result.bindings.length ? { bindings: result.bindings } : {}), ...(result.variables.length ? { variables: result.variables } : {}), ...(result.comments.length ? { comments: result.comments } : {}), ...(includeExports ? { exports: structureExports } : {}), ...(structureMembers.length ? { members: structureMembers } : {}), ...(structureHeritage.length ? { heritage: structureHeritage } : {}) }
 }
 
 /** Attach page, table, formula and paragraph nodes derived from the canonical processed Markdown. */

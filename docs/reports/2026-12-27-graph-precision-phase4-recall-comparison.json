@@ -1,0 +1,158 @@
+{
+  "issue": 563,
+  "phase": "phase4",
+  "snapshotId": "snap:2a7ff7997eaf8d1c",
+  "freshnessStatus": "fresh",
+  "graphQuality": {
+    "score": 0.7219994457519522,
+    "documents": 1280,
+    "resolvedLinks": 14545,
+    "pendingLinks": 28600,
+    "ambiguousLinks": 1790
+  },
+  "previousRun": {
+    "resultId": "recall-my55lhtx",
+    "snapshotId": "snap:8bb188b642388a24",
+    "timestamp": "2026-12-27T01:12:21.381Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "meanFidelity": 0.22826348967166865,
+    "meanCoverage": 0.24083059326867381,
+    "meanHallucinationRate": 0.9377058967187123,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.21458796508585623,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.24193901425748113,
+        "meanCoverage": 0.3552405741260231,
+        "meanHallucinationRate": 0.894440664828501,
+        "count": 12,
+        "representation": "doclang"
+      }
+    },
+    "testSetDigest": "cad61dff97ded507ec8af11f0b5dce4d6b1dd0dfabdbad7e9e4c7be1ec54ba19"
+  },
+  "currentRun": {
+    "resultId": "recall-my5frikk",
+    "snapshotId": "snap:2a7ff7997eaf8d1c",
+    "timestamp": "2026-12-27T05:56:58.436Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "meanFidelity": 0.23976144188274848,
+    "meanCoverage": 0.22935918570593494,
+    "meanHallucinationRate": 0.9397246202356206,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.2175597530818103,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.26196313068368676,
+        "meanCoverage": 0.3322977590005453,
+        "meanHallucinationRate": 0.8984781118623176,
+        "count": 12,
+        "representation": "doclang"
+      }
+    },
+    "testSetDigest": "62fd97f22c99f6b821bb4156f0ed8da15e074e2402d5cc26f112704e6d5bbb3d"
+  },
+  "preCompactionRun": {
+    "resultId": "recall-my4x1ci7",
+    "snapshotId": "snap:fa6ced24dcf798ad",
+    "timestamp": "2026-12-26T21:12:44.431Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "meanFidelity": 0.23450194693050638,
+    "meanCoverage": 0.23433578089150842,
+    "meanHallucinationRate": 0.9349333382120125,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.21414507146137815,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.25485882239963475,
+        "meanCoverage": 0.34225094937169237,
+        "meanHallucinationRate": 0.8888955478151014,
+        "count": 12,
+        "representation": "doclang"
+      }
+    },
+    "testSetDigest": "fd32b9e0cb4e6d7979ee1c82717d414da7f180f0444ca0a46de67fd97d692f2f"
+  },
+  "compactRun": {
+    "resultId": "recall-my4zulxp",
+    "snapshotId": "snap:d72124492d8b9b25",
+    "timestamp": "2026-12-26T22:31:28.909Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "meanFidelity": 0.22407298132126616,
+    "meanCoverage": 0.19949178931377073,
+    "meanHallucinationRate": 0.942781339766828,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.21414507146137815,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.23400089118115422,
+        "meanCoverage": 0.272562966216217,
+        "meanHallucinationRate": 0.9045915509247319,
+        "count": 12,
+        "representation": "doclang"
+      }
+    },
+    "testSetDigest": "b833895bf5e1f3d81d2fd06ca1d009eefd4b65c376cf32533f2a66ccc0c66826"
+  },
+  "comparisonVsPrevious": {
+    "fidelity": 0.011497952211079826,
+    "coverage": -0.011471407562738872,
+    "hallucination": 0.0020187235169083495
+  },
+  "comparisonVsPreCompaction": {
+    "fidelity": 0.005259494952242094,
+    "coverage": -0.004976595185573474,
+    "hallucination": 0.004791282023608123
+  },
+  "comparisonVsCompact": {
+    "fidelity": 0.01568846056148232,
+    "coverage": 0.02986739639216421,
+    "hallucination": -0.0030567195312073414
+  },
+  "graphContextVsPrevious": {
+    "fidelity": 0.020024116426205635,
+    "coverage": -0.0229428151254778,
+    "hallucination": 0.004037447033816588
+  },
+  "heldOutSetIdentity": {
+    "sameTestIds": true,
+    "sameExpectedOutputs": true,
+    "samePromptsIgnoringGraphHeader": true,
+    "testCount": 24,
+    "testSetDigestBefore": "cad61dff97ded507ec8af11f0b5dce4d6b1dd0dfabdbad7e9e4c7be1ec54ba19",
+    "testSetDigestAfter": "62fd97f22c99f6b821bb4156f0ed8da15e074e2402d5cc26f112704e6d5bbb3d",
+    "note": "The raw test-set digest includes the graph snapshot header in graph_context prompts; IDs, expected outputs and prompts with the graph header removed are identical."
+  },
+  "validation": {
+    "runGraphEval": "exit 0; evidence written to var/docling-smoke/live-graph-eval.json and var/docling-smoke/live-recall-eval.json",
+    "validator": "node tools/validate-graph-eval-evidence.mjs exited 0"
+  },
+  "notes": [
+    "Same 24 held-out tests (24/24 completion probes) as the lifecycle run; the header digest change is expected when the snapshot changes.",
+    "Recall is stochastic; per-run variation must be considered when comparing small deltas."
+  ]
+}

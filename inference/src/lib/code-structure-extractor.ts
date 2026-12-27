@@ -27,6 +27,8 @@ export interface CodeSymbol {
   parent?: string
   /** Whether the definition is exported (where the language has explicit exports). */
   exported?: boolean
+  /** Return type for functions/methods when declared (supports chained call resolution). */
+  return_type?: string
 }
 
 /** An import/dependency edge. */
@@ -501,9 +503,13 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
   const symbolParentFor = (node: CodeSyntaxNode): string | undefined =>
     nearestSymbolAncestor(node.parent, ['class_declaration', 'class', 'class_expression', 'function_declaration', 'function_expression', 'arrow_function'])
 
-  const add = (node: CodeSyntaxNode, name: string | undefined, kind: CodeSymbol['kind'], parent?: string, exported = false) => {
+  const add = (node: CodeSyntaxNode, name: string | undefined, kind: CodeSymbol['kind'], parent?: string, exported = false, returnType?: string) => {
     if (!name) return
-    pushSymbol(symbols, seenSymbols, { name, kind, char_range: rangeOf(node, offset), ...(parent ? { parent } : {}), ...(exported ? { exported } : {}) })
+    pushSymbol(symbols, seenSymbols, {
+      name, kind, char_range: rangeOf(node, offset),
+      ...(parent ? { parent } : {}), ...(exported ? { exported } : {}),
+      ...(returnType ? { return_type: returnType } : {}),
+    })
   }
 
   const walk = (node: CodeSyntaxNode): void => {
@@ -511,7 +517,7 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
     const isExported = node.parent?.type === 'export_statement'
 
     if (node.type === 'function_declaration' || node.type === 'generator_function_declaration') {
-      add(node, named(node, 'name'), 'function', parentSymbol, isExported)
+      add(node, named(node, 'name'), 'function', parentSymbol, isExported, returnTypeOf(node))
       addParameterVariables(node)
     } else if (node.type === 'arrow_function' || node.type === 'function_expression') {
       const declarator = nearestAncestor(node.parent, ['variable_declarator'])
@@ -519,7 +525,7 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
       const value = declarator ? field(declarator, 'value') : undefined
       const isDirectVariableValue = Boolean(value && value.startIndex === node.startIndex && value.endIndex === node.endIndex)
       if (isDirectVariableValue && declarator && nameNode) {
-        add(declarator, text(nameNode).trim(), 'function', parentSymbol, declarator.parent?.parent?.type === 'export_statement')
+        add(declarator, text(nameNode).trim(), 'function', parentSymbol, declarator.parent?.parent?.type === 'export_statement', returnTypeOf(node))
       }
       addParameterVariables(node)
     } else if (node.type === 'class_declaration' || node.type === 'class_expression') {
@@ -531,7 +537,8 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
       const className = nearestSymbolAncestor(node.parent, ['class_declaration', 'class', 'class_expression'])
       const owner = classOwner(node) ?? objectOwner(node)
       const name = named(node, 'name')
-      add(node, name, 'method', owner?.name ?? className)
+      const methodReturnType = returnTypeOf(node)
+      add(node, name, 'method', owner?.name ?? className, false, methodReturnType)
       if (owner && name) {
         const returnType = returnTypeOf(node)
         pushMember(members, seenMembers, {
@@ -545,7 +552,8 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
     } else if (node.type === 'method_signature') {
       const owner = interfaceOwner(node)
       const name = named(node, 'name')
-      add(node, name, 'method', owner?.name)
+      const signatureReturnType = returnTypeOf(node)
+      add(node, name, 'method', owner?.name, false, signatureReturnType)
       if (owner && name) {
         const returnType = returnTypeOf(node)
         pushMember(members, seenMembers, {
@@ -648,7 +656,9 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
           name = property ? text(property).trim() : lastSegment(text(fn))
           const object = field(fn, 'object')
           const objectText = object ? text(object).trim() : ''
-          if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(objectText)) receiver = objectText
+          if (/^(?:new\s+)?[A-Za-z_$][\w$]*(?:\(\))?(?:\.[A-Za-z_$][\w$]*(?:\(\))?)*$/.test(objectText)) {
+            receiver = objectText.replace(/^new\s+/, '')
+          }
         } else if (fn.type === 'identifier') name = text(fn).trim()
         else name = lastSegment(text(fn).replace(/\([\s\S]*$/, ''))
         if (name) pushCall(calls, seenCalls, { name, ...(receiver ? { receiver } : {}), ...(isMember ? { member: true } : {}), char_range: rangeOf(node, offset) })
@@ -843,6 +853,20 @@ function extractPython(root: CodeSyntaxNode, offset: number): ExtractResult {
     }
   }
 
+  const addPythonParameterVariables = (ownerNode: CodeSyntaxNode): void => {
+    const parameters = field(ownerNode, 'parameters')
+    if (!parameters) return
+    const scope = rangeOf(ownerNode, offset)
+    for (const parameter of parameters.namedChildren) {
+      if (parameter.type !== 'typed_parameter' && parameter.type !== 'typed_default_parameter') continue
+      const nameNode = field(parameter, 'name') ?? field(parameter, 'pattern') ?? parameter.namedChildren.find((child) => child.type === 'identifier')
+      const type = simpleTypeName(field(parameter, 'type')?.text)
+      if (nameNode && type) {
+        pushVariable(variables, seenVariables, { name: text(nameNode).trim(), type, scope_range: scope })
+      }
+    }
+  }
+
   const walk = (node: CodeSyntaxNode): void => {
     if (node.type === 'decorated_definition') {
       // Include decorators in the symbol range, but let the inner definition determine the name.
@@ -861,13 +885,21 @@ function extractPython(root: CodeSyntaxNode, offset: number): ExtractResult {
       const className = nearestSymbolAncestor(node.parent, ['class_definition'])
       const nested = nearestAncestor(node.parent, ['function_definition'])
       const name = named(node, 'name')
-      add(node, name, nested ? 'function' : className ? 'method' : 'function', nested ? named(nested, 'name') : className)
+      const returnType = simpleTypeName(field(node, 'return_type')?.text)
+      const symbolKind: CodeSymbol['kind'] = nested ? 'function' : className ? 'method' : 'function'
+      pushSymbol(symbols, seenSymbols, {
+        name: name ?? '', kind: symbolKind, char_range: rangeOf(node, offset),
+        ...(nested ? { parent: named(nested, 'name') } : className ? { parent: className } : {}),
+        ...(returnType ? { return_type: returnType } : {}),
+      })
+      addPythonParameterVariables(node)
       if (className && name && !nested) {
         const classNode = nearestAncestor(node.parent, ['class_definition'])
         pushMember(members, seenMembers, {
           owner: className, owner_kind: 'class',
           ...(classNode ? { owner_range: rangeOf(classNode, offset) } : {}),
           name, kind: 'method', symbol_name: name, symbol_kind: 'method', symbol_range: rangeOf(node, offset), char_range: rangeOf(node, offset),
+          ...(returnType ? { return_type: returnType } : {}),
         })
       }
     } else if (node.type === 'class_definition') {
@@ -888,7 +920,7 @@ function extractPython(root: CodeSyntaxNode, offset: number): ExtractResult {
           name = attr ? text(attr).trim() : lastSegment(text(fn))
           const object = field(fn, 'object')
           const objectText = object ? text(object).trim() : ''
-          if (/^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*$/.test(objectText)) receiver = objectText
+          if (/^[A-Za-z_][\w]*(?:\(\))?(?:\.[A-Za-z_][\w]*(?:\(\))?)*$/.test(objectText)) receiver = objectText
         } else if (fn.type === 'identifier') name = text(fn).trim()
         else name = lastSegment(text(fn).replace(/\([\s\S]*$/, ''))
         if (name) pushCall(calls, seenCalls, { name, ...(receiver ? { receiver } : {}), ...(isMember ? { member: true } : {}), char_range: rangeOf(node, offset) })
@@ -1089,6 +1121,7 @@ function extractRust(root: CodeSyntaxNode, offset: number): ExtractResult {
   const types: CodeTypeReference[] = []
   const bindings: ImportBinding[] = []
   const variables: LocalVariableType[] = []
+  const members: CodeMember[] = []
   const seenSymbols = new Set<string>()
   const seenImports = new Set<string>()
   const seenCalls = new Set<string>()
@@ -1110,10 +1143,47 @@ function extractRust(root: CodeSyntaxNode, offset: number): ExtractResult {
     pushSymbol(symbols, seenSymbols, { name, kind, char_range: rangeOf(node, offset), ...(parent ? { parent } : {}) })
   }
 
+  const seenMembers = new Set<string>()
+  const returnTypeOf = (node: CodeSyntaxNode): string | undefined => simpleTypeName(field(node, 'return_type')?.text)
   const walk = (node: CodeSyntaxNode): void => {
     if (node.type === 'function_item') {
-      add(node, named(node, 'name'), nearestAncestor(node.parent, ['impl_item', 'trait_item']) ? 'method' : 'function', containerParent(node))
-    } else if (node.type === 'struct_item') add(node, named(node, 'name'), 'struct')
+      const owner = containerParent(node)
+      const method = Boolean(nearestAncestor(node.parent, ['impl_item', 'trait_item']))
+      const name = named(node, 'name')
+      let returnType = returnTypeOf(node)
+      if ((returnType === 'Self' || returnType === 'self') && owner) returnType = owner
+      pushSymbol(symbols, seenSymbols, {
+        name: name ?? '', kind: method ? 'method' : 'function', char_range: rangeOf(node, offset),
+        ...(owner ? { parent: owner } : {}),
+        ...(returnType ? { return_type: returnType } : {}),
+      })
+      if (method && owner && name) {
+        const implNode = nearestAncestor(node.parent, ['impl_item', 'trait_item'])
+        const parameters = field(node, 'parameters')
+        const hasSelf = Boolean(parameters && /\bself\b|&\s*self|&\s*mut\s+self/.test(text(parameters)))
+        pushMember(members, seenMembers, {
+          owner,
+          ...(implNode ? { owner_range: rangeOf(implNode, offset) } : {}),
+          name, kind: 'method', ...(hasSelf ? {} : { static: true }),
+          ...(returnType ? { return_type: returnType, value_type: returnType } : {}),
+          symbol_name: name, symbol_kind: 'method', symbol_range: rangeOf(node, offset), char_range: rangeOf(node, offset),
+        })
+      }
+    } else if (node.type === 'struct_item') {
+      const structName = named(node, 'name')
+      add(node, structName, 'struct')
+      if (structName) {
+        for (const fieldNode of descendants(node, ['field_declaration'])) {
+          const fieldName = field(fieldNode, 'name') ?? fieldNode.namedChildren.find((child) => child.type === 'field_identifier')
+          const type = simpleTypeName(field(fieldNode, 'type')?.text)
+          pushMember(members, seenMembers, {
+            owner: structName, owner_kind: 'struct', owner_range: rangeOf(node, offset),
+            name: fieldName ? text(fieldName).trim() : '', kind: 'property',
+            ...(type ? { value_type: type } : {}), char_range: rangeOf(fieldNode, offset),
+          })
+        }
+      }
+    }
     else if (node.type === 'enum_item') add(node, named(node, 'name'), 'enum')
     else if (node.type === 'trait_item') add(node, named(node, 'name'), 'interface')
     else if (node.type === 'type_item') add(node, named(node, 'name'), 'type')
@@ -1129,7 +1199,7 @@ function extractRust(root: CodeSyntaxNode, offset: number): ExtractResult {
           name = fieldNode ? text(fieldNode).trim() : lastSegment(text(fn))
           const value = field(fn, 'value')
           const valueText = value ? text(value).trim() : ''
-          if (/^[A-Za-z_][\w]*(?:::[A-Za-z_][\w]*)*$/.test(valueText)) receiver = valueText
+          if (/^[A-Za-z_][\w]*(?:::[A-Za-z_][\w]*(?:\(\))?)*(?:\(\))?$/.test(valueText)) receiver = valueText
         } else if (fn.type === 'scoped_identifier') {
           name = named(fn, 'name') ?? lastSegment(text(fn))
           const path = field(fn, 'path')
@@ -1191,7 +1261,7 @@ function extractRust(root: CodeSyntaxNode, offset: number): ExtractResult {
     for (const child of node.namedChildren) walk(child)
   }
   walk(root)
-  return { symbols, imports, calls, types, bindings, variables }
+  return { symbols, imports, calls, types, bindings, variables, members }
 }
 
 // ─── Bash ────────────────────────────────────────────────────────────────────

@@ -325,6 +325,7 @@ export async function buildUnifiedKnowledgeGraph(
           return {
             name: String(node.title), kind: String(node.type), node_id: `node:${entry.id}:${String(node.id)}`,
             ...(parentType ? { parent_kind: parentType } : {}),
+            ...(typeof node.return_type === 'string' ? { return_type: node.return_type } : {}),
             ...(Array.isArray(node.char_range) && node.char_range.length === 2 ? { char_range: node.char_range as [number, number] } : {}),
           }
         })

@@ -18,6 +18,8 @@ export interface ResolutionSymbol {
   parent_kind?: string
   /** Character range in the document, used for enclosing-scope selection (#549). */
   char_range?: [number, number]
+  /** Declared return type for functions/methods (#563). */
+  return_type?: string
 }
 
 export interface ResolutionBinding {
@@ -443,6 +445,8 @@ interface ExportMatch {
 interface ExportMatchResult {
   status: 'resolved' | 'unresolved' | 'ambiguous'
   matches: ExportMatch[]
+  /** Target modules when the exported name is a namespace (`export * as name from`). */
+  namespaceDocuments?: ResolutionDocument[]
   candidates?: string[]
   code?: string
   message?: string
@@ -508,6 +512,8 @@ function resolveExportMatches(
     return { status: 'unresolved', matches, code: 'imported_symbol_not_found', message: `exported symbol ${exportName} was not found in ${document.source}` }
   }
 
+  const namespaceFacts = facts.filter((fact) => fact.name === exportName && fact.kind === 'namespace' && fact.module)
+  const namespaceDocuments: ResolutionDocument[] = []
   const targetFacts = [
     ...facts.filter((fact) => fact.name === exportName && fact.kind === 'reexport'),
     ...facts.filter((fact) => fact.kind === 'star'),
@@ -516,6 +522,19 @@ function resolveExportMatches(
   const candidates: string[] = []
   let ambiguous = false
   let firstError: { code: string; message: string } | undefined
+  for (const fact of namespaceFacts) {
+    if (!fact.module) continue
+    const moduleOutcome = resolveGraphLink(document, { kind: 'import', target: fact.module, syntax: 'export' }, lookup)
+    if (moduleOutcome.status === 'ambiguous') {
+      ambiguous = true
+      if (moduleOutcome.candidates) candidates.push(...moduleOutcome.candidates)
+      if (!firstError && moduleOutcome.diagnostic) firstError = moduleOutcome.diagnostic
+    } else if (moduleOutcome.status === 'resolved' && moduleOutcome.document) {
+      if (!namespaceDocuments.includes(moduleOutcome.document)) namespaceDocuments.push(moduleOutcome.document)
+    } else if (!firstError && moduleOutcome.diagnostic) {
+      firstError = moduleOutcome.diagnostic
+    }
+  }
   for (const fact of targetFacts) {
     if (!fact.module) continue
     const moduleOutcome = resolveGraphLink(document, { kind: 'import', target: fact.module, syntax: 'export' }, lookup)
@@ -532,6 +551,11 @@ function resolveExportMatches(
     const wanted = fact.kind === 'reexport' ? (fact.imported ?? exportName) : exportName
     const child = resolveExportMatches(moduleOutcome.document, wanted, lookup, nextSeen)
     if (child.matches.length) matches.push(...child.matches)
+    for (const nested of child.namespaceDocuments ?? []) {
+      if (fact.kind === 'star' || fact.kind === 'reexport') {
+        if (!namespaceDocuments.includes(nested)) namespaceDocuments.push(nested)
+      }
+    }
     if (child.status === 'ambiguous') {
       ambiguous = true
       if (child.candidates) candidates.push(...child.candidates)
@@ -547,6 +571,13 @@ function resolveExportMatches(
       status: 'ambiguous', matches: unique,
       candidates: [...new Set([...candidates, ...unique.map((match) => match.entry.source)])].sort(),
       code: 'ambiguous_export_target', message: `exported target ${exportName} is ambiguous`,
+    }
+  }
+  if (namespaceDocuments.length) {
+    return {
+      status: 'resolved', matches: [],
+      namespaceDocuments: [...new Set(namespaceDocuments)],
+      ...(candidates.length ? { candidates: [...new Set(candidates)].sort() } : {}),
     }
   }
   if (ambiguous || candidates.length) {
@@ -573,7 +604,17 @@ function withImportExports(
   const exports: ResolvedExport[] = []
   const exportFailures: ExportResolutionFailure[] = []
   for (const name of [...new Set(link.names)]) {
+    const namespaceBinding = (entry.bindings ?? []).some((binding) =>
+      binding.local === name && (binding.imported === '*' || binding.syntax === 'require') && binding.module === link.target)
+    if (namespaceBinding) {
+      exports.push({ name, document: outcome.document })
+      continue
+    }
     const result = resolveExportMatches(outcome.document, name, lookup)
+    if (result.status === 'resolved' && result.namespaceDocuments?.length) {
+      for (const document of result.namespaceDocuments) exports.push({ name, document })
+      continue
+    }
     if (result.status === 'ambiguous') {
       exportFailures.push({
         name, code: result.code ?? 'ambiguous_export_target',
@@ -740,8 +781,55 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
     | { kind: 'symbol'; document: ResolutionDocument; symbol: ResolutionSymbol; mode: 'class-value' | 'instance' | 'value'; rule: string }
 
   const contextExt = (entry.ext ?? extensionOfSource(entry.source) ?? '').toLowerCase()
-  const typeAwareLanguage = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.py'].includes(contextExt)
+  const typeAwareLanguage = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.py', '.ex', '.exs', '.rs'].includes(contextExt)
   const typeKinds = new Set(['class', 'interface', 'type', 'enum', 'struct'])
+  const receiverSeparator = contextExt === '.rs' ? '::' : '.'
+  const parseSegment = (segment: string): { name: string; call: boolean } => {
+    const call = /\([^)]*\)\s*$/.test(segment)
+    return { name: segment.replace(/\([^)]*\)\s*$/, '').replace(/^new\s+/, '').trim(), call }
+  }
+  const namespaceExports = (
+    document: ResolutionDocument, exportName: string, seen: Set<string> = new Set(), depth = 0,
+  ): { documents: ResolutionDocument[]; candidates?: string[] } => {
+    const key = `${document.id}:${exportName}`
+    if (depth > 8 || seen.has(key)) return { documents: [] }
+    const nextSeen = new Set(seen); nextSeen.add(key)
+    const documents: ResolutionDocument[] = []
+    const candidates: string[] = []
+    const add = (result: { documents: ResolutionDocument[]; candidates?: string[] }) => {
+      for (const item of result.documents) if (!documents.includes(item)) documents.push(item)
+      if (result.candidates?.length) candidates.push(...result.candidates)
+    }
+    for (const fact of document.exports ?? []) {
+      if (!fact.module) continue
+      if (fact.name === exportName && fact.kind === 'namespace') {
+        add(moduleDocumentsFor(document, { local: exportName, imported: '*', module: fact.module, syntax: 'export' }))
+      } else if (fact.name === exportName && fact.kind === 'reexport') {
+        const resolved = moduleDocumentsFor(document, { local: exportName, imported: fact.imported ?? exportName, module: fact.module, syntax: 'export' })
+        for (const target of resolved.documents) add(namespaceExports(target, fact.imported ?? exportName, nextSeen, depth + 1))
+        if (resolved.candidates?.length) candidates.push(...resolved.candidates)
+      } else if (fact.kind === 'star') {
+        const resolved = moduleDocumentsFor(document, { local: '*', imported: '*', module: fact.module, syntax: 'export' })
+        for (const target of resolved.documents) add(namespaceExports(target, exportName, nextSeen, depth + 1))
+        if (resolved.candidates?.length) candidates.push(...resolved.candidates)
+      }
+    }
+    return { documents, ...(candidates.length ? { candidates: [...new Set(candidates)].sort() } : {}) }
+  }
+  const constructorKinds = new Set(['class', 'interface', 'type', 'enum', 'struct'])
+  const callResultStates = (
+    document: ResolutionDocument, symbol: ResolutionSymbol,
+  ): { states: ReceiverState[]; candidates?: string[]; inferred: boolean } => {
+    if (constructorKinds.has(symbol.kind ?? '')) {
+      return { states: [{ kind: 'symbol', document, symbol, mode: 'instance', rule: `${kind}-return-type` }], inferred: true }
+    }
+    if (!symbol.return_type) return { states: [], inferred: false }
+    const matches = typeMatches(document, symbol.return_type)
+    const states = matches.matches.map((match) => ({
+      kind: 'symbol' as const, document: match.entry, symbol: match.symbol, mode: 'instance' as const, rule: `${kind}-return-type`,
+    }))
+    return { states, ...(matches.candidates?.length ? { candidates: matches.candidates } : {}), inferred: states.length > 0 }
+  }
 
   const normalizeTypeName = (raw: string): string | undefined => {
     const cleaned = raw.trim().replace(/^type\s+/, '').replace(/^[:=]\s*/, '').replace(/^[&*]+/, '').replace(/<.*$/, '').replace(/\[\]$/, '').replace(/\?$/, '')
@@ -871,8 +959,8 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
     if (ambiguous || candidates.length) return { status: 'ambiguous', candidates: [...new Set(candidates)].sort(), reason: `inherited ${memberName} is ambiguous on ${owner.name}` }
     return { status: 'unresolved', reason: direct.length ? `${owner.name}.${memberName} has no ${staticRequired ? 'static' : 'instance'} member` : `${owner.name}.${memberName} was not found` }
   }
-  const memberTypeMatches = (document: ResolutionDocument, member: ResolutionMember): { matches: SymbolMatch[]; candidates?: string[] } => {
-    const raw = member.return_type ?? member.value_type
+  const memberTypeMatches = (document: ResolutionDocument, member: ResolutionMember, called = false): { matches: SymbolMatch[]; candidates?: string[] } => {
+    const raw = called ? (member.return_type ?? member.value_type) : (member.value_type ?? member.return_type)
     if (raw) return typeMatches(document, raw)
     if (member.node_id) {
       const target = (document.symbols ?? []).find((symbol) => symbol.node_id === member.node_id)
@@ -882,8 +970,8 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
   }
   const modeForSymbol = (symbol: ResolutionSymbol): 'class-value' | 'instance' | 'value' => {
     const kind = symbol.kind ?? ''
-    if (kind === 'class' || kind === 'enum') return 'class-value'
-    if (kind === 'interface' || kind === 'type' || kind === 'struct') return 'instance'
+    if (kind === 'class' || kind === 'enum' || kind === 'struct') return 'class-value'
+    if (kind === 'interface' || kind === 'type') return 'instance'
     return 'value'
   }
   const enclosingClasses = (document: ResolutionDocument, range?: [number, number]): ResolutionSymbol[] => {
@@ -948,14 +1036,25 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
         const result = typeMatches(entry, type)
         if (result.candidates?.length) candidates.push(...result.candidates)
         for (const match of result.matches) states.push({ kind: 'symbol', document: match.entry, symbol: match.symbol, mode: 'instance', rule: `${kind}-variable-type` })
+        // Elixir struct/module aliases (for example `%B{}`) name a module rather than a
+        // declared class symbol; member calls then resolve through that module's exports.
+        if (!result.matches.length && (contextExt === '.ex' || contextExt === '.exs')) {
+          const moduleAlias = parseSegment(type).name.split('.').pop()
+          for (const binding of (entry.bindings ?? []).filter((candidate) => candidate.local === moduleAlias)) {
+            const module = moduleDocumentsFor(entry, binding)
+            if (module.candidates?.length) candidates.push(...module.candidates)
+            for (const document of module.documents) states.push({ kind: 'namespace', document, rule: `${kind}-variable-type` })
+          }
+        }
       }
       return { found: true, states, rule: `${kind}-variable-type`, ...(candidates.length ? { candidates: [...new Set(candidates)].sort() } : {}) }
     }
 
     const resolveBase = (segment: string): { applied: boolean; states: ReceiverState[]; rule: string; candidates?: string[] } => {
-      if (segment === 'this' || segment === 'self' || segment === 'super') {
+      const segmentName = parseSegment(segment).name
+      if (segmentName === 'this' || segmentName === 'self' || segmentName === 'super') {
         const classes = enclosingClasses(entry, link.char_range)
-        if (segment === 'super') {
+        if (segmentName === 'super') {
           const states: ReceiverState[] = []
           const candidates: string[] = []
           for (const owner of classes) {
@@ -974,10 +1073,10 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
         }
       }
 
-      const variable = variableStates(segment)
+      const variable = variableStates(segmentName)
       if (variable.found) return { applied: true, states: variable.states, rule: variable.rule, ...(variable.candidates ? { candidates: variable.candidates } : {}) }
 
-      const localSymbols = (entry.symbols ?? []).filter((symbol) => symbol.name === segment && ['class', 'interface', 'type', 'enum', 'struct', 'const', 'function', 'module'].includes(symbol.kind ?? ''))
+      const localSymbols = (entry.symbols ?? []).filter((symbol) => symbol.name === segmentName && ['class', 'interface', 'type', 'enum', 'struct', 'const', 'function', 'module'].includes(symbol.kind ?? ''))
       if (localSymbols.length) {
         const preferred = preferOwnedTypes(localSymbols.map((symbol) => ({ entry, symbol }))).map((match) => match.symbol)
         return {
@@ -987,7 +1086,7 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
         }
       }
 
-      const bindings = (entry.bindings ?? []).filter((binding) => binding.local === segment)
+      const bindings = (entry.bindings ?? []).filter((binding) => binding.local === segmentName)
       if (bindings.length) {
         const states: ReceiverState[] = []
         const candidates: string[] = []
@@ -999,10 +1098,16 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
             continue
           }
           for (const document of module.documents) {
-            const exported = resolveExportMatches(document, binding.imported ?? segment, lookup)
+            const namespaced = namespaceExports(document, binding.imported ?? segmentName)
+            if (namespaced.candidates?.length) candidates.push(...namespaced.candidates)
+            for (const target of namespaced.documents) states.push({ kind: 'namespace', document: target, rule: `${kind}-namespace` })
+            const exported = resolveExportMatches(document, binding.imported ?? segmentName, lookup)
             if (exported.status === 'ambiguous' && exported.candidates) candidates.push(...exported.candidates)
             for (const match of exported.matches) {
               states.push({ kind: 'symbol', document: match.entry, symbol: match.symbol, mode: modeForSymbol(match.symbol), rule: `${kind}-qualified-binding` })
+            }
+            if (!namespaced.documents.length && !exported.matches.length && !binding.imported) {
+              states.push({ kind: 'namespace', document, rule: `${kind}-qualified-binding` })
             }
           }
         }
@@ -1012,7 +1117,7 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
         }
       }
 
-      const moduleOutcome = resolveGraphLink(entry, { kind: 'import', target: segment }, lookup)
+      const moduleOutcome = resolveGraphLink(entry, { kind: 'import', target: segmentName }, lookup)
       if (moduleOutcome.status === 'resolved' && moduleOutcome.document) {
         return { applied: true, states: [{ kind: 'namespace', document: moduleOutcome.document, rule: `${kind}-module-qualified` }], rule: `${kind}-module-qualified` }
       }
@@ -1022,36 +1127,98 @@ function resolveSymbolReference(entry: ResolutionDocument, link: ResolutionLink,
       return { applied: false, states: [], rule: `${kind}-member` }
     }
 
-    const segments = (qualifier ?? '').split('.').filter(Boolean)
+    const segments = (qualifier ?? '').split(receiverSeparator).filter(Boolean)
     if (!segments.length) return unresolvedMember(`${kind}-member`, `${kind} target ${name} has no receiver path`)
+    const parsedSegments = segments.map(parseSegment)
+
+    // Python/Elixir/Rust module paths resolve as the longest existing module prefix,
+    // including member access on classes/functions inside that module. A concrete
+    // variable/local receiver always wins over module-path fallback.
     const base = resolveBase(segments[0])
-    if (!base.applied) {
-      if (contextExt === '.py') return importedMemberFallback()
-      return unresolvedMember(`${kind}-member`, `${kind} target ${name} has an unresolvable receiver ${qualifier}`)
-    }
-    if (!base.states.length) {
-      if (base.candidates?.length) return ambiguousMember(base.rule, base.candidates, `${kind} target ${name} has an ambiguous receiver ${qualifier}`)
-      return unresolvedMember(base.rule, `${kind} target ${name} has an unresolved receiver ${qualifier}`)
+    let moduleQualified: { doc: ResolutionDocument; index: number } | undefined
+    const baseCandidates: string[] = []
+    const canUseModulePrefix = Boolean(base.states.length && base.states.every((state) => state.kind === 'namespace'))
+    if (['.py', '.ex', '.exs', '.rs'].includes(contextExt) && (!base.applied || canUseModulePrefix)) {
+      for (let index = parsedSegments.length - 1; index >= 0; index--) {
+        const prefix = parsedSegments.slice(0, index + 1).map((segment) => segment.name).join(receiverSeparator)
+        if (!prefix) continue
+        const outcome = resolveGraphLink(entry, { kind: 'import', target: prefix }, lookup)
+        if (outcome.status === 'resolved' && outcome.document) {
+          moduleQualified = { doc: outcome.document, index }
+          break
+        }
+        if (outcome.status === 'ambiguous' && outcome.candidates) baseCandidates.push(...outcome.candidates)
+      }
     }
 
-    let states = base.states
-    const candidates: string[] = [...(base.candidates ?? [])]
-    let rule = base.rule
-    for (const segment of segments.slice(1)) {
+    let states: ReceiverState[]
+    let baseRule: string
+    let remaining: Array<{ name: string; call: boolean }>
+    if (moduleQualified) {
+      states = [{ kind: 'namespace', document: moduleQualified.doc, rule: `${kind}-module-member` }]
+      baseRule = `${kind}-module-member`
+      remaining = parsedSegments.slice(moduleQualified.index + 1)
+    } else {
+      if (!base.applied) {
+        if (contextExt === '.py') return importedMemberFallback()
+        return unresolvedMember(`${kind}-member`, `${kind} target ${name} has an unresolvable receiver ${qualifier}`)
+      }
+      states = base.states
+      baseRule = base.rule
+      if (base.candidates?.length) baseCandidates.push(...base.candidates)
+      if (parsedSegments[0].call) {
+        const inferredStates: ReceiverState[] = []
+        let inferred = false
+        for (const state of states) {
+          if (state.kind !== 'symbol') continue
+          const result = callResultStates(state.document, state.symbol)
+          if (result.candidates?.length) baseCandidates.push(...result.candidates)
+          if (result.inferred) inferred = true
+          inferredStates.push(...result.states)
+        }
+        states = inferred ? inferredStates : []
+        if (inferred) baseRule = `${kind}-return-type`
+      }
+      remaining = parsedSegments.slice(1)
+    }
+    if (!states.length) {
+      if (baseCandidates.length) return ambiguousMember(baseRule, baseCandidates, `${kind} target ${name} has an ambiguous receiver ${qualifier}`)
+      return unresolvedMember(baseRule, `${kind} target ${name} has an unresolved receiver ${qualifier}`)
+    }
+
+    const candidates: string[] = [...new Set(baseCandidates)]
+    let rule = baseRule
+    for (const segment of remaining) {
       const next: ReceiverState[] = []
       for (const state of states) {
         if (state.kind === 'namespace') {
-          const exported = resolveExportMatches(state.document, segment, lookup)
+          const namespaced = namespaceExports(state.document, segment.name)
+          if (namespaced.candidates?.length) candidates.push(...namespaced.candidates)
+          for (const target of namespaced.documents) {
+            next.push({ kind: 'namespace', document: target, rule: `${kind}-namespace` })
+            rule = `${kind}-namespace`
+          }
+          const exported = resolveExportMatches(state.document, segment.name, lookup)
           if (exported.status === 'ambiguous' && exported.candidates) candidates.push(...exported.candidates)
-          for (const match of exported.matches) next.push({ kind: 'symbol', document: match.entry, symbol: match.symbol, mode: modeForSymbol(match.symbol), rule: state.rule })
+          for (const match of exported.matches) {
+            if (segment.call) {
+              const result = callResultStates(match.entry, match.symbol)
+              if (result.candidates?.length) candidates.push(...result.candidates)
+              if (result.inferred) rule = `${kind}-return-type`
+              for (const inferred of result.states) next.push(inferred)
+            } else {
+              next.push({ kind: 'symbol', document: match.entry, symbol: match.symbol, mode: modeForSymbol(match.symbol), rule: state.rule })
+            }
+          }
           continue
         }
-        const found = lookupMember(state.document, state.symbol, segment, state.mode === 'class-value', new Set())
+        const found = lookupMember(state.document, state.symbol, segment.name, state.mode === 'class-value', new Set())
         if (found.status === 'ambiguous' && found.candidates) candidates.push(...found.candidates)
         if (found.status !== 'resolved' || !found.match) continue
-        const memberTypes = memberTypeMatches(found.match.document, found.match.member)
+        const memberTypes = memberTypeMatches(found.match.document, found.match.member, segment.call)
         if (memberTypes.candidates?.length) candidates.push(...memberTypes.candidates)
-        for (const match of memberTypes.matches) next.push({ kind: 'symbol', document: match.entry, symbol: match.symbol, mode: 'instance', rule: state.rule })
+        if (segment.call && memberTypes.matches.length) rule = `${kind}-member-return`
+        for (const match of memberTypes.matches) next.push({ kind: 'symbol', document: match.entry, symbol: match.symbol, mode: 'instance', rule: segment.call ? `${kind}-member-return` : state.rule })
       }
       states = next
       if (!states.length) break
