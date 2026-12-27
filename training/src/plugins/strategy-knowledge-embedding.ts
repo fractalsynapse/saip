@@ -174,7 +174,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       }
       const chunks = chunkText(text, { maxChars, sequenceLen: Math.ceil(maxChars / 2) }, chunkerMeta)
       perDoc.set(id, chunks.length)
-      const graphContexts = graphContextEnabled && loadedGraph
+      const graphContexts = graphContextEnabled && loadedGraph && loadedGraph.documents.has(id)
         ? buildUnifiedGraphChunkContexts({ loaded: loadedGraph, documentId: id, chunks, text })
         : []
       for (const context of graphContexts) {
@@ -228,7 +228,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
         table_projection: loadedGraph.tableProjection,
         context_fingerprint: loadedGraph.contextFingerprint,
         collections: loadedGraph.collections,
-        coverage: { ...coverage, documents_requested: documentIds.length, documents_covered: loadedGraph.documents.size, documents_missing: 0 },
+        coverage: { ...coverage, documents_requested: documentIds.length, documents_covered: loadedGraph.documents.size, documents_missing: Math.max(0, documentIds.length - loadedGraph.documents.size) },
         available: availableCounts,
         used: { ...usedCounts, documents: loadedGraph.documents.size, observations: coverage.observations, chunks: graphRowsSorted.length, emitted_rows: rows.length },
         unused: unusedCounts,

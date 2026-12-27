@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Fixed
+- **Graph-context coverage and manifest metadata (#573).** `graph_context` datasets now keep non-graph-supported collection documents as rows with honest requested/covered/missing coverage instead of failing on unsupported file types, and the production strategy registry preserves `buildWithMetadata` so `graph_metadata.jsonl` and the manifest `graph_context` block survive dataset export.
 ### Changed
 - **Refuse stale unified graphs (#561).** Graph-context loading and graph-quality evaluation now fail with `graph_stale` (freshness causes + invalidated dependency-edge details) when durable freshness state is stale/unreadable or its snapshot mismatches, instead of consuming an outdated graph.
 - **Consumer-expanded graph context (#559).** `graph_context` materializes compact table rows/cells on demand for the in-memory context (default expanded; `params.graph_table_projection: "compact"` opts out), while the stored graph stays compact. Graph metadata and per-chunk rows carry `table_projection` and projection-aware `context_fingerprint`; recall benchmark accepts a `tableProjection` consumer option.

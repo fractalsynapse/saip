@@ -59,6 +59,8 @@ export interface LoadedGraphContext {
   diagnostics: KnowledgeGraphDiagnostic[]
   pendingLinks: PendingGraphLink[]
   documents: Map<string, LoadedDocumentGraphContext>
+  /** Requested documents that have no graph adapter (non-code, no DocLang artifact). */
+  uncoveredDocuments: string[]
 }
 
 export interface GraphContextCoverage {
@@ -104,6 +106,15 @@ function manifestHashOf(manifest: Record<string, unknown> | undefined): string |
     if (typeof value === 'string' && value.length) return value
   }
   return undefined
+}
+
+function graphSupportedDocument(manifest: Record<string, unknown> | undefined): boolean {
+  if (!manifest) return false
+  if (typeof manifest.doclang_key === 'string' && manifest.doclang_key.length) return true
+  const ext = typeof manifest.ext === 'string'
+    ? manifest.ext.toLowerCase()
+    : (() => { const m = /\.([A-Za-z0-9]+)$/.exec(String(manifest.source ?? '')); return m ? `.${m[1].toLowerCase()}` : '' })()
+  return CODE_DOC_EXTS.has(ext)
 }
 
 /**
@@ -164,14 +175,24 @@ export async function loadUnifiedGraphContext(
   const requested = [...new Set(options.documentIds)].sort()
   const missing: string[] = []
   const stale: string[] = []
+  const uncovered: string[] = []
   const documents = new Map<string, LoadedDocumentGraphContext>()
   for (const documentId of requested) {
     const docObservations = observations.filter((observation) => observation.document_id === documentId)
-    if (!docObservations.length) { missing.push(documentId); continue }
     let manifest: Record<string, unknown> | undefined
     const manifestRaw = await storage.get(`knowledge/${documentId}/manifest.json`)
     if (manifestRaw) {
       try { manifest = JSON.parse(manifestRaw) as Record<string, unknown> } catch { manifest = undefined }
+    }
+    if (!docObservations.length) {
+      // A resolved collection can contain files the graph has no adapter for (for example .yml,
+      // .npmrc, or a .json config). They remain training rows but contribute no graph envelope;
+      // record them honestly as uncovered rather than failing the whole dataset. A document the
+      // graph should support (code extension or DocLang artifact) is still a hard staleness error.
+      if (manifest && graphSupportedDocument(manifest)) missing.push(documentId)
+      else if (!manifest) missing.push(documentId)
+      else uncovered.push(documentId)
+      continue
     }
     const expectedHash = manifestHashOf(manifest)
     const docStale = Boolean(expectedHash && docObservations.some((observation) => observation.document_hash && observation.document_hash !== expectedHash))
@@ -204,7 +225,7 @@ export async function loadUnifiedGraphContext(
     documents: [...documents.keys()].sort(), nodes: nodes.length, edges: edges.length,
   }))
   return {
-    snapshotId, digest, tableProjection, contextFingerprint, collections, graph, observations, nodes, edges, nodeMap, diagnostics, pendingLinks, documents,
+    snapshotId, digest, tableProjection, contextFingerprint, collections, graph, observations, nodes, edges, nodeMap, diagnostics, pendingLinks, documents, uncoveredDocuments: uncovered.sort(),
   }
 }
 

@@ -169,7 +169,16 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
 export const CORRECTIVE_SFT_PROVIDER = CorrectiveSftService
 
 export function asPlugin(service: CorrectiveSftService): TrainingStrategyPlugin {
-  return { name: service.name, consumes: [...service.consumes], format: service.format, build: (i: StrategyInput) => service.build(i) }
+  const metadata = (service as unknown as { buildWithMetadata?: (i: StrategyInput) => Promise<unknown> }).buildWithMetadata
+  return {
+    name: service.name, consumes: [...service.consumes], format: service.format, build: (i: StrategyInput) => service.build(i),
+    // The graph-enriched knowledge strategy returns snapshot/coverage metadata alongside its rows.
+    // Dropping this method in the registry wrapper silently discards graph_metadata.jsonl and the
+    // manifest graph_context block even though the rows were enriched (#573).
+    ...(typeof metadata === 'function'
+      ? { buildWithMetadata: (i: StrategyInput) => metadata.call(service, i) as never }
+      : {}),
+  }
 }
 
 export type { LearningJobRecord }

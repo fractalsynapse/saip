@@ -390,7 +390,10 @@ manifest. Per-chunk envelopes and metadata include `link_diagnostics`/`unresolve
 target, rule, resolution, reference node, character range and candidates) so gated unresolved and
 ambiguous links remain visible without being edges. Evaluation collections are filtered out, and
 missing/stale graph state produces a named error instead of an un-enriched or silently partial
-dataset.
+dataset. Resolved collection documents with no graph adapter (unsupported extensions or no DocLang
+artifact) remain training rows without a graph envelope, and are reported honestly as
+requested-but-uncovered in `coverage.documents_missing`; a graph-supported document that is absent
+or stale still fails the build.
 
 ## Precision baseline (Phase 0)
 
