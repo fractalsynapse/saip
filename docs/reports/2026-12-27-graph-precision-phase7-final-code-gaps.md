@@ -86,6 +86,10 @@ Rule-group accounting (edges / diagnostics / pending, before -> after):
 Status changes: `calls|call-variable-type|.ts` 2,680 -> 3,070 and `.tsx` 24 -> 28, all resolved; `calls|call-local-qualified|.ts` 750 -> 762 and `.tsx` 34 -> 38, all resolved; `calls|call-variable-return-type|.ts` 0 -> 118, all resolved; `references|(none)|.mjs` declared 0 -> 2. Every other status bucket is unchanged; no new unresolved or ambiguous status bucket was created.
 
 ## Automated semantic benchmark CI regression
+>
+> **Phase 8 follow-up (#571):** the captured graph projection and manual refresh described below were
+> replaced by a hermetic in-process rebuild from committed source/DocLang corpus documents. See
+> [2026-12-27-graph-precision-phase8-hermetic-semantic-regression.md](./2026-12-27-graph-precision-phase8-hermetic-semantic-regression.md).
 
 - `tools/score-graph-semantic-benchmark.mjs` now accepts `--graph <file[.gz]>` (storage-free scoring against a committed graph projection) and `--ci` (exit 1 on any incorrect/changed/missing published target, any still-missed or incorrectly-resolved gated target, or below the 245 retained / 26 fixed floors).
 - `tools/build-graph-semantic-regression-fixture.mjs` builds the minimal graph projection needed by the committed labeled set (259 source documents; 25,986 nodes, 24,644 edges, 8,155 pending links) from a rebuilt graph. The committed fixture is `inference/tests/fixtures/graph-semantic-regression.json.gz`, snapshot `snap:8ae9d757f6add49b`.
