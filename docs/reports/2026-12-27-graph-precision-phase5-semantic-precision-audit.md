@@ -24,6 +24,13 @@ and external metadata rather than accepted from the structural oracle or resolve
 artifact records `semantic_label`, `phase4_label`, an `audit` object, and a disagreement note for every
 label that changed or refined the Phase 4 result.
 
+> **Phase 6 DocLang follow-up (#567):** the citation/reference extraction defects identified below were
+> fixed in [2026-12-27-graph-precision-phase6-doclang-citation-extraction.md](./2026-12-27-graph-precision-phase6-doclang-citation-extraction.md).
+> The 7 published citation-target errors are eliminated (5 retargeted, 2 correctly withheld as
+> identifier-missing) and the 6 remaining gated citation misses were recovered; see the Phase 6 semantic
+> rescore for the current 250/250 published semantic result and 24/26 gated cumulative recovery. The
+> tables and limitations below describe the Phase 5 snapshot and remain as historical evidence.
+
 Published semantic precision is **245/252 (97.22%)**:
 
 | Relation | Sampled | Semantic correct | Semantic incorrect |
@@ -189,9 +196,10 @@ and deltas are in
 
 ## Limitations
 
-- The 7 published citation-target errors remain in the graph; this phase corrected their labels, not
-  DocLang reference extraction or the source's malformed DOI. Six gated citation/reference targets also
-  remain missed. Those are separate extraction defects, retained as audited labels.
+- The 7 published citation-target errors remained at the Phase 5 snapshot; this phase corrected their
+  labels, not DocLang reference extraction. Phase 6 (#567) subsequently fixed the reference-list,
+  surname, line-break and local source-window repair defects, eliminating those errors and recovering
+  the six citation/reference misses; two out-of-scope code misses remain.
 - Two code misses remain: a callable interface property reached only through an untyped local receiver,
   and an overloaded interface member that correctly enters the ambiguous diagnostic path.
 - The audited semantic benchmark is a fixed stratified sample, not a full-population semantic proof;

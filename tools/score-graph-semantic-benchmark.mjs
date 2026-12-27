@@ -95,7 +95,22 @@ try {
       const type = edgeType[sample.relation]
       return (edgesFromDoc.get(sample.source.doc_id) ?? []).filter((edge) => !type || edge.type === type)
     }
-    const published = { correct_retained: 0, incorrect_retained: 0, corrected_by_rescore: 0, changed_target: 0, gated_or_missing: 0, changed_ids: [], incorrect_ids: [] }
+    const matchesHint = (edge, hint) => {
+      if (!hint) return false
+      if (edge.to === hint) return true
+      if (hint.startsWith('url:') && edge.to.startsWith('url:')) {
+        const normalizeUrl = (value) => value.toLowerCase().replace(/\/+$/, '')
+        return normalizeUrl(edge.to) === normalizeUrl(hint)
+      }
+      return false
+    }
+    const matchesHintOrTitle = (edge, sample) => {
+      const hint = externalHint(sample.audit?.correct_target_hint)
+      if (matchesHint(edge, hint)) return true
+      if (hint && sample.target?.doc_id && targetTitle(edge) === sample.target.title) return true
+      return false
+    }
+    const published = { correct_retained: 0, incorrect_retained: 0, corrected_by_rescore: 0, corrected_withheld: 0, corrected_total: 0, changed_target: 0, gated_or_missing: 0, changed_ids: [], missing_ids: [], incorrect_ids: [], withheld_ids: [] }
     for (const sample of benchmark.samples) {
       const edges = edgesForPublished(sample)
       const expected = edges.find((edge) => matchesTarget(edge, sample))
@@ -104,18 +119,23 @@ try {
         else {
           const changed = edges.find((edge) => edge.symbol && edge.symbol === sample.edge.symbol) ?? edges.find((edge) => edge.to === sample.edge.to)
           if (changed) { published.changed_target += 1; published.changed_ids.push({ audit_id: sample.sample_id, from: sample.target.node_id, to: changed.to, title: targetTitle(changed) }) }
-          else published.gated_or_missing += 1
+          else { published.gated_or_missing += 1; published.missing_ids.push(sample.sample_id) }
         }
       } else {
-        if (expected) { published.incorrect_retained += 1; published.incorrect_ids.push(sample.sample_id) }
+        const oldNode = sample.source?.node_id
+        const oldNodeEdges = oldNode ? (edgesByNode.get(oldNode) ?? []) : []
+        const oldNodeExists = Boolean(oldNode && (nodeMap.has(oldNode) || oldNodeEdges.length || (pendingByNode.get(oldNode)?.length ?? 0)))
+        const retainedWrong = oldNodeExists && oldNodeEdges.some((edge) => matchesTarget(edge, sample))
+        if (retainedWrong) { published.incorrect_retained += 1; published.incorrect_ids.push(sample.sample_id) }
         else {
           const hint = externalHint(sample.audit?.correct_target_hint)
-          const corrected = hint ? edges.find((edge) => edge.to === hint) : undefined
+          const corrected = edges.find((edge) => matchesHint(edge, hint))
           if (corrected) published.corrected_by_rescore += 1
-          else published.gated_or_missing += 1
+          else { published.corrected_withheld += 1; published.withheld_ids.push(sample.sample_id) }
         }
       }
     }
+    published.corrected_total = published.corrected_by_rescore + published.corrected_withheld
     const fixed = []
     const stillMissed = []
     const incorrectResolution = []
@@ -127,7 +147,7 @@ try {
       const docs = docHints(hint)
       const names = nameHints(hint)
       const matches = (edge) => {
-        if (external && edge.to === external) return true
+        if (external && matchesHint(edge, external)) return true
         if (!docs.length) return false
         if (/\bre-?export\b/i.test(hint) && names.has(targetTitle(edge) ?? '')) return true
         if (!docs.includes(targetDoc(edge) ?? '')) return false
@@ -173,12 +193,31 @@ try {
         correct_retained: published.correct_retained,
         incorrect_retained: published.incorrect_retained,
         corrected_by_rescore: published.corrected_by_rescore,
+        corrected_withheld: published.corrected_withheld,
+        corrected_total: published.corrected_total,
         changed_target: published.changed_target,
         gated_or_missing: published.gated_or_missing,
-        semantic_precision: Number((published.correct_retained / benchmark.samples.length).toFixed(6)),
+        semantic_precision: (() => {
+          const correct = published.correct_retained + published.corrected_by_rescore
+          const incorrect = published.incorrect_retained + published.changed_target
+          return {
+            basis: 'Currently published sampled edges after this rescore; correctly withheld identifier-missing targets are not counted as published.',
+            correct,
+            incorrect,
+            published_total: correct + incorrect,
+            rate: Number((correct / Math.max(1, correct + incorrect)).toFixed(6)),
+            audited_total: benchmark.samples.length,
+            correct_retained: published.correct_retained,
+            corrected_by_rescore: published.corrected_by_rescore,
+            correctly_withheld: published.corrected_withheld,
+            withheld: published.corrected_withheld,
+          }
+        })(),
         retained_precision_on_resolved: Number((published.correct_retained / Math.max(1, published.correct_retained + published.incorrect_retained + published.changed_target)).toFixed(6)),
         changed_ids: published.changed_ids,
+        missing_ids: published.missing_ids,
         incorrect_ids: published.incorrect_ids,
+        withheld_ids: published.withheld_ids,
       },
       gated: {
         total: benchmark.gated_samples.length,

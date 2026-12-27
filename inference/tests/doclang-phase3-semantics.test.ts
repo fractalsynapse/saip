@@ -47,7 +47,7 @@ describe('Phase 3 DocLang citations, equations and tables (#555)', () => {
 
     const graph = await materializeFixture('cites', 'phase3-citations.xml')
     noGatedEdges(graph)
-    expect(graph.observations.find((observation) => observation.adapter === 'doclang')?.parser_version).toContain('+phase3c')
+    expect(graph.observations.find((observation) => observation.adapter === 'doclang')?.parser_version).toContain('+phase6b')
     expect(graph.nodes.some((node) => node.type === 'reference' && node.attributes?.role === 'reference-entry')).toBe(true)
     expect(graph.nodes.some((node) => node.type === 'reference' && node.attributes?.role === 'citation-occurrence')).toBe(true)
 

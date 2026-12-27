@@ -100,4 +100,23 @@ describe('semantic graph benchmark labels', () => {
     ])
     expect(rescore.gated.incorrect_resolution).toBe(0)
   })
+
+  it('records the Phase 6 DocLang correction rescore without new incorrect targets', () => {
+    const rescore = JSON.parse(readFileSync(
+      join(import.meta.dirname, '..', '..', 'docs', 'reports', '2026-12-27-graph-precision-phase6-semantic-rescore.json'),
+      'utf8',
+    )) as {
+      snapshot_id: string
+      published: { correct_retained: number; incorrect_retained: number; corrected_total: number; corrected_by_rescore: number; corrected_withheld: number; changed_target: number; withheld_ids: string[]; semantic_precision: { correct: number; incorrect: number; rate: number } }
+      gated: { fixed: number; fixed_ids: string[]; still_missed_ids: string[]; incorrect_resolution: number }
+    }
+    expect(rescore.snapshot_id).toBe('snap:1dec759ffcc12696')
+    expect(rescore.published).toMatchObject({ correct_retained: 245, incorrect_retained: 0, corrected_total: 7, corrected_by_rescore: 5, corrected_withheld: 2, changed_target: 0 })
+    expect(rescore.published.withheld_ids).toEqual(['P4-204', 'P4-209'])
+    expect(rescore.published.semantic_precision).toMatchObject({ correct: 250, incorrect: 0, rate: 1 })
+    expect(rescore.gated.fixed).toBe(24)
+    expect(rescore.gated.fixed_ids).toEqual(expect.arrayContaining(['G4-063', 'G4-068', 'G4-069', 'G4-075', 'G4-079', 'G4-080']))
+    expect(rescore.gated.still_missed_ids).toEqual(['G4-006', 'G4-012'])
+    expect(rescore.gated.incorrect_resolution).toBe(0)
+  })
 })
