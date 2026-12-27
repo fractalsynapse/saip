@@ -2942,7 +2942,7 @@
         "verdict": "correct",
         "confidence": "high",
         "defect_category": "none",
-        "reason": "corpus is the local async function in weighted-kto.test.ts; the test's corpus() call binds to it, not the same-name helpers in other training tests.",
+        "reason": "corpus is the local async function in weighted_kto.test.ts; the test's corpus() call binds to it, not the same-name helpers in other training tests.",
         "method": "Independent semantic review against stored source, resolution proof, target symbols and external metadata",
         "reviewed_snapshot_id": "snap:8bb188b642388a24"
       },
@@ -7646,7 +7646,7 @@
         "verdict": "correct",
         "confidence": "high",
         "defect_category": "none",
-        "reason": "strategy-knowledge-embedding.ts imports TrainingStrategyPlugin from ../lib/strategy.js; training/src/lib/strategy.ts is a type-only re-export from @saip/extensions, whose index re-exports contracts.ts, so the resolved target interface TrainingStrategyPlugin in extensions/src/contracts.ts is the actual defining type.",
+        "reason": "strategy-knowledge_embedding.ts imports TrainingStrategyPlugin from ../lib/strategy.js; training/src/lib/strategy.ts is a type-only re-export from @saip/extensions, whose index re-exports contracts.ts, so the resolved target interface TrainingStrategyPlugin in extensions/src/contracts.ts is the actual defining type.",
         "method": "Independent semantic review against stored source, resolution proof, target symbols and external metadata",
         "reviewed_snapshot_id": "snap:8bb188b642388a24"
       },
