@@ -388,7 +388,7 @@ describe('Git collection sync', () => {
     expect(report.parse_jobs.parsed).toBeGreaterThanOrEqual(1)
     const structure = JSON.parse((await storage.get(`knowledge/${main.id}/structure.json`))!)
     expect(structure.parser_version).toContain('tree-sitter-wasms')
-    expect(structure.structured_by).toContain('code-structure-extractor@2.1.0')
+    expect(structure.structured_by).toContain('code-structure-extractor@2.3.0')
     const jobs = await Promise.all((await storage.list('parse/jobs/synced-knowledge/')).map(async (key) => JSON.parse((await storage.get(key))!)))
     expect(jobs.some((job: any) => job.document_id === main.id && job.kind === 'code-ast' && job.status === 'done' && job.result === 'parsed')).toBe(true)
     const graph = JSON.parse((await storage.get('collections/synced-knowledge/graph.json'))!)

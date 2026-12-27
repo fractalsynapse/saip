@@ -375,12 +375,67 @@ function stripLanguageMarker(source: string): { source: string; offset: number }
   return match ? { source: source.slice(match[0].length), offset: match[0].length } : { source, offset: 0 }
 }
 
+/**
+ * The pinned TypeScript grammar does not accept `import('./mod').Type` in type
+ * positions. Mask the expression to an identifier of the same length so parse
+ * offsets stay aligned with the original source and the referenced type name is
+ * still visible to the extractor. Comment/string regions are left untouched.
+ */
+function maskTypeImportSyntax(source: string): { source: string; imports: Array<{ local: string; module: string }> } {
+  const n = source.length
+  const code = new Uint8Array(n).fill(1)
+  for (let i = 0; i < n; i++) {
+    if (!code[i]) continue
+    const c = source[i], d = source[i + 1]
+    if (c === '/' && d === '/') {
+      let j = i
+      while (j < n && source[j] !== '\n') code[j++] = 0
+      i = j - 1
+      continue
+    }
+    if (c === '/' && d === '*') {
+      let j = i
+      while (j < n) {
+        code[j] = 0
+        if (source[j] === '*' && source[j + 1] === '/') { code[j + 1] = 0; j++; break }
+        j++
+      }
+      i = j - 1
+      continue
+    }
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1
+      code[i] = 0
+      while (j < n) {
+        code[j] = 0
+        if (source[j] === '\\') { if (j + 1 < n) code[j + 1] = 0; j += 2; continue }
+        if (source[j] === c) { j++; break }
+        j++
+      }
+      i = j - 1
+    }
+  }
+  const pattern = /\bimport\(\s*(['"])([^'"]+)\1\s*\)\s*\.\s*([A-Za-z_$][\w$]*)/g
+  let out = source
+  const imports: Array<{ local: string; module: string }> = []
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(source))) {
+    const start = match.index
+    if (!code[start]) continue
+    const name = match[3]
+    imports.push({ local: name, module: match[2] })
+    out = out.slice(0, start) + ' '.repeat(match[0].length - name.length) + name + out.slice(start + match[0].length)
+  }
+  return { source: out, imports }
+}
+
 export function extractCodeStructure(source: string, ext: string): CodeStructureResult {
   const language = languageForExtension(ext)
   if (!language) return { symbols: [], imports: [], calls: [], types: [], bindings: [], variables: [], comments: [], exports: [], members: [], heritage: [], parser: 'none', language: 'unknown' }
 
   const { source: body, offset } = stripLanguageMarker(source)
-  const tree = parseCode(language, body)
+  const masked = language === 'typescript' || language === 'tsx' ? maskTypeImportSyntax(body) : { source: body, imports: [] }
+  const tree = parseCode(language, masked.source)
   const root = tree.rootNode
   let result: ExtractResult
   if (TS_LANGS.has(language)) result = extractTypeScript(root, offset)
@@ -389,6 +444,17 @@ export function extractCodeStructure(source: string, ext: string): CodeStructure
   else if (language === 'rust') result = extractRust(root, offset)
   else result = extractBash(root, offset)
 
+  if (masked.imports.length) {
+    const bindings = result.bindings ?? []
+    const seen = new Set(bindings.map((binding) => `${binding.local}|${binding.imported ?? ''}|${binding.module}|${binding.syntax ?? ''}`))
+    for (const importedType of masked.imports) {
+      const key = `${importedType.local}|${importedType.local}|${importedType.module}|import-type`
+      if (seen.has(key)) continue
+      seen.add(key)
+      bindings.push({ local: importedType.local, imported: importedType.local, module: importedType.module, syntax: 'import-type' })
+    }
+    result.bindings = bindings
+  }
   const comments = collectComments(root, language === 'rust' ? ['line_comment', 'block_comment'] : ['comment'], offset)
   const errorNodes = countErrorNodes(root)
   const diagnostics = { has_error: root.hasError || errorNodes > 0, error_nodes: errorNodes }
@@ -514,7 +580,7 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
 
   const walk = (node: CodeSyntaxNode): void => {
     const parentSymbol = symbolParentFor(node)
-    const isExported = node.parent?.type === 'export_statement'
+    const isExported = node.parent?.type === 'export_statement' && !/^export\s+default\b/.test(text(node.parent))
 
     if (node.type === 'function_declaration' || node.type === 'generator_function_declaration') {
       add(node, named(node, 'name'), 'function', parentSymbol, isExported, returnTypeOf(node))
@@ -624,6 +690,20 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
             pushExport(exports, seenExports, { name: exportedName, kind: 'reexport', imported: importedName, module: moduleName })
           }
         }
+      } else if (/^export\s+default\b/.test(statementText)) {
+        const child = node.namedChildren.find((candidate) => candidate.type !== 'comment')
+        const declarationName = child && ['function_declaration', 'generator_function_declaration', 'class_declaration'].includes(child.type)
+          ? named(child, 'name') : undefined
+        if (declarationName) {
+          pushExport(exports, seenExports, { name: 'default', kind: 'symbol', imported: declarationName })
+        } else if (child?.type === 'identifier') {
+          pushExport(exports, seenExports, { name: 'default', kind: 'symbol', imported: text(child).trim() })
+        } else {
+          const kind: CodeSymbol['kind'] = child && ['arrow_function', 'function_expression', 'function_declaration'].includes(child.type)
+            ? 'function' : child && ['class_declaration', 'class_expression'].includes(child.type) ? 'class' : 'const'
+          add(child ?? node, 'default', kind, undefined, false)
+          pushExport(exports, seenExports, { name: 'default', kind: 'symbol', imported: 'default' })
+        }
       } else {
         for (const spec of descendants(node, ['export_specifier'])) {
           const local = field(spec, 'name') ?? spec.namedChildren[0]
@@ -713,7 +793,7 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
           type = simpleTypeName(constructor ? text(constructor) : undefined)
         }
         const addsOwnSymbol = value?.type === 'arrow_function' || value?.type === 'function_expression' || value?.type === 'class_expression'
-        if (!addsOwnSymbol && (value?.type === 'object' || (exportedVariable && (value?.type === 'new_expression' || declared)))) {
+        if (!addsOwnSymbol && (value?.type === 'object' || exportedVariable)) {
           add(node, variableName, 'const', parentSymbol, exportedVariable)
         }
         const scope = scopeRangeFor(node, offset)
@@ -729,6 +809,17 @@ function extractTypeScript(root: CodeSyntaxNode, offset: number): ExtractResult 
     if (!symbol.exported || symbol.parent) continue
     pushExport(exports, seenExports, { name: symbol.name, kind: 'symbol', imported: symbol.name })
   }
+  // `import { X } from './a'; export { X }` is a re-export of the imported
+  // binding, not a direct symbol definition in this module.
+  for (const fact of exports) {
+    if (fact.kind !== 'symbol' || !fact.imported) continue
+    if (symbols.some((symbol) => symbol.name === fact.imported)) continue
+    const binding = bindings.find((candidate) => candidate.local === fact.imported)
+    if (!binding) continue
+    fact.kind = 'reexport'
+    fact.imported = binding.imported && binding.imported !== '*' ? binding.imported : fact.imported
+    fact.module = binding.module
+  }
   return { symbols, imports, calls, types, bindings, variables, exports, members, heritage }
 }
 
@@ -736,7 +827,7 @@ function tsImportBindings(node: CodeSyntaxNode, moduleName: string): ImportBindi
   const bindings: ImportBinding[] = []
   const add = (local: string, imported?: string) => { if (local) bindings.push({ local, ...(imported ? { imported } : {}), module: moduleName }) }
   for (const clause of directNamed(node, 'import_clause').flatMap((c) => c.namedChildren)) {
-    if (clause.type === 'identifier') add(text(clause).trim(), text(clause).trim())
+    if (clause.type === 'identifier') add(text(clause).trim(), 'default')
     if (clause.type === 'namespace_import') {
       const name = clause.namedChildren.find((child) => child.type === 'identifier')
       if (name) add(text(name).trim(), '*')
@@ -756,7 +847,7 @@ function tsImportBindings(node: CodeSyntaxNode, moduleName: string): ImportBindi
 function tsImportNames(node: CodeSyntaxNode): string[] {
   const names = new Set<string>()
   for (const clause of directNamed(node, 'import_clause').flatMap((c) => c.namedChildren)) {
-    if (clause.type === 'identifier') names.add(text(clause).trim())
+    if (clause.type === 'identifier') names.add('default')
     if (clause.type === 'named_imports') {
       for (const spec of clause.namedChildren) {
         if (spec.type === 'import_specifier') {

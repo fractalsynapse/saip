@@ -36,7 +36,7 @@ function readDotEnv(path) {
 }
 
 function parseArgs(argv) {
-  const opts = { baseline: DEFAULT_BASELINE, out: DEFAULT_OUT, issue: 563, help: false }
+  const opts = { baseline: DEFAULT_BASELINE, out: DEFAULT_OUT, issue: 563, previousSnapshot: 'snap:2a7ff7997eaf8d1c', help: false }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     const value = () => { const next = argv[++i]; if (next === undefined) throw new Error(`missing value for ${arg}`); return next }
@@ -46,6 +46,8 @@ function parseArgs(argv) {
     else if (arg === '--out') opts.out = value()
     else if (arg.startsWith('--out=')) opts.out = arg.slice('--out='.length)
     else if (arg === '--issue') opts.issue = Number(value())
+    else if (arg === '--previous-snapshot') opts.previousSnapshot = value()
+    else if (arg.startsWith('--previous-snapshot=')) opts.previousSnapshot = arg.slice('--previous-snapshot='.length)
     else throw new Error(`unknown argument: ${arg}`)
   }
   return opts
@@ -99,7 +101,7 @@ function sampleCandidates(sample, graph, sourceNodeId) {
 async function main(argv = process.argv.slice(2)) {
   const opts = parseArgs(argv)
   if (opts.help) {
-    console.log('Usage: node tools/rescore-graph-precision-baseline.mjs [--baseline <file>] [--out <file>] [--issue <n>]')
+    console.log('Usage: node tools/rescore-graph-precision-baseline.mjs [--baseline <file>] [--out <file>] [--issue <n>] [--previous-snapshot <id>]')
     return 0
   }
   const env = readDotEnv(resolve(REPO, '.env'))
@@ -187,7 +189,7 @@ async function main(argv = process.argv.slice(2)) {
     const report = {
       issue: opts.issue,
       snapshot_id: graph.snapshot_id,
-      previous_snapshot_id: 'snap:8bb188b642388a24',
+      previous_snapshot_id: opts.previousSnapshot,
       baseline_snapshot_id: baseline.snapshot_id,
       baseline_precision: baseline.measurement ? { correct: baseline.measurement.correct ?? 45, total: baseline.measurement.total ?? 52, rate: baseline.measurement.precision ?? 45 / 52 } : { correct: 45, total: 52, rate: 45 / 52 },
       phase4_outcomes: outcomes,
