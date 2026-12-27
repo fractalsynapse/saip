@@ -1,0 +1,2293 @@
+{
+  "snapshot_id": "snap:2a7ff7997eaf8d1c",
+  "previous_snapshot_id": "snap:8bb188b642388a24",
+  "baseline_snapshot_id": "snap:8bb188b642388a24",
+  "pre_correct": 252,
+  "pre_total": 252,
+  "pre_precision": 1,
+  "outcomes": {
+    "correct_retained": 252,
+    "corrected_resolved": 0,
+    "corrected_gated": 0,
+    "regressions": 0,
+    "incorrect_published": 0,
+    "gated": 0,
+    "missing": 0,
+    "changed_target": 0
+  },
+  "equivalent_published": {
+    "correct": 252,
+    "total": 252,
+    "rate": 1
+  },
+  "rows": [
+    {
+      "sample_id": "P4-001",
+      "cell": "imports|javascript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-002",
+      "cell": "imports|python",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "python-package-suffix",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-003",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "external-ts-package",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-004",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-005",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "external-ts-package",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-006",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-007",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "external-ts-package",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-008",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "external-ts-package",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-009",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-010",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-011",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "external-ts-package",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-012",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-013",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "external-ts-package",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-014",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-015",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-016",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "workspace-package",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-017",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "external-ts-package",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-018",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-019",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-020",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "external-ts-package",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-021",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-022",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-023",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "external-ts-package",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-024",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "workspace-package",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-025",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-026",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-027",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "external-ts-package",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-028",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-029",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "external-ts-package",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-030",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-031",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "workspace-package",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-032",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-033",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-export",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-034",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-035",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-036",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "external-ts-package",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-037",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-038",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-039",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "external-ts-package",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-040",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-041",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-042",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-043",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "external-ts-package",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-044",
+      "cell": "imports|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "ts-relative",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-045",
+      "cell": "calls|bash",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-046",
+      "cell": "calls|javascript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-047",
+      "cell": "calls|python",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-048",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-049",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-050",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-051",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-052",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-053",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-054",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-variable-type",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-055",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-056",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-057",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local-qualified",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-058",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-059",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-060",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-061",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-062",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-063",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-064",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-065",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-066",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-067",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-068",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-variable-type",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-069",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-070",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-071",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-072",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-073",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-variable-type",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-074",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-075",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-076",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-077",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-078",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-079",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-080",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-081",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-082",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-083",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-084",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-085",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-086",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-087",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-088",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-089",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-090",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-symbol",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-091",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-092",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-093",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-symbol",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-094",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-095",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-096",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-097",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-098",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-symbol",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-099",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-symbol",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-100",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-101",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-102",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-103",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-104",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-105",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-106",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-107",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-108",
+      "cell": "calls|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "call-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-109",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-110",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-111",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-112",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-113",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-114",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-115",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-116",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-117",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-118",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-119",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-120",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-121",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-122",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-123",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-124",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-125",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-126",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-127",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-128",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-129",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-130",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-131",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-132",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-133",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-134",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-135",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-136",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-137",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-138",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-139",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-140",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-141",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-142",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-143",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-144",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-145",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-146",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-147",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-148",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-149",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-150",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-151",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-152",
+      "cell": "type_references|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-153",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-154",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-155",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-156",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-157",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-158",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-159",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-160",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-161",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-162",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-163",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-164",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-165",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-166",
+      "cell": "extends|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-167",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-168",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-169",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-170",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-171",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-172",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-173",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-174",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-175",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-176",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-177",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-178",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-179",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-180",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-181",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-182",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-183",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-184",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-185",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-186",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-import-binding",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-187",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-188",
+      "cell": "implements|typescript",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "type-local",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-189",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-190",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-arxiv",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-191",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-url",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-192",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-arxiv",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-193",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-arxiv",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-194",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-arxiv",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-195",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-196",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-arxiv",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-197",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-198",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-199",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-200",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-url",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-201",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-url",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-202",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-arxiv",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-203",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-204",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-url",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-205",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-arxiv",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-206",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-arxiv",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-207",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-arxiv",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-208",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-209",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-210",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-url",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-211",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-212",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-213",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-url",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-214",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-arxiv",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-215",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-216",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-arxiv",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-217",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-218",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-219",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-220",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-arxiv",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-221",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-222",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-223",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-arxiv",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-224",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-225",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-url",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-226",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-arxiv",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-227",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-228",
+      "cell": "citations|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "citation-doi",
+      "post_resolution": "external"
+    },
+    {
+      "sample_id": "P4-229",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-230",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-231",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-232",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-233",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-234",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-235",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-236",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-237",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-238",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-239",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-240",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-241",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-242",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-243",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-244",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-245",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-246",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-247",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-248",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-249",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-250",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-251",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    },
+    {
+      "sample_id": "P4-252",
+      "cell": "equation_references|pdf",
+      "pre_label": "correct",
+      "post_label": "correct",
+      "outcome": "correct_retained",
+      "post_rule": "equation-label",
+      "post_resolution": "resolved"
+    }
+  ]
+}

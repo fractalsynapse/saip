@@ -7,6 +7,7 @@
 - **Follow-up (#557, branch `feat/graph-phase3-limits-557`):** `snap:d72124492d8b9b25` (270,831 nodes, 326,297 edges, 82,379 diagnostics, 28,623 pending links)
 - **Consumer projection (#559, branch `feat/graph-consumer-table-projection-559`):** `snap:8bb188b642388a24` (270,831 nodes, 326,297 edges, 82,379 diagnostics, 28,623 pending links; stored graph stays compact)
 - **Lifecycle/freshness (#561, branch `feat/graph-lifecycle-freshness-561`):** same compact `snap:8bb188b642388a24`, freshness state fresh; live recall `recall-my55lhtx`
+- **Phase 4 precision benchmark/return-type/module members (#563, branch `feat/graph-precision-member-return-563`):** `snap:2a7ff7997eaf8d1c` (270,845 nodes, 326,325 edges, 82,386 diagnostics, 28,620 pending links); 252-edge labeled benchmark, baseline rescore 46/46 equivalent published precision, live recall `recall-my5frikk`
 
 The rebuild re-ran the DocLang adapter for all 454 DocLang observations (the adapter parser identity
 is now `doclang@0.11+phase3`, so incremental reuse cannot keep stale pre-Phase-3 facts). Code-AST
