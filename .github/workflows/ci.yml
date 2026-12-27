@@ -61,12 +61,11 @@ jobs:
       - name: Test inference
         run: pnpm --filter @saip/inference test
 
-      # Rescores the committed semantic labeled set against the committed built-graph
-      # projection on every CI build. Refresh the fixture after a unified-graph rebuild with
-      # `node tools/build-graph-semantic-regression-fixture.mjs`; a resolver regression in the
-      # benchmark population fails here instead of silently changing precision (#569).
-      - name: Semantic graph benchmark regression
-        run: node tools/score-graph-semantic-benchmark.mjs --graph inference/tests/fixtures/graph-semantic-regression.json.gz --out /tmp/semantic-rescore.json --ci
+      # Rebuilds the semantic benchmark graph in-process from committed source and DocLang
+      # documents with the current adapters/resolver, then rescores the committed labeled set
+      # and enforces every invariant (no captured graph projection or manual refresh) (#571).
+      - name: Semantic graph benchmark regression (hermetic rebuild)
+        run: node tools/run-hermetic-semantic-regression.mjs --out /tmp/semantic-rescore.json
 
       - name: Typecheck & build training
         run: pnpm --filter @saip/training build
