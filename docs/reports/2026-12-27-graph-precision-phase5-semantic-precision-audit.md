@@ -31,6 +31,14 @@ label that changed or refined the Phase 4 result.
 > rescore for the current 250/250 published semantic result and 24/26 gated cumulative recovery. The
 > tables and limitations below describe the Phase 5 snapshot and remain as historical evidence.
 
+> **Phase 7 resolver follow-up (#569):** the two remaining code-side missed targets were closed in
+> [2026-12-27-graph-precision-phase7-final-code-gaps.md](./2026-12-27-graph-precision-phase7-final-code-gaps.md):
+> callable-property receiver return types resolve `G4-006`, and import-type overload canonicalization
+> resolves `G4-012`; the four residual `ast_syntax_error` diagnostics were cleared. The semantic rescore
+> now reports **26/26 gated missed targets recovered, 0 still missed, 0 incorrect resolutions**, with
+> 250/250 currently published sampled edges semantically correct and the same two identifier-missing
+> withholdings (`P4-204`, `P4-209`).
+
 Published semantic precision is **245/252 (97.22%)**:
 
 | Relation | Sampled | Semantic correct | Semantic incorrect |

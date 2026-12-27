@@ -10,6 +10,12 @@
 - **Live recall:** `recall-my639z8q`, 24/24 completion probes, test-set digest `979254652125b1db91fe20ca09a7e80506bf855f6f42b65474634c5588984376`
 - **Stored DocLang re-extraction:** 4 documents locally patched from their stored source PDF text, 5 OCR-damaged identifiers repaired, 0 failures; no Docling model run. DocLang adapter identity: `doclang@0.11+phase6b`
 
+> **Phase 7 follow-up (#569):** [2026-12-27-graph-precision-phase7-final-code-gaps.md](./2026-12-27-graph-precision-phase7-final-code-gaps.md)
+> closes the final two gated misses (`G4-006`, `G4-012`) and clears all four residual `ast_syntax_error`
+> diagnostics. The current graph is snapshot `snap:8ae9d757f6add49b`; the phase-6 tables below remain
+> the historical snapshot `snap:1dec759ffcc12696` evidence. The semantic benchmark is now an automatic CI
+> regression and live evaluation supports repeated runs.
+
 ## Extraction changes
 
 - **Ordered reference lists are split by `ldiv` item boundaries.** Each reference entry now gets its own node and (when printed) its numeric label, including labels below 54 such as `[34]`; mixed reference markers (`[n]`, `n.`, empty markers) are preserved and parsed independently.
@@ -105,5 +111,5 @@ extrapolated into a trend. Details and deltas are in
 - `P4-204` and `P4-209` remain identifier-missing by design: the source reference text prints no DOI/URL, so the previously merged wrong target is removed rather than invented. The audit's external-metadata hints are not printed identifiers.
 - `P4-213` resolves to the source-printed DeepMind URL with trailing slash and original path case; the audit hint is URL-equivalent (case/trailing slash insensitive).
 - The local OCR identifier repair is limited to a verified local repair plan for source-text mismatches; it is not a general OCR correction engine. Other unrelated DocLang OCR issues are left untouched.
-- `G4-006` and `G4-012` remain out of scope: callable-property receiver inference and overload ambiguity stay gated.
+- `G4-006` and `G4-012` were left gated at this phase; Phase 7 (#569) resolves the callable-property receiver and canonical overload target, leaving all 26 audited gated targets dispositioned.
 - External package members and untyped/unknown receivers remain gated; no symbol-level external member resolution was introduced. Four residual `ast_syntax_error` diagnostics from prior phases are unchanged.
