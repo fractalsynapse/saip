@@ -1,0 +1,15 @@
+<!-- Phase 6 unlabelled bullet references must stay separate from following unlabelled text entries (#567). -->
+<doclang version="0.11">
+  <heading level="2">References</heading>
+  <list>
+    <ldiv><marker>•</marker></ldiv>
+    <location value="1"/>
+    <![CDATA[Addison, H., Kendon, E. J., and Watson, P. A. G. (2026). Machine Learning Emulation of Precipitation. Journal of Advances in Modeling Earth Systems, 18(3), e2025MS005140. doi: 10.1029/2025MS005140]]>
+    <ldiv><marker>•</marker></ldiv>
+    <location value="2"/>
+    <![CDATA[Aich, M., Hess, P., and Boers, N. (2024). Conditional diffusion models for downscaling. arXiv. doi: 10.48550/ARXIV.2404.14416]]>
+  </list>
+  <page_break/>
+  <text><location value="3"/>Tebbutt, W., Hosking, J. S., and Turner, R. E. (2021). Convolutional conditional neural processes. arXiv. doi: 10.48550/ARXIV.2101.07950</text>
+  <text><location value="4"/>Vrac, M., and Naveau, P. (2007). Stochastic downscaling of precipitation. Water Resources Research, 43(7), 2006WR005308. doi: 10.1029/2006WR005308</text>
+</doclang>

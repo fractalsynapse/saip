@@ -291,12 +291,30 @@ function normalizeCitationSource(text: string): string {
     .replace(/\b(?:https?:\/\/)?(?:dx\.)?doi\.\s*org\s*\/\s*/gi, 'https://doi.org/')
     .replace(/\b(?:https?:\/\/)?(?:www\.|export\.)?arxiv\.\s*org\s*\/\s*/gi, 'https://arxiv.org/')
     .replace(/(10\.48550\/arxiv)\.\s+(\d{4}\.\d{4,5})/gi, '$1.$2')
-  // Join one or more extraction-broken DOI continuations after a hyphen, slash, paren or
-  // arXiv marker; do not join an ordinary trailing word/year after an alphanumeric suffix.
+  // Join line-broken URLs whose continuation still carries URL syntax; a trailing prose word or
+  // ordinary year after a URL is left alone rather than absorbed into the target.
   for (let pass = 0; pass < 3; pass += 1) {
     const next = normalized.replace(
-      /(\b10\.\d{4,9}\/[^\s<>"']*(?:[-/()]|[0-9]))\s+([A-Za-z0-9][A-Za-z0-9._;()/:-]*)/g,
+      /(https?:\/\/[^\s<>"']*?[\/._-])\s+([A-Za-z0-9][A-Za-z0-9._~()/?#&=:%+-]*)/g,
       (match, prefix: string, continuation: string) => {
+        if (continuation.length < 3) return match
+        if (/^(?:https?:\/\/|doi\.org\/|arxiv)/i.test(continuation)) return match
+        if (/^(?:19|20)\d{2}[.,;:]?$/.test(continuation)) return match
+        if (!/[\/._?=&%#0-9-]/.test(continuation)) return match
+        return `${prefix}${continuation}`
+      },
+    )
+    if (next === normalized) break
+    normalized = next
+  }
+  // Join one or more extraction-broken DOI continuations after a hyphen, slash, dot, paren or
+  // digit; do not join an ordinary trailing word/year after an alphanumeric suffix.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = normalized.replace(
+      /(\b10\.\d{4,9}\/[^\s<>"']*(?:[-/().]|[0-9]))\s+([A-Za-z0-9][A-Za-z0-9._;()/:-]*)/g,
+      (match, prefix: string, continuation: string) => {
+        if (continuation.length < 3) return match
+        if (/^(?:https?:\/\/|doi\.org\/|arxiv)/i.test(continuation)) return match
         if (!/\d/.test(continuation) || /^(?:19|20)\d{2}[.,;:]?$/.test(continuation)) return match
         return `${prefix}${continuation}`
       },
@@ -328,7 +346,7 @@ function canonicalCitationUrl(raw: string): string | undefined {
   return url
 }
 
-function extractCitationIdentifiers(text: string): string[] {
+export function extractCitationIdentifiers(text: string): string[] {
   const source = normalizeCitationSource(text)
   const targets = new Set<string>()
   for (const match of source.matchAll(/https?:\/\/[^\s<>"']+/g)) {
@@ -346,14 +364,46 @@ function extractCitationIdentifiers(text: string): string[] {
   return [...targets].sort()
 }
 
+function surnameVariants(surname: string): string[] {
+  const words = surname.trim().split(/\s+/).filter(Boolean)
+  if (!words.length) return []
+  const variants = new Set<string>()
+  variants.add(words[words.length - 1].toLowerCase())
+  if (words.length > 1) variants.add(words.slice(-2).join(' ').toLowerCase())
+  return [...variants]
+}
+
 function referenceSurnames(body: string): string[] {
   const cleaned = body.replace(/^\s*\[[^\]]+\]\s*/, '').replace(/^\s*\([^)]+\)\s*/, '').replace(/^\s*\d+[.):]\s+/, '').trim()
-  const surnameFirst = /^([A-Z][\p{L}'’\-]+),\s*(?:[A-Z]\.|et\s+al)/u.exec(cleaned)
-  if (surnameFirst) return [surnameFirst[1].toLowerCase()]
+  const surnameFirst = /^([A-Z][\p{L}'’\-]+(?:\s+[A-Z][\p{L}'’\-]+)*),\s*(?:[A-Z]\.|et\s+al)/u.exec(cleaned)
+  if (surnameFirst) return surnameVariants(surnameFirst[1])
   const initialsFirst = /^(?:(?:[A-Z]\.\s*)+)([A-Z][\p{L}'’\-]+)/u.exec(cleaned)
-  if (initialsFirst) return [initialsFirst[1].toLowerCase()]
-  const firstWord = /^([A-Z][\p{L}'’\-]+)/u.exec(cleaned)
-  return firstWord ? [firstWord[1].toLowerCase()] : []
+  if (initialsFirst) return surnameVariants(initialsFirst[1])
+  const limits = [cleaned.indexOf(','), cleaned.search(/\s+(?:and|&)\s+/u)].filter((index) => index >= 0)
+  let firstAuthor = limits.length ? cleaned.slice(0, Math.min(...limits)) : cleaned
+  if (!limits.length) {
+    // A single-author entry ends at the surname period, not at an initial's period.
+    for (let index = 0; index < firstAuthor.length; index += 1) {
+      if (firstAuthor[index] !== '.') continue
+      const before = firstAuthor.slice(0, index).trim()
+      const lastToken = before.split(/\s+/).pop() ?? ''
+      if (lastToken.length > 1) { firstAuthor = before; break }
+    }
+  }
+  const tokens = firstAuthor.split(/\s+/).filter(Boolean)
+  const names = tokens.filter((token) => !/^[A-Z]\.?$/.test(token) && !/^[A-Z]$/.test(token))
+  return names.length ? surnameVariants(names[names.length - 1]) : []
+}
+
+function consolidateReferenceIdentifiers(identifiers: string[]): string[] {
+  const unique = [...new Set(identifiers)]
+  const dois = unique.filter((id) => id.startsWith('doi:')).map((id) => id.slice(4).toLowerCase())
+  const arxivs = unique.filter((id) => id.startsWith('arxiv:')).map((id) => id.slice(6).toLowerCase())
+  return unique.filter((id) => {
+    if (!id.startsWith('url:') && !/^https?:\/\//i.test(id)) return true
+    const url = id.replace(/^url:/, '').toLowerCase()
+    return !dois.some((doi) => url.includes(doi)) && !arxivs.some((arxiv) => url.includes(arxiv))
+  })
 }
 
 function parseReferenceEntry(raw: string, index: number): ParsedReferenceEntry | undefined {
@@ -366,13 +416,88 @@ function parseReferenceEntry(raw: string, index: number): ParsedReferenceEntry |
     .replace(/^\s*\[(\d+)\]\s*/, '')
     .replace(/^\s*\((\d+)\)\s*/, '')
     .replace(/^\s*(\d+)[.):]\s+/, '')
-  const identifiers = extractCitationIdentifiers(body)
+  const identifiers = consolidateReferenceIdentifiers(extractCitationIdentifiers(body))
   const yearSource = body
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/\b10\.\d{4,9}\/\S+/g, ' ')
     .replace(/\barXiv[:.]\s*\S+/gi, ' ')
   const years = new Set([...yearSource.matchAll(/\b(?:19|20)\d{2}\b/g)].map((match) => match[0]))
   return { index, text, ...(label ? { label } : {}), surnames: referenceSurnames(body), years, identifiers }
+}
+
+interface ReferenceItem {
+  raw: string
+  start: number
+  end: number
+  fromList: boolean
+}
+
+function referenceListItems(list: XmlNode): ReferenceItem[] {
+  const items: ReferenceItem[] = []
+  let marker = ''
+  let bodyParts: string[] = []
+  let start = list.start
+  let active = false
+  const flush = (end: number) => {
+    if (!active) return
+    const normalizedMarker = normalize(marker)
+    const body = normalize(bodyParts.join(' '))
+    const labelMarker = /^(?:\[\d+\]|\(\d+\)|\d+[.):])$/.test(normalizedMarker) ? normalizedMarker : ''
+    const raw = normalize(`${labelMarker} ${body}`)
+    if (raw) items.push({ raw, start, end, fromList: true })
+  }
+  for (const child of list.children) {
+    if (child.name === 'ldiv') {
+      flush(child.start)
+      active = true
+      marker = textContent(child)
+      bodyParts = []
+      start = child.start
+      continue
+    }
+    if (!active) {
+      active = true
+      start = child.start
+    }
+    if (child.name === '#text') bodyParts.push(child.text ?? '')
+    else if (!METADATA.has(child.name)) bodyParts.push(textContent(child, { skip: METADATA }))
+  }
+  flush(list.end)
+  return items
+}
+
+function nextReferenceLabel(top: XmlNode[], fromIndex: number, headingLevel: number): string | undefined {
+  for (let index = fromIndex + 1; index < top.length; index += 1) {
+    const element = top[index]
+    if (element.name === 'heading') {
+      const level = Math.max(1, Math.min(6, Number(element.attrs.level ?? '1') || 1))
+      if (level <= headingLevel) return undefined
+      continue
+    }
+    if (element.name === 'list') {
+      for (const item of referenceListItems(element)) {
+        const parsed = parseReferenceEntry(item.raw, 0)
+        if (parsed?.label) return parsed.label
+      }
+    } else if (element.name === 'text') {
+      const parsed = parseReferenceEntry(normalize(textContent(element, { skip: METADATA })), 0)
+      if (parsed?.label) return parsed.label
+    }
+  }
+  return undefined
+}
+
+function applyReferenceEntry(node: AdaptedNode, entry: ReferenceEntryInfo, range: [number, number]): void {
+  node.title = entry.text.slice(0, 160)
+  node.char_range = range
+  delete node.target
+  if (entry.identifiers.length === 1) node.target = entry.identifiers[0]
+  node.attributes = {
+    role: 'reference-entry', entry_index: entry.index, text: entry.text,
+    ...(entry.label ? { label: entry.label } : {}),
+    ...(entry.identifiers.length ? { identifiers: entry.identifiers } : {}),
+    ...(entry.identifiers.length === 1 ? { canonical_target: entry.identifiers[0] } : {}),
+  }
 }
 
 function citationText(element: XmlNode): string {
@@ -529,6 +654,7 @@ export function adaptDocLang(
   const assetNodes = new Map<string, string>()
   const formulaByLabel = new Map<string, string[]>()
   const referenceEntries: ReferenceEntryInfo[] = []
+  let lastReference: { entry: ReferenceEntryInfo; node: AdaptedNode; fromList: boolean; start: number } | undefined
   const textScopes: TextScope[] = []
   const seenCitationLinks = new Set<string>()
   const rootNode = nodeMap.get(`doc:${doc.id}`)!
@@ -626,12 +752,16 @@ export function adaptDocLang(
   }
 
   const top = doclang?.children ?? []
-  for (const element of top) {
+  for (let elementIndex = 0; elementIndex < top.length; elementIndex += 1) {
+    const element = top[elementIndex]!
     if (element.name === '#text') continue
     if (element.name === 'heading') {
       const level = Math.max(1, Math.min(6, Number(element.attrs.level ?? '1') || 1))
       const title = normalize(textContent(element, { skip: METADATA }))
-      if (referenceSectionLevel !== null && level <= referenceSectionLevel) referenceSectionLevel = null
+      if (referenceSectionLevel !== null && level <= referenceSectionLevel) {
+        referenceSectionLevel = null
+        lastReference = undefined
+      }
       while (headingStack.length && headingStack[headingStack.length - 1].level >= level) headingStack.pop()
       const parentId = headingStack.length ? headingStack[headingStack.length - 1].id : rootNode.id
       const local = stableNodeId('h', `heading:${level}:${title}`, usedIds)
@@ -643,28 +773,52 @@ export function adaptDocLang(
       childOf(parent, node)
       headingStack.push({ level, id: node.id })
       currentSection = node
-      if (REFERENCE_HEADING.test(title.replace(/[.:]\s*$/, ''))) referenceSectionLevel = level
+      if (REFERENCE_HEADING.test(title.replace(/[.:]\s*$/, ''))) {
+        referenceSectionLevel = level
+        lastReference = undefined
+      }
       addHrefs(element, node)
       addFormulas(element, node)
       continue
     }
     if (['text', 'list'].includes(element.name)) {
       if (referenceSectionLevel !== null) {
-        const parsed = parseReferenceEntry(normalize(textContent(element, { skip: METADATA })), referenceEntries.length + 1)
-        if (!parsed) continue
-        const local = stableNodeId('ref', `reference-entry:${parsed.label ?? parsed.index}:${parsed.text.slice(0, 120)}`, usedIds)
-        const node = adapterNode(doc, local, 'reference', {
-          title: parsed.text.slice(0, 160), char_range: [element.start, element.end], parent: currentSection.id, children: [],
-          ...(parsed.identifiers.length === 1 ? { target: parsed.identifiers[0] } : {}),
-          attributes: {
-            role: 'reference-entry', entry_index: parsed.index, text: parsed.text,
-            ...(parsed.label ? { label: parsed.label } : {}),
-            ...(parsed.identifiers.length ? { identifiers: parsed.identifiers } : {}),
-            ...(parsed.identifiers.length === 1 ? { canonical_target: parsed.identifiers[0] } : {}),
-          },
-        })
-        nodes.push(node); nodeMap.set(node.id, node); childOf(currentSection, node)
-        referenceEntries.push({ ...parsed, node })
+        const items: ReferenceItem[] = element.name === 'list'
+          ? referenceListItems(element)
+          : [{ raw: normalize(textContent(element, { skip: METADATA })), start: element.start, end: element.end, fromList: false }]
+        for (const item of items) {
+          if (!item.raw) continue
+          const parsed = parseReferenceEntry(item.raw, referenceEntries.length + 1)
+          const previous = lastReference
+          if (element.name === 'text' && !item.fromList && previous?.fromList && !parsed?.label) {
+            const nextLabel = nextReferenceLabel(top, elementIndex, referenceSectionLevel)
+            const currentLabel = previous.entry.label
+            const sequential = Boolean(
+              currentLabel && nextLabel && /^\d+$/.test(currentLabel) && /^\d+$/.test(nextLabel)
+              && Number(nextLabel) === Number(currentLabel) + 1,
+            )
+            if (sequential) {
+              const combined = normalize(`${previous.entry.text} ${item.raw}`)
+              const merged = parseReferenceEntry(combined, previous.entry.index)
+              if (merged) {
+                Object.assign(previous.entry, merged, { node: previous.node })
+                applyReferenceEntry(previous.node, previous.entry, [previous.start, item.end])
+                continue
+              }
+            }
+          }
+          if (!parsed) continue
+          const local = stableNodeId('ref', `reference-entry:${parsed.label ?? parsed.index}:${parsed.text.slice(0, 120)}`, usedIds)
+          const node = adapterNode(doc, local, 'reference', {
+            title: parsed.text.slice(0, 160), char_range: [item.start, item.end], parent: currentSection.id, children: [],
+            ...(parsed.identifiers.length === 1 ? { target: parsed.identifiers[0] } : {}),
+          })
+          const entry: ReferenceEntryInfo = { ...parsed, node }
+          applyReferenceEntry(node, entry, [item.start, item.end])
+          nodes.push(node); nodeMap.set(node.id, node); childOf(currentSection, node)
+          referenceEntries.push(entry)
+          lastReference = { entry, node, fromList: item.fromList, start: item.start }
+        }
         continue
       }
       const paragraphText = normalize(textContent(element, { skip: METADATA }))

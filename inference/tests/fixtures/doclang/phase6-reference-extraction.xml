@@ -1,0 +1,31 @@
+<!-- Phase 6 reference extraction: ordered reference lists, page-split continuations, full-name authors, line-broken identifiers and missing identifiers (#567). -->
+<doclang version="0.11">
+  <heading level="2">Introduction</heading>
+  <text>Prior citations: [1], [2], [3], [4], [34], [54]. Author-year: (Chewi et al., 2020; Penna et al., 2025; Zeng et al., 2025).</text>
+  <heading level="2">References</heading>
+  <list class="ordered">
+    <ldiv><marker>[1]</marker></ldiv>
+    <location value="1"/>
+    <![CDATA[Sinho Chewi, Thibaut Le Guic, Chen Lu, Tyler Maunu, and Philippe Rigollet. SVGD as a kernelized Wasserstein gradient flow of the chi-squared divergence. In Proceedings, 2020. URL https://proceedings.neurips.cc/paper_files/paper/2020/file/abc- Paper.pdf.]]>
+    <ldiv><marker>[2]</marker></ldiv>
+    <location value="1"/>
+    <![CDATA[C. Dunlap, H. Pandey, E. Weems, and H. Hu, "Data for: Nonintrusive heat flux quantification using acoustic emissions during pool boiling," Dryad, 2025. The dataset covers the Portuguese coast and the Por-]]>
+  </list>
+  <page_footer><layer value="furniture"/>12</page_footer>
+  <page_break/>
+  <text><location value="2"/>tuguese coast using satellite-derived predictors. (https://doi.org/10.5061/dryad. q573n5tvq)</text>
+  <list class="ordered">
+    <ldiv><marker>[3]</marker></ldiv>
+    <location value="2"/>
+    <![CDATA[Mahmood Kalemati, Mojtaba Zamani Emani, and Somayyeh Koohi. BiComp-DTA: Drug-target binding affinity prediction through complementary biological-related and compression-based featurization approach. PLOS Computational Biology, 19(3):e1011036, 2023. doi: 10.1371/journal.pcbi.1011036. URL https://journals.plos.org/ploscombiol/article?id=10.1371/journal.pcbi.1011036.]]>
+    <ldiv><marker>[4]</marker></ldiv>
+    <location value="2"/>
+    <![CDATA[Wenjin Wu, Ales Leonardis, Jianbao Jiao, Jun Jiang, and Linjiang Chen. Transformer-based models for predicting molecular structures from infrared spectra using patch-based self-attention. The Journal of Physical Chemistry A, 129(8):2077-2085, 2025.]]>
+    <ldiv><marker>[34]</marker></ldiv>
+    <location value="2"/>
+    <![CDATA[Sofia Della Penna, Roberto Natella, Vittorio Orbinato, Lorenzo Parracino, and Luciano Pianese. Cti-hal: A human-annotated dataset for cyber threat intelligence analysis. arXiv:2504.05866, 2025.]]>
+    <ldiv><marker>[54]</marker></ldiv>
+    <location value="2"/>
+    <![CDATA[Shuli Zeng, Sijia Zhang, Shaoang Li, Feng Wu, and Xiang-Yang Li. Beyond local selection: Global cut selection for enhanced mixed-integer programming. arXiv preprint arXiv:2503.15847, 2025.]]>
+  </list>
+</doclang>
