@@ -204,7 +204,7 @@ const spec: CommandSpec = {
       if (collections.length === 0) throw new Error('backfill-structure requires one or more collection names')
       const results = []
       for (const collection of collections) {
-        results.push(await dataDocuments.backfillDoclingStructures(collection, { dryRun: parsed.options.apply !== true }))
+        results.push(await dataDocuments.backfillDoclingStructures(collection, { dryRun: (parsed.options.apply === true || options.apply === true) !== true }))
       }
       ui?.show({ kind: 'raw', lines: JSON.stringify({ backfill: results }, null, 2).split('\n') })
       process.exitCode = results.some((result) => result.failures?.length) ? 2 : 0
@@ -217,7 +217,7 @@ const spec: CommandSpec = {
       if (collections.length === 0) throw new Error('backfill-code-structures requires one or more collection names')
       const results = []
       for (const collection of collections) {
-        results.push(await dataDocuments.backfillCodeStructures(collection, { dryRun: parsed.options.apply !== true }))
+        results.push(await dataDocuments.backfillCodeStructures(collection, { dryRun: (parsed.options.apply === true || options.apply === true) !== true }))
       }
       ui?.show({ kind: 'raw', lines: JSON.stringify({ backfill: results }, null, 2).split('\n') })
       process.exitCode = results.some((result) => result.failures?.length) ? 2 : 0
