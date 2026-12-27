@@ -121,7 +121,18 @@ const spec: CommandSpec = {
     { flag: '--out <path>', description: 'Write the verification report JSON to this path' },
     { flag: '--enforce', description: 'Exit nonzero when verification leaves unverified members' },
     { flag: '--rebuild', description: 'For graph: materialize/update the unified knowledge graph' },
-    { flag: '--table-projection <compact|expanded>', description: 'For graph rebuild: compact table attributes+summary by default, or expanded table row/cell nodes' },
+    { flag: '--table-projection <compact|expanded>', description: 'For graph rebuild/query: compact table attributes+summary by default, or expanded table row/cell nodes' },
+    { flag: '--prune', description: 'For graph: dry-run snapshot retention and safe tombstone compaction; add --apply to write' },
+    { flag: '--apply', description: 'For graph --prune (and backfills): commit the dry-run plan' },
+    { flag: '--keep-snapshots <n>', description: 'For graph --prune: newest snapshots to retain including current (default 10)' },
+    { flag: '--tombstone-age-days <n>', description: 'For graph --prune: compact tombstones older than this many days (default 30)' },
+    { flag: '--node <id>', description: 'For graph: look up one node by id' },
+    { flag: '--neighbors <id>', description: 'For graph: expand one node’s incident neighbors' },
+    { flag: '--subgraph <id>', description: 'For graph: bounded subgraph traversal from a start node' },
+    { flag: '--direction <both|in|out>', description: 'For graph --neighbors/--subgraph: edge direction (default both)' },
+    { flag: '--limit <n>', description: 'For graph --neighbors/--subgraph: result bound' },
+    { flag: '--depth <n>', description: 'For graph --subgraph: traversal depth bound (default 2, max 5)' },
+    { flag: '--edge-types <csv>', description: 'For graph --neighbors/--subgraph: only follow these edge types' },
   ],
   action: async (ctx: Context, options: Record<string, unknown>, positional?: string[], rawArgs?: string[]) => {
     const ui = (ctx as any).ui
@@ -214,13 +225,73 @@ const spec: CommandSpec = {
     }
     if (action === 'graph') {
       const raw = rawArgs?.length ? rawArgs : [...(positional ?? [])]
-      const parsed = parseProviderArgs(raw, { name: 'graph', options: [{ name: 'rebuild', type: 'boolean' }, { name: 'json', type: 'boolean' }, { name: 'tableProjection', flag: 'table-projection', type: 'string' }] })
+      const parsed = parseProviderArgs(raw, { name: 'graph', options: [
+        { name: 'rebuild', type: 'boolean' }, { name: 'json', type: 'boolean' },
+        { name: 'tableProjection', flag: 'table-projection', type: 'string' },
+        { name: 'prune', type: 'boolean' }, { name: 'apply', type: 'boolean' },
+        { name: 'keepSnapshots', flag: 'keep-snapshots', type: 'string' },
+        { name: 'tombstoneAgeDays', flag: 'tombstone-age-days', type: 'string' },
+        { name: 'node', type: 'string' }, { name: 'neighbors', type: 'string' }, { name: 'subgraph', type: 'string' },
+        { name: 'direction', type: 'string' }, { name: 'limit', type: 'string' }, { name: 'depth', type: 'string' },
+        { name: 'edgeTypes', flag: 'edge-types', type: 'string' },
+      ] })
       const collections = parsed.positionals.slice(1)
       const rebuild = parsed.options.rebuild === true || options.rebuild === true
       const json = parsed.options.json === true || options.json === true
       const tableProjection = parsed.options.tableProjection !== undefined ? String(parsed.options.tableProjection) : undefined
       if (tableProjection !== undefined && tableProjection !== 'compact' && tableProjection !== 'expanded') {
         throw new Error('--table-projection must be compact or expanded')
+      }
+      const graphQueryOptions = {
+        ...(tableProjection ? { tableProjection: tableProjection as 'compact' | 'expanded' } : {}),
+        ...(parsed.options.direction !== undefined ? { direction: String(parsed.options.direction) } : {}),
+        ...(parsed.options.limit !== undefined ? { limit: String(parsed.options.limit) } : {}),
+        ...(parsed.options.depth !== undefined ? { depth: String(parsed.options.depth) } : {}),
+        ...(parsed.options.edgeTypes !== undefined ? { edge_types: String(parsed.options.edgeTypes) } : {}),
+      }
+      if (parsed.options.prune === true || options.prune === true) {
+        const apply = parsed.options.apply === true || options.apply === true
+        try {
+          const report = await dataDocuments.pruneUnifiedGraph({
+            apply,
+            ...(parsed.options.keepSnapshots !== undefined ? { keepSnapshots: Number(parsed.options.keepSnapshots) } : {}),
+            ...(parsed.options.tombstoneAgeDays !== undefined ? { tombstoneAgeDays: Number(parsed.options.tombstoneAgeDays) } : {}),
+          })
+          if (json) ui?.show({ kind: 'raw', lines: JSON.stringify(report, null, 2).split('\n') })
+          else ui?.show({ kind: 'raw', lines: [
+            `unified graph prune ${report.dry_run ? 'dry-run' : 'applied'} (${report.checked_at})`,
+            `snapshots: before=${report.snapshots_before} kept=${report.snapshots_kept.length} removed=${report.snapshots_removed.length} keep=${report.keep_snapshots}`,
+            `tombstones: before=${report.tombstones_before} kept=${report.tombstones_kept} removed=${report.tombstones_removed} age_days=${report.tombstone_age_days}`,
+            `snapshot: ${report.current_snapshot_before ?? 'none'} -> ${report.current_snapshot_after ?? 'none'}${report.compaction_snapshot ? ` (compaction ${report.compaction_snapshot})` : ''}`,
+          ] })
+          return
+        } catch (error) {
+          throw new Error(error instanceof Error ? error.message : String(error))
+        }
+      }
+      if (parsed.options.node !== undefined || parsed.options.neighbors !== undefined || parsed.options.subgraph !== undefined) {
+        try {
+          let result: unknown
+          let summaryLines: string[]
+          if (parsed.options.node !== undefined) {
+            const node = await dataDocuments.lookupUnifiedGraphNode(String(parsed.options.node), graphQueryOptions)
+            result = node
+            summaryLines = [`graph node ${node.id}`, `type=${node.type} doc=${node.doc_id} title=${node.title ?? ''}`]
+          } else if (parsed.options.neighbors !== undefined) {
+            const neighbors = await dataDocuments.expandUnifiedGraphNeighbors(String(parsed.options.neighbors), graphQueryOptions)
+            result = neighbors
+            summaryLines = [`graph neighbors ${neighbors.node.id}`, `total=${neighbors.total} shown=${neighbors.neighbors.length} truncated=${neighbors.truncated} direction=${neighbors.direction} limit=${neighbors.limit}`, ...neighbors.neighbors.map((item: any) => `${item.direction} ${item.edge.type} ${item.edge.id} -> ${item.node.id}`)]
+          } else {
+            const subgraph = await dataDocuments.traverseUnifiedGraphSubgraph(String(parsed.options.subgraph), graphQueryOptions)
+            result = subgraph
+            summaryLines = [`graph subgraph ${subgraph.start.id}`, `nodes=${subgraph.nodes.length} edges=${subgraph.edges.length} depth=${subgraph.depth} limit=${subgraph.limit} truncated=${subgraph.truncated} direction=${subgraph.direction}`, ...subgraph.nodes.map((node: any) => `node ${node.type} ${node.id}`), ...subgraph.edges.map((edge: any) => `edge ${edge.type} ${edge.from} -> ${edge.to}`)]
+          }
+          if (json) ui?.show({ kind: 'raw', lines: JSON.stringify(result, null, 2).split('\n') })
+          else ui?.show({ kind: 'raw', lines: summaryLines })
+          return
+        } catch (error) {
+          throw new Error(error instanceof Error ? error.message : String(error))
+        }
       }
       if (rebuild) {
         const graph = await dataDocuments.rebuildUnifiedGraph(collections.length ? collections : undefined, {

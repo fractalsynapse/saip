@@ -18,7 +18,7 @@ import type {
   PendingGraphLink,
   StorageProvider,
 } from '@saip/shared'
-import { applyGraphTableProjection, diagnosticLinkResolution, isTableProjection, readStoredKnowledgeGraph, type TableProjection } from '@saip/shared'
+import { applyGraphTableProjection, diagnosticLinkResolution, graphFreshnessIsStale, isTableProjection, readGraphFreshness, readStoredKnowledgeGraph, type TableProjection } from '@saip/shared'
 
 export const UNIFIED_GRAPH_TRAINING_KEY = 'graph/unified/current.json'
 
@@ -135,6 +135,16 @@ export async function loadUnifiedGraphContext(
     throw new GraphContextError('graph_snapshot_missing', 'materialized unified graph has no snapshot_id; rematerialize it before using graph_context')
   }
   const snapshotId = graph.snapshot_id
+  let freshness: Awaited<ReturnType<typeof readGraphFreshness>>
+  try { freshness = await readGraphFreshness(storage) } catch (error) {
+    throw new GraphContextError('graph_stale', `materialized unified graph freshness state is unreadable: ${error instanceof Error ? error.message : String(error)}`, { snapshot_id: snapshotId })
+  }
+  if (graphFreshnessIsStale(freshness, snapshotId)) {
+    const causes = freshness?.causes.map((cause) => `${cause.category}:${cause.reason}`).join(', ') ?? 'unknown'
+    throw new GraphContextError('graph_stale', `materialized unified graph ${snapshotId} is stale (${causes}); rematerialize with POST /v1/data/graph/rebuild or saip docs graph --rebuild`, {
+      snapshot_id: snapshotId, freshness, invalidated_edges: freshness?.invalidated_edges.length ?? 0,
+    })
+  }
   // Consumer-side projection: stored compact tables stay compact; this view may expand them in memory.
   graph = applyGraphTableProjection(graph, tableProjection)
   const collections = options.collections?.length ? [...new Set(options.collections)].sort() : [...new Set(graph.collections ?? [])].sort()

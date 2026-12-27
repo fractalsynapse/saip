@@ -1,8 +1,9 @@
 /** Phase 5 training integration: unified graph context, provenance, sidecars and failures (#506). */
 import { describe, expect, it } from 'vitest'
 import { Context } from 'cordis'
-import { MemoryStorage, type LearningJobRecord } from '@saip/shared'
+import { MemoryStorage, markGraphFresh, markGraphStale, type LearningJobRecord } from '@saip/shared'
 import { loadUnifiedGraphContext } from '../src/lib/unified-graph-context.js'
+import { evaluateGraphQuality } from '../src/lib/graph-quality-benchmark.js'
 
 const job = (over: Partial<LearningJobRecord> & { params?: Record<string, unknown> } = {}): LearningJobRecord => ({
   id: 'train-graph-phase5', caller: 'adrian', adapter: 'engineer-knowledge', strategy: 'knowledge_embedding',
@@ -247,6 +248,27 @@ describe('unified graph context for knowledge_embedding (#506)', () => {
     expect((compactResult.metadata.graph_rows as any[]).every((row) => !row.node_ids.some((id: string) => id.includes('table_row-') || id.includes('table_cell-')))).toBe(true)
 
     await expect(ke.buildWithMetadata({ storage, job: resolvedJob({ graph_table_projection: 'bogus' }) })).rejects.toThrow(/graph_table_projection/)
+  })
+
+  it('refuses a durable stale graph and reports freshness and invalidated dependency edges', async () => {
+    const storage = await fixtureStorage()
+    const stale = await markGraphStale(storage, {
+      category: 'document', reason: 'document_stored', collection: 'other', document_ids: ['c'],
+    })
+    expect(stale.invalidated_edges.map((edge) => edge.id)).toEqual(expect.arrayContaining([
+      'edge:b-imp-doc-c', 'edge:b-imp-sym-run', 'edge:b-call-render',
+    ]))
+    await expect(loadUnifiedGraphContext(storage, { collections: ['train', 'other'], documentIds: ['a'] })).rejects.toMatchObject({
+      code: 'graph_stale', details: { snapshot_id: 'snap:phase5graph', invalidated_edges: expect.any(Number) },
+    })
+    const ke = await service()
+    await expect(ke.buildWithMetadata({ storage, job: resolvedJob() })).rejects.toMatchObject({ code: 'graph_stale' })
+    await expect(evaluateGraphQuality(storage, { collections: ['train', 'other'] })).rejects.toMatchObject({ code: 'graph_stale' })
+
+    await markGraphFresh(storage, { snapshot_id: 'snap:phase5graph' })
+    const loaded = await loadUnifiedGraphContext(storage, { collections: ['train', 'other'], documentIds: ['a'] })
+    expect(loaded.snapshotId).toBe('snap:phase5graph')
+    expect(loaded.tableProjection).toBe('expanded')
   })
 
   it('fails explicitly for missing or stale graph state', async () => {

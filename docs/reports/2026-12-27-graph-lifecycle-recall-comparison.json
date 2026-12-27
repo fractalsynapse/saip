@@ -1,0 +1,163 @@
+{
+  "issue": 561,
+  "snapshotId": "snap:8bb188b642388a24",
+  "freshnessStatus": "fresh",
+  "graphQuality": {
+    "score": 0.7219891846499952,
+    "documents": 1280,
+    "resolvedLinks": 14545,
+    "pendingLinks": 28603,
+    "ambiguousLinks": 1790
+  },
+  "testSetDigest": "cad61dff97ded507ec8af11f0b5dce4d6b1dd0dfabdbad7e9e4c7be1ec54ba19",
+  "storedGraphCompact": true,
+  "consumerProjection": "expanded",
+  "preCompactionRun": {
+    "resultId": "recall-my4x1ci7",
+    "snapshotId": "snap:fa6ced24dcf798ad",
+    "timestamp": "2026-12-26T21:12:44.431Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "meanFidelity": 0.23450194693050638,
+    "meanCoverage": 0.23433578089150842,
+    "meanHallucinationRate": 0.9349333382120125,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.21414507146137815,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.25485882239963475,
+        "meanCoverage": 0.34225094937169237,
+        "meanHallucinationRate": 0.8888955478151014,
+        "count": 12,
+        "representation": "doclang"
+      }
+    },
+    "testSetDigest": "fd32b9e0cb4e6d7979ee1c82717d414da7f180f0444ca0a46de67fd97d692f2f"
+  },
+  "compactRun": {
+    "resultId": "recall-my4zulxp",
+    "snapshotId": "snap:d72124492d8b9b25",
+    "timestamp": "2026-12-26T22:31:29.154Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "meanFidelity": 0.22407298132126616,
+    "meanCoverage": 0.19949178931377073,
+    "meanHallucinationRate": 0.942781339766828,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.21414507146137815,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.23400089118115422,
+        "meanCoverage": 0.272562966216217,
+        "meanHallucinationRate": 0.9045915509247319,
+        "count": 12,
+        "representation": "doclang"
+      }
+    },
+    "testSetDigest": "b833895bf5e1f3d81d2fd06ca1d009eefd4b65c376cf32533f2a66ccc0c66826"
+  },
+  "consumerExpandedRun": {
+    "resultId": "recall-my52sgp3",
+    "snapshotId": "snap:8bb188b642388a24",
+    "timestamp": "2026-12-26T23:53:47.859Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "meanFidelity": 0.23440118476028823,
+    "meanCoverage": 0.2408969169805083,
+    "meanHallucinationRate": 0.9098856403508555,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.18845832668822993,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.28034404283234665,
+        "meanCoverage": 0.35537322154969214,
+        "meanHallucinationRate": 0.8388001520927876,
+        "count": 12,
+        "representation": "doclang"
+      }
+    },
+    "testSetDigest": "cad61dff97ded507ec8af11f0b5dce4d6b1dd0dfabdbad7e9e4c7be1ec54ba19"
+  },
+  "currentRun": {
+    "resultId": "recall-my55lhtx",
+    "snapshotId": "snap:8bb188b642388a24",
+    "timestamp": "2026-12-27T01:12:21.638Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "meanFidelity": 0.22826348967166865,
+    "meanCoverage": 0.24083059326867381,
+    "meanHallucinationRate": 0.9377058967187123,
+    "scoresByVariant": {
+      "auto": {
+        "meanFidelity": 0.21458796508585623,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239,
+        "count": 12,
+        "representation": "doclang"
+      },
+      "graph_context": {
+        "meanFidelity": 0.24193901425748113,
+        "meanCoverage": 0.3552405741260231,
+        "meanHallucinationRate": 0.894440664828501,
+        "count": 12,
+        "representation": "doclang"
+      }
+    },
+    "testSetDigest": "cad61dff97ded507ec8af11f0b5dce4d6b1dd0dfabdbad7e9e4c7be1ec54ba19"
+  },
+  "comparisonVsCompact": {
+    "meanFidelityDelta": 0.004190508350402494,
+    "meanCoverageDelta": 0.04133880395490308,
+    "meanHallucinationRateDelta": -0.005075443048115691,
+    "autoFidelityDelta": 0.0004428936244780801,
+    "autoCoverageDelta": 0.0,
+    "autoHallucinationRateDelta": 0.0,
+    "graph_contextFidelityDelta": 0.007938123076326908,
+    "graph_contextCoverageDelta": 0.0826776079098061,
+    "graph_contextHallucinationRateDelta": -0.010150886096230827
+  },
+  "comparisonVsPreCompaction": {
+    "meanFidelityDelta": -0.006238457258837732,
+    "meanCoverageDelta": 0.006494812377165399,
+    "meanHallucinationRateDelta": 0.0027725585066997738,
+    "autoFidelityDelta": 0.0004428936244780801,
+    "autoCoverageDelta": 0.0,
+    "autoHallucinationRateDelta": 0.0,
+    "graph_contextFidelityDelta": -0.012919808142153627,
+    "graph_contextCoverageDelta": 0.012989624754330742,
+    "graph_contextHallucinationRateDelta": 0.005545117013399659
+  },
+  "comparisonVsConsumerExpanded559": {
+    "meanFidelityDelta": -0.0061376950886195825,
+    "meanCoverageDelta": -6.632371183448726e-05,
+    "meanHallucinationRateDelta": 0.027820256367856788,
+    "autoFidelityDelta": 0.026129638397626304,
+    "autoCoverageDelta": 0.0,
+    "autoHallucinationRateDelta": 0.0,
+    "graph_contextFidelityDelta": -0.038405028574865524,
+    "graph_contextCoverageDelta": -0.00013264742366903004,
+    "graph_contextHallucinationRateDelta": 0.055640512735713465
+  },
+  "validation": "passed (tools/validate-graph-eval-evidence.mjs exit 0)",
+  "notes": [
+    "Snapshot snap:8bb188b642388a24 is unchanged from the #559 run; lifecycle/freshness work did not alter stored graph content or compactness.",
+    "Same 24-test/6-document held-out set; completion probes 24/24.",
+    "Latest graph_context beats compact recall-my4zulxp on fidelity, coverage and hallucination; versus pre-compaction recall-my4x1ci7 it improves coverage but is slightly below fidelity/hallucination in this generation.",
+    "Auto prompts are identical; auto fidelity moved from 0.18846 (consumer-expanded #559 run) to 0.21459 here and 0.21415/0.21390 earlier, confirming generation variance. The #559 run already exceeded pre-compaction on all three graph_context metrics."
+  ]
+}

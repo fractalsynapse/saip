@@ -686,14 +686,26 @@ collection status endpoint carries the same graph summary in its `graph` field.
   member chains and inheritance, and unresolved/ambiguous member accesses remain diagnostics and pending
   links. `404 graph_not_materialized` means no materialization has run. Optional
   `?tableProjection=expanded` expands retained compact table data into `table_row`/`table_cell` nodes
-  for the response only; the stored graph stays compact.
+  for the response only; the stored graph stays compact. A stale graph returns `409 graph_stale`
+  with freshness/cause details; successful responses carry `X-Graph-Freshness`.
 - `GET /v1/data/graph/status` returns materialized status: `snapshot_id`, `previous_snapshot_id`,
-  `generated_at`, `collections`, `summary`, `snapshots` and `quality` (`parse_success_rate`,
+  `generated_at`, `collections`, `summary`, `snapshots`, `freshness`/`stale` and `quality` (`parse_success_rate`,
   `symbols`, `imports`, `calls`, `references`, `resolved_links`, `pending_links`, `unresolved_links`,
   `ambiguous_links`, `resolution_rate`, `diagnostics`, `parser_versions`).
 - `GET /v1/data/graph/snapshots` lists immutable snapshot metadata.
 - `GET /v1/data/graph/snapshots/:id` returns one snapshot; optional `?tableProjection=expanded`
-  projects it on demand. Invalid `tableProjection` query values return `400 invalid_table_projection`.
+  projects it on demand. Invalid `tableProjection` query values return `400 invalid_table_projection`;
+  a stale current graph returns `409 graph_stale`.
+- `GET /v1/data/graph/node?id=<id>` (alias `/v1/data/graph/nodes/:id`) looks up one node.
+  `GET /v1/data/graph/neighbors?id=<id>` (alias `/v1/data/graph/nodes/:id/neighbors`) expands
+  incident neighbors; `GET /v1/data/graph/subgraph?start=<id>` runs bounded BFS traversal. Query
+  options: `direction=both|in|out`, `edgeTypes=<csv>`, neighbor `limit` default 50/max 500, subgraph
+  `depth` default 2/max 5 and `limit` default 200/max 1000, plus optional
+  `tableProjection=expanded`. `404 graph_node_not_found`, `400 invalid_graph_query` and
+  `409 graph_stale` are distinct errors.
+- `POST /v1/data/graph/prune` previews (`apply` default false) or applies snapshot retention and safe
+  tombstone compaction; body accepts `apply`, `keepSnapshots` (default 10) and `tombstoneAgeDays`
+  (default 30).
 - `POST /v1/data/graph/rebuild` materializes or updates the graph; body may include `collections`
   (default: every knowledge collection), `snapshot: false` to suppress snapshot storage, and
   `tableProjection: "compact" | "expanded"` (default `compact`; `expanded` materializes table

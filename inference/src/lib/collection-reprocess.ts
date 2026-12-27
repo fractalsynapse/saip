@@ -13,6 +13,7 @@ import {
   dirtyCollectionKey,
   knowledgeCollectionInputDigest,
   markCollectionDirty,
+  markGraphStale,
   readCollectionInputSnapshot,
   updateCollectionInputSnapshot,
   type StorageProvider,
@@ -1068,6 +1069,10 @@ async function applyStagedRun(
     if (updated.changed) {
       await markCollectionDirty(storage, {
         collection, kind: 'knowledge', reason: 'collection_reprocess', snapshot_id: updated.snapshot.id,
+      })
+      await markGraphStale(storage, {
+        category: 'parse', reason: 'collection_reprocess', collection,
+        document_ids: stagedDocs.map((doc) => doc.id).sort(),
       })
     }
     const appliedAt = new Date().toISOString()

@@ -23,6 +23,8 @@ export * from './input-snapshots.js'
 export * from './knowledge-graph.js'
 export * from './unified-graph-storage.js'
 export * from './table-projection.js'
+export * from './graph-freshness.js'
+export * from './graph-query.js'
 // Services require a Cordis runtime; import from '@saip/shared/services'.
 export {
   AdapterRegistryService, ADAPTER_REGISTRY_SERVICE,
