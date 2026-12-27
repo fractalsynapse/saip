@@ -1,0 +1,39 @@
+{
+  "schema": "saip.graph-doclang-citation-repairs.v1",
+  "issue": 567,
+  "phase": "phase6",
+  "method": "Local re-extraction from the stored source PDF via pdftotext, matched to the corresponding DocLang reference window; only verified OCR-corrupted identifiers are replaced, without re-running the Docling model.",
+  "documents": [
+    "doc-20261222-1388",
+    "doc-20261226-018",
+    "doc-20261222-1462",
+    "doc-20261226-021"
+  ],
+  "repairs": [
+    {
+      "document_id": "doc-20261222-1388",
+      "from": "doi:10.1016/j.jihheatmasstransfer.2021.121607",
+      "to": "doi:10.1016/j.ijheatmasstransfer.2021.121607"
+    },
+    {
+      "document_id": "doc-20261226-018",
+      "from": "url:https://proceedings.mlr.press/t10/tarrow12a.html",
+      "to": "url:https://proceedings.mlr.press/r10/tarlow12a.html"
+    },
+    {
+      "document_id": "doc-20261222-1462",
+      "from": "doi:10.1080/00295639.2021.201752",
+      "to": "doi:10.1080/00295639.2021.2014752"
+    },
+    {
+      "document_id": "doc-20261222-1462",
+      "from": "doi:10.1080/00295639.2026.260591",
+      "to": "doi:10.1080/00295639.2026.2660591"
+    },
+    {
+      "document_id": "doc-20261226-021",
+      "from": "doi:10.1021/acsomea.4c08048",
+      "to": "doi:10.1021/acsomega.4c08048"
+    }
+  ]
+}

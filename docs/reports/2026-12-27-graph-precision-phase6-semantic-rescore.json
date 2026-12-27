@@ -1,0 +1,267 @@
+{
+  "schema": "saip.graph-precision-semantic-rescore.v1",
+  "phase": "phase5",
+  "issue": 565,
+  "benchmark": "docs/reports/2026-12-27-graph-precision-phase5-semantic-labeled-edges.json",
+  "benchmark_reviewed_snapshot_id": "snap:8bb188b642388a24",
+  "snapshot_id": "snap:1dec759ffcc12696",
+  "published": {
+    "total": 252,
+    "correct_retained": 245,
+    "incorrect_retained": 0,
+    "corrected_by_rescore": 5,
+    "corrected_withheld": 2,
+    "corrected_total": 7,
+    "changed_target": 0,
+    "gated_or_missing": 0,
+    "semantic_precision": {
+      "basis": "Currently published sampled edges after this rescore; correctly withheld identifier-missing targets are not counted as published.",
+      "correct": 250,
+      "incorrect": 0,
+      "published_total": 250,
+      "rate": 1,
+      "audited_total": 252,
+      "correct_retained": 245,
+      "corrected_by_rescore": 5,
+      "correctly_withheld": 2,
+      "withheld": 2
+    },
+    "retained_precision_on_resolved": 1,
+    "changed_ids": [],
+    "missing_ids": [],
+    "incorrect_ids": [],
+    "withheld_ids": [
+      "P4-204",
+      "P4-209"
+    ]
+  },
+  "gated": {
+    "total": 80,
+    "audited_missed_target": 26,
+    "fixed": 24,
+    "still_missed": 2,
+    "incorrect_resolution": 0,
+    "audited_gated_correct": 54,
+    "still_gated": 53,
+    "now_resolved": 1,
+    "target_recovery_rate": 0.923077,
+    "fixed_ids": [
+      "G4-019",
+      "G4-042",
+      "G4-043",
+      "G4-044",
+      "G4-045",
+      "G4-047",
+      "G4-048",
+      "G4-049",
+      "G4-050",
+      "G4-051",
+      "G4-052",
+      "G4-054",
+      "G4-055",
+      "G4-056",
+      "G4-057",
+      "G4-058",
+      "G4-059",
+      "G4-060",
+      "G4-063",
+      "G4-068",
+      "G4-069",
+      "G4-075",
+      "G4-079",
+      "G4-080"
+    ],
+    "still_missed_ids": [
+      "G4-006",
+      "G4-012"
+    ],
+    "incorrect_resolution_ids": []
+  },
+  "fixed": [
+    {
+      "audit_id": "G4-019",
+      "relation": "calls",
+      "to": "node:doc-20261222-259:sym-e0b61eeaf3d9f137",
+      "title": "resolveStoreRoot",
+      "hint": "doc-20261222-259 export function resolveStoreRoot"
+    },
+    {
+      "audit_id": "G4-042",
+      "relation": "imports",
+      "to": "node:doc-20261222-294:sym-59f09ce327435d28",
+      "title": "DOCK_BAR",
+      "hint": "doc-20261222-294: DOCK_BAR"
+    },
+    {
+      "audit_id": "G4-043",
+      "relation": "imports",
+      "to": "node:doc-20261222-301:sym-6480b1231ef4d32c",
+      "title": "REPLAY_MISS_PATTERN",
+      "hint": "doc-20261222-301: REPLAY_MISS_PATTERN, RIG_FAULT_PATTERN"
+    },
+    {
+      "audit_id": "G4-044",
+      "relation": "imports",
+      "to": "node:doc-20261222-770:sym-a26891d16cbd4fcd",
+      "title": "default",
+      "hint": "doc-20261222-770: default export"
+    },
+    {
+      "audit_id": "G4-045",
+      "relation": "imports",
+      "to": "node:doc-20261222-757:sym-a26891d16cbd4fcd",
+      "title": "default",
+      "hint": "doc-20261222-757: default export"
+    },
+    {
+      "audit_id": "G4-047",
+      "relation": "imports",
+      "to": "node:doc-20261222-1101:sym-05e549071bd60e8a",
+      "title": "MEMORY_WARNING",
+      "hint": "doc-20261222-1101: MEMORY_WARNING"
+    },
+    {
+      "audit_id": "G4-048",
+      "relation": "imports",
+      "to": "node:doc-20261222-259:sym-04bc58c884f7c090",
+      "title": "RegistryStore",
+      "hint": "doc-20261222-259: RegistryStore"
+    },
+    {
+      "audit_id": "G4-049",
+      "relation": "imports",
+      "to": "node:doc-20261225-627:sym-283ae3690c5e8969",
+      "title": "DEFAULT_CLONE_DIR",
+      "hint": "doc-20261225-627: DEFAULT_CLONE_DIR"
+    },
+    {
+      "audit_id": "G4-050",
+      "relation": "imports",
+      "to": "node:doc-20261225-630:sym-d63ff675c0a623bb",
+      "title": "PLUGIN_VERSION",
+      "hint": "doc-20261225-630: PLUGIN_VERSION"
+    },
+    {
+      "audit_id": "G4-051",
+      "relation": "imports",
+      "to": "node:doc-20261222-767:sym-a26891d16cbd4fcd",
+      "title": "default",
+      "hint": "doc-20261222-767: default export"
+    },
+    {
+      "audit_id": "G4-052",
+      "relation": "imports",
+      "to": "node:doc-20261222-231:sym-a446996abe464e72",
+      "title": "CHAPTERS_PRESET_ID",
+      "hint": "doc-20261222-231: CHAPTERS_PRESET_ID"
+    },
+    {
+      "audit_id": "G4-054",
+      "relation": "imports",
+      "to": "node:doc-20261222-231:sym-a446996abe464e72",
+      "title": "CHAPTERS_PRESET_ID",
+      "hint": "doc-20261222-232: CHAPTERS_PRESET_ID (re-export from preset-id.ts)"
+    },
+    {
+      "audit_id": "G4-055",
+      "relation": "imports",
+      "to": "node:doc-20261222-481:sym-c3e0d40ed4390630",
+      "title": "COMPOSE_JOURNEY",
+      "hint": "doc-20261222-481: COMPOSE_JOURNEY"
+    },
+    {
+      "audit_id": "G4-056",
+      "relation": "imports",
+      "to": "node:doc-20261222-1090:sym-3cf201678f143341",
+      "title": "DIRTY_COLLECTIONS_PREFIX",
+      "hint": "doc-20261222-1090: DIRTY_COLLECTIONS_PREFIX"
+    },
+    {
+      "audit_id": "G4-057",
+      "relation": "imports",
+      "to": "node:doc-20261222-302:sym-aadd5b263d279bf3",
+      "title": "RIG_MODEL_ID",
+      "hint": "doc-20261222-302: RIG_MODEL_ID"
+    },
+    {
+      "audit_id": "G4-058",
+      "relation": "imports",
+      "to": "node:doc-20261222-203:sym-fb652baefd1f1d55",
+      "title": "barLabel",
+      "hint": "doc-20261222-203: promptBarReducer, barLabel, BAR_RUN_COMMAND and other listed exports"
+    },
+    {
+      "audit_id": "G4-059",
+      "relation": "imports",
+      "to": "node:doc-20261222-305:sym-6a7a49489f6e3a2d",
+      "title": "deliveredFor",
+      "hint": "doc-20261222-305: [redacted]STORE_ROOT, ROOT, deliveredFor, forkDoor, newSessionWithTurn, reportPendingInDurableLog, sessionLogTextById, typeComposer"
+    },
+    {
+      "audit_id": "G4-060",
+      "relation": "imports",
+      "to": "node:doc-20261222-259:sym-f1c0c1924b981d76",
+      "title": "makeArchiveFs",
+      "hint": "doc-20261222-259: RegistryStore, makeArchiveFs, resolveStoreRoot"
+    },
+    {
+      "audit_id": "G4-063",
+      "relation": "other",
+      "to": "url:https://proceedings.neurips.cc/paper_files/paper/2020/file/16f8e136ee5693832268874e58795216-Paper.pdf",
+      "title": "https://proceedings.neurips.cc/paper_files/paper/2020/file/16f8e136ee5693832268874e58795216-Paper.pdf",
+      "hint": "url:https://proceedings.neurips.cc/paper_files/paper/2020/file/16f8e136ee5693832268874e58795216-Paper.pdf"
+    },
+    {
+      "audit_id": "G4-068",
+      "relation": "other",
+      "to": "doi:10.1038/s41598-021-98037-1",
+      "title": "doi:10.1038/s41598-021-98037-1",
+      "hint": "doi:10.1038/s41598-021-98037-1"
+    },
+    {
+      "audit_id": "G4-069",
+      "relation": "other",
+      "to": "arxiv:2503.15847",
+      "title": "arxiv:2503.15847",
+      "hint": "arxiv:2503.15847"
+    },
+    {
+      "audit_id": "G4-075",
+      "relation": "other",
+      "to": "arxiv:2504.05866",
+      "title": "arxiv:2504.05866",
+      "hint": "arxiv:2504.05866"
+    },
+    {
+      "audit_id": "G4-079",
+      "relation": "other",
+      "to": "doi:10.1371/journal.pcbi.1011036",
+      "title": "doi:10.1371/journal.pcbi.1011036",
+      "hint": "doi:10.1371/journal.pcbi.1011036"
+    },
+    {
+      "audit_id": "G4-080",
+      "relation": "other",
+      "to": "arxiv:2404.04240",
+      "title": "arxiv:2404.04240",
+      "hint": "arxiv:2404.04240"
+    }
+  ],
+  "still_missed": [
+    {
+      "audit_id": "G4-006",
+      "relation": "calls",
+      "defect_category": "missed_workspace_target",
+      "hint": "doc-20261225-616 EnrichQueue.drainAll (structure member owner sym-eb57ddab9f718475)",
+      "outcome": "still_pending"
+    },
+    {
+      "audit_id": "G4-012",
+      "relation": "calls",
+      "defect_category": "missed_workspace_target",
+      "hint": "doc-20261222-259 node:doc-20261222-259:sym-1426d8e484fd58b0 (DomainLike.table)",
+      "outcome": "still_pending"
+    }
+  ],
+  "incorrect_resolution": []
+}

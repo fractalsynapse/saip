@@ -1,0 +1,75 @@
+{
+  "schema": "saip.graph-doclang-citation-reextraction.v1",
+  "issue": 567,
+  "phase": "phase6",
+  "applied": true,
+  "plan": "docs/reports/2026-12-27-graph-precision-phase6-doclang-repairs.json",
+  "method": "Local re-extraction from the stored source PDF via pdftotext, matched to the corresponding DocLang reference window; only verified OCR-corrupted identifiers are replaced, without re-running the Docling model.",
+  "documents": [
+    {
+      "document_id": "doc-20261222-1388",
+      "doclang_key": "knowledge/doc-20261222-1388/doclang.dclg.xml",
+      "changed": true,
+      "before_sha256": "da7528d054c383a1e90768b2ccf50ddd91eeb10e3868e5028ebd1bbbcdb3ef1f",
+      "after_sha256": "c6f0a209d7e7ddc4a562a4cdab5078ef9f3801a623f5ede1615cee034b09334d",
+      "repairs": 1
+    },
+    {
+      "document_id": "doc-20261226-018",
+      "doclang_key": "knowledge/doc-20261226-018/doclang.dclg.xml",
+      "changed": true,
+      "before_sha256": "e8d6214d5a0bf505c139ebc0930488e4753c600cbc9d0c81afd496120a2135bf",
+      "after_sha256": "c660f8a6cb5b147455994ae73f67297d99feab693192d6a540810ff68ffe547e",
+      "repairs": 1
+    },
+    {
+      "document_id": "doc-20261222-1462",
+      "doclang_key": "knowledge/doc-20261222-1462/doclang.dclg.xml",
+      "changed": true,
+      "before_sha256": "f6a5618f9340e1177686298cccc1857fa5fa00a3b3b18fc7528f7c4eade6024c",
+      "after_sha256": "edf0c2516883cc6c48122f26207681cb69c2b3a99d7c17fd797fe29c2211542f",
+      "repairs": 2
+    },
+    {
+      "document_id": "doc-20261226-021",
+      "doclang_key": "knowledge/doc-20261226-021/doclang.dclg.xml",
+      "changed": true,
+      "before_sha256": "ff31021a20c2559571d2092f58d6d7fc41a98273937b0312efd6e70c1e3f3599",
+      "after_sha256": "34e3b55e194febd48f4f3b1c5c9ebb5c8fbe79b8559f3ac3317c2b9aa7244ebc",
+      "repairs": 1
+    }
+  ],
+  "repairs": [
+    {
+      "document_id": "doc-20261222-1388",
+      "from": "doi:10.1016/j.jihheatmasstransfer.2021.121607",
+      "to": "doi:10.1016/j.ijheatmasstransfer.2021.121607",
+      "distance": 2
+    },
+    {
+      "document_id": "doc-20261226-018",
+      "from": "url:https://proceedings.mlr.press/t10/tarrow12a.html",
+      "to": "url:https://proceedings.mlr.press/r10/tarlow12a.html",
+      "distance": 2
+    },
+    {
+      "document_id": "doc-20261222-1462",
+      "from": "doi:10.1080/00295639.2021.201752",
+      "to": "doi:10.1080/00295639.2021.2014752",
+      "distance": 1
+    },
+    {
+      "document_id": "doc-20261222-1462",
+      "from": "doi:10.1080/00295639.2026.260591",
+      "to": "doi:10.1080/00295639.2026.2660591",
+      "distance": 1
+    },
+    {
+      "document_id": "doc-20261226-021",
+      "from": "doi:10.1021/acsomea.4c08048",
+      "to": "doi:10.1021/acsomega.4c08048",
+      "distance": 1
+    }
+  ],
+  "rejected": []
+}
