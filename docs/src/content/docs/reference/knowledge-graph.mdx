@@ -194,14 +194,41 @@ facts needed to chain calls. Resolution extends in three deterministic direction
   `call-module-member` rule; unresolved module/member accesses stay on the existing diagnostic and
   pending-link path.
 
-A deterministic labeled benchmark (`saip.graph-precision-benchmark.v1`) samples published semantic
+### Export facts and TypeScript import types (#565)
+
+Code structures now persist exported values, default exports and local re-exports of imported
+bindings. `export const`/`export let` values receive symbol export facts; `export default` objects,
+arrow functions, named declarations and default identifiers produce a `default` export, with an
+imported default identifier recorded as a re-export of its binding; and `import { X } ...; export
+{ X }` is recorded as a re-export rather than a local symbol. Default imports bind the imported name
+`default` in both structure bindings and link names.
+
+TypeScript `import('./mod').Type` annotations are masked to a same-length identifier before parsing
+so the pinned grammar accepts them without changing character offsets; each referenced type is also
+registered as an `import-type` binding. Parser identity is `code-ast@2.3.0`. Unresolved or ambiguous
+links stay on the existing diagnostic and pending-link path, with no unresolved or ambiguous semantic
+edge published and canonical external identities unaffected.
+
+A deterministic structural benchmark (`saip.graph-precision-benchmark.v1`) samples published semantic
 edges by relation type and language, records structural labels and target granularity, and samples
-gated links separately. The phase 4 evidence and the 52-edge baseline rescore are in
+gated links separately. Its Phase 5 successor (`saip.graph-precision-semantic-benchmark.v1`) carries
+independently audited semantic labels for the same 252 published and 80 gated samples: 245/252
+published edges are semantically correct, 7 citation targets are incorrect, and the gated set has 54
+justified gates plus 26 missed targets. The post-fix rescore records 18 recovered missed targets,
+0 incorrect new resolutions and 245/252 retained semantic precision. Semantic labels and correction
+notes are in `docs/reports/2026-12-27-graph-precision-phase5-semantic-labeled-edges.json`; methods and
+evidence are in `docs/reports/2026-12-27-graph-precision-phase5-semantic-precision-audit.md`,
+`docs/reports/2026-12-27-graph-precision-phase5-semantic-rescore.json`,
+`docs/reports/2026-12-27-graph-precision-phase5-baseline-comparison.json` and
+`docs/reports/2026-12-27-graph-precision-phase5-snapshot-deltas.json`. The live snapshot comparison is
+against `snap:2a7ff7997eaf8d1c` -> `snap:3d00867e8d31cc00`.
+
+The Phase 4 evidence and the 52-edge baseline rescore are in
 `docs/reports/2026-12-27-graph-precision-phase4-return-type-module-resolution.md`,
 `docs/reports/2026-12-27-graph-precision-phase4-labeled-edges.json`,
 `docs/reports/2026-12-27-graph-precision-phase4-benchmark-rescore.json`,
 `docs/reports/2026-12-27-graph-precision-phase4-baseline-comparison.json` and
-`docs/reports/2026-12-27-graph-precision-phase4-snapshot-deltas.json`. The live snapshot comparison
+`docs/reports/2026-12-27-graph-precision-phase4-snapshot-deltas.json`; its live snapshot comparison
 is against `snap:8bb188b642388a24`.
 
 The document node (`doc:<id>`) and canonical asset nodes are shared by both adapters, so overlap is
@@ -331,7 +358,10 @@ semantics, the snapshot accounting and the held-out rerun are recorded in
 comparison artifacts. The permanent scope-isolation guard is
 `tools/verify-training-scope-isolation.mjs` (`--hermetic` for CI, default live) and runs inside the
 training test suite; the invariant and how to extend its selector list are recorded in the Phase 2
-report.
+report. Phase 4 return-type/module-member resolution and the structurally labeled benchmark are
+recorded in `docs/reports/2026-12-27-graph-precision-phase4-return-type-module-resolution.md`; the
+Phase 5 semantic audit and corrected labels are described above and in
+`docs/reports/2026-12-27-graph-precision-phase5-semantic-precision-audit.md`.
 
 ## Graph-aware evaluation
 

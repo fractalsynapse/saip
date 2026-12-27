@@ -56,6 +56,13 @@ semantically wrong. The benchmark measures published-edge precision; the gated s
 pressure separately. The sample is committed so a later phase can rescore the same 252 labeled edges
 against another snapshot.
 
+> **Phase 5 semantic follow-up (#565):** an independent review of these same 252 published and 80 gated
+> samples confirmed 245/252 published edges semantically correct and found 7 citation-target errors; it
+> also identified 26 gated links that had an existing semantic target. The audited labels, correction
+> notes and post-fix rescore are in
+> [2026-12-27-graph-precision-phase5-semantic-precision-audit.md](./2026-12-27-graph-precision-phase5-semantic-precision-audit.md)
+> and [2026-12-27-graph-precision-phase5-semantic-labeled-edges.json](./2026-12-27-graph-precision-phase5-semantic-labeled-edges.json).
+
 ## Resolution changes
 
 - **Return-type inference for call chains.** TypeScript/JavaScript functions and methods, Python
@@ -170,9 +177,9 @@ and deltas are in
 
 ## Limitations
 
-- The published benchmark sample has 252/252 structurally correct labels; it does not by itself
-  identify semantic wrong-target cases with the right name/kind. Structural labels are deterministic
-  and auditable, but human review remains necessary for semantic precision claims.
+- The published benchmark sample was 252/252 structurally correct under this phase's oracle; the
+  Phase 5 independent semantic audit found 7 citation-target errors (245/252 correct) and is the
+  authority for semantic precision claims. Structural labels remain deterministic and auditable.
 - Live code is TypeScript/JavaScript/Python/Bash; Elixir and Rust resolution is verified by hermetic
   fixtures, not live corpus edges. Python covers module members, typed receivers and declared return
   types; Elixir covers module aliases/qualified members but not `@spec`-based return chaining; Rust
