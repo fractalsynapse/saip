@@ -50,6 +50,7 @@ export function parseRunGraphEvalArgs(argv) {
     dryRun: false, help: false,
     graphQuality: DEFAULT_GRAPH_QUALITY, recall: DEFAULT_RECALL,
     backfillProgress: DEFAULT_BACKFILL_PROGRESS, validator: DEFAULT_VALIDATOR,
+    repeats: 1,
   }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
@@ -63,11 +64,14 @@ export function parseRunGraphEvalArgs(argv) {
     else if (arg.startsWith('--backfill-progress=')) opts.backfillProgress = arg.slice('--backfill-progress='.length)
     else if (arg === '--validator') opts.validator = argv[++i]
     else if (arg.startsWith('--validator=')) opts.validator = arg.slice('--validator='.length)
+    else if (arg === '--repeats') opts.repeats = Number(argv[++i])
+    else if (arg.startsWith('--repeats=')) opts.repeats = Number(arg.slice('--repeats='.length))
     else throw new Error(`unknown argument: ${arg}`)
   }
   for (const key of ['graphQuality', 'recall', 'backfillProgress', 'validator']) {
     if (!opts[key]) throw new Error(`missing value for option ${key}`)
   }
+  if (!Number.isInteger(opts.repeats) || opts.repeats < 1) throw new Error('--repeats must be a positive integer')
   return opts
 }
 
@@ -78,20 +82,107 @@ function dryRunPlan(opts) {
     recallPath: opts.recall,
     backfillProgressPath: opts.backfillProgress,
     validatorPath: opts.validator,
+    repeats: opts.repeats ?? 1,
     steps: [
       { step: 'precondition', description: `require finishedAt in ${opts.backfillProgress}` },
       { step: 'materialize', description: 'materialize graph/unified/current.json over all knowledge collections' },
       { step: 'graph-quality', description: `evaluate engineer-knowledge + all training graph quality and write ${opts.graphQuality}` },
-      { step: 'recall', description: `run ${EVAL_ADAPTER} recall over ${EVAL_COLLECTION} with ${RECALL_VARIANTS.join('+')} arms; serving stack must already be running (never started by this command)` },
+      { step: 'recall', description: `run ${EVAL_ADAPTER} recall over ${EVAL_COLLECTION} with ${RECALL_VARIANTS.join('+')} arms for ${opts.repeats ?? 1} repeat(s); serving stack must already be running (never started by this command)` },
       { step: 'write', description: `write ${opts.recall}` },
       { step: 'validate', description: `invoke ${opts.validator} --graph-quality ${opts.graphQuality} --recall ${opts.recall} --markdown` },
     ],
   }
 }
 
+const RECALL_METRICS = ['meanFidelity', 'meanCoverage', 'meanHallucinationRate']
+const METRIC_LABELS = { meanFidelity: 'fidelity', meanCoverage: 'coverage', meanHallucinationRate: 'hallucination' }
+
+function spreadStats(values) {
+  const finite = values.filter((value) => typeof value === 'number' && Number.isFinite(value))
+  if (!finite.length) return undefined
+  const mean = finite.reduce((sum, value) => sum + value, 0) / finite.length
+  const variance = finite.reduce((sum, value) => sum + (value - mean) ** 2, 0) / finite.length
+  return {
+    n: finite.length,
+    mean,
+    min: Math.min(...finite),
+    max: Math.max(...finite),
+    range: Math.max(...finite) - Math.min(...finite),
+    stdDev: Math.sqrt(variance),
+  }
+}
+
+/**
+ * Aggregate repeated single-run recall evidence. Top-level metrics stay compatible
+ * with the existing single-run validator; `repeats` carries per-run values and
+ * per-arm mean/spread so run-to-run fluctuation is visible (#569).
+ */
+export function aggregateRepeatedRecall(runs, repeatsValue = runs.length) {
+  if (!Array.isArray(runs) || runs.length === 0) throw new Error('cannot aggregate an empty recall run list')
+  const first = runs[0]
+  const overall = {}
+  for (const metric of RECALL_METRICS) overall[metric] = spreadStats(runs.map((run) => run[metric]))
+  const variantNames = [...new Set(runs.flatMap((run) => Object.keys(run.scoresByVariant ?? {})))].sort()
+  const scoresByVariant = {}
+  const perArm = {}
+  for (const variant of variantNames) {
+    const buckets = runs.map((run) => run.scoresByVariant?.[variant]).filter(Boolean)
+    const firstBucket = buckets[0]
+    if (!firstBucket) continue
+    const variantMetrics = {}
+    const aggregatedBucket = {
+      representation: firstBucket.representation,
+      count: firstBucket.count,
+    }
+    for (const metric of RECALL_METRICS) {
+      const stats = spreadStats(buckets.map((bucket) => bucket[metric]))
+      variantMetrics[METRIC_LABELS[metric]] = stats
+      if (stats) aggregatedBucket[metric] = stats.mean
+    }
+    scoresByVariant[variant] = aggregatedBucket
+    perArm[variant] = {
+      testsPerRun: firstBucket.count,
+      runs: buckets.length,
+      representation: firstBucket.representation,
+      ...variantMetrics,
+    }
+  }
+  return {
+    ...first,
+    at: runs[runs.length - 1]?.at ?? first.at,
+    meanFidelity: overall.meanFidelity?.mean ?? first.meanFidelity,
+    meanCoverage: overall.meanCoverage?.mean ?? first.meanCoverage,
+    meanHallucinationRate: overall.meanHallucinationRate?.mean ?? first.meanHallucinationRate,
+    scoresByVariant,
+    repeats: {
+      count: repeatsValue,
+      completed: runs.length,
+      overall: {
+        fidelity: overall.meanFidelity,
+        coverage: overall.meanCoverage,
+        hallucination: overall.meanHallucinationRate,
+      },
+      perArm,
+      runs: runs.map((run, index) => ({
+        index: index + 1,
+        resultId: run.resultId,
+        resultKey: run.resultKey,
+        at: run.at,
+        testSetDigest: run.testSetDigest,
+        totalTests: run.totalTests,
+        completionProbeCount: run.completionProbeCount,
+        meanFidelity: run.meanFidelity,
+        meanCoverage: run.meanCoverage,
+        meanHallucinationRate: run.meanHallucinationRate,
+        scoresByVariant: run.scoresByVariant,
+      })),
+    },
+  }
+}
+
 /**
  * Orchestrate the live evaluation with injectable dependencies. Pure for tests and dry-runs.
- * Expected deps: readBackfill(), evaluateGraph(backfill), evaluateRecall(graphEvidence),
+ * Expected deps: readBackfill(), evaluateGraph(backfill), evaluateRecall(graphEvidence, runIndex),
  * writeJson(path, value), validate(graphPath, recallPath) -> { ok, stdout, stderr }.
  */
 export async function runLiveEvaluation(options, deps) {
@@ -102,7 +193,10 @@ export async function runLiveEvaluation(options, deps) {
   }
   const graphEvidence = await deps.evaluateGraph(backfill)
   await deps.writeJson(options.graphQuality, graphEvidence)
-  const recallEvidence = await deps.evaluateRecall(graphEvidence)
+  const repeats = options.repeats ?? 1
+  const runs = []
+  for (let index = 0; index < repeats; index++) runs.push(await deps.evaluateRecall(graphEvidence, index))
+  const recallEvidence = repeats > 1 ? aggregateRepeatedRecall(runs, repeats) : runs[0]
   await deps.writeJson(options.recall, recallEvidence)
   const validation = await deps.validate(options.graphQuality, options.recall)
   if (!validation?.ok) {
@@ -156,7 +250,7 @@ async function main(argv = process.argv.slice(2)) {
   let opts
   try { opts = parseRunGraphEvalArgs(argv) } catch (error) { console.error(`error: ${error.message}`); return 2 }
   if (opts.help) {
-    console.log('Usage: node tools/run-graph-eval.mjs [--dry-run] [--graph-quality <file>] [--recall <file>] [--backfill-progress <file>] [--validator <file>]')
+    console.log('Usage: node tools/run-graph-eval.mjs [--dry-run] [--graph-quality <file>] [--recall <file>] [--backfill-progress <file>] [--validator <file>] [--repeats <n>]')
     console.log('Requires the DocLang backfill finishedAt and an already-running inference/vLLM serving stack; never starts serving or the GPU.')
     console.log(`Defaults: ${DEFAULT_GRAPH_QUALITY}, ${DEFAULT_RECALL}, ${DEFAULT_BACKFILL_PROGRESS}, ${DEFAULT_VALIDATOR}`)
     return 0
@@ -167,6 +261,7 @@ async function main(argv = process.argv.slice(2)) {
     recall: resolve(REPO, opts.recall),
     backfillProgress: resolve(REPO, opts.backfillProgress),
     validator: resolve(REPO, opts.validator),
+    repeats: opts.repeats,
   }
   if (resolved.dryRun) {
     const plan = await runLiveEvaluation(resolved, null)
@@ -254,7 +349,7 @@ async function main(argv = process.argv.slice(2)) {
         },
       }
     },
-    evaluateRecall: async (graphEvidence) => {
+    evaluateRecall: async (graphEvidence, repeatIndex = 0) => {
       if (!(await health(`${gateway}/health`)) || !(await health(engineHealth))) {
         throw new LiveEvaluationError('serving_unavailable', `inference/vLLM serving stack is not running at ${gateway} and ${engine}; start it separately (this command never starts serving or the GPU)`)
       }
@@ -289,6 +384,7 @@ async function main(argv = process.argv.slice(2)) {
       result.graphSnapshotId = result.graphSnapshotId || graph.snapshot_id
       await storage.put(`benchmarks/${EVAL_ADAPTER}/${result.id}.json`, JSON.stringify(result, null, 2))
       return {
+        repeatIndex: repeatIndex + 1,
         at: new Date().toISOString(), adapter: EVAL_ADAPTER, version, modelId, gateway, engine,
         snapshotId: graph.snapshot_id, snapshotGeneratedAt: graph.generated_at,
         testSetDigest: result.testSetDigest, reviewer: result.reviewer, heldOutCollections: result.heldOutCollections,

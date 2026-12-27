@@ -1,0 +1,365 @@
+{
+  "issue": 569,
+  "phase": "phase7",
+  "snapshotId": "snap:8ae9d757f6add49b",
+  "freshnessStatus": "fresh",
+  "graphQuality": {
+    "score": 0.7337921402552089,
+    "documents": 1280,
+    "symbols": 9277,
+    "resolvedLinks": 14973,
+    "pendingLinks": 27672,
+    "ambiguousLinks": 1597,
+    "parseErrors": 0,
+    "diagnostics": 80431
+  },
+  "previousRuns": {
+    "phase5": {
+      "resultId": "recall-my5pc7d1",
+      "snapshotId": "snap:3d00867e8d31cc00",
+      "timestamp": "2026-12-27T10:25:00.554Z",
+      "totalTests": 24,
+      "completionProbeCount": 24,
+      "meanFidelity": 0.2371331792076542,
+      "meanCoverage": 0.2814045302822393,
+      "meanHallucinationRate": 0.9247640171612509,
+      "scoresByVariant": {
+        "auto": {
+          "meanFidelity": 0.21394240385610633,
+          "meanCoverage": 0.1264206124113245,
+          "meanHallucinationRate": 0.9809711286089239,
+          "count": 12,
+          "representation": "doclang"
+        },
+        "graph_context": {
+          "meanFidelity": 0.26032395455920226,
+          "meanCoverage": 0.4363884481531541,
+          "meanHallucinationRate": 0.8685569057135781,
+          "count": 12,
+          "representation": "doclang"
+        }
+      },
+      "testSetDigest": "256cae26a26dea22b7e33968a796418a30aaf20f1a185a34d08c1b8e3b3b44d3"
+    },
+    "phase6": {
+      "resultId": "recall-my639z8q",
+      "snapshotId": "snap:1dec759ffcc12696",
+      "timestamp": "2026-12-27T16:55:11.345Z",
+      "totalTests": 24,
+      "completionProbeCount": 24,
+      "meanFidelity": 0.2288031225621532,
+      "meanCoverage": 0.19153640906736882,
+      "meanHallucinationRate": 0.9591632476211949,
+      "scoresByVariant": {
+        "auto": {
+          "meanFidelity": 0.20888775523969091,
+          "meanCoverage": 0.1264206124113245,
+          "meanHallucinationRate": 0.9809711286089239,
+          "count": 12,
+          "representation": "doclang"
+        },
+        "graph_context": {
+          "meanFidelity": 0.24871848988461565,
+          "meanCoverage": 0.25665220572341313,
+          "meanHallucinationRate": 0.9373553666334659,
+          "count": 12,
+          "representation": "doclang"
+        }
+      },
+      "testSetDigest": "979254652125b1db91fe20ca09a7e80506bf855f6f42b65474634c5588984376"
+    }
+  },
+  "currentRun": {
+    "resultId": "recall-my66zhpl",
+    "resultKey": "benchmarks/engineer-knowledge/recall-my66zhpl.json",
+    "snapshotId": "snap:8ae9d757f6add49b",
+    "timestamp": "2026-12-27T19:08:07.740Z",
+    "totalTests": 24,
+    "completionProbeCount": 24,
+    "meanFidelity": 0.23326784962730315,
+    "meanCoverage": 0.2287414865072244,
+    "meanHallucinationRate": 0.9428983727491804,
+    "scoresByVariant": {
+      "auto": {
+        "representation": "doclang",
+        "count": 12,
+        "meanFidelity": 0.20915932445694352,
+        "meanCoverage": 0.1264206124113245,
+        "meanHallucinationRate": 0.9809711286089239
+      },
+      "graph_context": {
+        "representation": "doclang",
+        "count": 12,
+        "meanFidelity": 0.2573763747976628,
+        "meanCoverage": 0.3310623606031243,
+        "meanHallucinationRate": 0.9048256168894372
+      }
+    },
+    "testSetDigest": "1c6f6a2bd66fb0a6fc7c5a8047c78efae1a56debd6b64bbf9f989a3d29bb0b67",
+    "repeats": {
+      "count": 3,
+      "completed": 3,
+      "overall": {
+        "fidelity": {
+          "n": 3,
+          "mean": 0.23326784962730315,
+          "min": 0.2150582328036059,
+          "max": 0.25284438702908335,
+          "range": 0.03778615422547746,
+          "stdDev": 0.015456384154300817
+        },
+        "coverage": {
+          "n": 3,
+          "mean": 0.2287414865072244,
+          "min": 0.20207529685083866,
+          "max": 0.2590369654998138,
+          "range": 0.056961668648975144,
+          "stdDev": 0.02339567951044695
+        },
+        "hallucination": {
+          "n": 3,
+          "mean": 0.9428983727491804,
+          "min": 0.9329640869374618,
+          "max": 0.9546286165249019,
+          "range": 0.02166452958744014,
+          "stdDev": 0.008935213458282758
+        }
+      },
+      "perArm": {
+        "auto": {
+          "testsPerRun": 12,
+          "runs": 3,
+          "representation": "doclang",
+          "fidelity": {
+            "n": 3,
+            "mean": 0.20915932445694352,
+            "min": 0.19492032719378818,
+            "max": 0.22129625208100623,
+            "range": 0.026375924887218044,
+            "stdDev": 0.010870031462381278
+          },
+          "coverage": {
+            "n": 3,
+            "mean": 0.1264206124113245,
+            "min": 0.1264206124113245,
+            "max": 0.1264206124113245,
+            "range": 0,
+            "stdDev": 0
+          },
+          "hallucination": {
+            "n": 3,
+            "mean": 0.9809711286089239,
+            "min": 0.9809711286089239,
+            "max": 0.9809711286089239,
+            "range": 0,
+            "stdDev": 0
+          }
+        },
+        "graph_context": {
+          "testsPerRun": 12,
+          "runs": 3,
+          "representation": "doclang",
+          "fidelity": {
+            "n": 3,
+            "mean": 0.2573763747976628,
+            "min": 0.23519613841342366,
+            "max": 0.2843925219771606,
+            "range": 0.04919638356373693,
+            "stdDev": 0.02037335782915776
+          },
+          "coverage": {
+            "n": 3,
+            "mean": 0.3310623606031243,
+            "min": 0.27772998129035287,
+            "max": 0.3916533185883031,
+            "range": 0.11392333729795023,
+            "stdDev": 0.04679135902089388
+          },
+          "hallucination": {
+            "n": 3,
+            "mean": 0.9048256168894372,
+            "min": 0.8849570452659997,
+            "max": 0.9282861044408804,
+            "range": 0.043329059174880724,
+            "stdDev": 0.01787042691656571
+          }
+        }
+      },
+      "runs": [
+        {
+          "index": 1,
+          "resultId": "recall-my66zhpl",
+          "resultKey": "benchmarks/engineer-knowledge/recall-my66zhpl.json",
+          "at": "2026-12-27T18:39:00.477Z",
+          "testSetDigest": "1c6f6a2bd66fb0a6fc7c5a8047c78efae1a56debd6b64bbf9f989a3d29bb0b67",
+          "totalTests": 24,
+          "completionProbeCount": 24,
+          "meanFidelity": 0.23190092904922013,
+          "meanCoverage": 0.2590369654998138,
+          "meanHallucinationRate": 0.9411024147851778,
+          "scoresByVariant": {
+            "auto": {
+              "meanFidelity": 0.21126139409603614,
+              "meanCoverage": 0.1264206124113245,
+              "meanHallucinationRate": 0.9809711286089239,
+              "count": 12,
+              "representation": "doclang"
+            },
+            "graph_context": {
+              "meanFidelity": 0.25254046400240415,
+              "meanCoverage": 0.3916533185883031,
+              "meanHallucinationRate": 0.9012337009614316,
+              "count": 12,
+              "representation": "doclang"
+            }
+          }
+        },
+        {
+          "index": 2,
+          "resultId": "recall-my67gsio",
+          "resultKey": "benchmarks/engineer-knowledge/recall-my67gsio.json",
+          "at": "2026-12-27T18:52:27.688Z",
+          "testSetDigest": "1c6f6a2bd66fb0a6fc7c5a8047c78efae1a56debd6b64bbf9f989a3d29bb0b67",
+          "totalTests": 24,
+          "completionProbeCount": 24,
+          "meanFidelity": 0.25284438702908335,
+          "meanCoverage": 0.2251121971710207,
+          "meanHallucinationRate": 0.9329640869374618,
+          "scoresByVariant": {
+            "auto": {
+              "meanFidelity": 0.22129625208100623,
+              "meanCoverage": 0.1264206124113245,
+              "meanHallucinationRate": 0.9809711286089239,
+              "count": 12,
+              "representation": "doclang"
+            },
+            "graph_context": {
+              "meanFidelity": 0.2843925219771606,
+              "meanCoverage": 0.32380378193071685,
+              "meanHallucinationRate": 0.8849570452659997,
+              "count": 12,
+              "representation": "doclang"
+            }
+          }
+        },
+        {
+          "index": 3,
+          "resultId": "recall-my680xwj",
+          "resultKey": "benchmarks/engineer-knowledge/recall-my680xwj.json",
+          "at": "2026-12-27T19:08:07.740Z",
+          "testSetDigest": "1c6f6a2bd66fb0a6fc7c5a8047c78efae1a56debd6b64bbf9f989a3d29bb0b67",
+          "totalTests": 24,
+          "completionProbeCount": 24,
+          "meanFidelity": 0.2150582328036059,
+          "meanCoverage": 0.20207529685083866,
+          "meanHallucinationRate": 0.9546286165249019,
+          "scoresByVariant": {
+            "auto": {
+              "meanFidelity": 0.19492032719378818,
+              "meanCoverage": 0.1264206124113245,
+              "meanHallucinationRate": 0.9809711286089239,
+              "count": 12,
+              "representation": "doclang"
+            },
+            "graph_context": {
+              "meanFidelity": 0.23519613841342366,
+              "meanCoverage": 0.27772998129035287,
+              "meanHallucinationRate": 0.9282861044408804,
+              "count": 12,
+              "representation": "doclang"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "comparisonMeanVsPrevious": {
+    "phase5": {
+      "fidelity": -0.0038653295803510457,
+      "coverage": -0.05266304377501488,
+      "hallucination": 0.01813435558792953
+    },
+    "phase6": {
+      "fidelity": 0.004464727065149943,
+      "coverage": 0.03720507743985557,
+      "hallucination": -0.016264874872014445
+    }
+  },
+  "perArm": {
+    "auto": {
+      "testsPerRun": 12,
+      "runs": 3,
+      "representation": "doclang",
+      "fidelity": {
+        "n": 3,
+        "mean": 0.20915932445694352,
+        "min": 0.19492032719378818,
+        "max": 0.22129625208100623,
+        "range": 0.026375924887218044,
+        "stdDev": 0.010870031462381278
+      },
+      "coverage": {
+        "n": 3,
+        "mean": 0.1264206124113245,
+        "min": 0.1264206124113245,
+        "max": 0.1264206124113245,
+        "range": 0,
+        "stdDev": 0
+      },
+      "hallucination": {
+        "n": 3,
+        "mean": 0.9809711286089239,
+        "min": 0.9809711286089239,
+        "max": 0.9809711286089239,
+        "range": 0,
+        "stdDev": 0
+      }
+    },
+    "graph_context": {
+      "testsPerRun": 12,
+      "runs": 3,
+      "representation": "doclang",
+      "fidelity": {
+        "n": 3,
+        "mean": 0.2573763747976628,
+        "min": 0.23519613841342366,
+        "max": 0.2843925219771606,
+        "range": 0.04919638356373693,
+        "stdDev": 0.02037335782915776
+      },
+      "coverage": {
+        "n": 3,
+        "mean": 0.3310623606031243,
+        "min": 0.27772998129035287,
+        "max": 0.3916533185883031,
+        "range": 0.11392333729795023,
+        "stdDev": 0.04679135902089388
+      },
+      "hallucination": {
+        "n": 3,
+        "mean": 0.9048256168894372,
+        "min": 0.8849570452659997,
+        "max": 0.9282861044408804,
+        "range": 0.043329059174880724,
+        "stdDev": 0.01787042691656571
+      }
+    }
+  },
+  "interpretation": [
+    "The repeated mean fidelity (0.233268) lies between the Phase 6 single run (0.228803) and Phase 5 single run (0.237133), and each single run lies inside or close to the 3-run observed fidelity spread (0.215058–0.252844; stdDev 0.015456).",
+    "Coverage varies materially run-to-run: overall 3-run mean 0.228741 (range 0.202075–0.259037) versus Phase 6 0.191536 and Phase 5 0.281405; graph_context coverage 3-run mean 0.331062 (range 0.277730–0.391653) versus single runs 0.256652 (Phase 6) and 0.436388 (Phase 5).",
+    "The observed single-run recall swings are therefore comparable to repeated-run stochastic spread; no recall change can be attributed to the Phase 7 graph changes from this sample. Graph quality rose and parse errors fell to 0."
+  ],
+  "heldOutSetIdentity": {
+    "testCount": 24,
+    "completionProbesPerRun": 24,
+    "runs": 3,
+    "sameHeldOutCollection": true,
+    "testSetDigest": "1c6f6a2bd66fb0a6fc7c5a8047c78efae1a56debd6b64bbf9f989a3d29bb0b67",
+    "note": "The raw digest embeds the current snapshot in graph_context prompts; the same 24-test suite is generated each run."
+  },
+  "validation": {
+    "runGraphEval": "node tools/run-graph-eval.mjs --repeats 3 exited 0",
+    "validator": "node tools/validate-graph-eval-evidence.mjs exited 0"
+  }
+}

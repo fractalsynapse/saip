@@ -386,7 +386,7 @@ export function extractCodeGraph(text: string, ext: string): StructureGraph {
     })
   }
   const includeExports = result.language === 'typescript' || result.language === 'javascript'
-  return { version: '3.0', id_scheme: 'stable-v3', structured_by: `code-structure-extractor@2.3.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links, ...(result.bindings.length ? { bindings: result.bindings } : {}), ...(result.variables.length ? { variables: result.variables } : {}), ...(result.comments.length ? { comments: result.comments } : {}), ...(includeExports ? { exports: structureExports } : {}), ...(structureMembers.length ? { members: structureMembers } : {}), ...(structureHeritage.length ? { heritage: structureHeritage } : {}) }
+  return { version: '3.0', id_scheme: 'stable-v3', structured_by: `code-structure-extractor@2.4.0 (${result.parser})`, ...(result.parser_version ? { parser_version: result.parser_version } : {}), ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}), nodes, edges, links, ...(result.bindings.length ? { bindings: result.bindings } : {}), ...(result.variables.length ? { variables: result.variables } : {}), ...(result.comments.length ? { comments: result.comments } : {}), ...(includeExports ? { exports: structureExports } : {}), ...(structureMembers.length ? { members: structureMembers } : {}), ...(structureHeritage.length ? { heritage: structureHeritage } : {}) }
 }
 
 /** Attach page, table, formula and paragraph nodes derived from the canonical processed Markdown. */

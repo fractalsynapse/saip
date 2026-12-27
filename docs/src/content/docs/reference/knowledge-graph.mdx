@@ -252,6 +252,27 @@ retained, 5 corrected targets, 2 correctly withheld identifier-missing, 250/250 
 sampled edges semantically correct, 24/26 cumulative gated recovery (6 recovered this phase), 0 new
 incorrect targets. The live comparison is against `snap:3d00867e8d31cc00` -> `snap:1dec759ffcc12696`.
 
+Phase 7 (#569) closes the final code-side gaps: callable interface/class property signatures get method
+symbols and receiver return types inferred from unannotated local function object returns resolve calls
+such as `q.drainAll`; interface overload signatures are one canonical member identity; inline
+`import('./store.ts').DomainLike` annotations resolve; and reserved-word `abstract` interface
+properties, shell-style JavaScript header comments and bash test redirections no longer produce
+`ast_syntax_error` diagnostics. The final rescore is
+`docs/reports/2026-12-27-graph-precision-phase7-semantic-rescore.json`: 245 correct retained, 0 incorrect
+retained, 250/250 currently published sampled edges semantically correct, **26/26 gated missed targets
+recovered (0 still missed, 0 incorrect resolutions)**, 52-edge baseline 46/46. Full evidence is in
+`docs/reports/2026-12-27-graph-precision-phase7-final-code-gaps.md`, with snapshot deltas against
+`snap:1dec759ffcc12696` -> `snap:8ae9d757f6add49b` in
+`docs/reports/2026-12-27-graph-precision-phase7-snapshot-deltas.json`.
+
+The semantic benchmark is an automated CI regression: `tools/score-graph-semantic-benchmark.mjs` accepts
+`--graph` and `--ci`, the committed labeled set is rescored against
+`inference/tests/fixtures/graph-semantic-regression.json.gz` on every CI build (`.github/workflows/ci.yml`
+and `inference/tests/graph-semantic-regression.test.ts`), and
+`tools/build-graph-semantic-regression-fixture.mjs` refreshes that projection after each unified-graph
+rebuild. `tools/run-graph-eval.mjs --repeats <n>` reports per-arm mean and spread for repeated live
+recall runs.
+
 The Phase 4 evidence and the 52-edge baseline rescore are in
 `docs/reports/2026-12-27-graph-precision-phase4-return-type-module-resolution.md`,
 `docs/reports/2026-12-27-graph-precision-phase4-labeled-edges.json`,
