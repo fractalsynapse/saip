@@ -194,6 +194,11 @@ provisioning/layout links drift.
   replay counts and per-document chunk counts. Graph headers are bounded (`graph_header_max_chars`,
   default 4000) and rows are hard-budgeted (`sequence_len × 4` chars) with truncation-risk counts,
   envelope/body ratios and missing-graph rows represented explicitly in dataset `data_quality`.
-- **Known data/training gaps** remain for the next increment: validation checkpoints/retention
-  probes and full behavior/preference retraining on the current corpus are not yet wired into the
-  live loop.
+- **Training controls and leg eligibility.** Knowledge runs plan a deterministic validation split
+  from trainable rows, select the best eval checkpoint with early-stopping patience, write
+  `training_evidence.json`, and persist checkpoint/validation/retention evidence in the job artifact,
+  dataset correlation and Trackio run/metrics/tables/artifacts. Behavior/preference exports compute
+  review coverage and rating distribution, enforce `min_rows`/`min_reviews` (engineer profile: 50/20)
+  and refuse stale seeded corpora with `leg_insufficient_rows` / `leg_insufficient_reviews`.
+- **Known data/training gaps** remain for the next increment: a live bounded engineer cycle with the
+  serving engine available so the profile gate is actually measured.

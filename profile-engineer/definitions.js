@@ -45,6 +45,8 @@ export default {
       benchmark: 'engineer-behavior-suite',
       params: {
         num_epochs: 2,
+        min_rows: 50,
+        min_reviews: 20,
         learning_rate: 0.000016,
         lora_r: 32,
         lora_alpha: 64,
@@ -59,6 +61,8 @@ export default {
       benchmark: 'engineer-preference-suite',
       params: {
         num_epochs: 1,
+        min_rows: 50,
+        min_reviews: 20,
         learning_rate: 0.000005,
         lora_r: 32,
         lora_alpha: 64,

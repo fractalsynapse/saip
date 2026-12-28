@@ -266,6 +266,10 @@ export interface RunCorrelation {
   test_set_digest?: string
   profile_version?: number
   gate_decision?: string
+  /** Phase 5 training-control evidence. */
+  checkpoint?: Record<string, unknown>
+  validation?: Record<string, unknown>
+  retention?: Record<string, unknown>
 }
 
 export type LearningJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'

@@ -98,7 +98,7 @@ export const PARAM_ALIASES: Readonly<Record<string, string>> = {
  * Additions here must be read by some SAIP code path AND excluded from the emitted config; a name in this
  * set that nothing reads is the exact defect the guard exists to catch.
  */
-const SAIP_STRATEGY_PARAMS = new Set(['chunk_chars', 'code_weight', 'boost_docs', 'include_improved_response', 'graph_context', 'graph_table_projection', 'warm_start', 'warm_start_parent', 'replay_fraction'])
+const SAIP_STRATEGY_PARAMS = new Set(['chunk_chars', 'code_weight', 'boost_docs', 'include_improved_response', 'graph_context', 'graph_table_projection', 'warm_start', 'warm_start_parent', 'replay_fraction', 'min_rows', 'min_reviews', 'validation_fraction', 'early_stopping_patience', 'graph_header_max_chars', 'max_chunks_per_document'])
 
 function assertKnownField(key: string, origin: string): void {
   if (SAIP_STRATEGY_PARAMS.has(key)) return
