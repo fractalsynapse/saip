@@ -381,10 +381,13 @@ reads 0 until its second increment). Perses reads its config and provisioning fr
 mounts; the compose runs it as root so a `git checkout` whose umask leaves those files at 0640/0750
 cannot crash-loop it (`permission denied`).
 
-Set `SAIP_OPTUNA=1` in `.env` and the learning loop draws its training parameters from a persisted
-**Optuna** study (ask at cycle start, tell with the measured fidelity at cycle end) instead of the
-fixed heuristic schedule; the study's SQLite file lives on the evals volume and survives restarts.
-`docker exec saip-evals python /usr/local/bin/saip-optuna.py best` prints the best draw so far.
+Set `SAIP_OPTUNA=1` in `.env` and the engineer profile orchestrator asks a persisted **Optuna**
+study for knowledge-cycle parameters before queueing a job, then tells the trial with the measured
+profile-gate aggregate (or `FAIL` when the gate is unmeasured); the study's SQLite file lives on the
+evals volume and survives restarts. Warm-started knowledge jobs use the `warm-start` space, which
+samples learning rate and code weight while preserving the accepted parent's rank/alpha and the
+16 GB sequence/step budget. `docker exec saip-evals python /usr/local/bin/saip-optuna.py best`
+prints the best draw so far.
 
 Capability and behavioral benchmarks (**lm-evaluation-harness**, **Inspect AI**) run in a dedicated
 `evals` compose service: the axolotl worker image carries neither package, and baking them into a

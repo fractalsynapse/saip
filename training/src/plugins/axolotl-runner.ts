@@ -23,6 +23,7 @@ import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@sai
 import { JobStore } from '../lib/job-store.js'
 import { jobTransitionHook, type MetricsLike } from '../lib/lifecycle-metrics.js'
 import { materializeConfig, resolveSequenceLen } from '../lib/axolotl-config.js'
+import { expectedAdapterShape, pinnedWarmStartParent, prepareWarmStart, requireAcceptedWarmStartParent, resolvePinnedWarmStartParent, WarmStartError, warmStartRequested } from '../lib/warm-start.js'
 import { redactSecrets } from '../lib/secret-scan.js'
 import { containerOutputPath, containerPath } from '../lib/workspace.js'
 import { runRetention } from '../lib/artifact-retention.js'
@@ -37,7 +38,7 @@ declare module 'cordis' {
   }
   interface Events {
     /** P6 done, P7 waiting: promotion (#198b) consumes this and nothing else. */
-    'learning/adapter-trained'(payload: { adapter: string; job_id: string; path: string }): void
+    'learning/adapter-trained'(payload: { adapter: string; job_id: string; path: string; parent?: string; optuna_trial?: number; optuna_study?: string }): void
   }
 }
 
@@ -367,7 +368,39 @@ export class AxolotlRunnerService extends Service {
 
     // running first, persisted before the worker is touched: a job whose process died mid-launch must
     // be visible as interrupted at next boot, not as queued-and-never-started.
-    const running = await this.store.transition(job.id, 'running') ?? job
+    let running = await this.store.transition(job.id, 'running') ?? job
+
+    // P1b warm-start lineage (#577): resolve the parent the serving profile gate accepted, validate
+    // its shape against this job, and stage its bytes where the worker can read them. This happens
+    // before dataset export so a missing/incompatible parent fails in seconds, not after a full rebuild.
+    let warmStart: Awaited<ReturnType<typeof prepareWarmStart>> | undefined
+    if (warmStartRequested(adapter, running)) {
+      try {
+        const pinned = pinnedWarmStartParent(adapter, running)
+        const parent = pinned
+          ? await resolvePinnedWarmStartParent({ storage: this.cfg.storage, legAdapter: adapter.name, id: pinned })
+          : await requireAcceptedWarmStartParent({
+              storage: this.cfg.storage,
+              adapters: this.cfg.adapters ?? [],
+              legAdapter: adapter.name,
+            })
+        warmStart = await prepareWarmStart({
+          storage: this.cfg.storage,
+          parent,
+          expected: expectedAdapterShape({ config: this.cfg.config, adapter, job: running }),
+          dataDir,
+          jobId: job.id,
+        })
+        const annotated = await this.store.annotate(job.id, { warm_start_parent: warmStart.parent.id })
+        if (annotated) running = annotated
+      } catch (e) {
+        const code = e instanceof WarmStartError ? e.code : 'warm_start_failed'
+        await this.store.transition(job.id, 'failed', {
+          error: { code, message: (e as Error).message },
+        }, this.redact(tail(e)))
+        return { jobId: job.id, status: 'failed' }
+      }
+    }
 
     // P2–P3 dataset
     let dataset
@@ -399,6 +432,7 @@ export class AxolotlRunnerService extends Service {
         // Only the trained buckets. The rejected sidecar exists in the export but must never appear
         // here: listing it would feed the model its own mistakes as the answer to imitate.
         datasets: dataset.files.filter((f) => f.role === 'target'),
+        ...(warmStart ? { warmStartLoraDir: warmStart.containerDir } : {}),
       })
     } catch (e) {
       const code = (e as { code?: string }).code ?? 'config_failed'
@@ -512,7 +546,12 @@ export class AxolotlRunnerService extends Service {
 
     const artifact = { prefix: outDir, base_model: adapter.base ?? '' }
     await this.store.transition(job.id, 'succeeded', { artifact }, `exit 0; artifact at ${outDir}`)
-    this.ctx.emit('learning/adapter-trained', { adapter: job.adapter, job_id: job.id, path: outDir })
+    this.ctx.emit('learning/adapter-trained', {
+      adapter: job.adapter, job_id: job.id, path: outDir,
+      ...(warmStart ? { parent: warmStart.parent.id } : {}),
+      ...(running.optuna_trial !== undefined ? { optuna_trial: running.optuna_trial } : {}),
+      ...(running.optuna_study ? { optuna_study: running.optuna_study } : {}),
+    })
     // Retention (#409) runs on completion, automatically — the disk-full incident's manual cleanup
     // is now a sweep. Best-effort by construction: maintenance is not a verdict, and a failure here
     // must never turn a succeeded job into a failed one. THIS job is inside the keep window; the

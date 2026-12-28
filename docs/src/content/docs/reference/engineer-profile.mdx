@@ -45,6 +45,8 @@ rather than silently dropping a leg or review target.
   The three rank-32 legs merge to rank 96, so both shipped serving profiles declare
   `max_lora_rank: 128`; composite compilation fails closed when the merged rank would exceed the
   serving ceiling.
+- **Incremental warm-start lineage**: the knowledge leg sets `warm_start: true`. Before a job starts, the runner resolves the knowledge adapter accepted by the **serving profile's latest committed gate decision** (never a higher staged leaf), stages its `adapter_config.json` and `adapter_model.safetensors` under the job workspace, validates base model, rank, alpha and target modules, and injects `lora_model_dir` into the generated Axolotl config. Missing or incompatible lineage fails with `warm_start_parent_missing` / `warm_start_parent_incompatible`; `warm_start: false` keeps the base-model fallback. An explicit `warm_start_parent` job override is available for controlled validation experiments.
+- **Trackio and Optuna in the cycle**: with `SAIP_TRACKIO_URL` and a write token set, every increment is reported to the self-hosted Trackio dashboard under the job id. With `SAIP_OPTUNA=1`, the profile orchestrator asks the persisted Optuna study before queueing a knowledge cycle and tells the trial with the measured profile-gate aggregate (or `FAIL` when unmeasured). The `warm-start` study space samples only learning rate and code weight so the accepted parent's rank/alpha and the 16 GB step/sequence budget stay compatible.
 - **Three held-out benchmark suites** attached to the legs: `engineer-knowledge-suite`
   (`knowledge-eval` over `engineer-knowledge-eval`), `engineer-behavior-suite` (`behavior-eval`
   over the held-out session/feedback collections) and `engineer-preference-suite`
@@ -122,11 +124,11 @@ collections:
   - name: engineer-sessions-eval
     kind: sessions
     evaluation: true
-    selector: { session_ids: [] }
+    selector: { session_ids: [sess-fact-041, sess-fact-042] }
   - name: engineer-feedback-eval
     kind: feedback
     evaluation: true
-    selector: { session_ids: [] }
+    selector: { session_ids: [sess-fact-041, sess-fact-042] }
 
 users:
   - id: "default"

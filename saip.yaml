@@ -193,18 +193,18 @@ collections:
   # profile gate can measure the behavior/preference suites.
   - name: engineer-sessions-eval
     kind: sessions
-    description: "Held-out sessions for behavior/preference suites; add explicit
-      held-out session_ids"
+    description: "Held-out sessions for behavior/preference suites; the two operator-eval
+      seed sessions carry the reviewed completions used by the shipped benchmark"
     evaluation: true
     selector:
-      session_ids: []
+      session_ids: [sess-fact-041, sess-fact-042]
   - name: engineer-feedback-eval
     kind: feedback
     description: "Held-out success/reaction reviews for behavior/preference suites;
-      add explicit held-out session_ids"
+      the operator-eval seed reviews on those sessions"
     evaluation: true
     selector:
-      session_ids: []
+      session_ids: [sess-fact-041, sess-fact-042]
 
 # User → model mapping (file-based for MVP). Profile runs select their leg adapters
 # explicitly; the legacy `adapters.training` mapping is not used by the shipped config.

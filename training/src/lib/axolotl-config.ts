@@ -44,6 +44,8 @@ export interface AxolotlConfigInput {
    * why the export partitions by reward magnitude instead of writing a single file.
    */
   datasets: DatasetFile[]
+  /** Container path of a staged parent adapter; emitted as `lora_model_dir` for a warm-start job. */
+  warmStartLoraDir?: string
 }
 
 export class AxolotlConfigError extends Error {
@@ -96,7 +98,7 @@ export const PARAM_ALIASES: Readonly<Record<string, string>> = {
  * Additions here must be read by some SAIP code path AND excluded from the emitted config; a name in this
  * set that nothing reads is the exact defect the guard exists to catch.
  */
-const SAIP_STRATEGY_PARAMS = new Set(['chunk_chars', 'code_weight', 'boost_docs', 'include_improved_response', 'graph_context', 'graph_table_projection'])
+const SAIP_STRATEGY_PARAMS = new Set(['chunk_chars', 'code_weight', 'boost_docs', 'include_improved_response', 'graph_context', 'graph_table_projection', 'warm_start', 'warm_start_parent'])
 
 function assertKnownField(key: string, origin: string): void {
   if (SAIP_STRATEGY_PARAMS.has(key)) return
@@ -366,6 +368,10 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
     ...(training.sequence_len !== undefined ? { sequence_len: training.sequence_len } : {}),
     ...(training.gradient_checkpointing !== undefined ? { gradient_checkpointing: training.gradient_checkpointing } : {}),
     ...(training.optimizer ? { optimizer: training.optimizer } : {}),
+    // Warm-start continuation (#577): the runner stages the accepted adapter from storage into
+    // this job's workspace and passes that container path. The SAIP-owned `warm_start` strategy
+    // parameter is consumed by the runner and never emitted; only Axolotl's own field lands here.
+    ...(input.warmStartLoraDir ? { lora_model_dir: input.warmStartLoraDir } : {}),
     // Key names are axolotl's, not the platform's. Verified against the installed schema
     // (`AxolotlInputConfig.model_fields`): axolotl knows `lora_r` / `lora_alpha` /
     // `lora_target_modules`, and silently IGNORES `r` and `target_modules`. That is not a cosmetic

@@ -16,9 +16,13 @@ lora_alpha is NOT sampled: the loop couples it at 2×lora_r. chunk_chars is not 
 (chunking strategy is decoupled per the operator's architecture decision).
 
 Subcommands:
-  ask   --study S --storage URL            → {"trial": N, "params": {...}} on stdout
+  ask   --study S --storage URL [--space full|warm-start] → {"trial": N, "params": {...}} on stdout
   tell  --study S --storage URL --trial N [--value V | --fail]
   best  --study S --storage URL            → best completed trial (operator introspection)
+
+`--space warm-start` is for continuing an accepted LoRA adapter: the parent's base, rank/alpha and
+target modules must stay compatible, and the 16 GB profile holds sequence_len/max_steps fixed, so
+only learning_rate and code_weight are sampled. `--space full` keeps the historical four-knob space.
 
 Exit non-zero with stderr detail on any failure; the loop treats ask failures as "keep the
 heuristic params" — observation never blocks training.
@@ -39,8 +43,13 @@ def make_study(study_name: str, storage: str):
     return study
 
 
-def search_space():
+def search_space(space: str = 'full'):
     from optuna.distributions import CategoricalDistribution, IntDistribution, LogUniformDistribution
+    if space == 'warm-start':
+        return {
+            'learning_rate': LogUniformDistribution(1.3e-5, 2.5e-5),
+            'code_weight': IntDistribution(1, 3),
+        }
     return {
         'learning_rate': LogUniformDistribution(1.3e-5, 2.5e-5),
         'num_epochs': IntDistribution(1, 3),
@@ -51,7 +60,7 @@ def search_space():
 
 def cmd_ask(args) -> int:
     study = make_study(args.study, args.storage)
-    trial = study.ask(search_space())
+    trial = study.ask(search_space(args.space))
     # ask(fixed_distributions) samples immediately; trial.params carries the draw.
     print(json.dumps({'trial': trial.number, 'params': trial.params}))
     return 0
@@ -86,6 +95,7 @@ def main() -> int:
     ap.add_argument('command', choices=['ask', 'tell', 'best'])
     ap.add_argument('--study', default='saip-ml-engineer')
     ap.add_argument('--storage', default='sqlite:////data/optuna-saip.db')
+    ap.add_argument('--space', choices=['full', 'warm-start'], default='full')
     ap.add_argument('--trial', type=int)
     ap.add_argument('--value', type=float)
     ap.add_argument('--fail', action='store_true')
