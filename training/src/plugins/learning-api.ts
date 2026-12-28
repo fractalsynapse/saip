@@ -32,6 +32,8 @@ import {
 } from '../lib/profile-orchestration.js'
 
 export interface LearningApiConfig {
+  /** Optional workflow observation hub; absent in unit callers. */
+  workflowMetrics?: { observe(observation: any): void | Promise<void> }
   /**
    * Where job records live. Required: a job that exists only in an HTTP response body cannot be
    * queried after the process that queued it is gone, which is the entire purpose of #197. The
@@ -167,6 +169,7 @@ export class LearningApiService extends Service {
   private authMiddleware?: MiddlewareHandler<any>
   private r2Sync?: LearningApiConfig['r2Sync']
   private metricsSink?: LearningApiConfig['metrics']
+  private workflowMetrics?: LearningApiConfig['workflowMetrics']
   private profileAutomationMinIntervalMs: number
   private mergeSvc?: { merge(plan: unknown): Promise<unknown>; available: boolean }
   private benchmark?: LearningApiConfig['benchmark']
@@ -201,6 +204,7 @@ export class LearningApiService extends Service {
     this.r2Sync = config.r2Sync
     this.suiteRunner = config.suiteRunner
     this.suites = config.suites
+    this.workflowMetrics = config.workflowMetrics
     this.optuna = config.optuna
     this.capacity = config.capacity
     this.metricsSink = config.metrics
@@ -218,6 +222,11 @@ export class LearningApiService extends Service {
         // gate can measure it (the queue-race failure of #579 leaked trial 2 this way).
         if (event.to === 'failed' && this.optuna && typeof event.record.optuna_trial === 'number') {
           void this.optuna.tell({ trial: event.record.optuna_trial, fidelity: null }).catch(() => undefined)
+          void this.workflowMetrics?.observe({
+            workflow: 'hyperparameter-tuning', stage: 'trial.failed', source: 'training', outcome: 'failed',
+            dimensions: { study: this.optuna.study, outcome: 'failed', state: 'fail' },
+            measures: { tells: 1, trials: 1, failures: 1 },
+          })
         }
       },
     })
@@ -916,6 +925,12 @@ export class LearningApiService extends Service {
             const base = { ...((adapter.training?.params ?? {}) as Record<string, unknown>), ...(override ?? {}) }
             const warmStart = base.warm_start === true
             const asked = await this.optuna.ask({ space: warmStart ? 'warm-start' : 'full' })
+            void this.workflowMetrics?.observe({
+              workflow: 'hyperparameter-tuning', stage: 'trial.asked', source: 'training',
+              outcome: asked ? 'succeeded' : 'failed',
+              dimensions: { study: this.optuna.study, space: warmStart ? 'warm-start' : 'full', outcome: asked ? 'succeeded' : 'failed' },
+              measures: { asks: 1, ...(asked ? { trials: 1 } : { failures: 1 }) },
+            })
             if (asked) {
               jobParams = mergeOptunaParams(base, asked)
               optunaTrial = { trial: asked.trial, study: this.optuna.study }
@@ -940,7 +955,14 @@ export class LearningApiService extends Service {
               job_status: enqueued.body?.status ?? 'queued',
             })
           } else {
-            if (optunaTrial && this.optuna) void this.optuna.tell({ trial: optunaTrial.trial, fidelity: null })
+            if (optunaTrial && this.optuna) {
+              void this.optuna.tell({ trial: optunaTrial.trial, fidelity: null })
+              void this.workflowMetrics?.observe({
+                workflow: 'hyperparameter-tuning', stage: 'trial.failed', source: 'training', outcome: 'failed',
+                dimensions: { study: this.optuna.study, outcome: 'failed', state: 'fail' },
+                measures: { tells: 1, trials: 1, failures: 1 },
+              })
+            }
             const error = enqueued.body?.error ?? { code: 'enqueue_failed', message: `status ${enqueued.status}` }
             const jobId = enqueued.body?.job?.id
             legs.push({

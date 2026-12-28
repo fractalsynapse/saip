@@ -1,6 +1,8 @@
 # Changelog — @saip/shared
 
 ## [Unreleased]
+### Added
+- **Workflow observation plugin and coverage guard (#581 Phase 2).** Added comprehensive descriptors across all declared workflows/capabilities, generic measure-to-descriptor emission, expanded bounded label allowlist, and a workflow/capability coverage guard test.
 - **Workflow metric plugin contracts and hub (#581).** Added `WorkflowMetricsService`, typed observations, descriptor/label allowlist validation, plugin isolation, observation ledger, reconcilers and health series; `RunCorrelation` joins jobs, datasets, cursors, graphs, Optuna and gates.
 ### Changed
 - **Phase 3 graph schema support (#555).** Added `table_row` and `table_cell` node types and optional citation candidates on graph links/diagnostic links; graph consumers include the new DocLang node types.
@@ -8,7 +10,6 @@
 - **Evaluation holdout exclusion for wide training scopes (#551).** `resolveScopes` now removes evaluation-collection member keys from wide `documents`/`sessions`/`feedback` and `library:` scopes, not only named training collections; empty-after-exclusion scopes fail instead of silently training.
 - **Member-call link marker (#549).** `KnowledgeGraphLink` retains the optional `member` marker used to distinguish member-access calls without a simple receiver path.
 - **Diagnostics-only unresolved links (#545).** Added diagnostic `source_node`, `char_range`, `resolution` and link location fields, pending-link `resolution`, and the `diagnosticLinkResolution` helper so consumers can read gated links without edges.
-### Added
 - **Graph freshness and bounded query helpers (#561).** Added durable freshness state (`markGraphFresh`, `markGraphStale`, `readGraphFreshness`, dependency-edge classification/invalidated-edge details) and bounded graph lookup/neighbor/subgraph helpers (`lookupGraphNode`, `expandGraphNeighbors`, `traverseGraphSubgraph`, `GraphQueryError`).
 - **Shared consumer table projection (#559).** Added `table-projection` exports (`TableProjection`, `CompactTableData`, `applyGraphTableProjection`) that reconstruct deterministic `table_row`/`table_cell` nodes and containment edges in memory from retained compact table data without mutating stored graphs.
 - **Sharded unified graph storage helpers (#525).** Added `readStoredKnowledgeGraph`, `writeStoredKnowledgeGraph` and incremental `unifiedGraphContentDigest` with backward-compatible small-graph JSON.
@@ -38,13 +39,10 @@
 - **Composition compiler for collections, strategies and profiles (#422).** `compileComposition()` validates collections (knowledge sources, saved selectors, evaluation hold-out), strategy-to-plugin scope coverage, profile leg count/base/weights, benchmark suites and review feedback collections, then compiles strategy definitions into leaf adapter definitions and profiles into composite adapters with `profile.benchmarkWeights` and `profile.benchmarkSuites`. `TrainingLinkage` gains `collections?: string[]`, `AdapterDefinition` gains optional `profile`, and `PromotionGate` recognizes `profile-benchmark`.
 - **Service-profile config reader with migration warnings (#422).** `readServiceProfileConfig()` accepts the canonical `serviceProfiles`/`serviceProfile` keys, recognises legacy hardware-shaped `profiles`/`profile` blocks, leaves model-profile-shaped data for the composition layer, and returns the deprecation messages the gateways and CLI surface.
 
-### Added
 - **`LearningJobStatus` gains `cancelled` (#355).** A queued job was immortal: two jobs deferred by a misconfigured VRAM gate were claimed and promoted hours later by the next gateway to boot, creating adapter versions nobody asked for. The new terminal status lets an operator stop a job; the claim loop's queued-only filters (`nextQueued` hint and confirmation read) exclude it by construction, pinned by tests including the stale-index case.
 
-### Added
 - **`profiles.<tier>.engine.enable_auto_tool_choice` and `.tool_call_parser` (#288).** The gateway has forwarded `tools` since #239, but nothing could make the engine understand them: `renderVllmArgs()` emitted no tool flags, so every `tool_choice: "auto"` request came back `502 "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set`. The consequence showed up in the first durable §D run — `tool_calls: 0, tool_results: 0`: the loop that is supposed to learn from tool-using experience had never produced a tool-using session. Both keys are required together; `renderVllmArgs` throws at composition time on a half-configured profile rather than booting an engine that silently drops tool calls, and it validates the parser against **the 51 names the pinned `vllm/vllm-openai:v0.31.0` advertises**, captured from the engine's own rejection output rather than recalled (my first hand-written list invented five names and missed real ones — the #199 failure this repo already documents). Verified live on this card: one `calculator` tool returned `tool_calls: 1 → {"expression": "127 * 43"}` with `finish_reason: tool_calls`.
 
-### Added
 - **`committed-secrets.ts` — a guard for the rule AGENTS.md states but nothing enforced** (#278). Scans tracked repository files against resolved credential **values** and reports `file: NAME`, never the value itself. Shape matching was measured first and rejected: over this tree it produced 28 matches, every one legitimate — AWS's reserved documentation key appears 18 times in tests and acceptance scripts, `manage-secrets.mdx` carries worked examples, and `ssh-keys.test.ts` holds a test keypair, so a regex guard would train people to mute it. A hermetic tier runs everywhere; a live tier (`COMMITTED_SCAN_ENV=<path to .env>`, deliberately **not** `SAIP_*`, which vitest's env isolation strips) compares against real credentials and is reported as skipped when absent. Calling it with nothing to compare throws: "no hits" must not read as "clean" when it means "nothing was checked".
 
 ### Fixed
@@ -61,13 +59,11 @@
 - `cli`: `config get`/`list` tests now pin `envPath`, because `envFilePath()` walks up from cwd and the repo's `.env` had begun supplying real values to fixture assertions (#138's rule was being honoured by three tests and silently missed by two).
 - `cli`: #255's multi-frame claim narrowed (#268) — an assertion that Node's whole-buffer decode truncates at frame 1 was removed (not reproducible on synthetic streams) and replaced with assertions that hold: multi-frame streams decode completely, and an undecodable frame is an **error rather than a short read**.
 
-### Added
 - `CompilePlan` in the shared types: the composite plan that `inference` produces and `training` executes now has one definition (#245). A contract spanning two packages cannot live in either one's internals — #233 shipped a manifest whose shape the reader and the writer each imagined independently.
 
 ### Fixed
 - `StorageProvider` could write bytes but only read text: `get` UTF-8-decodes, so a binary object (a promoted `.safetensors` adapter) could not round-trip and verification failed against bytes that had uploaded correctly. Added `getBytes`, implemented for `MemoryStorage`, `R2StorageProvider` and `NamespacedStorage`; `MemoryStorage` now stores bytes internally rather than decoding on write. The contract suite's "accepts bytes" case previously asserted only that `get` returned a string and so could not fail on lossy storage — it now requires byte equality through `getBytes` (#197).
 
-### Added
 - `AdapterIndex` now describes the promoted-lineage shape (`{ adapters: { name: { latest, versions } } }`) with `AdapterLineage` and `AdapterVersionEntry`; the `aliases` field is gone because `@latest` is derived (#198b).
 
 - `testing/namespaced.ts` (subpath `./testing`): `NamespacedStorage`, a prefix-scoped view over any provider — reads, deletes and listings translate in both directions, plus `clear()` for teardown. Written because the first draft of the live tier wrapped only `put()`, so every read addressed an un-namespaced key and the suite could not pass when enabled (#198).
@@ -82,7 +78,6 @@
 - `testing/fake-s3.ts` (subpath `./testing`): in-process S3 fake with an **independent** signature verifier, plus truncation/shuffle/fault hooks, so the contract suite can prove its own detectors fail. Shared by both gateways and the loop e2e rather than copied (#198).
 
 - `vitest.config.ts` loads the shared `tools/vitest/env-isolation.ts`, so this package's suite cannot pass by depending on an empty CI environment (#138)
-### Added
 - `SshConfig.port` (1–65535, optional) plus `sshConnectionArgs()` / `sshDestination()`, the single builders every SAIP→host connection uses (#98). Validation gained `invalid_ssh_port`, `unknown_host_key` and `unknown_ssh_key`, so a `hosts.yaml` key with no field behind it is an error instead of a silent no-op
 - `hosts.example.yaml` is now asserted to validate clean, which keeps the allowed-key lists in `validateHostRegistry` honest against the file users copy
 - *(nothing changed in `shared` for #156, recorded deliberately.)* The issue said the profile report's prose was assembled in `shared/src/profiles.ts`. It was not — `shared` returned data, and the string was built in `cli/src/commands/profiles.ts`. Checked by reading the file rather than editing the place the ticket named, because "fix what the issue says" and "fix what the code does" are different changes

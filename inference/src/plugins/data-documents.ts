@@ -177,6 +177,8 @@ export interface DataDocumentsConfig {
   knowledgeSources?: Record<string, KnowledgeSourceContribution>
   /** Extension chunkers registered by loaded packages (observable via `listChunkers`). */
   chunkers?: ChunkerContribution[]
+  /** Optional workflow observation hub; absent in unit callers and during early boot. */
+  workflowMetrics?: { observe(observation: any): void | Promise<void> }
   /** Observe-only metrics sink for sync/document-processing attempts and freshness. */
   metrics?: {
     counter(name: string, tags?: Record<string, string>, value?: number): void
@@ -2480,7 +2482,32 @@ export class DataDocumentsService extends Service {
   /** Rebuild one collection's linked graph index from current member structures and assets. */
   private async rebuildGraph(collection: string, index?: { documents: Record<string, DocIndexEntry> }): Promise<void> {
     const current = index ?? await this.readIndex()
-    await rebuildCollectionGraph(this.cfg.storage, collection, Object.values(current.documents) as GraphDocumentEntry[])
+    const started = Date.now()
+    try {
+      const graph = await rebuildCollectionGraph(this.cfg.storage, collection, Object.values(current.documents) as GraphDocumentEntry[])
+      const summary = graph.summary
+      const observe = (obj: Record<string, unknown>) => void this.cfg.workflowMetrics?.observe(obj)
+      observe({
+        workflow: 'knowledge-graph', stage: 'graph.rebuilt', source: 'inference', outcome: 'succeeded',
+        dimensions: { collection, status: 'succeeded' },
+        measures: { runs: 1, duration_seconds: Math.max(0, (Date.now() - started) / 1000), documents: summary.documents, unresolved_links: summary.unresolved_links },
+      })
+      observe({
+        workflow: 'knowledge-graph', stage: 'graph.links', source: 'inference', outcome: 'succeeded',
+        dimensions: { collection, status: 'unresolved' }, measures: { links: summary.unresolved_links },
+      })
+      observe({
+        workflow: 'knowledge-graph', stage: 'graph.links', source: 'inference', outcome: 'succeeded',
+        dimensions: { collection, status: 'external' }, measures: { links: summary.external_links },
+      })
+    } catch (error) {
+      void this.cfg.workflowMetrics?.observe({
+        workflow: 'knowledge-graph', stage: 'graph.rebuilt', source: 'inference', outcome: 'failed',
+        dimensions: { collection, status: 'failed' },
+        measures: { runs: 1, duration_seconds: Math.max(0, (Date.now() - started) / 1000) },
+      })
+      throw error
+    }
   }
 
   /** Public seam used by the HTTP route, CLI and jobs. */
@@ -2489,6 +2516,7 @@ export class DataDocumentsService extends Service {
     if (!collection) throw Object.assign(new Error(`unknown collection: ${name}`), { code: 'not_found' })
     if (this.syncing.has(name)) throw Object.assign(new Error(`sync already running for collection: ${name}`), { code: 'sync_in_progress' })
     this.syncing.add(name)
+    const syncStarted = Date.now()
     try {
       const before = await readCollectionInputSnapshot(this.cfg.storage, name)
       const batch: IngestionBatch = { index: await this.readIndex(), changed: new Map() }
@@ -2496,6 +2524,19 @@ export class DataDocumentsService extends Service {
       await this.finalizeCollectionMutation(name, batch, report, 'collection_sync')
       this.cfg.metrics?.counter('saip_collection_syncs_total', { collection: name, status: report.failed > 0 ? 'failed' : 'success' })
       this.cfg.metrics?.gauge('saip_collection_last_sync_timestamp_seconds', { collection: name }, Date.now() / 1000)
+      void this.cfg.workflowMetrics?.observe({
+        workflow: 'import', stage: 'collection.synced', source: 'inference',
+        outcome: report.failed > 0 ? 'failed' : 'succeeded',
+        dimensions: { provider: [...new Set((collection.sources ?? []).map((source: any) => source.type))].sort().join('+') || 'uploads', collection: name, status: report.failed > 0 ? 'failed' : 'succeeded' },
+        measures: {
+          runs: 1, documents: report.ingested, duplicates: report.duplicates, failures: report.failed,
+          duration_seconds: Math.max(0, (Date.now() - syncStarted) / 1000),
+        },
+      })
+      void this.cfg.workflowMetrics?.observe({
+        workflow: 'import', stage: 'collection.cursor', source: 'inference', outcome: 'succeeded',
+        dimensions: { provider: 'mixed', collection: name }, measures: { cursor_timestamp: Date.now() / 1000 },
+      })
       try {
         // #483: sync ends with a durable snapshot. An unchanged sync produces no new snapshot and no
         // dirty marker; a changed one marks the collection with the snapshot id for the orchestrator.
@@ -2514,6 +2555,11 @@ export class DataDocumentsService extends Service {
       return report
     } catch (error) {
       this.cfg.metrics?.counter('saip_collection_syncs_total', { collection: name, status: 'failed' })
+      void this.cfg.workflowMetrics?.observe({
+        workflow: 'import', stage: 'collection.synced', source: 'inference', outcome: 'failed',
+        dimensions: { provider: 'mixed', collection: name, status: 'failed' },
+        measures: { runs: 1, failures: 1, duration_seconds: Math.max(0, (Date.now() - syncStarted) / 1000) },
+      })
       throw error
     } finally {
       this.syncing.delete(name)

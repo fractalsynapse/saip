@@ -69,6 +69,11 @@ describe('completion probe (#376) — the shape a pretrain adapter answers', () 
       expect(c.body.prompt.length, 'prefix must be the section opening').toBeGreaterThan(0)
     }
     expect(result.meanFidelity).toBeGreaterThan(0.9)
+    expect(result.eligibleSamples).toBeGreaterThan(0)
+    expect(result.fidelityStdDev).toBeGreaterThanOrEqual(0)
+    expect(result.fidelityCi95.low).toBeLessThanOrEqual(result.meanFidelity)
+    expect(result.fidelityCi95.high).toBeGreaterThanOrEqual(result.meanFidelity)
+    expect(result.fidelityCi95.high).toBeLessThanOrEqual(1)
   })
 
   it('falls back to the chat route when the engine lacks /completions (404)', async () => {

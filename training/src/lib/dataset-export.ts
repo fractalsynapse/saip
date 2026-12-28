@@ -102,6 +102,8 @@ export interface DatasetExportResult {
   cursor?: KnowledgeCursor
   /** Cross-system correlation identity for this training cycle (#581 Phase 0). */
   correlation?: RunCorrelation
+  /** Strategy data-quality measures (chunk sizes, graph-envelope ratio, truncation risk) (#581 Phase 2). */
+  data_quality?: Record<string, unknown>
 }
 
 export interface DatasetExportOptions {
@@ -472,6 +474,11 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
     && typeof (strategyMetadata as Record<string, unknown>).cursor === 'object'
     ? (strategyMetadata as Record<string, unknown>).cursor as KnowledgeCursor
     : undefined
+  const dataQuality = strategyMetadata && typeof strategyMetadata === 'object'
+    && (strategyMetadata as Record<string, unknown>).data_quality
+    && typeof (strategyMetadata as Record<string, unknown>).data_quality === 'object'
+    ? (strategyMetadata as Record<string, unknown>).data_quality as Record<string, unknown>
+    : undefined
 
   // Buckets in fixed order: the hash must not depend on which ones happened to be populated first.
   for (const bucket of BUCKETS) {
@@ -562,6 +569,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
       ...(graphContext ? { graph_context: graphContext } : {}),
       ...(cursor ? { cursor } : {}),
       ...(correlation ? { correlation } : {}),
+      ...(dataQuality ? { data_quality: dataQuality } : {}),
       files,
       rejected_records: rejected.length,
       // Rows this layer removed and why (#255). Without it, an export that produced *fewer* rows than the
@@ -600,6 +608,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
     ...(graphContext ? { graph_context: graphContext } : {}),
     ...(cursor ? { cursor } : {}),
     correlation,
+    ...(dataQuality ? { data_quality: dataQuality } : {}),
     ...(skipped.length ? { skipped } : {}),
     ...(trimmed.length ? { truncated: trimmed } : {}),
     ...(isKto ? {

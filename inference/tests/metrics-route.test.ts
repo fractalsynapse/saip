@@ -51,7 +51,7 @@ describe('GET /metrics — inference gateway', () => {
     expect(res.headers.get('content-type')).toContain('text/plain')
     const body = await res.text()
     expect(body).toContain('saip_inference_test_emission{where="inference"} 1')
-    expect(body).toContain('saip_metrics_plugins_registered 1')
+    expect(body).toContain('saip_metrics_plugins_registered 2')
     expect(body).toContain('saip_metrics_descriptors_registered')
   })
 

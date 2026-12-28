@@ -229,6 +229,15 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     }
 
     const rows: StrategyRow[] = []
+    const sequenceLen = Number(job.params?.sequence_len ?? 2048)
+    const charBudget = Number.isFinite(sequenceLen) && sequenceLen > 0 ? sequenceLen * 4 : 8192
+    let envelopeChars = 0
+    let totalRowChars = 0
+    let truncationRiskRows = 0
+    let selectedChunkChars = 0
+    let selectedChunkCount = 0
+    let maxChunkChars = 0
+    const selectedDocIds = new Set<string>()
     const graphRows: Array<Record<string, unknown>> = []
     const graphRowKeys = new Set<string>()
     const usedNodeIds = new Set<string>()
@@ -259,6 +268,13 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
         }
         // Duplicate rows for weighted sampling (simple oversampling)
         const rowContent = context ? `${context.header}\n${c.content}` : c.content
+        selectedChunkCount++
+        selectedChunkChars += c.content.length
+        maxChunkChars = Math.max(maxChunkChars, c.content.length)
+        selectedDocIds.add(doc.id)
+        totalRowChars += rowContent.length * doc.sampleWeight
+        envelopeChars += Math.max(0, rowContent.length - c.content.length) * doc.sampleWeight
+        if (rowContent.length > charBudget) truncationRiskRows += doc.sampleWeight
         for (let w = 0; w < doc.sampleWeight; w++) {
           rows.push({
             role: 'assistant',
@@ -280,6 +296,32 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       for (const doc of prepared) emit(doc, doc.chunks.map((_, index) => index))
     }
 
+    const dataQuality = {
+      chunk_count: prepared.reduce((sum, doc) => sum + doc.chunks.length, 0),
+      selected_chunks: selectedChunkCount,
+      document_count: prepared.length,
+      selected_document_count: selectedDocIds.size,
+      chunk_chars: selectedChunkCount > 0 ? selectedChunkChars / selectedChunkCount : 0,
+      max_chunk_chars: maxChunkChars,
+      graph_envelope_ratio: totalRowChars > 0 ? envelopeChars / totalRowChars : 0,
+      truncation_risk: truncationRiskRows,
+      truncation_char_budget: charBudget,
+      rows: rows.length,
+      ...(cursorPlan ? {
+        new_row_coverage: cursorPlan.cursor.window.new_row_coverage,
+        replay_fraction: cursorPlan.cursor.window.replay_fraction,
+        selected_rows: cursorPlan.cursor.window.selected_rows,
+        new_rows: cursorPlan.cursor.window.new_rows,
+        replay_rows: cursorPlan.cursor.window.replay_rows,
+      } : {}),
+      documents: prepared.map((doc) => ({
+        id: doc.id,
+        chunks: doc.chunks.length,
+        chars: doc.chunks.reduce((sum, chunk) => sum + chunk.content.length, 0),
+        max_chunk_chars: doc.chunks.reduce((max, chunk) => Math.max(max, chunk.content.length), 0),
+      })),
+    }
+
     if (!rows.length) {
       // An empty dataset "succeeds" and un-learns behaviour (#252's lesson), and an empty document usually
       // means a processor returned nothing — a data fault to name, not a corpus to train on.
@@ -291,7 +333,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       this.ctx.logger?.warn?.(`${this.name}: skipped ${empty.length} empty document(s): ${empty.slice(0, 5).join(', ')}`)
     }
     if (!graphContextEnabled || !loadedGraph) {
-      return cursorPlan ? { rows, metadata: { cursor: cursorPlan.cursor } } : { rows }
+      return { rows, metadata: { data_quality: dataQuality, ...(cursorPlan ? { cursor: cursorPlan.cursor } : {}) } }
     }
     const documentIds = [...new Set(keys.map(docId))].sort()
     const available = chartAvailableIds(loadedGraph, documentIds)
@@ -317,6 +359,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
         unused: unusedCounts,
       },
       graph_rows: graphRowsSorted,
+      data_quality: dataQuality,
       ...(cursorPlan ? { cursor: cursorPlan.cursor } : {}),
     }
     return { rows, metadata }

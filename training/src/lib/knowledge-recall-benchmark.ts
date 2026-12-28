@@ -127,7 +127,13 @@ export interface RecallBenchmarkResult {
   completionProbeCount: number
   timestamp: string
   totalTests: number
+  /** Eligible sample count used for the aggregate and confidence interval (#581 Phase 2). */
+  eligibleSamples: number
   results: RecallTestResult[]
+  /** Standard deviation of fidelity across eligible tests. */
+  fidelityStdDev: number
+  /** 95% confidence interval for meanFidelity using the normal approximation. */
+  fidelityCi95: { low: number; high: number }
   /** Average fidelity across all tests. */
   meanFidelity: number
   /** Average token overlap. */
@@ -572,6 +578,16 @@ export async function runRecallBenchmark(
       section: tests.find((t) => t.id === r.testCaseId)?.sectionTitle,
     }))
 
+  const fidelityScores = results.map((r) => r.fidelityScore).filter((v) => Number.isFinite(v))
+  const fidelityMean = mean(fidelityScores)
+  const fidelityStdDev = fidelityScores.length > 1
+    ? Math.sqrt(fidelityScores.reduce((sum, value) => sum + (value - fidelityMean) ** 2, 0) / (fidelityScores.length - 1))
+    : 0
+  const standardError = fidelityScores.length > 0 ? fidelityStdDev / Math.sqrt(fidelityScores.length) : 0
+  const fidelityCi95 = {
+    low: Math.max(0, fidelityMean - 1.96 * standardError),
+    high: Math.min(1, fidelityMean + 1.96 * standardError),
+  }
   return {
     id: `recall-${Date.now().toString(36)}`,
     adapterId: config.adapterId,
@@ -579,6 +595,9 @@ export async function runRecallBenchmark(
     completionProbeCount: completionCount,
     timestamp: new Date().toISOString(),
     totalTests: results.length,
+    eligibleSamples: fidelityScores.length,
+    fidelityStdDev,
+    fidelityCi95,
     results,
     meanFidelity: mean(results.map((r) => r.fidelityScore)),
     meanTokenOverlap: mean(results.map((r) => r.tokenOverlap)),

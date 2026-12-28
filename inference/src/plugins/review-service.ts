@@ -50,6 +50,8 @@ export interface ReviewServiceConfig {
   collections?: CollectionDefinition[]
   /** Extension-provided prompt/schema/parser implementations keyed by review task name. */
   taskImplementations?: Record<string, ReviewTaskContribution>
+  /** Optional workflow observation hub; absent in unit callers and during early boot. */
+  workflowMetrics?: { observe(observation: any): void | Promise<void> }
   /** Observe-only metrics sink for completed/failed/pending reviews. */
   metrics?: {
     counter(name: string, tags?: Record<string, string>, value?: number): void
@@ -152,6 +154,10 @@ export class ReviewService extends Service {
     const failed = (await this.cfg.storage.list('reviews/failed/')).filter((key) => key.endsWith('.json'))
     this.cfg.metrics.gauge('saip_reviews_pending', {}, pending.length)
     this.cfg.metrics.gauge('saip_reviews_failed', {}, failed.length)
+    void this.cfg.workflowMetrics?.observe({
+      workflow: 'feedback-rating', stage: 'review.backlog', source: 'inference',
+      dimensions: { kind: 'pending' }, measures: { backlog: pending.length },
+    })
   }
 
   private warn(message: string): void {
@@ -419,6 +425,11 @@ export class ReviewService extends Service {
     try {
       await this.cfg.dataFeedback.storeModelReview(reviewInput)
       this.cfg.metrics?.counter('saip_review_outcomes_total', { kind: task.kind, status: 'complete' })
+      void this.cfg.workflowMetrics?.observe({
+        workflow: 'feedback-rating', stage: 'review.completed', source: 'inference', outcome: 'succeeded',
+        dimensions: { kind: task.kind, status: 'complete', source: 'model-review', rating_bucket: 'unknown' },
+        measures: { attempts: 1, records: 1 },
+      })
     } catch (error) {
       await this.writeFailed(id, sessionId, task, target, provenance, (error as Error).message, raw)
       return undefined
@@ -482,6 +493,10 @@ export class ReviewService extends Service {
     }
     await this.cfg.storage.put(`reviews/failed/${id}.json`, JSON.stringify(artifact, null, 2))
     this.cfg.metrics?.counter('saip_review_outcomes_total', { kind: task.kind, status: 'failed' })
+    void this.cfg.workflowMetrics?.observe({
+      workflow: 'feedback-rating', stage: 'review.failed', source: 'inference', outcome: 'failed',
+      dimensions: { kind: task.kind, status: 'failed' }, measures: { attempts: 1 },
+    })
     void this.emitReviewGauges().catch(() => undefined)
   }
 

@@ -271,6 +271,12 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // live gateway. Pure observation — default off, forwards every call unchanged.
   const storage = (opts.env ?? process.env).SAIP_STORAGE_TRACE === '1' ? traceStorage(rawStorage) : rawStorage
   await ctx.plugin(MetricsService, { provider: opts.monitoring ?? monitoringProviderFor(opts.env ?? process.env) })
+  const metricsEnv = opts.env ?? process.env
+  await ctx.plugin(WorkflowMetricsService, {
+    metrics: (ctx as any).metrics,
+    ...(metricsEnv.SAIP_METRICS_LEDGER === '1' ? { ledger: new ObservationLedger({ storage }) } : {}),
+  })
+  const workflowMetrics = (ctx as any).workflowMetrics
 
   process.stderr.write(`[saip-training] ${storageSummary(storage)}\n`)
 
@@ -301,6 +307,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // chain (hermetic-test rule), same as the runner's dataDir/outputDir below.
   await ctx.plugin(BenchmarkService, {
     storage,
+    workflowMetrics,
     inferenceUrl: (opts.env ?? process.env).SAIP_INFERENCE_URL ?? 'http://localhost:8711',
     engineUrl: (opts.env ?? process.env).SAIP_VLLM_URL,
     authToken: (opts.env ?? process.env).SAIP_GATEWAY_TOKEN,
@@ -401,14 +408,9 @@ export async function createApp(opts: CreateAppOptions = {}) {
       throw new Error(`invalid extension contribution: training target does not accept kind "${contribution.kind}" ("${contribution.name}")`)
     }
   }
-  const metricsEnv = opts.env ?? process.env
-  await ctx.plugin(WorkflowMetricsService, {
-    metrics: (ctx as any).metrics,
-    ...(metricsEnv.SAIP_METRICS_LEDGER === '1' ? { ledger: new ObservationLedger({ storage }) } : {}),
-  })
   await (ctx as any).workflowMetrics.installBuiltins(extensionMetricPlugins)
   if (Number(metricsEnv.SAIP_METRICS_RECONCILE_INTERVAL_MS) > 0) {
-    (ctx as any).workflowMetrics.startReconcilers(Number(metricsEnv.SAIP_METRICS_RECONCILE_INTERVAL_MS))
+    workflowMetrics.startReconcilers(Number(metricsEnv.SAIP_METRICS_RECONCILE_INTERVAL_MS))
   }
 
   const registryUsers = opts.users ?? fileConfig?.users ?? []
@@ -545,6 +547,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // explicitly opts in; the evals container owns the study and this gateway only asks/tells.
   const optunaAdvisor = opts.optuna ?? createOptunaAdvisor(opts.env ?? process.env)
   await ctx.plugin(LearningApiService, {
+    workflowMetrics,
     storage,
     adapters: registryAdapters,
     strategies: plugins,
@@ -610,6 +613,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // time-shared through `saip awake`/`saip sleep`, so a gateway that grabbed the GPU on boot would
   // fight the engine. An operator (or the hardware tier) calls runNext() when the card is theirs.
   await ctx.plugin(AxolotlRunnerService, {
+    workflowMetrics,
     storage,
     adapters: registryAdapters,
     // #417: the runner's own JobStore emits the running/succeeded/failed lifecycle transitions.
@@ -761,6 +765,7 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
         // Deliberately non-fatal to the loop — a broken composite must leave the leaf promoted and
         // visible in the log, because silence here is how #244's inert compiler stayed unnoticed.
         if (published && !targetIsComposite(registryAdapters, payload.adapter)) {
+          const compileStarted = Date.now()
           try {
             const res = await triggerCompositeRecompile({
               svc: (ctx as any).compositeMerge, storage, adapters: registryAdapters, promoted: payload.adapter,
@@ -789,12 +794,42 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
               },
               onProfileDecision: async ({ profile: profileName, decision }) => {
                 observeProfileDecision((ctx as any).metrics, { profile: profileName, decision })
+                const candidateAggregate = decision.candidate?.aggregate
+                const incumbentAggregate = decision.incumbent?.aggregate
+                const sampleCount = decision.candidate?.legs?.reduce((sum, leg) =>
+                  sum + (leg.perBenchmark?.reduce((n, bench) => n + (Array.isArray(bench.samples) ? bench.samples.length : 0), 0) ?? 0), 0)
+                void workflowMetrics?.observe({
+                  workflow: 'benchmarking', stage: 'profile.suite', source: 'training', outcome: decision.decision as any,
+                  dimensions: { profile: profileName, decision: decision.decision },
+                  measures: {
+                    decisions: 1,
+                    ...(typeof candidateAggregate === 'number' ? { score: candidateAggregate } : {}),
+                    ...(typeof candidateAggregate === 'number' && typeof incumbentAggregate === 'number' ? { score_delta: candidateAggregate - incumbentAggregate } : {}),
+                    ...(sampleCount !== undefined ? { samples: sampleCount } : {}),
+                  },
+                })
+                void workflowMetrics?.observe({
+                  workflow: 'compilation-promotion', stage: 'profile.decision', source: 'training', outcome: decision.decision as any,
+                  dimensions: { adapter: profileName, decision: decision.decision, gate: 'profile-benchmark' },
+                  measures: { decisions: 1 },
+                })
+                void workflowMetrics?.observe({
+                  workflow: 'hyperparameter-tuning', stage: 'trial.told', source: 'training',
+                  dimensions: { study: optunaAdvisor?.study ?? 'off', outcome: 'succeeded', state: decision.decision },
+                  measures: { tells: 1, trials: 1, ...(typeof candidateAggregate === 'number' ? { value: candidateAggregate } : {}) },
+                })
                 try {
                   await tellOptunaForProfileDecision({ advisor: optunaAdvisor, storage, decision })
                 } catch (e) {
                   process.stderr.write(`[saip-training] optuna tell failed (ignored): ${(e as Error).message}\n`)
                 }
               },
+            })
+            void workflowMetrics?.observe({
+              workflow: 'compilation-promotion', stage: 'composite.compiled', source: 'training',
+              outcome: res.failed.length ? 'failed' : 'succeeded',
+              dimensions: { profile: payload.adapter, outcome: res.failed.length ? 'failed' : 'succeeded', merge: 'weighted_linear' },
+              measures: { compiles: 1, duration_seconds: Math.max(0, (Date.now() - compileStarted) / 1000) },
             })
             if (res.failed.length) {
               process.stderr.write(
@@ -803,6 +838,11 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
               )
             }
           } catch (e) {
+            void workflowMetrics?.observe({
+              workflow: 'compilation-promotion', stage: 'composite.compiled', source: 'training',
+              outcome: 'failed', dimensions: { profile: payload.adapter, outcome: 'failed' },
+              measures: { compiles: 1, duration_seconds: Math.max(0, (Date.now() - compileStarted) / 1000) },
+            })
             process.stderr.write(`[saip-training] WARNING: composite recompile errored: ${(e as Error).message}\n`)
           }
         }
