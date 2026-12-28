@@ -39,6 +39,8 @@ import {
 
 export interface BenchmarkServiceConfig {
   storage: StorageProvider
+  /** Optional workflow observation hub; service is constructed before/without one in unit callers. */
+  workflowMetrics?: { observe(observation: any): void | Promise<void> }
   /** Inference gateway URL for running benchmark queries. */
   inferenceUrl?: string
   /**
@@ -77,6 +79,7 @@ export class BenchmarkService extends Service {
   private readonly autoBenchmark: boolean
   private readonly maxTestsPerDoc: number
   private readonly sampleSize: number
+  private readonly workflowMetrics?: { observe(observation: any): void | Promise<void> }
 
   constructor(ctx: any, config: BenchmarkServiceConfig) {
     super(ctx, 'benchmarkService')
@@ -87,6 +90,7 @@ export class BenchmarkService extends Service {
     this.autoBenchmark = config.autoBenchmark ?? false
     this.maxTestsPerDoc = config.maxTestsPerDoc ?? 2
     this.sampleSize = config.sampleSize ?? 30
+    this.workflowMetrics = config.workflowMetrics
   }
 
   /**
@@ -94,6 +98,7 @@ export class BenchmarkService extends Service {
    * Generates test cases from the knowledge store, queries the model, scores results.
    */
   async runRecallBenchmark(adapterId: string, options?: { sampleSize?: number; maxTestsPerDoc?: number; maxTokens?: number; version?: number; documents?: string[]; representation?: 'auto' | 'doclang' | 'processed'; variants?: RecallVariant[]; graphCollections?: string[]; heldOutCollections?: string[] }): Promise<RecallBenchmarkResult> {
+    const startedAt = Date.now()
     const sampleSize = options?.sampleSize ?? this.sampleSize
     const maxTestsPerDoc = options?.maxTestsPerDoc ?? this.maxTestsPerDoc
 
@@ -166,6 +171,14 @@ export class BenchmarkService extends Service {
 
     // Store result in R2
     await this.storeResult(result)
+    void this.workflowMetrics?.observe({
+      workflow: 'benchmarking', stage: 'recall.completed', source: 'training', outcome: 'succeeded',
+      dimensions: { adapter: adapterId, suite: 'knowledge-recall', provider: 'recall-benchmark', leg: 'knowledge' },
+      measures: {
+        suites: 1, score: result.meanFidelity, samples: result.eligibleSamples, variance: result.fidelityStdDev ** 2,
+        duration_seconds: Math.max(0, (Date.now() - startedAt) / 1000),
+      },
+    })
 
     // Emit event
     this.ctx.emit('benchmark/completed', {

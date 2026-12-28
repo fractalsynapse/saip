@@ -53,7 +53,7 @@ export const ALLOWED_DIMENSION_KEYS = new Set([
   'workflow', 'stage', 'outcome', 'source', 'profile', 'leg', 'adapter', 'strategy',
   'provider', 'format', 'collection', 'decision', 'reason', 'role', 'kind', 'gate', 'model',
   'study', 'space', 'state', 'side', 'verdict', 'status', 'method', 'route', 'category',
-  'variant', 'chunker', 'subject', 'unit', 'plugin',
+  'variant', 'chunker', 'subject', 'unit', 'plugin', 'suite', 'processor', 'rating_bucket', 'direction', 'merge', 'metric',
 ])
 
 /** Label keys that would create unbounded cardinality if used on a Prometheus series. */
@@ -73,6 +73,10 @@ export interface MetricDescriptor {
   labels?: readonly string[]
   buckets?: readonly number[]
   stability?: 'experimental' | 'stable'
+  /** Observation measure key that automatically feeds this descriptor (Phase 2). */
+  measure?: string
+  /** Capability names from WORKFLOW_CAPABILITIES covered by this descriptor (coverage guard). */
+  capabilities?: readonly string[]
 }
 
 export interface WorkflowObservation {

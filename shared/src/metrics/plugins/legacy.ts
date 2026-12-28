@@ -7,6 +7,7 @@
  * visible to validation, extension tooling and dashboard coverage.
  */
 import type { MetricDescriptor, WorkflowMetricPlugin } from '../contracts.js'
+import { workflowObservationsPlugin } from './workflows.js'
 
 /** Training durations run in minutes/hours; mirrors lifecycle-metrics JOB_DURATION_BUCKETS. */
 export const JOB_DURATION_BUCKETS = [1, 5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600] as const
@@ -40,13 +41,13 @@ export const LEGACY_METRIC_DESCRIPTORS: readonly MetricDescriptor[] = [
 
 /** Health series emitted by the kernel itself. */
 export const HEALTH_METRIC_DESCRIPTORS: readonly MetricDescriptor[] = [
-  { name: 'saip_metrics_plugin_errors_total', kind: 'counter', workflow: 'metrics-health', labels: ['plugin', 'reason'], description: 'Metric plugin installation/handler/reconciler failures.' },
-  { name: 'saip_metrics_observations_total', kind: 'counter', workflow: 'metrics-health', labels: ['workflow', 'plugin'], description: 'Workflow observations dispatched to a metric plugin.' },
-  { name: 'saip_metrics_invalid_observations_total', kind: 'counter', workflow: 'metrics-health', labels: ['workflow', 'reason'], description: 'Workflow observations rejected by contract validation.' },
-  { name: 'saip_metrics_ledger_errors_total', kind: 'counter', workflow: 'metrics-health', labels: ['reason'], description: 'Durable observation ledger write failures.' },
-  { name: 'saip_metrics_reconcile_runs_total', kind: 'counter', workflow: 'metrics-health', labels: ['plugin', 'status'], description: 'Reconciler runs by plugin and outcome.' },
-  { name: 'saip_metrics_plugins_registered', kind: 'gauge', workflow: 'metrics-health', description: 'Number of registered workflow metric plugins.' },
-  { name: 'saip_metrics_descriptors_registered', kind: 'gauge', workflow: 'metrics-health', description: 'Number of registered metric descriptors.' },
+  { name: 'saip_metrics_plugin_errors_total', kind: 'counter', workflow: 'metrics-health', labels: ['plugin', 'reason'], description: 'Metric plugin installation/handler/reconciler failures.', capabilities: ['plugin-error'] },
+  { name: 'saip_metrics_observations_total', kind: 'counter', workflow: 'metrics-health', labels: ['workflow', 'plugin'], description: 'Workflow observations dispatched to a metric plugin.', capabilities: ['scrape'] },
+  { name: 'saip_metrics_invalid_observations_total', kind: 'counter', workflow: 'metrics-health', labels: ['workflow', 'reason'], description: 'Workflow observations rejected by contract validation.', capabilities: ['plugin-error'] },
+  { name: 'saip_metrics_ledger_errors_total', kind: 'counter', workflow: 'metrics-health', labels: ['reason'], description: 'Durable observation ledger write failures.', capabilities: ['ledger-lag'] },
+  { name: 'saip_metrics_reconcile_runs_total', kind: 'counter', workflow: 'metrics-health', labels: ['plugin', 'status'], description: 'Reconciler runs by plugin and outcome.', capabilities: ['reconciliation'] },
+  { name: 'saip_metrics_plugins_registered', kind: 'gauge', workflow: 'metrics-health', description: 'Number of registered workflow metric plugins.', capabilities: ['scrape'] },
+  { name: 'saip_metrics_descriptors_registered', kind: 'gauge', workflow: 'metrics-health', description: 'Number of registered metric descriptors.', capabilities: ['scrape'] },
 ]
 
 export const legacyMetricsPlugin: WorkflowMetricPlugin = {
@@ -60,4 +61,4 @@ export const legacyMetricsPlugin: WorkflowMetricPlugin = {
   install() { /* descriptors only: existing MetricsService emitters preserve the series names */ },
 }
 
-export const BUILTIN_METRIC_PLUGINS: readonly WorkflowMetricPlugin[] = [legacyMetricsPlugin]
+export const BUILTIN_METRIC_PLUGINS: readonly WorkflowMetricPlugin[] = [legacyMetricsPlugin, workflowObservationsPlugin]

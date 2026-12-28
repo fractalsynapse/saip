@@ -86,3 +86,32 @@ The pre-Phase-2 series (`saip_learning_jobs_total`, Docling, HTTP, collection sy
 metrics) retain their names and labels so existing Perses panels keep working. They are represented in
 the built-in descriptor catalog; Phase 2 migrates their emission sites onto typed observations, and
 the coverage guard requires every declared workflow to have descriptors and dashboards.
+
+## Phase 2 instrumentation and quality measures
+
+Every declared workflow now has a built-in descriptor set with explicit capability coverage and an
+observation emission site:
+
+- Data submission/import/parsing: gateway document events, collection sync reports and document
+  processing emit submissions, bytes/records, sync runs/imports/failures/cursors, parse jobs,
+  conversions, fallbacks, materialization/freshness.
+- Knowledge graph and chunking/linking: graph rebuilds emit ingest runs, duration, documents, link
+  resolutions, unresolved links and stale collections. Knowledge exports now persist
+  `data_quality` in the dataset manifest: graph-envelope ratio, truncation-risk row count against a
+  conservative sequence character budget, per-document chunk counts/character sizes, chunk count and
+  mean/max chunk characters, plus cursor `new_row_coverage` / `replay_fraction` / selected counts.
+- Dataset preparation/training: export observations carry row counts, cursor window, skipped rows,
+  duration and graph-context coverage; training lifecycle emits jobs/duration/outcome. Behavior and
+  preference datasets persist their row counts through the existing manifest `records` field.
+- Hyperparameter tuning/benchmarking/gates: Optuna ask/tell/failure observations, recall benchmark
+  runs emit suite/score/sample/variance/duration, and recall records persist `eligibleSamples`,
+  `fidelityStdDev` and `fidelityCi95`. Profile gate decisions emit suite/score/delta/sample and
+  promotion decision observations; composite compiles emit duration/outcome.
+- Inference/sessions/feedback: chat, sessions, feedback records, review attempts/backlog and adapter
+  events are observed; metrics kernel health stays on `saip_metrics_*`.
+- CLI commands that boot the inference gateway or call its HTTP routes inherit these observations
+  (for example `saip import`, `saip benchmark`, `saip collections`).
+
+The coverage guard (`shared/tests/workflow-coverage.test.ts`) fails when a declared workflow or
+capability lacks a plugin descriptor, when a non-kernel workflow has no emission site in
+`inference/src`, `training/src` or `cli/src`, or when the hub catalog misses a built-in descriptor.

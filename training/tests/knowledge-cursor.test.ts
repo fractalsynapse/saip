@@ -214,6 +214,16 @@ describe('knowledge data cursor (#579)', () => {
     const manifest = JSON.parse((await storage.get(exported.key))!)
     expect(manifest.cursor.window.selected_rows).toBe(1)
     expect(manifest.cursor.window.row_budget).toBe(1)
+    expect(manifest.data_quality).toMatchObject({
+      chunk_count: 14, selected_chunks: 1, document_count: 2,
+      new_row_coverage: cursor?.window.new_row_coverage,
+      replay_fraction: cursor?.window.replay_fraction,
+    })
+    expect(manifest.data_quality.graph_envelope_ratio).toBeGreaterThanOrEqual(0)
+    expect(manifest.data_quality.documents).toHaveLength(2)
+    expect(manifest.data_quality.documents.reduce((sum: number, doc: any) => sum + doc.chunks, 0)).toBe(14)
+    expect(manifest.data_quality.documents.every((doc: any) => doc.chars > 0 && doc.max_chunk_chars > 0)).toBe(true)
+    expect(exported.data_quality?.selected_chunks).toBe(1)
     expect(exported.correlation?.job_id).toBe('train-cursor-1')
     expect(manifest.correlation?.cursor_collection_digest).toBe(cursor?.collection_digest)
     expect(manifest.correlation?.dataset_sha256).toBe(exported.sha256)

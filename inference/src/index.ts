@@ -252,8 +252,9 @@ export async function createApp(opts: CreateAppOptions = {}) {
     ...(metricsEnv.SAIP_METRICS_LEDGER === '1' ? { ledger: new ObservationLedger({ storage }) } : {}),
   })
   await (ctx as any).workflowMetrics.installBuiltins(inferenceContributions.metricPlugins)
+  const workflowMetrics = (ctx as any).workflowMetrics
   if (Number(metricsEnv.SAIP_METRICS_RECONCILE_INTERVAL_MS) > 0) {
-    (ctx as any).workflowMetrics.startReconcilers(Number(metricsEnv.SAIP_METRICS_RECONCILE_INTERVAL_MS))
+    workflowMetrics.startReconcilers(Number(metricsEnv.SAIP_METRICS_RECONCILE_INTERVAL_MS))
   }
   // The compiler was previously installed with no arguments at all, which made it inert: its defaults are
   // an empty adapter list and a version source that answers `undefined`, so `plan()` returned
@@ -315,6 +316,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     knowledgeSources: inferenceContributions.knowledgeSources,
     chunkers: Object.values(inferenceContributions.chunkers),
     metrics: (ctx as any).metrics,
+    workflowMetrics,
     env: opts.env ?? process.env,
   })
   // Library manifests are materialized during construction; serving a chat before they exist would
@@ -346,13 +348,41 @@ export async function createApp(opts: CreateAppOptions = {}) {
     taskImplementations: inferenceContributions.reviewTasks,
     collections,
     metrics: (ctx as any).metrics,
+    workflowMetrics,
   })
 
   // Monitoring bridge: map domain events → metrics. Observe-only; never affects
   // request handling (MetricsService already swallows sink errors).
   const metrics = (ctx as any).metrics
-  ctx.on('chat/request', () => metrics.counter('saip_chat_requests_total'))
-  ctx.on('session/complete', () => metrics.counter('saip_sessions_collected_total'))
+  ctx.on('chat/request', (evt: { adapter?: string }) => {
+    metrics.counter('saip_chat_requests_total')
+    void workflowMetrics?.observe({
+      workflow: 'inference-composite', stage: 'chat.request', source: 'inference', outcome: 'succeeded',
+      dimensions: { profile: String(evt?.adapter ?? 'unknown'), adapter: String(evt?.adapter ?? 'unknown'), route: 'chat', outcome: 'succeeded' },
+      measures: { requests: 1 },
+    })
+  })
+  ctx.on('session/complete', () => {
+    metrics.counter('saip_sessions_collected_total')
+    void workflowMetrics?.observe({
+      workflow: 'session-processing', stage: 'session.collected', source: 'inference', outcome: 'succeeded',
+      dimensions: { source: 'inference', outcome: 'succeeded' }, measures: { sessions: 1 },
+    })
+  })
+  ctx.on('document/uploaded', (evt: { source?: string; source_type?: string }) => {
+    void workflowMetrics?.observe({
+      workflow: 'data-submission', stage: 'document.submitted', source: 'inference', outcome: 'succeeded',
+      dimensions: { kind: 'document', outcome: 'succeeded', format: evt?.source_type ?? 'document' },
+      measures: { submissions: 1 },
+    })
+  })
+  ctx.on('document/processed', (evt: { processed_by?: string }) => {
+    void workflowMetrics?.observe({
+      workflow: 'parsing-collections', stage: 'document.processed', source: 'inference', outcome: 'succeeded',
+      dimensions: { format: 'document', processor: evt?.processed_by ?? 'unknown', status: 'succeeded' },
+      measures: { jobs: 1, conversions: 1 },
+    })
+  })
   // Deterministic collections whose membership is not materialized by the document service:
   // sessions and feedback. Knowledge document changes write their snapshot/dirty marker in
   // data-documents.writeCollectionManifest (which knows the affected collection(s)).
@@ -362,6 +392,23 @@ export async function createApp(opts: CreateAppOptions = {}) {
   }
   ctx.on('data/stored', (evt: { kind: string; id?: string; review?: boolean }) => {
     metrics.counter('saip_data_stored_total', { kind: evt.kind })
+    if (evt.kind === 'document') {
+      void workflowMetrics?.observe({
+        workflow: 'data-submission', stage: 'document.stored', source: 'inference', outcome: 'succeeded',
+        dimensions: { kind: 'document', outcome: 'succeeded', format: 'document' }, measures: { records: 1 },
+      })
+    } else if (evt.kind === 'session') {
+      void workflowMetrics?.observe({
+        workflow: 'session-processing', stage: 'session.stored', source: 'inference', outcome: 'succeeded',
+        dimensions: { source: 'inference', outcome: 'succeeded' }, measures: { sessions: 1 },
+      })
+    } else if (evt.kind === 'feedback') {
+      void workflowMetrics?.observe({
+        workflow: 'feedback-rating', stage: 'feedback.stored', source: 'inference', outcome: 'succeeded',
+        dimensions: { source: evt.review ? 'model-review' : 'human', kind: evt.review ? 'review' : 'human', rating_bucket: 'unknown' },
+        measures: { records: 1 },
+      })
+    }
     // #483: a model-review feedback record is marked dirty once by ReviewService when its whole
     // review batch completes; marking per record would wake the orchestrator mid-batch.
     if (evt.kind === 'feedback' && evt.review === true) return

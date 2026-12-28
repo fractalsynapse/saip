@@ -121,4 +121,17 @@ describe('workflow metric plugin kernel (#581)', () => {
     const rows = await ledger.read(keys[0])
     expect(rows.map((r) => r.stage)).toEqual(['first', 'second'])
   })
+
+  it('built-in workflow descriptors emit from observation measures with bounded labels', async () => {
+    const { hub, metrics } = await boot()
+    await hub.installBuiltins()
+    await hub.observe({
+      workflow: 'training', stage: 'job.completed', source: 'training', outcome: 'succeeded',
+      dimensions: { strategy: 'knowledge_embedding', state: 'completed' },
+      measures: { jobs: 1, duration_seconds: 2.5 },
+    })
+    const exposition = metrics.exposition()
+    expect(exposition).toContain('saip_training_jobs_total{state="completed",strategy="knowledge_embedding"} 1')
+    expect(exposition).toContain('saip_training_duration_seconds_count{outcome="succeeded",strategy="knowledge_embedding"} 1')
+  })
 })

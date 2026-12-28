@@ -47,6 +47,8 @@ export interface RunResult { code: number; stdout: string; stderr: string }
 export type RunCommand = (command: string, args: string[], opts: { env?: Record<string, string> }) => Promise<RunResult>
 
 export interface AxolotlRunnerConfig {
+  /** Optional workflow observation hub; absent in unit callers. */
+  workflowMetrics?: { observe(observation: any): void | Promise<void> }
   /**
    * Values this deployment treats as credentials (resolved from `SCANNED_SECRET_NAMES`). Every recorded
    * worker log tail passes through `redactSecrets` with these before it reaches the job record (#258).
@@ -348,8 +350,15 @@ export class AxolotlRunnerService extends Service {
       }
 
       this.busy = true
+      const started = Date.now()
       try {
-        return await this.execute(next)
+        const result = await this.execute(next)
+        void this.cfg.workflowMetrics?.observe({
+          workflow: 'training', stage: 'job.completed', source: 'training', outcome: result.status,
+          dimensions: { strategy: next.strategy, state: result.status },
+          measures: { jobs: 1, duration_seconds: Math.max(0, (Date.now() - started) / 1000) },
+        })
+        return result
       } finally {
         this.busy = false
       }
@@ -405,6 +414,7 @@ export class AxolotlRunnerService extends Service {
 
     // P2–P3 dataset
     let dataset
+    const exportStarted = Date.now()
     try {
       dataset = await exportDataset({
         job: running, storage: this.cfg.storage, strategies: this.strategies, mirrorDir: dataDir,
@@ -422,6 +432,61 @@ export class AxolotlRunnerService extends Service {
         : /no strategy plugin/.test((e as Error).message) ? 'unknown_strategy' : 'no_dataset_rows'
       await this.store.transition(job.id, 'failed', { error: { code, message: (e as Error).message } }, this.redact(tail(e)))
       return { jobId: job.id, status: 'failed' }
+    }
+
+    // #581 Phase 2: export and graph-context observations (aggregate only; corpus detail stays in manifests).
+    {
+      const exportDuration = Math.max(0, (Date.now() - exportStarted) / 1000)
+      const cursorWindow = dataset.cursor?.window
+      const dataQuality = (dataset as { data_quality?: Record<string, unknown> }).data_quality ?? {}
+      void this.cfg.workflowMetrics?.observe({
+        workflow: 'dataset-preparation', stage: 'dataset.exported', source: 'training', outcome: 'succeeded',
+        dimensions: { strategy: running.strategy, profile: running.profile, role: 'window', reason: 'pre_export' },
+        measures: {
+          exports: 1,
+          rows: dataset.records,
+          duration_seconds: exportDuration,
+          ...(dataset.skipped?.length ? { skipped_rows: dataset.skipped.length } : {}),
+          ...(typeof dataQuality.new_row_coverage === 'number' ? { new_row_coverage: dataQuality.new_row_coverage } : {}),
+          ...(typeof dataQuality.replay_fraction === 'number' ? { replay_fraction: dataQuality.replay_fraction } : {}),
+          ...(cursorWindow ? { selected_rows: cursorWindow.selected_rows } : {}),
+        },
+      })
+      if (cursorWindow) {
+        void this.cfg.workflowMetrics?.observe({
+          workflow: 'dataset-preparation', stage: 'dataset.cursor', source: 'training', outcome: 'succeeded',
+          dimensions: { strategy: running.strategy, profile: running.profile, kind: 'selected' },
+          measures: { selected_rows: cursorWindow.selected_rows, new_row_coverage: cursorWindow.new_row_coverage, replay_fraction: cursorWindow.replay_fraction },
+        })
+      }
+      const graph = dataset.graph_context as Record<string, any> | undefined
+      const coverage = graph?.coverage ?? {}
+      const graphCollection = (running.collections ?? []).join('+') || 'none'
+      if (typeof coverage.documents_requested === 'number') {
+        for (const [state, value] of [
+          ['requested', coverage.documents_requested],
+          ['covered', coverage.documents_covered ?? 0],
+          ['missing', coverage.documents_missing ?? 0],
+        ] as Array<[string, number]>) {
+          void this.cfg.workflowMetrics?.observe({
+            workflow: 'knowledge-graph', stage: 'graph.context', source: 'training', outcome: 'succeeded',
+            dimensions: { collection: graphCollection, state },
+            measures: { documents: value, ...(state === 'requested' ? { unresolved_links: coverage.unresolved_links ?? 0 } : {}) },
+          })
+        }
+      }
+      if (typeof dataQuality.graph_envelope_ratio === 'number') {
+        void this.cfg.workflowMetrics?.observe({
+          workflow: 'chunking-linking', stage: 'dataset.chunks', source: 'training', outcome: 'succeeded',
+          dimensions: { strategy: running.strategy, format: 'mixed', chunker: 'strategy-default', reason: 'char_budget' },
+          measures: {
+            graph_envelope_ratio: dataQuality.graph_envelope_ratio,
+            ...(typeof dataQuality.chunk_chars === 'number' ? { chunk_chars: dataQuality.chunk_chars } : {}),
+            ...(typeof dataQuality.truncation_risk === 'number' ? { truncation_risk: dataQuality.truncation_risk } : {}),
+            ...(typeof dataQuality.chunk_count === 'number' ? { chunks: dataQuality.chunk_count, documents: dataQuality.document_count } : {}),
+          },
+        })
+      }
     }
 
     // P4 config
