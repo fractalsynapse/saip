@@ -1,3 +1,4 @@
+import { MINIMUM_BENCHMARK_SAMPLES, type BenchmarkTrack } from './benchmark-tracks.js'
 /**
  * Held-out engineer leg benchmark providers (#422).
  *
@@ -245,14 +246,56 @@ export function createKnowledgeEvalProvider(deps: EngineerEvalDeps): BenchmarkPr
       }
       if (members.length === 0) throw new Error(`knowledge-eval: evaluation collection "${name}" has no members`)
       if (!deps.runRecall) throw new Error('knowledge-eval: recall evaluator is not installed')
-      const sample = await deps.runRecall(target, params, members)
+      const requestedTracks = Array.isArray(params.tracks) ? params.tracks.map(String) : [String(params.track ?? 'holdout')]
+      const tracks = [...new Set(requestedTracks.filter((track): track is BenchmarkTrack => ['holdout', 'grounded', 'abstention'].includes(track)))]
+      if (!tracks.length) throw new Error('knowledge-eval: no valid benchmark track requested (holdout, grounded, abstention)')
+      const minSamples = Number(params.min_samples ?? params.minSamples ?? 0)
+      if (tracks.length === 1 && tracks[0] === 'holdout') {
+        const sample = await deps.runRecall(target, { ...params, track: 'holdout' }, members)
+        const samples = Number(sample.components?.samples ?? 0)
+        const minimum = Math.max(MINIMUM_BENCHMARK_SAMPLES.holdout, Number.isFinite(minSamples) ? minSamples : 0)
+        if (Number.isFinite(samples) && samples > 0 && samples < minimum) {
+          throw new Error(`benchmark_insufficient_samples: holdout evaluated ${samples} samples; requires at least ${minimum}`)
+        }
+        return {
+          score: sample.score,
+          ...(sample.components ? { components: { ...sample.components, evaluation_members: members.length } } : {}),
+          identity: {
+            ...(sample.identity ?? {}),
+            version: 'knowledge-eval-v1',
+            reviewer: sample.identity?.reviewer ?? 'knowledge-eval',
+          },
+        }
+      }
+      const components: Record<string, number> = { evaluation_members: members.length }
+      let weighted = 0
+      let totalWeight = 0
+      const digests: string[] = []
+      for (const track of tracks) {
+        const sample = await deps.runRecall(target, { ...params, track }, members)
+        const samples = Number(sample.components?.samples ?? 0)
+        const minimum = Math.max(MINIMUM_BENCHMARK_SAMPLES[track], Number.isFinite(minSamples) ? minSamples : 0)
+        if (Number.isFinite(samples) && samples > 0 && samples < minimum) {
+          throw new Error(`benchmark_insufficient_samples: ${track} evaluated ${samples} samples; requires at least ${minimum}`)
+        }
+        const weight = track === 'abstention' ? 0.25 : track === 'grounded' ? 0.4 : 0.35
+        weighted += sample.score * weight
+        totalWeight += weight
+        components[`${track}_score`] = sample.score
+        if (Number.isFinite(samples)) components[`${track}_samples`] = samples
+        for (const [key, value] of Object.entries(sample.components ?? {})) {
+          if (key !== 'samples') components[`${track}_${key}`] = value
+        }
+        if (sample.identity?.testSetDigest) digests.push(sample.identity.testSetDigest)
+      }
       return {
-        score: sample.score,
-        ...(sample.components ? { components: { ...sample.components, evaluation_members: members.length } } : {}),
+        score: totalWeight > 0 ? weighted / totalWeight : 0,
+        components,
         identity: {
-          ...(sample.identity ?? {}),
-          version: 'knowledge-eval-v1',
-          reviewer: sample.identity?.reviewer ?? 'knowledge-eval',
+          version: 'knowledge-eval-v2-split',
+          ...(digests.length ? { testSetDigest: digests.join('+') } : {}),
+          reviewer: 'knowledge-eval',
+          ...(tracks.length === 3 ? { tracks: 'holdout+grounded+abstention' } : {}),
         },
       }
     },

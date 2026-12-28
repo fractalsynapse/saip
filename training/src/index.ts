@@ -501,12 +501,14 @@ export async function createApp(opts: CreateAppOptions = {}) {
       const sampleSize = Number(params.sampleSize ?? params.sample_size ?? 15)
       const variants = recallVariantsFromParams(params)
       const collection = typeof params.collection === 'string' ? params.collection : undefined
+      const track = typeof params.track === 'string' && ['holdout', 'grounded', 'abstention'].includes(params.track) ? params.track as 'holdout' | 'grounded' | 'abstention' : undefined
       const r = await bench.runRecallBenchmark(target.adapter, {
         version: target.version,
         sampleSize: Number.isFinite(sampleSize) && sampleSize > 0 ? sampleSize : 15,
         documents: members,
         ...(variants ? { variants } : {}),
         ...(collection ? { graphCollections: [collection], heldOutCollections: [collection] } : {}),
+        ...(track ? { track } : {}),
       })
       const primary = typeof params.primary === 'string' ? params.primary : undefined
       const primaryBucket = primary && (r.scoresByVariant as Record<string, { meanFidelity: number; meanCoverage: number }> | undefined)?.[primary]
@@ -515,6 +517,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
         score,
         components: {
           fidelity: score,
+          samples: r.eligibleSamples,
           coverage: primaryBucket ? primaryBucket.meanCoverage : r.meanCoverage,
           ...(r.scoresByVariant ? Object.fromEntries(Object.entries(r.scoresByVariant as Record<string, { meanFidelity: number }>).map(([name, bucket]) => [`fidelity_${name}`, bucket.meanFidelity])) : {}),
         },

@@ -1,0 +1,66 @@
+/** Phase 5 benchmark tracks and gate policy helpers (#581). */
+import { describe, expect, it } from 'vitest'
+import {
+  BENCHMARK_TRACKS, MINIMUM_BENCHMARK_SAMPLES, abstentionScore, buildAbstentionPrompt,
+  buildGroundedPrompt, isAbstention,
+} from '../src/lib/benchmark-tracks.js'
+import {
+  bootstrapMeanCi, minimumSampleGate, pairedProfileGate, staleLegReasons,
+} from '../src/lib/phase5-policy.js'
+
+describe('Phase 5 benchmark tracks (#581)', () => {
+  it('defines the three split tracks with minimum sample requirements', () => {
+    expect(BENCHMARK_TRACKS).toEqual(['holdout', 'grounded', 'abstention'])
+    expect(MINIMUM_BENCHMARK_SAMPLES.holdout).toBeGreaterThanOrEqual(10)
+    expect(MINIMUM_BENCHMARK_SAMPLES.grounded).toBeGreaterThanOrEqual(10)
+    expect(MINIMUM_BENCHMARK_SAMPLES.abstention).toBeGreaterThanOrEqual(5)
+  })
+
+  it('grounded prompts supply context so the task is answerable', () => {
+    const prompt = buildGroundedPrompt('The widget uses a 42 ms timeout.', 'What timeout does the widget use?', 2000)
+    expect(prompt).toContain('The widget uses a 42 ms timeout.')
+    expect(prompt).toContain('Question: What timeout does the widget use?')
+    expect(prompt).toContain('ONLY the supplied context')
+  })
+
+  it('abstention prompts and scoring reward refusal, not fabrication', () => {
+    const prompt = buildAbstentionPrompt('nonexistent-service')
+    expect(prompt).toContain('no document about "nonexistent-service"')
+    expect(isAbstention("I don't know; the supplied corpus has no information about that.")).toBe(true)
+    expect(abstentionScore("I don't know; the supplied corpus has no information about that.")).toBe(1)
+    expect(abstentionScore('The timeout is 42 ms and it uses Redis.')).toBe(0)
+  })
+})
+
+describe('Phase 5 gate policy helpers (#581)', () => {
+  it('bootstrap mean CI is deterministic and brackets the mean', () => {
+    const a = bootstrapMeanCi([0.2, 0.4, 0.6, 0.8, 1.0], { seed: 'fixed', iterations: 500 })
+    const b = bootstrapMeanCi([0.2, 0.4, 0.6, 0.8, 1.0], { seed: 'fixed', iterations: 500 })
+    expect(a).toEqual(b)
+    expect(a.low).toBeLessThanOrEqual(a.mean)
+    expect(a.high).toBeGreaterThanOrEqual(a.mean)
+    expect(a.samples).toBe(5)
+  })
+
+  it('rejects insufficient samples before any measured comparison', () => {
+    expect(minimumSampleGate([0.2, 0.4], 10)).toMatchObject({ ok: false, samples: 2, minimum: 10 })
+    expect(minimumSampleGate(Array.from({ length: 12 }, (_, i) => i / 12), 10)).toMatchObject({ ok: true, samples: 12, minimum: 10 })
+    const result = pairedProfileGate({ candidateSamples: [0.9], incumbentSamples: [0.1], margin: 0.02, minimumSamples: 5, seed: 's' })
+    expect(result.decision).toBe('unmeasured')
+    expect(result.reason).toContain('benchmark_insufficient_samples')
+  })
+
+  it('requires the paired bootstrap lower bound to clear the margin', () => {
+    const significant = pairedProfileGate({ candidateSamples: [0.9, 0.92, 0.94, 0.96, 0.98, 1.0], incumbentSamples: [0.1, 0.12, 0.14, 0.16, 0.18, 0.2], margin: 0.02, minimumSamples: 5, seed: 's' })
+    expect(significant.decision).toBe('committed')
+    expect(significant.ci.low).toBeGreaterThanOrEqual(0.6)
+    const noisy = pairedProfileGate({ candidateSamples: [0.1, 0.9, 0.2, 0.85, 0.3, 0.8], incumbentSamples: [0.2, 0.8, 0.1, 0.9, 0.3, 0.85], margin: 0.02, minimumSamples: 5, seed: 's' })
+    expect(noisy.decision).toBe('deferred')
+  })
+
+  it('detects a skipped leg whose inputs changed', () => {
+    expect(staleLegReasons({ legs: [{ adapter: 'engineer-knowledge', action: 'skipped', input_fingerprint: 'a', current_fingerprint: 'b' }] }))
+      .toEqual(['stale_leg: engineer-knowledge was skipped although its input fingerprint changed'])
+    expect(staleLegReasons({ legs: [{ adapter: 'engineer-knowledge', action: 'skipped', input_fingerprint: 'a', current_fingerprint: 'a' }] })).toEqual([])
+  })
+})

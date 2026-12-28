@@ -26,6 +26,7 @@
  *    Review #9's failure; a composite without a composition record is `never_compiled` forever.
  */
 import { Service } from 'cordis'
+import { pairedProfileGate } from '../lib/phase5-policy.js'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -548,7 +549,18 @@ export class CompositeMergeService extends Service {
             weights: evaluated.incumbent.weights,
             legs: evaluated.incumbent.legs,
           }
-          const beats = candidate.aggregate > existing.aggregate + margin
+          // #581 Phase 5: when both sides have enough per-sample leg results, require the paired
+          // bootstrap lower bound to clear the margin; low-sample/one-shot runs keep the historical
+          // aggregate rule so first-version and sparse-suites tests remain measurable.
+          const candidateSamples = evaluated.candidate.legs.flatMap((leg) => leg.perBenchmark.flatMap((bench) => bench.samples))
+          const incumbentSamples = evaluated.incumbent.legs.flatMap((leg) => leg.perBenchmark.flatMap((bench) => bench.samples))
+          const paired = candidateSamples.length >= 4 && incumbentSamples.length >= 4
+            ? pairedProfileGate({
+                candidateSamples, incumbentSamples, margin, minimumSamples: 2,
+                seed: `${plan.name}:${staged.version}:${incumbent}`,
+              })
+            : null
+          const beats = paired ? paired.decision === 'committed' : candidate.aggregate > existing.aggregate + margin
           decision = {
             decision: beats ? 'committed' : 'deferred',
             adapter: plan.name,
@@ -559,7 +571,7 @@ export class CompositeMergeService extends Service {
             weights: candidate.weights,
             candidate,
             incumbent: existing,
-            ...(beats ? {} : { reason: 'candidate aggregate did not clear incumbent + margin' }),
+            ...(beats ? {} : { reason: paired?.reason ?? 'candidate aggregate did not clear incumbent + margin' }),
           }
           if (beats) await this.commitIndex(plan, staged, { score: candidate.aggregate })
         } catch (e) {

@@ -171,3 +171,20 @@ The dashboard guard in `training/tests/monitoring-dashboards.test.ts` now fails 
 workflow, capability or descriptor has no panel and no catalog entry, when any panel queries an
 unknown metric or an unbounded/forbidden label, when a variable is not a static list, or when
 provisioning/layout links drift.
+
+## Phase 5 — Corrective benchmark, data, training and gate policy
+
+- **Benchmark split.** Knowledge evaluation now separates `holdout` (training-corpus retention),
+  `grounded` (retrieval/application with the source context supplied in the prompt) and
+  `abstention` (unseen-document questions that reward a clear refusal). The engineer knowledge
+  suite requests all three tracks; grounded prompts are answerable by construction, and abstention
+  scoring no longer rewards a fabricated answer. Results record per-track scores/samples, and the
+  provider rejects `benchmark_insufficient_samples` below the per-track minimum.
+- **Paired gate policy.** `phase5-policy.ts` provides deterministic percentile bootstrap mean CIs,
+  paired profile gate decisions (commit only when the paired lower bound clears the configured
+  margin), minimum-sample gates and stale-leg detection. The profile gate applies the paired rule
+  when both candidate and incumbent have at least four per-sample leg results; sparse suites retain
+  the historical aggregate rule.
+- **Known data/training gaps** remain for the next increment: balanced cursor selection,
+  compact graph-envelope budgets, validation checkpoints/retention probes and full behavior/
+  preference retraining on the current corpus are not yet wired into the live loop.

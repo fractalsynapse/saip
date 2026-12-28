@@ -98,7 +98,7 @@ export class BenchmarkService extends Service {
    * Run a recall benchmark against an adapter.
    * Generates test cases from the knowledge store, queries the model, scores results.
    */
-  async runRecallBenchmark(adapterId: string, options?: { sampleSize?: number; maxTestsPerDoc?: number; maxTokens?: number; version?: number; documents?: string[]; representation?: 'auto' | 'doclang' | 'processed'; variants?: RecallVariant[]; graphCollections?: string[]; heldOutCollections?: string[] }): Promise<RecallBenchmarkResult> {
+  async runRecallBenchmark(adapterId: string, options?: { sampleSize?: number; maxTestsPerDoc?: number; maxTokens?: number; version?: number; documents?: string[]; representation?: 'auto' | 'doclang' | 'processed'; variants?: RecallVariant[]; graphCollections?: string[]; heldOutCollections?: string[]; track?: 'holdout' | 'grounded' | 'abstention' }): Promise<RecallBenchmarkResult> {
     const startedAt = Date.now()
     const sampleSize = options?.sampleSize ?? this.sampleSize
     const maxTestsPerDoc = options?.maxTestsPerDoc ?? this.maxTestsPerDoc
@@ -110,6 +110,7 @@ export class BenchmarkService extends Service {
       ...(options?.representation ? { representation: options.representation } : {}),
       ...(options?.variants ? { variants: options.variants } : {}),
       ...(options?.graphCollections ? { graphCollections: options.graphCollections } : {}),
+      ...(options?.track ? { track: options.track } : {}),
     })
     // Held-out evaluation suites restrict the probes to their evaluation collection's documents.
     if (options?.documents) {
