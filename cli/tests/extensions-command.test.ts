@@ -135,7 +135,7 @@ describe('saip extensions', () => {
     expect(listed?.entries).toEqual(expect.arrayContaining(['definitions', 'inference', 'training']))
     expect(listed?.contributions).toMatchObject({
       inference: ['knowledge-source:fixture-source', 'document-processor:fixture-processor', 'chunker:fixture-chunker', 'review-task:fixture-review'],
-      training: ['strategy:fixture_strategy', 'benchmark-provider:fixture-benchmark'],
+      training: ['strategy:fixture_strategy', 'benchmark-provider:fixture-benchmark', 'metric-plugin:fixture-metrics'],
     })
 
     const doctor = collector()
