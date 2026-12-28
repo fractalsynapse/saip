@@ -665,19 +665,29 @@ export class LearningApiService extends Service {
       created_at: at,
       updated_at: at,
     }
-    // Write-ahead, in this order: the object, then the index, then the event. A consumer of the
-    // event can always read the record it describes.
-    await this.store.create(record)
-
     // P1 scope resolution, at the boundary rather than in a later worker (#196, Review Focus #5).
     // The gateway has the storage seam, so it can answer "is there anything to train on?" now
     // instead of after a runner exists. A refusal is still a job: the record is transitioned to
     // failed with the structured code, because an untraceable 422 leaves the operator asking why
     // nothing happened, and "nothing happened" is exactly the silence this whole slice is against.
+    //
+    // Resolve BEFORE the record becomes visible. Previously the queued record was written first and
+    // `resolved_collections` was annotated afterwards; a runner tick landing in that window claimed
+    // a job whose strategy then re-resolved named collections with no definitions and failed with
+    // `collection_not_found` (#579 live cycle race). The success path now carries the snapshot in
+    // the same write that makes the job visible; the failure path still records a traceable job.
     const resolution = await resolveScopes(record, this.storeStorage(), this.collections)
     if (!resolution.ok) {
-      const failed = await this.store.transition(record.id, 'failed', { error: resolution.error })
-      return { status: 422, body: { error: resolution.error, job: failed ?? { ...record, status: 'failed', error: resolution.error } } }
+      const atFailed = new Date().toISOString()
+      const failed: LearningJobRecord = {
+        ...record,
+        status: 'failed',
+        error: resolution.error,
+        history: [...record.history, { at: atFailed, status: 'failed', detail: resolution.error.code }],
+        updated_at: atFailed,
+      }
+      await this.store.create(failed)
+      return { status: 422, body: { error: resolution.error, job: failed } }
     }
 
     const resolvedCollections = resolution.scopes
@@ -687,16 +697,15 @@ export class LearningApiService extends Service {
         kind: (scope.kind === 'documents' ? 'knowledge' : scope.kind) as CollectionKind,
         keys: scope.keys,
       }))
-    let accepted = record
-    if (resolvedCollections.length > 0) {
-      const annotated = await this.store.annotate(record.id, { resolved_collections: resolvedCollections })
-      if (!annotated) {
-        return { status: 500, body: { error: { code: 'job_record_lost', message: 'the job record disappeared before its collection snapshot could be recorded' } } }
-      }
-      accepted = annotated
+    const accepted: LearningJobRecord = {
+      ...record,
+      ...(resolvedCollections.length > 0 ? { resolved_collections: resolvedCollections } : {}),
     }
 
-    this.ctx.emit('learning/job-queued', { jobId: record.id, adapter: record.adapter, strategy: record.strategy })
+    // Write-ahead, in this order: the object, then the index, then the event. A consumer of the
+    // event can always read the record it describes, including its collection snapshot.
+    await this.store.create(accepted)
+    this.ctx.emit('learning/job-queued', { jobId: accepted.id, adapter: accepted.adapter, strategy: accepted.strategy })
     return { status: 202, body: accepted }
   }
 
