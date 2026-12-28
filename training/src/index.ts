@@ -7,7 +7,9 @@
  */
 
 import { Context } from 'cordis'
+import { createHash } from 'node:crypto'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
+import { adapterVersionDir } from '@saip/shared'
 import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider, compileComposition, BUILTIN_STRATEGY_PLUGIN_SCOPES,
   readServiceProfileConfig,
   type AuthProvider, type AdapterDefinition, type CollectionDefinition, type KnowledgeCursor, type ProfileDefinition, type ReviewDefinition, type RunCorrelation, type StrategyDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider, type WorkflowMetricPlugin, monitoringProviderFor, ObservationLedger, WorkflowMetricsService} from '@saip/shared'
@@ -22,6 +24,7 @@ import { KnowledgeAssembledService } from './plugins/strategy-knowledge-assemble
 import { WeightedKtoService } from './plugins/strategy-weighted-kto.js'
 import { AxolotlRunnerService } from './plugins/axolotl-runner.js'
 import { BenchmarkService } from './plugins/benchmark-service.js'
+import { sharedTrackioSink } from './lib/trackio-bridge.js'
 import { NvidiaSmiProbe, containerGpuProbe, type GpuProbe } from '@saip/shared'
 
 /**
@@ -248,6 +251,15 @@ export { canonicalRow, compareRows, findStrategy } from './lib/strategy.js'
 export type { StrategyRow, StrategyReview, StrategyInput, TrainingStrategyPlugin } from './lib/strategy.js'
 export { JobStore, newJobId, findSecretParam } from './lib/job-store.js'
 export type { JobListQuery, JobListResult } from './lib/job-store.js'
+
+function optunaAdapterStudy(env: Record<string, string | undefined>): string {
+  const base = env.SAIP_OPTUNA_STUDY ?? 'saip-engineer-knowledge'
+  const parts = [env.SAIP_OPTUNA_OBJECTIVE, env.SAIP_OPTUNA_PARENT, env.SAIP_OPTUNA_DATA_WINDOW].filter((v): v is string => typeof v === 'string' && v.length > 0)
+  if (!parts.length) return base
+  const digest = createHash('sha1').update(`${env.SAIP_OPTUNA_OBJECTIVE ?? ''}|${env.SAIP_OPTUNA_PARENT ?? ''}|${env.SAIP_OPTUNA_DATA_WINDOW ?? ''}`).digest('hex').slice(0, 10)
+  return `${base}--${digest}`
+}
+
 export async function createApp(opts: CreateAppOptions = {}) {
   const ctx = new Context()
   await ctx.plugin(AdapterRegistryService)
@@ -545,7 +557,37 @@ export async function createApp(opts: CreateAppOptions = {}) {
 
   // #577: the incremental profile loop's Optuna advisor. Construction is inert unless the operator
   // explicitly opts in; the evals container owns the study and this gateway only asks/tells.
-  const optunaAdvisor = opts.optuna ?? createOptunaAdvisor(opts.env ?? process.env)
+  const optunaEnv = opts.env ?? process.env
+  const optunaAdvisor = opts.optuna ?? createOptunaAdvisor(optunaEnv, {
+    onFailure: (operation, detail) => {
+      void workflowMetrics?.observe({
+        workflow: 'hyperparameter-tuning', stage: `${operation}.failed`, source: 'training', outcome: 'failed',
+        dimensions: { study: optunaAdapterStudy(optunaEnv), outcome: 'failed', reason: operation },
+        measures: { failures: 1, ...(operation === 'ask' ? { asks: 1 } : operation === 'tell' ? { tells: 1 } : {}) },
+      })
+      process.stderr.write(`[saip-training] optuna ${operation} failed (observe-only): ${String(detail).slice(0, 240)}\n`)
+    },
+  })
+  if (optunaAdvisor) {
+    await workflowMetrics.registerPlugin({
+      id: 'optuna-trial-state-reconciler',
+      workflows: ['hyperparameter-tuning'],
+      descriptors: [],
+      install(api: any) {
+        api.registerReconciler('trial-state', async () => {
+          const status = await optunaAdvisor.status?.()
+          if (!status) return
+          if (status.best && Number.isFinite(status.best.value)) {
+            api.emitMetric('saip_optuna_best_trial_value', { study: optunaAdvisor.study }, status.best.value)
+          }
+          if (status.latest) {
+            api.emitMetric('saip_optuna_latest_trial_state', { study: optunaAdvisor.study, state: status.latest.state }, 1)
+          }
+          api.emitMetric('saip_optuna_running_trials', { study: optunaAdvisor.study }, status.running?.length ?? 0)
+        })
+      },
+    })
+  }
   await ctx.plugin(LearningApiService, {
     workflowMetrics,
     storage,
@@ -745,6 +787,73 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
           process.stderr.write(`[saip-training] promotion ${r.decision.decision}: ${payload.adapter}@v${r.version}${published ? '' : ' — incumbent keeps serving'}
 `)
         }
+        {
+          const env = opts.env ?? process.env
+          const sink = sharedTrackioSink(env, payload.job_id, `${payload.correlation?.profile ?? 'unprofiled'}/${payload.adapter}`)
+          if (sink) {
+            const decision = r.decision as {
+              decision?: string; aggregate?: number; incumbent?: number; delta?: number; margin?: number
+              candidate?: { aggregate?: number; legs?: Array<{ id?: string; perBenchmark?: Array<{ samples?: unknown[] }> }> }
+              incumbentResult?: { aggregate?: number }
+            } | null
+            const candidateAggregate = decision?.candidate?.aggregate ?? decision?.aggregate
+            const incumbentAggregate = decision?.incumbentResult?.aggregate ?? decision?.incumbent
+            const delta = typeof candidateAggregate === 'number' && typeof incumbentAggregate === 'number' ? candidateAggregate - incumbentAggregate : decision?.delta
+            const sampleCount = decision?.candidate?.legs?.reduce((sum, leg) =>
+              sum + (leg.perBenchmark ?? []).reduce((n, benchmark) => n + (Array.isArray(benchmark.samples) ? benchmark.samples.length : 0), 0), 0)
+            const versionDir = adapterVersionDir(r.version)
+            const storageGet = async (key: string): Promise<string | undefined> => {
+              try { return await storage.get(key) ?? undefined } catch { return undefined }
+            }
+            await sink.updateConfig({
+              'saip.profile_version': r.version,
+              'saip.gate_decision': decision?.decision ?? 'ungated',
+              'saip.benchmark_test_digest': payload.correlation?.test_set_digest ?? null,
+              'saip.correlation': { ...(payload.correlation ?? {}), profile_version: r.version, gate_decision: decision?.decision, test_set_digest: payload.correlation?.test_set_digest },
+            })
+            await sink.metrics({
+              'saip.gate.aggregate': candidateAggregate ?? null,
+              'saip.gate.incumbent': incumbentAggregate ?? null,
+              'saip.gate.delta': delta ?? null,
+              'saip.gate.margin': decision?.margin ?? null,
+              'saip.gate.decision_committed': decision?.decision === 'committed' || decision?.decision === 'first_version' ? 1 : 0,
+              ...(sampleCount !== undefined ? { 'saip.benchmark.samples': sampleCount } : {}),
+            })
+            await sink.table('saip_gate_decision', ['field', 'value'], [
+              ['decision', decision?.decision ?? 'ungated'], ['candidate', candidateAggregate ?? null],
+              ['incumbent', incumbentAggregate ?? null], ['delta', delta ?? null], ['margin', decision?.margin ?? null],
+            ])
+            const manifest = await storageGet(`adapters/${payload.adapter}/${versionDir}/manifest.json`)
+            if (manifest) await sink.artifact({ name: 'adapter_manifest', type: 'adapter-manifest', description: 'Promoted adapter manifest', files: [{ name: 'manifest.json', content: manifest }] })
+            const adapterConfig = await storageGet(`adapters/${payload.adapter}/${versionDir}/adapter_config.json`)
+            if (adapterConfig) await sink.artifact({ name: 'adapter_config', type: 'adapter-config', description: 'Promoted adapter configuration', files: [{ name: 'adapter_config.json', content: adapterConfig }] })
+            const datasetKey = payload.correlation?.dataset_key
+            if (datasetKey) {
+              const manifestJson = await storageGet(datasetKey)
+              if (manifestJson) await sink.artifact({ name: 'dataset_manifest', type: 'dataset-manifest', description: 'Training dataset manifest', files: [{ name: 'manifest.json', content: manifestJson }] })
+            }
+            if (r.decision) await sink.artifact({ name: 'gate_decision', type: 'gate-decision', description: 'Promotion gate decision', files: [{ name: 'decision.json', content: JSON.stringify(r.decision, null, 2) }] })
+            const trialSummary = { job_id: payload.job_id, study: payload.optuna_study ?? payload.correlation?.optuna_study ?? null, trial: payload.optuna_trial ?? payload.correlation?.optuna_trial ?? null, value: candidateAggregate ?? null, decision: decision?.decision ?? null }
+            await sink.artifact({ name: 'optuna_trial_summary', type: 'optuna-trial-summary', description: 'Optuna trial and gate summary', files: [{ name: 'trial.json', content: JSON.stringify(trialSummary, null, 2) }] })
+            await sink.trace('benchmark', {
+              messages: [{ role: 'assistant', content: `benchmark gate for ${payload.adapter}@v${r.version}` }],
+              metadata: { stage: 'benchmark', job_id: payload.job_id, adapter: payload.adapter, decision: decision?.decision ?? null },
+              spans: [{ id: 'benchmark', name: 'benchmark', kind: 'span', status: 'ok', metadata: { aggregate: candidateAggregate ?? null, samples: sampleCount ?? null } }],
+            })
+            await sink.trace('gate', {
+              messages: [{ role: 'assistant', content: `gate ${decision?.decision ?? 'ungated'} for ${payload.adapter}@v${r.version}` }],
+              metadata: { stage: 'gate', job_id: payload.job_id, decision: decision?.decision ?? null },
+              spans: [{ id: 'gate', name: 'promotion-gate', kind: 'span', status: decision?.decision ?? 'ungated', metadata: { delta: delta ?? null, margin: decision?.margin ?? null } }],
+            })
+            if (decision?.decision === 'deferred') {
+              await sink.alert('warn', 'gate_deferred', `candidate ${payload.adapter}@v${r.version} deferred; incumbent keeps serving`)
+              if (payload.cursor) await sink.alert('warn', 'cursor_rollback', `candidate deferred; parent cursor retained for ${payload.adapter}`)
+            }
+            if (decision?.decision === 'unmeasured') await sink.alert('error', 'gate_unmeasured', `candidate ${payload.adapter}@v${r.version} could not be measured`)
+            if (decision?.decision === 'failed') await sink.alert('error', 'gate_failed', `candidate ${payload.adapter}@v${r.version} failed the gate`)
+            if (sampleCount !== undefined && sampleCount > 0 && sampleCount < 5) await sink.alert('warn', 'benchmark_sample_size_low', `benchmark evaluated only ${sampleCount} samples`)
+          }
+        }
         let annotated: { created_at?: string } | undefined
         try {
           annotated = await (ctx as any).learningApi.store.annotate(payload.job_id, { version: r.version, ...(r.decision ? { promotion: r.decision } : {}) })
@@ -798,6 +907,70 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
                 const incumbentAggregate = decision.incumbent?.aggregate
                 const sampleCount = decision.candidate?.legs?.reduce((sum, leg) =>
                   sum + (leg.perBenchmark?.reduce((n, bench) => n + (Array.isArray(bench.samples) ? bench.samples.length : 0), 0) ?? 0), 0)
+                {
+                  const env = opts.env ?? process.env
+                  // The profile gate was triggered by this training job's promotion; attach benchmark,
+                  // gate and cursor/failure evidence to that one job-named run, never a parallel run.
+                  const runId = payload.job_id
+                  const sink = sharedTrackioSink(env, runId, `${payload.correlation?.profile ?? profileName}/${payload.adapter}`)
+                  if (sink) {
+                    const candidateLegs = decision.candidate?.legs ?? []
+                    const incumbentLegs = decision.incumbent?.legs ?? []
+                    const incBySuite = new Map(incumbentLegs.map((leg) => [`${leg.strategy}/${leg.suite}`, leg]))
+                    const evalMetrics: Record<string, unknown> = {
+                      'saip.eval.aggregate': candidateAggregate ?? null,
+                      'saip.eval.incumbent': incumbentAggregate ?? null,
+                      'saip.eval.delta': typeof candidateAggregate === 'number' && typeof incumbentAggregate === 'number' ? candidateAggregate - incumbentAggregate : null,
+                      'saip.eval.margin': decision.margin ?? null,
+                      'saip.eval.decision_committed': decision.decision === 'committed' || decision.decision === 'first_version' ? 1 : 0,
+                    }
+                    const legRows: Array<Array<unknown>> = []
+                    const componentRows: Array<Array<unknown>> = []
+                    for (const leg of candidateLegs) {
+                      const inc = incBySuite.get(`${leg.strategy}/${leg.suite}`)
+                      const delta = typeof leg.score === 'number' && typeof inc?.score === 'number' ? leg.score - inc.score : null
+                      evalMetrics[`saip.eval.${leg.suite}.${leg.strategy}`] = leg.score
+                      evalMetrics[`saip.eval.${leg.suite}.${leg.strategy}.delta`] = delta
+                      legRows.push([leg.strategy, leg.suite, leg.weight, leg.score, inc?.score ?? null, delta])
+                      for (const bench of leg.perBenchmark ?? []) {
+                        evalMetrics[`saip.eval.samples.${bench.provider}`] = Array.isArray(bench.samples) ? bench.samples.length : 0
+                        componentRows.push([leg.suite, leg.strategy, bench.provider, bench.mean, Array.isArray(bench.samples) ? bench.samples.length : 0])
+                        for (const [key, value] of Object.entries(bench.components ?? {})) {
+                          evalMetrics[`saip.eval.component.${bench.provider}.${key}`] = value
+                          componentRows.push([leg.suite, leg.strategy, `${bench.provider}.${key}`, value, null])
+                        }
+                      }
+                    }
+                    await sink.updateConfig({
+                      'saip.eval_profile': profileName,
+                      'saip.eval_version': decision.version,
+                      'saip.gate_decision': decision.decision,
+                      'saip.eval_aggregate': candidateAggregate ?? null,
+                      'saip.eval_incumbent': incumbentAggregate ?? null,
+                      'saip.eval_margin': decision.margin ?? null,
+                    })
+                    await sink.metrics(evalMetrics)
+                    await sink.table('benchmark_leg_results', ['strategy', 'suite', 'weight', 'candidate', 'incumbent', 'delta'], legRows)
+                    await sink.table('benchmark_components', ['suite', 'strategy', 'provider', 'value', 'samples'], componentRows)
+                    await sink.artifact({ name: 'gate_decision', type: 'gate-decision', description: 'Profile gate decision', files: [{ name: 'decision.json', content: JSON.stringify(decision, null, 2) }] })
+                    await sink.trace('gate', {
+                      messages: [{ role: 'assistant', content: `profile gate ${decision.decision} for ${profileName}@v${decision.version}` }],
+                      metadata: { stage: 'gate', profile: profileName, decision: decision.decision, run_id: runId },
+                      spans: [{ id: 'profile-gate', name: 'profile-benchmark-gate', kind: 'span', status: decision.decision, metadata: { aggregate: candidateAggregate ?? null, incumbent: incumbentAggregate ?? null, margin: decision.margin } }],
+                    })
+                    await sink.trace('benchmark', {
+                      messages: [{ role: 'assistant', content: `profile benchmark for ${profileName}@v${decision.version}` }],
+                      metadata: { stage: 'benchmark', profile: profileName, legs: candidateLegs.length },
+                      spans: [{ id: 'benchmark', name: 'profile-suite', kind: 'span', status: 'ok', metadata: { aggregate: candidateAggregate ?? null, samples: sampleCount ?? null } }],
+                    })
+                    if (decision.decision === 'deferred') {
+                      await sink.alert('warn', 'gate_deferred', `profile ${profileName}@v${decision.version} deferred`)
+                      await sink.alert('warn', 'cursor_rollback', `profile gate deferred; accepted parent cursor retained for ${profileName}`)
+                    }
+                    if (decision.decision === 'unmeasured') await sink.alert('error', 'gate_unmeasured', `profile ${profileName}@v${decision.version} unmeasured: ${decision.reason ?? ''}`)
+                    if (sampleCount !== undefined && sampleCount > 0 && sampleCount < 5) await sink.alert('warn', 'benchmark_sample_size_low', `profile gate evaluated only ${sampleCount} samples`)
+                  }
+                }
                 void workflowMetrics?.observe({
                   workflow: 'benchmarking', stage: 'profile.suite', source: 'training', outcome: decision.decision as any,
                   dimensions: { profile: profileName, decision: decision.decision },
@@ -831,6 +1004,17 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
               dimensions: { profile: payload.adapter, outcome: res.failed.length ? 'failed' : 'succeeded', merge: 'weighted_linear' },
               measures: { compiles: 1, duration_seconds: Math.max(0, (Date.now() - compileStarted) / 1000) },
             })
+            {
+              const env = opts.env ?? process.env
+              const sink = sharedTrackioSink(env, payload.job_id, `${payload.correlation?.profile ?? 'unprofiled'}/${payload.adapter}`)
+              if (sink) {
+                await sink.trace('compile', {
+                  messages: [{ role: 'assistant', content: `composite compile for ${payload.adapter}` }],
+                  metadata: { stage: 'compile', job_id: payload.job_id, profile: payload.adapter, failed: res.failed.length },
+                  spans: [{ id: 'compile', name: 'composite-compile', kind: 'span', status: res.failed.length ? 'failed' : 'ok', duration_ms: Date.now() - compileStarted, metadata: { attempted: res.attempted, succeeded: res.succeeded.length, failed: res.failed.length } }],
+                })
+              }
+            }
             if (res.failed.length) {
               process.stderr.write(
                 `[saip-training] WARNING: ${res.failed.length} composite(s) failed to recompile: ` +
@@ -844,6 +1028,28 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
               measures: { compiles: 1, duration_seconds: Math.max(0, (Date.now() - compileStarted) / 1000) },
             })
             process.stderr.write(`[saip-training] WARNING: composite recompile errored: ${(e as Error).message}\n`)
+            if (optunaAdvisor && typeof payload.optuna_trial === 'number') {
+              try {
+                await optunaAdvisor.tell({
+                  trial: payload.optuna_trial, fidelity: null, state: 'fail',
+                  attrs: { 'saip.job_id': payload.job_id, 'saip.adapter': payload.adapter, 'saip.terminal_state': 'gate_unmeasured', 'saip.gate_decision': 'unmeasured' },
+                  metrics: { terminal_state: 0 },
+                })
+              } catch { /* observe-only */ }
+            }
+            {
+              const env = opts.env ?? process.env
+              const sink = sharedTrackioSink(env, payload.job_id, `${payload.correlation?.profile ?? 'unprofiled'}/${payload.adapter}`)
+              if (sink) {
+                await sink.updateConfig({ 'saip.gate_decision': 'unmeasured', 'saip.eval_error': String((e as Error).message).slice(0, 300) })
+                await sink.alert('error', 'gate_unmeasured', `profile gate could not evaluate ${payload.adapter}: ${String((e as Error).message).slice(0, 300)}`)
+                await sink.trace('gate', {
+                  messages: [{ role: 'assistant', content: `profile gate unmeasured for ${payload.adapter}` }],
+                  metadata: { stage: 'gate', job_id: payload.job_id, decision: 'unmeasured' },
+                  spans: [{ id: 'gate', name: 'profile-benchmark-gate', kind: 'span', status: 'unmeasured', metadata: { error: String((e as Error).message).slice(0, 300) } }],
+                })
+              }
+            }
           }
         }
       })

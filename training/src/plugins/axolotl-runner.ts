@@ -25,6 +25,7 @@ import { jobTransitionHook, type MetricsLike } from '../lib/lifecycle-metrics.js
 import { materializeConfig, resolveSequenceLen } from '../lib/axolotl-config.js'
 import { expectedAdapterShape, pinnedWarmStartParent, prepareWarmStart, requireAcceptedWarmStartParent, resolvePinnedWarmStartParent, WarmStartError, warmStartRequested } from '../lib/warm-start.js'
 import { redactSecrets } from '../lib/secret-scan.js'
+import { sharedTrackioSink, type TrackioBridge } from '../lib/trackio-bridge.js'
 import { containerOutputPath, containerPath } from '../lib/workspace.js'
 import { runRetention } from '../lib/artifact-retention.js'
 import { exportDataset } from '../lib/dataset-export.js'
@@ -47,6 +48,8 @@ export interface RunResult { code: number; stdout: string; stderr: string }
 export type RunCommand = (command: string, args: string[], opts: { env?: Record<string, string> }) => Promise<RunResult>
 
 export interface AxolotlRunnerConfig {
+  /** Optional Trackio bridge override for hermetic tests; production derives it from env. */
+  trackioBridge?: TrackioBridge
   /** Optional workflow observation hub; absent in unit callers. */
   workflowMetrics?: { observe(observation: any): void | Promise<void> }
   /**
@@ -358,6 +361,31 @@ export class AxolotlRunnerService extends Service {
           dimensions: { strategy: next.strategy, state: result.status },
           measures: { jobs: 1, duration_seconds: Math.max(0, (Date.now() - started) / 1000) },
         })
+        {
+          const sink = sharedTrackioSink(process.env, next.id, `${next.profile ?? 'unprofiled'}/${next.adapter}`, { bridge: this.cfg.trackioBridge })
+          if (sink) {
+            const durationSeconds = Math.max(0, (Date.now() - started) / 1000)
+            await sink.trace('train', {
+              messages: [{ role: 'assistant', content: `training job ${next.id} ${result.status}` }],
+              metadata: { stage: 'train', job_id: next.id, status: result.status },
+              spans: [{
+                id: 'train', name: 'axolotl-train', kind: 'span', status: result.status,
+                duration_ms: Math.round(durationSeconds * 1000), metadata: { job_id: next.id, strategy: next.strategy },
+              }],
+            })
+            await sink.metric('saip.train_duration_seconds', durationSeconds)
+            if (result.status === 'failed') {
+              let errorText = ''
+              try {
+                const raw = await this.cfg.storage.get(`jobs/${next.id}.json`)
+                errorText = raw ? String((JSON.parse(raw) as { error?: { message?: string } }).error?.message ?? '') : ''
+              } catch { /* best-effort alert detail */ }
+              if (/out of memory|cuda oom|oom|memoryerror/i.test(errorText)) await sink.alert('error', 'training_oom', errorText.slice(0, 500))
+              if (/nan|infinity|loss.*inf/i.test(errorText)) await sink.alert('error', 'loss_nonfinite', errorText.slice(0, 500))
+              await sink.alert('error', 'training_failed', errorText.slice(0, 500) || 'training job failed')
+            }
+          }
+        }
         return result
       } finally {
         this.busy = false
@@ -486,6 +514,70 @@ export class AxolotlRunnerService extends Service {
             ...(typeof dataQuality.chunk_count === 'number' ? { chunks: dataQuality.chunk_count, documents: dataQuality.document_count } : {}),
           },
         })
+      }
+    }
+
+    // #581 Phase 3: one Trackio run per job, named by the job id and grouped by profile/leg.
+    {
+      const sink = sharedTrackioSink(process.env, running.id, `${running.profile ?? 'unprofiled'}/${running.adapter}`, { bridge: this.cfg.trackioBridge })
+      if (sink) {
+        const graph = (dataset.graph_context ?? {}) as Record<string, any>
+        const coverage = graph.coverage ?? {}
+        const dataQuality = (dataset.data_quality ?? {}) as Record<string, any>
+        const cursorWindow = dataset.cursor?.window
+        const correlation = dataset.correlation
+        const config = {
+          'saip.job_id': running.id,
+          'saip.profile': running.profile ?? null,
+          'saip.profile_run_id': running.profile_run_id ?? null,
+          'saip.leg': running.adapter,
+          'saip.adapter': running.adapter,
+          'saip.strategy': running.strategy,
+          'saip.base_model': running.params?.base_model ?? null,
+          'saip.parent': running.warm_start_parent ?? dataset.cursor?.trained_with_parent ?? null,
+          'saip.dataset_key': dataset.key,
+          'saip.dataset_sha256': dataset.sha256,
+          'saip.dataset_records': dataset.records,
+          'saip.cursor_key': dataset.cursor ? dataset.key : null,
+          'saip.cursor_window': cursorWindow ?? null,
+          'saip.cursor_collection_digest': dataset.cursor?.collection_digest ?? null,
+          'saip.graph_snapshot_id': graph.snapshot_id ?? null,
+          'saip.graph_digest': graph.graph_digest ?? null,
+          'saip.graph_coverage': graph.coverage ?? null,
+          'saip.graph_context_fingerprint': graph.context_fingerprint ?? null,
+          'saip.collection_digests': dataset.cursor ? { collection_digest: dataset.cursor.collection_digest, collections: (dataset.cursor.collections ?? []).map((c: any) => ({ name: c.name, digest: c.digest })) } : null,
+          'saip.optuna_study': running.optuna_study ?? null,
+          'saip.optuna_trial': running.optuna_trial ?? null,
+          'saip.benchmark_suite': running.params?.benchmark_suite ?? correlation?.test_set_digest ?? null,
+          'saip.benchmark_test_digest': correlation?.test_set_digest ?? null,
+          'saip.git_commit': process.env.SAIP_GIT_COMMIT ?? process.env.GIT_COMMIT ?? null,
+          'saip.profile_weights': running.params?.profile_weights ?? correlation?.components ?? null,
+          'saip.correlation': correlation ?? null,
+        }
+        await sink.open(config)
+        await sink.table('saip_cursor_window', ['field', 'value'], cursorWindow ? Object.entries(cursorWindow).map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : v]) : [['state', 'no cursor']])
+        await sink.table('saip_graph_coverage', ['field', 'value'], Object.entries(coverage).length ? Object.entries(coverage).map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : v]) : [['state', 'no graph context']])
+        await sink.table('saip_dataset_chunks', ['doc_id', 'chunks', 'chars', 'max_chunk_chars'], Array.isArray(dataQuality.documents) ? dataQuality.documents.slice(0, 200).map((doc: any) => [doc.id, doc.chunks, doc.chars, doc.max_chunk_chars]) : [])
+        const datasetManifest = await this.cfg.storage.get(dataset.key).catch(() => undefined)
+        if (datasetManifest) await sink.artifact({ name: 'dataset_manifest', type: 'dataset-manifest', description: 'Exported dataset manifest', files: [{ name: 'manifest.json', content: datasetManifest }] })
+        if (dataset.cursor) await sink.artifact({ name: 'cursor_state', type: 'cursor-state', description: 'Knowledge cursor proposal/window', files: [{ name: 'cursor.json', content: JSON.stringify(dataset.cursor, null, 2) }] })
+        if (dataset.graph_context) await sink.artifact({ name: 'graph_metadata', type: 'graph-metadata', description: 'Graph context coverage and snapshot identity', files: [{ name: 'graph_metadata.json', content: JSON.stringify(dataset.graph_context, null, 2) }] })
+        for (const stage of ['import', 'parse', 'graph', 'chunk', 'dataset'] as const) {
+          await sink.trace(stage, {
+            messages: [{ role: 'assistant', content: `SAIP workflow stage ${stage} for ${running.id}` }],
+            metadata: { stage, job_id: running.id, profile: running.profile ?? null, leg: running.adapter },
+            spans: [{
+              id: `workflow-${stage}`, name: stage, kind: 'span', status: 'ok',
+              metadata: { job_id: running.id, dataset_sha256: dataset.sha256, graph_snapshot_id: graph.snapshot_id ?? null, cursor_selected: cursorWindow?.selected_rows ?? null },
+            }],
+          })
+        }
+        if (cursorWindow && cursorWindow.selected_rows > 0 && cursorWindow.new_rows === 0) {
+          await sink.alert('warn', 'cursor_stall', `cursor window selected ${cursorWindow.selected_rows} rows with zero new rows`)
+        }
+        if (graph.snapshot_id && Number(coverage.documents_missing ?? 0) > 0) {
+          await sink.alert('warn', 'graph_stale', `graph coverage missing ${coverage.documents_missing} of ${coverage.documents_requested ?? '?'} documents`)
+        }
       }
     }
 

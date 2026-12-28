@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Phase 3 Trackio/Optuna cycle evidence (#581).** Added the HTTP Trackio bridge/sink (run config, metrics, tables, artifacts, traces, alerts with redaction and failure isolation), runner/gate/benchmark integration, Optuna helper attrs/metrics/status/PRUNED/stratification, terminal-state tells and the trial-state reconciler.
 - **Phase 2 workflow observations and quality measures (#581).** Emits dataset/graph/chunking, training, Optuna, benchmarking, gate and composite observations; dataset manifests carry `data_quality` (graph-envelope ratio, truncation risk, per-document chunk counts/sizes, cursor coverage); recall records persist eligible sample counts, standard deviation and 95% CI.
 - **Phase 0/1 monitoring spine and workflow metrics (#581).** Training compose enables Prometheus; dataset/manifest/job/gate records carry `correlation`; the workflow metrics hub is installed in the training gateway with legacy descriptors and extension metric plugins.
 - **Knowledge data cursor and replay window (#579).** Warm-started knowledge exports read the committed parent cursor, select new/changed chunks plus deterministic replay inside the step row budget, and persist the proposed cursor on the job record, dataset manifest and (on leaf-gate commit) adapter manifest/index with a `cursor_key`. Partial documents resume at `next_chunk`; missing/stale/incompatible cursor failures are named; deferred candidates do not advance accepted lineage.

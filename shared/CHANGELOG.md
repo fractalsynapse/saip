@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Optuna trial-state metric descriptors (#581 Phase 3).** Added best-trial value, latest-trial state and running-trial gauges for the Prometheus reconciler.
 - **Workflow observation plugin and coverage guard (#581 Phase 2).** Added comprehensive descriptors across all declared workflows/capabilities, generic measure-to-descriptor emission, expanded bounded label allowlist, and a workflow/capability coverage guard test.
 - **Workflow metric plugin contracts and hub (#581).** Added `WorkflowMetricsService`, typed observations, descriptor/label allowlist validation, plugin isolation, observation ledger, reconcilers and health series; `RunCorrelation` joins jobs, datasets, cursors, graphs, Optuna and gates.
 ### Changed
