@@ -8,7 +8,7 @@
 
 import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
-import { compileComposition, defaultSecretsProvider, markCollectionDirty, MetricsService, monitoringProviderFor, SecretAccessService, updateCollectionInputSnapshot, type SecretsProvider } from '@saip/shared'
+import { compileComposition, defaultSecretsProvider, markCollectionDirty, MetricsService, monitoringProviderFor, ObservationLedger, SecretAccessService, WorkflowMetricsService, updateCollectionInputSnapshot, type SecretsProvider } from '@saip/shared'
 import { loadExtensions, resolveExtensionsRoot } from '@saip/extensions'
 import {
   assertKnowledgeSourcesRegistered,
@@ -246,6 +246,15 @@ export async function createApp(opts: CreateAppOptions = {}) {
     }
   }
   await ctx.plugin(MetricsService, { provider: opts.monitoring ?? monitoringProviderFor(opts.env ?? process.env) })
+  const metricsEnv = opts.env ?? process.env
+  await ctx.plugin(WorkflowMetricsService, {
+    metrics: (ctx as any).metrics,
+    ...(metricsEnv.SAIP_METRICS_LEDGER === '1' ? { ledger: new ObservationLedger({ storage }) } : {}),
+  })
+  await (ctx as any).workflowMetrics.installBuiltins(inferenceContributions.metricPlugins)
+  if (Number(metricsEnv.SAIP_METRICS_RECONCILE_INTERVAL_MS) > 0) {
+    (ctx as any).workflowMetrics.startReconcilers(Number(metricsEnv.SAIP_METRICS_RECONCILE_INTERVAL_MS))
+  }
   // The compiler was previously installed with no arguments at all, which made it inert: its defaults are
   // an empty adapter list and a version source that answers `undefined`, so `plan()` returned
   // `unknown_adapter` for every composite while the pure-function tests (which inject both) stayed green.

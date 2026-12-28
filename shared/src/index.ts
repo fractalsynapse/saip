@@ -32,3 +32,5 @@ export {
   HostRegistryService, HOST_REGISTRY_SERVICE,
   ProfileService, PROFILE_SERVICE,
 } from './services.js'
+export * from './correlation.js'
+export * from './metrics/index.js'

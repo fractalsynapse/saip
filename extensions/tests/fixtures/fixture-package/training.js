@@ -23,4 +23,19 @@ export default function register(context) {
       }
     },
   })
+  context.add('metric-plugin', 'fixture-metrics', {
+    id: 'fixture-metrics',
+    workflows: ['training'],
+    descriptors: [{
+      name: 'saip_training_fixture_total',
+      kind: 'counter',
+      workflow: 'training',
+      description: 'Fixture training observations.',
+    }],
+    install(api) {
+      api.onObservation((observation) => {
+        api.emitMetric('saip_training_fixture_total', {}, observation.measures.value ?? 1)
+      })
+    },
+  })
 }

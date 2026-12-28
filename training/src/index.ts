@@ -10,7 +10,7 @@ import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
 import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider, compileComposition, BUILTIN_STRATEGY_PLUGIN_SCOPES,
   readServiceProfileConfig,
-  type AuthProvider, type AdapterDefinition, type CollectionDefinition, type KnowledgeCursor, type ProfileDefinition, type ReviewDefinition, type StrategyDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider , monitoringProviderFor} from '@saip/shared'
+  type AuthProvider, type AdapterDefinition, type CollectionDefinition, type KnowledgeCursor, type ProfileDefinition, type ReviewDefinition, type RunCorrelation, type StrategyDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider, type WorkflowMetricPlugin, monitoringProviderFor, ObservationLedger, WorkflowMetricsService} from '@saip/shared'
 import { loadExtensions, resolveExtensionsRoot } from '@saip/extensions'
 import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
 import { traceStorage } from './lib/storage-trace.js'
@@ -352,6 +352,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
   // shared strategyPlugins declaration used by the inference compiler.
   const extensionStrategyPlugins: Record<string, readonly string[]> = {}
   const extensionBenchmarkProviders: BenchmarkProvider[] = []
+  const extensionMetricPlugins: WorkflowMetricPlugin[] = []
   const knownStrategyNames = new Set<string>([
     ...Object.keys(BUILTIN_STRATEGY_PLUGIN_SCOPES),
     ...plugins.map((plugin) => plugin.name),
@@ -389,9 +390,25 @@ export async function createApp(opts: CreateAppOptions = {}) {
       }
       knownBenchmarkNames.add(value.name)
       extensionBenchmarkProviders.push(value as BenchmarkProvider)
+    } else if (contribution.kind === 'metric-plugin') {
+      const value = contribution.value as Partial<WorkflowMetricPlugin> | undefined
+      if (!value || value.id !== contribution.name || typeof value.install !== 'function'
+        || !Array.isArray(value.workflows) || !Array.isArray(value.descriptors)) {
+        throw new Error(`invalid extension contribution: metric-plugin "${contribution.name}" does not implement the metric plugin contract`)
+      }
+      extensionMetricPlugins.push(value as WorkflowMetricPlugin)
     } else {
       throw new Error(`invalid extension contribution: training target does not accept kind "${contribution.kind}" ("${contribution.name}")`)
     }
+  }
+  const metricsEnv = opts.env ?? process.env
+  await ctx.plugin(WorkflowMetricsService, {
+    metrics: (ctx as any).metrics,
+    ...(metricsEnv.SAIP_METRICS_LEDGER === '1' ? { ledger: new ObservationLedger({ storage }) } : {}),
+  })
+  await (ctx as any).workflowMetrics.installBuiltins(extensionMetricPlugins)
+  if (Number(metricsEnv.SAIP_METRICS_RECONCILE_INTERVAL_MS) > 0) {
+    (ctx as any).workflowMetrics.startReconcilers(Number(metricsEnv.SAIP_METRICS_RECONCILE_INTERVAL_MS))
   }
 
   const registryUsers = opts.users ?? fileConfig?.users ?? []
@@ -647,7 +664,7 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
     ...(opts.mergeRun ? { run: opts.mergeRun } : {}),
   })
 
-  ctx.on('learning/adapter-trained', (payload: { adapter: string; job_id: string; path: string; parent?: string; optuna_trial?: number; optuna_study?: string; cursor?: KnowledgeCursor }) => {
+  ctx.on('learning/adapter-trained', (payload: { adapter: string; job_id: string; path: string; parent?: string; optuna_trial?: number; optuna_study?: string; cursor?: KnowledgeCursor; correlation?: RunCorrelation }) => {
     // #385: with `promotion.gate: recall-benchmark` on the adapter, success at the trainer is not
     // enough to serve — the version is staged, benchmarked against the incumbent in one engine
     // session, and committed only on measured improvement beyond the margin. Without the gate the
@@ -704,12 +721,12 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
     void (gate?.gate === 'recall-benchmark'
       ? (ctx as any).r2Sync
           .promoteGated(
-            { adapter: payload.adapter, job_id: payload.job_id, path: payload.path, ...(payload.parent ? { parent: payload.parent } : {}), ...(payload.optuna_trial !== undefined ? { optuna_trial: payload.optuna_trial } : {}), ...(payload.optuna_study ? { optuna_study: payload.optuna_study } : {}), ...(payload.cursor ? { cursor: payload.cursor } : {}) },
+            { adapter: payload.adapter, job_id: payload.job_id, path: payload.path, ...(payload.parent ? { parent: payload.parent } : {}), ...(payload.optuna_trial !== undefined ? { optuna_trial: payload.optuna_trial } : {}), ...(payload.optuna_study ? { optuna_study: payload.optuna_study } : {}), ...(payload.cursor ? { cursor: payload.cursor } : {}), ...(payload.correlation ? { correlation: payload.correlation } : {}) },
             { margin: gate.margin },
             gateEvaluate,
           )
       : (ctx as any).r2Sync
-          .promote({ adapter: payload.adapter, job_id: payload.job_id, path: payload.path, ...(payload.parent ? { parent: payload.parent } : {}), ...(payload.optuna_trial !== undefined ? { optuna_trial: payload.optuna_trial } : {}), ...(payload.optuna_study ? { optuna_study: payload.optuna_study } : {}), ...(payload.cursor ? { cursor: payload.cursor } : {}) })
+          .promote({ adapter: payload.adapter, job_id: payload.job_id, path: payload.path, ...(payload.parent ? { parent: payload.parent } : {}), ...(payload.optuna_trial !== undefined ? { optuna_trial: payload.optuna_trial } : {}), ...(payload.optuna_study ? { optuna_study: payload.optuna_study } : {}), ...(payload.cursor ? { cursor: payload.cursor } : {}), ...(payload.correlation ? { correlation: payload.correlation } : {}) })
           .then((r: { version: number }) => ({ ...r, decision: null as null | { decision: string } })))
       // A version assignment is not a status change — the job already succeeded — so it is recorded
       // with annotate rather than appending a second `succeeded` row to history.

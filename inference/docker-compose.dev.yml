@@ -15,6 +15,9 @@ services:
     environment:
       # Reach the existing vLLM engine by its container name on the shared network
       SAIP_VLLM_BASE_URL: http://inference-vllm-1:8000/v1
+      # Every local launch path exposes /metrics to the stack Prometheus; an operator can opt out
+      # explicitly by overriding it.
+      SAIP_MONITORING_PROVIDER: prometheus
     volumes:
       - ../shared/dist:/app/shared/dist:ro
       - ../inference/dist:/app/inference/dist:ro

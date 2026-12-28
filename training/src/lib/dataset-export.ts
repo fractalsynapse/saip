@@ -25,7 +25,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { KnowledgeCursor, LearningJobRecord, StorageProvider } from '@saip/shared'
+import { runCorrelationFor, type KnowledgeCursor, type LearningJobRecord, type RunCorrelation, type StorageProvider } from '@saip/shared'
 import { canonicalReview, compareRows, findStrategy, type StrategyReview, type StrategyRow, type TrainingStrategyPlugin } from './strategy.js'
 import { hostPath } from './workspace.js'
 
@@ -100,6 +100,8 @@ export interface DatasetExportResult {
   graph_context?: Record<string, unknown>
   /** Proposed knowledge data cursor for this job (#579); committed to lineage only by the leaf gate. */
   cursor?: KnowledgeCursor
+  /** Cross-system correlation identity for this training cycle (#581 Phase 0). */
+  correlation?: RunCorrelation
 }
 
 export interface DatasetExportOptions {
@@ -523,6 +525,13 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
 
   const sha256 = digest.digest('hex')
   const manifestKey = `${dir}/manifest.json`
+  // #581 Phase 0: one identity joins job, dataset, graph/cursor, Optuna and gate evidence.
+  const correlation = runCorrelationFor({
+    job: opts.job,
+    dataset: { key: manifestKey, sha256, records: totalTargets },
+    ...(cursor ? { cursor } : {}),
+    ...(graphContext ? { graphContext: graphContext as Record<string, unknown> } : {}),
+  })
   const manifestBody = JSON.stringify(
     {
       key: manifestKey,
@@ -552,6 +561,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
       ...(reviewSidecar ? { review_metadata: reviewSidecar } : {}),
       ...(graphContext ? { graph_context: graphContext } : {}),
       ...(cursor ? { cursor } : {}),
+      ...(correlation ? { correlation } : {}),
       files,
       rejected_records: rejected.length,
       // Rows this layer removed and why (#255). Without it, an export that produced *fewer* rows than the
@@ -589,6 +599,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
     ...(reviewSidecar ? { review_metadata: reviewSidecar } : {}),
     ...(graphContext ? { graph_context: graphContext } : {}),
     ...(cursor ? { cursor } : {}),
+    correlation,
     ...(skipped.length ? { skipped } : {}),
     ...(trimmed.length ? { truncated: trimmed } : {}),
     ...(isKto ? {

@@ -1,0 +1,88 @@
+---
+title: Workflow Metrics and Plugins
+description: Extend SAIP with workflow metric plugins and understand the Prometheus/observation pipeline
+---
+
+SAIP measures every workflow through typed observations and a registry of **metric plugins**. Workflow
+code emits an observation (`workflow`, `stage`, `source`, `outcome`, measures, bounded dimensions and
+optional run correlation). A plugin declares the Prometheus descriptors and maps observations to
+series. The existing `MetricsService`/`MonitoringProvider` remains the transport; the new
+`WorkflowMetricsService` (Cordis service `workflowMetrics`) owns registration, validation, dispatch,
+reconcilers and the durable observation ledger.
+
+## Phase 0 launch behavior
+
+- Every local compose path (`training/docker-compose.yml`, `training/docker-compose.dev.yml`,
+  `inference/docker-compose.yml`, `inference/docker-compose.dev.yml`) sets
+  `SAIP_MONITORING_PROVIDER=prometheus`; `.env.example` records the same default for native runs.
+- The dev stack's Prometheus uses the `prometheus-data` volume with a 30-day retention window
+  (`SAIP_PROMETHEUS_RETENTION`) and healthchecks; Perses is provisioned over it.
+- Scrape jobs cover `saip-training`, `saip-inference`, `vllm-engine` and `docling`. A restarted
+  Prometheus keeps its samples because they live on the named volume, not the gateway's in-memory
+  provider.
+- Job, dataset-manifest and gate records carry a `correlation` object joining job, profile run,
+  leg, parent, dataset digest, cursor, graph snapshot, Optuna study/trial and test-set digest.
+
+## Plugin contract
+
+Built-in descriptors and the legacy metric catalog live in
+`shared/src/metrics/plugins/legacy.ts`; contracts are in `shared/src/metrics/contracts.ts` and the
+hub in `shared/src/metrics/hub.ts`.
+
+A plugin declares:
+
+- `id`, `workflows` (from the workflow registry), and `descriptors` (name, kind, workflow, description,
+  bounded label allowlist, optional histogram buckets, stability).
+- `install(api)` to register observation handlers and reconcilers. `api.onObservation` receives every
+  observation for the plugin's workflows; `api.emitMetric(name, labels, value)` records a registered
+  descriptor; `api.registerReconciler(id, handler)` refreshes durable-state gauges after restarts.
+
+Runtime rules:
+
+- Descriptor names must match `saip_<workflow>_…`; counters end `_total`; duplicate names and
+  incompatible descriptors are rejected.
+- Labels must be on the global dimension allowlist and the descriptor's own allowlist. IDs, paths,
+  emails, document/session/test IDs and free text are forbidden in labels; per-record references use
+  observation `subject` and the ledger/Trackio artifacts instead.
+- Observation handlers, reconcilers and ledger writes are isolated: failures increment
+  `saip_metrics_plugin_errors_total` or `saip_metrics_invalid_observations_total` and never fail the
+  workflow. Kernel health is exposed as `saip_metrics_*` series.
+- Observations are appended to `metrics/observations/<date>/<source>/…` when the durable ledger is
+  enabled (`SAIP_METRICS_LEDGER=1`); reconcilers run on the interval configured by
+  `SAIP_METRICS_RECONCILE_INTERVAL_MS`.
+
+## Adding a plugin from an extension package
+
+An extension target module may register a metric plugin contribution:
+
+```js
+export default function register(context) {
+  context.add('metric-plugin', 'my-metrics', {
+    id: 'my-metrics',
+    workflows: ['training'],
+    descriptors: [{
+      name: 'saip_training_my_measure_total',
+      kind: 'counter',
+      workflow: 'training',
+      description: 'Example workflow measure.',
+      labels: ['state'],
+    }],
+    install(api) {
+      api.onObservation((observation) => {
+        api.emitMetric('saip_training_my_measure_total', { state: String(observation.dimensions?.state ?? 'unknown') }, observation.measures.count ?? 1)
+      })
+    },
+  })
+}
+```
+
+The inference and training gateways validate the contribution shape, install it after built-ins, and
+reject malformed descriptors through the same hub validation. Extension packages remain trusted
+code under the existing extension loader; no sandbox is implied.
+
+## Existing metrics
+
+The pre-Phase-2 series (`saip_learning_jobs_total`, Docling, HTTP, collection sync, review and profile
+metrics) retain their names and labels so existing Perses panels keep working. They are represented in
+the built-in descriptor catalog; Phase 2 migrates their emission sites onto typed observations, and
+the coverage guard requires every declared workflow to have descriptors and dashboards.

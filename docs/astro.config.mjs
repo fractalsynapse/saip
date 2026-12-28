@@ -48,6 +48,7 @@ export default defineConfig({
             { label: 'Submit Knowledge', slug: 'guides/submit-knowledge' },
             { label: 'Submit Feedback', slug: 'guides/submit-feedback' },
             { label: 'Measure Training Quality', slug: 'guides/measure-training-quality' },
+            { label: 'Workflow Metrics and Plugins', slug: 'guides/workflow-metrics' },
             { label: 'Manage Secrets', slug: 'guides/manage-secrets' },
             { label: 'CLI Reference', slug: 'guides/cli-reference' },
             { label: 'Download for AI', slug: 'guides/download-for-ai' },

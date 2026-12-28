@@ -184,6 +184,8 @@ export interface AdapterManifest {
   optuna_study?: string
   /** Storage key of the accepted knowledge cursor for this version (#579). */
   cursor_key?: string
+  /** Cross-system correlation identity (job/dataset/optuna) that produced this version (#581). */
+  correlation?: RunCorrelation
   metrics?: Record<string, number>
   created_at: string
   updated_at: string
@@ -199,6 +201,8 @@ export interface AdapterVersionEntry {
   parent?: string
   /** Storage key of the accepted data cursor for this version, when the knowledge leg produced one (#579). */
   cursor_key?: string
+  /** Cross-system correlation identity that produced this version (#581). */
+  correlation?: RunCorrelation
 }
 
 /** One adapter lineage: its versions and the pointer `@latest` resolves through. */
@@ -220,6 +224,39 @@ export interface AdapterLineage {
 export interface AdapterIndex {
   adapters: Record<string, AdapterLineage>
   updated_at: string
+}
+
+/**
+ * Correlation record shared by job, dataset and gate evidence (#581 Phase 0).
+ *
+ * Trackio and Optuna can only be joined back to SAIP objects when every artifact of one training
+ * cycle names the same job/data/graph/cursor/trial identity. This record is the bounded, durable
+ * identity; per-step and per-record detail stays in Trackio/Optuna/storage.
+ */
+export interface RunCorrelation {
+  job_id?: string
+  profile?: string
+  profile_run_id?: string
+  leg?: string
+  strategy?: string
+  adapter?: string
+  version?: number
+  parent?: string
+  optuna_study?: string
+  optuna_trial?: number
+  dataset_key?: string
+  dataset_sha256?: string
+  dataset_records?: number
+  cursor_collection_digest?: string
+  cursor_trained_with_parent?: string
+  cursor_rows?: { selected: number; new: number; replay: number; replay_fraction: number; new_row_coverage: number }
+  graph_snapshot_id?: string
+  graph_digest?: string
+  graph_context_fingerprint?: string
+  components?: Array<{ adapter: string; version: number; job_id?: string }>
+  test_set_digest?: string
+  profile_version?: number
+  gate_decision?: string
 }
 
 export type LearningJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
@@ -297,6 +334,8 @@ export interface LearningJobRecord {
   optuna_trial?: number
   /** Optuna study that issued `optuna_trial`. */
   optuna_study?: string
+  /** Cross-system correlation identity for this training cycle (#581 Phase 0). */
+  correlation?: RunCorrelation
   /** Proposed knowledge data cursor for this job (#579); committed to lineage only by the leaf gate. */
   cursor?: KnowledgeCursor
   history: JobHistoryEntry[]

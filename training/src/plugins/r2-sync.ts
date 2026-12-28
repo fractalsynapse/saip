@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto'
 import { Service } from 'cordis'
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AdapterIndex, AdapterLineage, AdapterVersionEntry, KnowledgeCursor, StorageProvider } from '@saip/shared'
+import type { AdapterIndex, AdapterLineage, AdapterVersionEntry, KnowledgeCursor, RunCorrelation, StorageProvider } from '@saip/shared'
 
 const INDEX_KEY = 'adapters/_index.json'
 const ARTIFACT_FILES = ['adapter_config.json', 'adapter_model.safetensors'] as const
@@ -48,6 +48,8 @@ export interface PromoteRequest {
   optuna_study?: string
   /** Proposed knowledge data cursor from the job; committed to lineage only on leaf-gate commit (#579). */
   cursor?: KnowledgeCursor
+  /** Cross-system correlation identity for this training cycle (#581). */
+  correlation?: RunCorrelation
 }
 
 export interface PromoteResult {
@@ -72,6 +74,8 @@ export interface PromotionDecision {
   reason?: string
   candidate: { version: number; fidelity?: number; error?: string }
   incumbent: { version: number; fidelity: number | null } | null
+  /** Cross-system correlation identity for the promoted candidate (#581). */
+  correlation?: RunCorrelation
 }
 
 export class PromotionError extends Error {
@@ -198,6 +202,7 @@ export class R2SyncService extends Service {
       ...(req.optuna_trial !== undefined ? { optuna_trial: req.optuna_trial } : {}),
       ...(req.optuna_study ? { optuna_study: req.optuna_study } : {}),
       ...(cursorKey ? { cursor_key: cursorKey } : {}),
+      ...(req.correlation ? { correlation: req.correlation } : {}),
       records: req.records,
       // Structured, with the hashes this function just verified on read-back (#233).
       //
@@ -239,6 +244,7 @@ export class R2SyncService extends Service {
       ...(req.records !== undefined ? { records: req.records } : {}),
       ...(req.parent ? { parent: req.parent } : {}),
       ...(req.cursor ? { cursor_key: knowledgeCursorStorageKey(req.adapter, staged.version, req.cursor) } : {}),
+      ...(req.correlation ? { correlation: req.correlation } : {}),
     })
     return staged
   }
@@ -299,6 +305,7 @@ export class R2SyncService extends Service {
       }
     }
 
+    if (req.correlation) decision = { ...decision, correlation: req.correlation }
     if (decision.decision === 'committed' || decision.decision === 'first_version') {
       await this.commitStage(req.adapter, staged.version, {
         job_id: req.job_id,
@@ -307,6 +314,7 @@ export class R2SyncService extends Service {
         ...(req.records !== undefined ? { records: req.records } : {}),
         ...(req.parent ? { parent: req.parent } : {}),
         ...(req.cursor ? { cursor_key: knowledgeCursorStorageKey(req.adapter, staged.version, req.cursor) } : {}),
+        ...(req.correlation ? { correlation: req.correlation } : {}),
       })
     }
 

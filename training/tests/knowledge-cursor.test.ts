@@ -214,5 +214,8 @@ describe('knowledge data cursor (#579)', () => {
     const manifest = JSON.parse((await storage.get(exported.key))!)
     expect(manifest.cursor.window.selected_rows).toBe(1)
     expect(manifest.cursor.window.row_budget).toBe(1)
+    expect(exported.correlation?.job_id).toBe('train-cursor-1')
+    expect(manifest.correlation?.cursor_collection_digest).toBe(cursor?.collection_digest)
+    expect(manifest.correlation?.dataset_sha256).toBe(exported.sha256)
   })
 })

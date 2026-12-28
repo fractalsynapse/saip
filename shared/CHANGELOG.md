@@ -1,6 +1,7 @@
 # Changelog — @saip/shared
 
 ## [Unreleased]
+- **Workflow metric plugin contracts and hub (#581).** Added `WorkflowMetricsService`, typed observations, descriptor/label allowlist validation, plugin isolation, observation ledger, reconcilers and health series; `RunCorrelation` joins jobs, datasets, cursors, graphs, Optuna and gates.
 ### Changed
 - **Phase 3 graph schema support (#555).** Added `table_row` and `table_cell` node types and optional citation candidates on graph links/diagnostic links; graph consumers include the new DocLang node types.
 - **Evaluation membership guard for named and wide scopes (#553).** Named training collections now subtract manifest-only evaluation memberships as well as declaration-backed ones, and `resolveEvaluationMemberKeys` is exported for the config-wide verifier.
