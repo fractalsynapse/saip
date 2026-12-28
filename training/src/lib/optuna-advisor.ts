@@ -26,7 +26,7 @@ export interface OptunaAdvisor {
   readonly study: string
   readonly storage: string
   ask(options?: { space?: OptunaSpace; attrs?: Record<string, unknown>; objective?: string; parent?: string; dataWindow?: string; datasetSha?: string }): Promise<OptunaAsk | null>
-  tell(record: { trial: number; fidelity?: number | null; state?: OptunaTrialState; attrs?: Record<string, unknown>; metrics?: Record<string, number> }): Promise<boolean>
+  tell(record: { trial: number; fidelity?: number | null; state?: OptunaTrialState; attrs?: Record<string, unknown>; metrics?: Record<string, number>; study?: string }): Promise<boolean>
   status?(): Promise<OptunaTrialStatus | undefined>
 }
 
@@ -111,7 +111,8 @@ export function createOptunaAdvisor(
       else if (state === 'prune') args = ['tell', '--trial', String(record.trial), '--prune']
       else args = tellArgs({ trial: record.trial, ...(typeof record.fidelity === 'number' ? { fidelity: record.fidelity } : {}) })
       if (!args) return false
-      const result = await exec(annotate([...args, '--study', study, '--storage', storage], record.attrs, record.metrics))
+      const tellStudy = record.study ?? study
+      const result = await exec(annotate([...args, '--study', tellStudy, '--storage', storage], record.attrs, record.metrics))
       if (result.code !== 0) {
         options.onFailure?.('tell', result.stderr || `exit ${result.code}`)
         return false
@@ -159,7 +160,7 @@ export async function tellOptunaForProfileDecision(args: {
     if (typeof component.id !== 'string' || !Number.isInteger(Number(component.version))) continue
     const legRaw = await args.storage.get(`adapters/${component.id}/${adapterVersionDir(Number(component.version))}/manifest.json`)
     if (!legRaw) continue
-    let leg: { optuna_trial?: unknown }
+    let leg: { optuna_trial?: unknown; optuna_study?: unknown }
     try { leg = JSON.parse(legRaw) } catch { continue }
     if (!Number.isInteger(leg.optuna_trial)) continue
     const aggregate = args.decision.candidate?.aggregate
@@ -176,6 +177,7 @@ export async function tellOptunaForProfileDecision(args: {
     if (args.decision.candidate?.legs) attrs['saip.leg_scores'] = JSON.stringify(args.decision.candidate.legs.map((l) => ({ strategy: l.strategy, suite: l.suite, score: l.score })))
     await args.advisor.tell({
       trial: Number(leg.optuna_trial),
+      ...(typeof leg.optuna_study === 'string' && leg.optuna_study.length > 0 ? { study: leg.optuna_study } : {}),
       fidelity: typeof aggregate === 'number' && Number.isFinite(aggregate) ? aggregate : null,
       state: typeof aggregate === 'number' && Number.isFinite(aggregate) ? 'complete' : 'fail',
       attrs,

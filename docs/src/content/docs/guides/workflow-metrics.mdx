@@ -202,3 +202,10 @@ provisioning/layout links drift.
   and refuse stale seeded corpora with `leg_insufficient_rows` / `leg_insufficient_reviews`.
 - **Known data/training gaps** remain for the next increment: a live bounded engineer cycle with the
   serving engine available so the profile gate is actually measured.
+
+### Live-gate fixes
+
+- Optuna tells now route by the `optuna_study` recorded on the leg manifest/job, not the advisor's current stratified study; regression tests cover the mismatch, and learning-api failure/cancel tells also carry the recorded study.
+- Abstention generation cycles genuinely unseen synthetic topics up to `max(5, maxTestsPerDoc × members)` so small held-out evaluation collections still yield the required five abstention probes without polluting training collections.
+- Behavior/preference review coverage counts verdict-bearing feedback records (model reviews, ratings, successes, feedback text and human rewards) rather than only `review_kind`, so the full current corpus passes eligibility while empty/stale seeded corpora are refused.
+

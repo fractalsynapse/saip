@@ -223,6 +223,7 @@ export class LearningApiService extends Service {
         if ((event.to === 'failed' || event.to === 'cancelled') && this.optuna && typeof event.record.optuna_trial === 'number') {
           void this.optuna.tell({
             trial: event.record.optuna_trial, fidelity: null, state: 'fail',
+            ...(event.record.optuna_study ? { study: event.record.optuna_study } : {}),
             attrs: {
               'saip.job_id': event.record.id, 'saip.profile': event.record.profile, 'saip.leg': event.record.adapter,
               'saip.optuna_trial': event.record.optuna_trial, 'saip.terminal_state': event.to === 'cancelled' ? 'cancelled' : 'failed',
@@ -971,7 +972,7 @@ export class LearningApiService extends Service {
           } else {
             if (optunaTrial && this.optuna) {
               void this.optuna.tell({
-                trial: optunaTrial.trial, fidelity: null, state: 'fail',
+                trial: optunaTrial.trial, fidelity: null, state: 'fail', study: optunaTrial.study,
                 attrs: { 'saip.profile': profileName, 'saip.leg': legName, 'saip.optuna_trial': optunaTrial.trial, 'saip.terminal_state': 'enqueue_failed' },
                 metrics: { terminal_state: 0 },
               })

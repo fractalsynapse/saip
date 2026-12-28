@@ -85,4 +85,25 @@ describe('Optuna advisor (#577)', () => {
     expect(await advisor.ask()).toBeNull()
     expect(failures).toEqual(['ask:no study'])
   })
+
+  it('routes tell to the study recorded on the leg manifest even when the advisor is stratified', async () => {
+    const storage = new MemoryStorage()
+    await storage.put('adapters/engineer/v000002/manifest.json', JSON.stringify({ version: 2, composition: { components: [{ id: 'engineer-knowledge', version: 2, weight: 0.5 }] } }))
+    await storage.put('adapters/engineer-knowledge/v000002/manifest.json', JSON.stringify({ version: 2, optuna_trial: 9, optuna_study: 'saip-engineer-knowledge' }))
+    const told: Array<{ trial: number; study?: string; state?: string }> = []
+    const advisor: OptunaAdvisor = {
+      study: 'saip-engineer-knowledge--stratified', storage: 'x',
+      async ask() { return null },
+      async tell(record) { told.push(record); return true },
+    }
+    await tellOptunaForProfileDecision({ advisor, storage, decision: { adapter: 'engineer', version: 2, decision: 'unmeasured', candidate: {} } })
+    expect(told[0]).toMatchObject({ trial: 9, study: 'saip-engineer-knowledge', state: 'fail' })
+    const calls: string[][] = []
+    const real = createOptunaAdvisor({ SAIP_OPTUNA: '1', SAIP_OPTUNA_STUDY: 'saip-engineer-knowledge', SAIP_OPTUNA_OBJECTIVE: 'obj', SAIP_OPTUNA_STORAGE: 'sqlite:///z.db' }, {
+      exec: async (argv) => { calls.push(argv); return { code: 0, stdout: '', stderr: '' } },
+    })!
+    await real.tell({ trial: 9, fidelity: null, state: 'fail', study: 'saip-engineer-knowledge' })
+    expect(calls[0]).toEqual(expect.arrayContaining(['tell', '--trial', '9', '--fail', '--study', 'saip-engineer-knowledge', '--storage', 'sqlite:///z.db']))
+  })
+
 })
