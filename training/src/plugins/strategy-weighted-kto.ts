@@ -196,7 +196,10 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
     const ratings = relevant.map((record) => (record as { rating?: unknown }).rating).filter((rating): rating is number => typeof rating === 'number')
     const eligibility = evaluateCorpusEligibility({
       kind: 'preference', rows: rows.length, sessions: sessionKeys.length, feedbackRecords: relevant.length,
-      reviewedRecords: relevant.filter((record) => (record as { review_kind?: unknown }).review_kind !== undefined).length,
+      reviewedRecords: relevant.filter((record) => {
+        const r = record as { review_kind?: unknown; review?: unknown; source?: unknown; rating?: unknown; success?: unknown; feedback_text?: unknown; reward?: unknown }
+        return r.review_kind !== undefined || r.review !== undefined || r.source === 'model-review' || typeof r.rating === 'number' || typeof r.success === 'boolean' || typeof r.feedback_text === 'string' || typeof r.reward === 'number'
+      }).length,
       ratings, minRows: job.profile ? Number(job.params?.min_rows ?? 0) : 0, minReviews: job.profile ? Number(job.params?.min_reviews ?? 0) : 0,
     })
     ;(this as any).lastCorpusEligibility = eligibility

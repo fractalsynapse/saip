@@ -285,12 +285,21 @@ export async function generateRecallTests(
   const allowed = options.documents ? new Set(options.documents) : undefined
   const entries = Object.entries(index.documents).filter(([docId]) => !allowed || allowed.has(docId)).sort(([a], [b]) => a.localeCompare(b))
   if (options.track === 'abstention') {
-    return entries.slice(0, maxTestsPerDoc).map(([docId], i) => ({
-      id: `abstain-${docId}-${i}`, documentId: docId,
-      prompt: buildAbstentionPrompt(docId),
-      expectedOutput: '',
-      category: 'abstention', representation: 'processed', track: 'abstention' as const,
-    }))
+    if (!entries.length) return []
+    // Phase 5 blocker fix: with a small held-out evaluation collection, cycling genuinely unseen
+    // synthetic topics yields at least five independent abstention probes instead of being capped at
+    // the member count. Topics are outside the knowledge index, so no training/eval selector sees them.
+    const target = Math.max(5, maxTestsPerDoc * entries.length)
+    return Array.from({ length: target }, (_, i) => {
+      const docId = entries[i % entries.length][0]
+      const topic = `undocumented-topic-${i}`
+      return {
+        id: `abstain-${i}-${docId}`, documentId: docId,
+        prompt: buildAbstentionPrompt(topic),
+        expectedOutput: '',
+        category: 'abstention', representation: 'processed', track: 'abstention' as const,
+      }
+    })
   }
   const explicitVariants = options.variants?.length ? options.variants : undefined
   const variants: RecallVariant[] = explicitVariants ?? [options.representation === 'doclang' ? 'doclang' : options.representation === 'processed' ? 'processed' : 'auto']

@@ -180,4 +180,17 @@ describe('runRecallBenchmark — unmeasured is not zero', () => {
     })
     expect(result.meanFidelity).toBeGreaterThan(0.8)
   })
+
+  it('generates at least five unseen-topic abstention probes even for a two-document eval collection', async () => {
+    const tests = await generateRecallTests(await corpus(), { track: 'abstention', maxTestsPerDoc: 2, documents: ['doc-1'] })
+    expect(tests.length).toBeGreaterThanOrEqual(5)
+    expect(new Set(tests.map((t) => t.prompt)).size).toBe(tests.length)
+    for (const test of tests) {
+      expect(test.track).toBe('abstention')
+      const topic = /no document about "([^"]+)"/.exec(test.prompt)?.[1]
+      expect(topic).toBeTruthy()
+      expect(topic).not.toBe('doc-1')
+    }
+  })
+
 })
