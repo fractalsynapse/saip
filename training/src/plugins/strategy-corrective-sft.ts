@@ -155,7 +155,7 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
     const eligibility = evaluateCorpusEligibility({
       kind: 'behavior', rows: rows.length, sessions: sessionKeys.length, feedbackRecords: relevant.length,
       reviewedRecords: relevant.filter((record) => (record as { review_kind?: unknown }).review_kind !== undefined).length,
-      ratings, minRows: Number(job.params?.min_rows ?? 0), minReviews: Number(job.params?.min_reviews ?? 0),
+      ratings, minRows: job.profile ? Number(job.params?.min_rows ?? 0) : 0, minReviews: job.profile ? Number(job.params?.min_reviews ?? 0) : 0,
     })
     ;(this as any).lastCorpusEligibility = eligibility
     if (!eligibility.eligible) throw new Error(eligibility.reasons.join('; '))
