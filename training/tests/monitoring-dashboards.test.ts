@@ -14,6 +14,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { ALLOWED_DIMENSION_KEYS, BUILTIN_METRIC_PLUGINS, FORBIDDEN_LABEL_KEYS, WORKFLOW_CAPABILITIES, WORKFLOW_OBSERVATION_DESCRIPTORS } from '@saip/shared'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const prov = join(repoRoot, 'monitoring', 'perses', 'provisioning')
@@ -21,17 +22,24 @@ const dashDir = join(prov, 'dashboards')
 
 const read = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
 const ENGINE_FIXTURE = join(repoRoot, 'monitoring', 'perses', 'engine-metrics.v0.31.0.txt')
-const EXPECTED_DASHBOARDS = ['saip-platform', 'saip-inference-engine', 'saip-inference-gateway', 'saip-training', 'saip-telemetry', 'saip-docling']
+const EXPECTED_DASHBOARDS = [
+  'saip-platform', 'saip-inference-engine', 'saip-inference-gateway', 'saip-training', 'saip-telemetry', 'saip-docling',
+  'saip-workflow-data-acquisition', 'saip-workflow-parsing-collections', 'saip-workflow-knowledge-graph',
+  'saip-workflow-chunking-dataset', 'saip-workflow-training-optimization', 'saip-workflow-benchmarking-promotion',
+  'saip-workflow-inference-serving', 'saip-workflow-sessions-feedback', 'saip-workflow-health-catalog',
+]
 const SCRAPE_METRICS = ['up', 'scrape_duration_seconds', 'scrape_samples_scraped', 'scrape_samples_post_metric_relabeling', 'scrape_series_added']
 
 /** The metric names the gateways emit, read from their call sites (the drift guard's source of truth). */
 function emittedSaipMetrics(): string[] {
   const { execSync } = require('node:child_process') as typeof import('node:child_process')
-  return ['training/src', 'inference/src']
+  const direct = ['training/src', 'inference/src']
     .flatMap((d) => execSync(`grep -rhoE "(counter|gauge|histogram)\\('saip_[a-z_]+'" ${join(repoRoot, d)} || true`, { encoding: 'utf8' })
       .split('\n').filter(Boolean))
     .map((l) => (l.match(/'(saip_[a-z_]+)'/) ?? [])[1])
     .filter(Boolean) as string[]
+  const descriptorNames = BUILTIN_METRIC_PLUGINS.flatMap((plugin) => plugin.descriptors.map((descriptor) => descriptor.name))
+  return [...new Set([...direct, ...descriptorNames])]
 }
 
 function queriesOf(dash: any): string[] {
@@ -206,5 +214,72 @@ describe('provisioned dashboards reference only real series (#403)', () => {
     for (const dash of dashes) {
       expect(projects.has(dash.metadata.project), `dashboard ${dash.metadata.name} names unknown project ${dash.metadata.project}`).toBe(true)
     }
+  })
+
+  it('Phase 4: every workflow, capability and descriptor is covered by a panel or the catalog', () => {
+    const allQueries = dashes.flatMap(queriesOf)
+    const catalog = dashes.find((dash) => dash.metadata.name === 'saip-workflow-health-catalog')
+    expect(catalog, 'workflow health & catalog dashboard missing').toBeDefined()
+    const catalogText = JSON.stringify(catalog)
+    for (const workflow of WORKFLOW_CAPABILITIES) {
+      expect(catalogText, `catalog misses workflow ${workflow.id}`).toContain(workflow.id)
+      expect(catalogText, `catalog misses capability list for ${workflow.id}`).toContain(`Capabilities: ${workflow.capabilities.join(', ')}`)
+      for (const capability of workflow.capabilities) {
+        expect(catalogText, `catalog misses capability ${workflow.id}/${capability}`).toContain(capability)
+      }
+      const workflowDescriptors = BUILTIN_METRIC_PLUGINS.flatMap((plugin) => plugin.descriptors)
+        .filter((descriptor) => descriptor.workflow === workflow.id)
+      expect(workflowDescriptors.length, `no descriptors declared for ${workflow.id}`).toBeGreaterThan(0)
+      expect(
+        allQueries.some((query) => workflowDescriptors.some((descriptor) => query.includes(descriptor.name))),
+        `workflow ${workflow.id} has no panel querying any of its descriptor series`,
+      ).toBe(true)
+    }
+    for (const descriptor of BUILTIN_METRIC_PLUGINS.flatMap((plugin) => plugin.descriptors)) {
+      const queried = allQueries.some((query) => query.includes(descriptor.name))
+      expect(catalogText, `descriptor ${descriptor.name} has neither a panel nor a catalog entry`).toContain(descriptor.name)
+      if (!queried) expect(catalogText, `descriptor ${descriptor.name} is catalog-only`).toContain(descriptor.name)
+    }
+    expect([...new Set(BUILTIN_METRIC_PLUGINS.flatMap((p) => p.descriptors.map((d) => d.workflow)))].sort()).toEqual(WORKFLOW_CAPABILITIES.map((w) => w.id).sort())
+  })
+
+  it('Phase 4: every panel metric is known and every label is bounded', () => {
+    const known = new Set(emittedSaipMetrics())
+    const labelsAllowed = new Set([...ALLOWED_DIMENSION_KEYS, 'job', 'instance', 'le', '__name__', 'quantile', 'http_status_code'])
+    const problems: string[] = []
+    for (const dash of dashes) {
+      for (const query of queriesOf(dash)) {
+        for (const [name] of query.matchAll(/\b(saip_[a-z_]+)\b/g)) {
+          const base = name.endsWith('_bucket') || name.endsWith('_sum') || name.endsWith('_count') ? name.replace(/_(bucket|sum|count)$/, '') : name
+          if (!known.has(name) && !known.has(base)) problems.push(`${dash.metadata.name}: unknown metric ${name}`)
+        }
+        for (const match of query.matchAll(/([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:=~|!~|=|!=)\s*"/g)) {
+          const label = match[1]
+          if (FORBIDDEN_LABEL_KEYS.has(label) || !labelsAllowed.has(label)) {
+            problems.push(`${dash.metadata.name}: unbounded or unknown label ${label}`)
+          }
+        }
+      }
+    }
+    expect(problems).toEqual([])
+  })
+
+  it('Phase 4: dashboard variables are bounded static lists only', () => {
+    const allowedNames = new Set(['profile', 'leg', 'adapter', 'collection', 'workflow', 'strategy'])
+    for (const dash of dashes) {
+      for (const variable of dash.spec.variables ?? []) {
+        expect(variable.kind, `${dash.metadata.name} variable has non-list kind`).toBe('ListVariable')
+        expect(allowedNames.has(variable.spec.name), `${dash.metadata.name} uses unbounded variable ${variable.spec.name}`).toBe(true)
+        expect(variable.spec.plugin?.kind, `${dash.metadata.name} variable ${variable.spec.name} is not static`).toBe('StaticListVariable')
+        const values = variable.spec.plugin.spec.values
+        expect(Array.isArray(values) && values.length > 0, `${dash.metadata.name} variable ${variable.spec.name} has no values`).toBe(true)
+        for (const value of values) {
+          expect(typeof value === 'string' || (value && typeof value.value === 'string'), `${dash.metadata.name} variable ${variable.spec.name} has unbounded value`).toBe(true)
+        }
+      }
+    }
+    const catalog = dashes.find((dash) => dash.metadata.name === 'saip-workflow-health-catalog')!
+    expect((catalog.spec.links ?? []).some((link: any) => String(link.url).includes('localhost:9090')), 'catalog lacks Prometheus drilldown link').toBe(true)
+    expect((catalog.spec.links ?? []).some((link: any) => String(link.url).includes('localhost:7860')), 'catalog lacks Trackio drilldown link').toBe(true)
   })
 })

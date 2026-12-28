@@ -6,7 +6,7 @@
   },
   "spec": {
     "display": {
-      "name": "SAIP Docling — Document Conversion",
+      "name": "SAIP Docling \u2014 Document Conversion",
       "description": "Docling sidecar scrape health and native process/HTTP metrics, plus gateway conversion outcomes, latency and input bytes by format."
     },
     "panels": {
@@ -29,7 +29,7 @@
         "spec": {
           "display": {
             "name": "Docling scrape target up",
-            "description": "up{job=\"docling\"} — 1 while Prometheus can scrape the Docling sidecar."
+            "description": "up{job=\"docling\"} \u2014 1 while Prometheus can scrape the Docling sidecar."
           },
           "plugin": {
             "kind": "StatChart",
@@ -774,33 +774,87 @@
     ],
     "links": [
       {
-        "name": "SAIP Platform — Overview",
+        "name": "SAIP Platform \u2014 Overview",
         "url": "/projects/saip/dashboards/saip-platform",
         "tooltip": "Health, top-line metrics and the map of the specialized dashboards.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Inference — vLLM Engine",
+        "name": "SAIP Inference \u2014 vLLM Engine",
         "url": "/projects/saip/dashboards/saip-inference-engine",
         "tooltip": "vLLM 0.31.0 engine metrics: capacity, tokens, caches, latency, request shape, HTTP and process runtime.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Inference — Gateway",
+        "name": "SAIP Inference \u2014 Gateway",
         "url": "/projects/saip/dashboards/saip-inference-gateway",
         "tooltip": "Gateway business counters, HTTP traffic by matched route, collection sync health and model-review health.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Training — Learning & Jobs",
+        "name": "SAIP Training \u2014 Learning & Jobs",
         "url": "/projects/saip/dashboards/saip-training",
         "tooltip": "Learning-job lifecycle, durations by outcome, queue activity and benchmark fidelity.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Telemetry — Scrape & Metrics Catalog",
+        "name": "SAIP Telemetry \u2014 Scrape & Metrics Catalog",
         "url": "/projects/saip/dashboards/saip-telemetry",
         "tooltip": "Scrape health across jobs, Prometheus runtime health and a live, filterable catalog of every metric in Prometheus.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 1 \u2014 Data Acquisition & Submission",
+        "url": "/projects/saip/dashboards/saip-workflow-data-acquisition",
+        "tooltip": "Submission, import/provider runs, cursors and failures.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 2 \u2014 Parsing & Collections",
+        "url": "/projects/saip/dashboards/saip-workflow-parsing-collections",
+        "tooltip": "Parse/conversion outcomes, fallbacks and collection materialization.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 3 \u2014 Knowledge Graph",
+        "url": "/projects/saip/dashboards/saip-workflow-knowledge-graph",
+        "tooltip": "Graph ingest, coverage, link resolution and staleness.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 4 \u2014 Chunking & Dataset Preparation",
+        "url": "/projects/saip/dashboards/saip-workflow-chunking-dataset",
+        "tooltip": "Chunk sizes, graph envelope, truncation risk, cursor and export rows.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 5 \u2014 Training & Optimization",
+        "url": "/projects/saip/dashboards/saip-workflow-training-optimization",
+        "tooltip": "Training lifecycle and Optuna trial outcomes.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 6 \u2014 Benchmarking & Promotion",
+        "url": "/projects/saip/dashboards/saip-workflow-benchmarking-promotion",
+        "tooltip": "Suites, scores, samples, gate decisions, compiles and cursor commits.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 7 \u2014 Inference & Composite Serving",
+        "url": "/projects/saip/dashboards/saip-workflow-inference-serving",
+        "tooltip": "Inference requests, latency, tokens, adapter loads and fallbacks.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 8 \u2014 Sessions & Feedback",
+        "url": "/projects/saip/dashboards/saip-workflow-sessions-feedback",
+        "tooltip": "Session processing and feedback/review coverage and backlog.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 9 \u2014 Workflow Health & Catalog",
+        "url": "/projects/saip/dashboards/saip-workflow-health-catalog",
+        "tooltip": "Metric kernel health and the complete descriptor catalog.",
         "targetBlank": false
       }
     ]

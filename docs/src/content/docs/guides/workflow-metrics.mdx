@@ -145,3 +145,29 @@ states include FAIL for unmeasured/failed/cancelled-before-evaluation trials and
 intermediate evaluation exists. Ask/tell/status failures are recorded as metrics/observations,
 and a Prometheus reconciler exposes `saip_optuna_best_trial_value`,
 `saip_optuna_latest_trial_state` and `saip_optuna_running_trials`.
+
+## Phase 4 — Workflow Perses dashboards and coverage guards
+
+Perses now provisions nine workflow-focused dashboards alongside the six base dashboards:
+
+1. `saip-workflow-data-acquisition` — data submission + import
+2. `saip-workflow-parsing-collections` — parsing and collection materialization
+3. `saip-workflow-knowledge-graph` — graph ingest/coverage/links
+4. `saip-workflow-chunking-dataset` — chunking, graph envelope, cursor and dataset export
+5. `saip-workflow-training-optimization` — training and Optuna
+6. `saip-workflow-benchmarking-promotion` — benchmarks, gates, compiles and cursor commits
+7. `saip-workflow-inference-serving` — inference/composite serving
+8. `saip-workflow-sessions-feedback` — sessions and feedback/reviews
+9. `saip-workflow-health-catalog` — kernel health and the complete descriptor/capability catalog
+
+Every dashboard defines only bounded static variables: `profile`, `leg`, `adapter`, `collection`,
+`workflow` and `strategy`. Panels query the descriptor-declared series; histograms use `_bucket`
+with `histogram_quantile`; gauges/counters use bounded labels and rate/sum aggregations. The health
+dashboard contains a catalog section listing every workflow, capability and descriptor, a live
+Prometheus catalog table, and links to Prometheus and Trackio for drilldown; every workflow dashboard
+links to its siblings, the base dashboards, Prometheus and Trackio.
+
+The dashboard guard in `training/tests/monitoring-dashboards.test.ts` now fails when a declared
+workflow, capability or descriptor has no panel and no catalog entry, when any panel queries an
+unknown metric or an unbounded/forbidden label, when a variable is not a static list, or when
+provisioning/layout links drift.
