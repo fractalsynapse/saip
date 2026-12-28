@@ -20,11 +20,15 @@ import { createHash } from 'node:crypto'
 import { Service } from 'cordis'
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AdapterIndex, AdapterLineage, AdapterVersionEntry, StorageProvider } from '@saip/shared'
+import type { AdapterIndex, AdapterLineage, AdapterVersionEntry, KnowledgeCursor, StorageProvider } from '@saip/shared'
 
 const INDEX_KEY = 'adapters/_index.json'
 const ARTIFACT_FILES = ['adapter_config.json', 'adapter_model.safetensors'] as const
-import { padAdapterVersion as pad } from '@saip/shared'
+
+function knowledgeCursorStorageKey(adapter: string, version: number, cursor: KnowledgeCursor): string {
+  return `adapters/${adapter}/cursors/${adapterModelName(adapter, version)}/${cursor.collection_digest}.json`
+}
+import { adapterModelName, padAdapterVersion as pad } from '@saip/shared'
 
 export interface PromoteRequest {
   /** Adapter lineage name, e.g. `coding`. */
@@ -42,6 +46,8 @@ export interface PromoteRequest {
   /** Optuna trial that selected the job params, for gate-time tell (#577). */
   optuna_trial?: number
   optuna_study?: string
+  /** Proposed knowledge data cursor from the job; committed to lineage only on leaf-gate commit (#579). */
+  cursor?: KnowledgeCursor
 }
 
 export interface PromoteResult {
@@ -165,6 +171,21 @@ export class R2SyncService extends Service {
       }
     }
 
+    // 2b. accepted data cursor (#579): keyed by this version and the collection snapshot; the
+    // proposal's parent is stamped with this version so the next cycle reads it from the accepted
+    // parent's manifest. A deferred gate never commits the index entry that points at this key.
+    let cursorKey: string | undefined
+    if (req.cursor) {
+      cursorKey = knowledgeCursorStorageKey(req.adapter, version, req.cursor)
+      const acceptedCursor: KnowledgeCursor = { ...req.cursor, parent: adapterModelName(req.adapter, version) }
+      const cursorBody = JSON.stringify(acceptedCursor, null, 2)
+      await this.storage.put(cursorKey, cursorBody)
+      const back = await this.storage.get(cursorKey)
+      if (back !== cursorBody) {
+        throw new PromotionError(`verify_failed: ${cursorKey} is not readable after upload`, 'promotion_failed')
+      }
+    }
+
     // 3. version manifest (still invisible to readers: the index has not moved)
     const at = new Date().toISOString()
     const manifest = {
@@ -176,6 +197,7 @@ export class R2SyncService extends Service {
       ...(req.parent ? { parent: req.parent } : {}),
       ...(req.optuna_trial !== undefined ? { optuna_trial: req.optuna_trial } : {}),
       ...(req.optuna_study ? { optuna_study: req.optuna_study } : {}),
+      ...(cursorKey ? { cursor_key: cursorKey } : {}),
       records: req.records,
       // Structured, with the hashes this function just verified on read-back (#233).
       //
@@ -216,6 +238,7 @@ export class R2SyncService extends Service {
       trained_at: at,
       ...(req.records !== undefined ? { records: req.records } : {}),
       ...(req.parent ? { parent: req.parent } : {}),
+      ...(req.cursor ? { cursor_key: knowledgeCursorStorageKey(req.adapter, staged.version, req.cursor) } : {}),
     })
     return staged
   }
@@ -283,6 +306,7 @@ export class R2SyncService extends Service {
         trained_at: at,
         ...(req.records !== undefined ? { records: req.records } : {}),
         ...(req.parent ? { parent: req.parent } : {}),
+        ...(req.cursor ? { cursor_key: knowledgeCursorStorageKey(req.adapter, staged.version, req.cursor) } : {}),
       })
     }
 

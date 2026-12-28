@@ -111,7 +111,11 @@ LoRA weight file in safetensors format. Contains only the low-rank delta matrice
 
 ### adapters/\<name\>/v\<N\>/manifest.json
 
-[`AdapterManifest`](/saip/reference/adapter-manifest/) JSON document with training provenance, version, and metrics.
+[`AdapterManifest`](/saip/reference/adapter-manifest/) JSON document with training provenance, version, metrics and, when the version produced a knowledge cursor, `cursor_key`.
+
+### adapters/\<name\>/cursors/\<name\>@\<version\>/\<collection-digest\>.json
+
+Keyed knowledge data cursor for the accepted version and its collection snapshot (#579): `seen` document fingerprints/chunk progress, `replay_round`, and the last window's bounds/row counts/replay fraction/new-row coverage. The version manifest and adapter index point at it through `cursor_key`; deferred candidates may leave staged cursor objects that no index entry references.
 
 ## knowledge/
 
@@ -355,7 +359,7 @@ because the record is read whole by every consumer (the runner, `r2Sync`, an ope
 "what happened"), and unlike documents it has no large payload beside it — the dataset and the
 Axolotl config it produces live at `jobs/<id>/dataset/…` and `jobs/<id>/axolotl.yaml` once those
 stages land (#197b). The dataset side is implemented now: `jobs/<id>/dataset/<strategy>.jsonl` holds
-the exported rows and `jobs/<id>/dataset/manifest.json` records `sha256`, `records` and `format`.
+the exported rows and `jobs/<id>/dataset/manifest.json` records `sha256`, `records`, `format` and, for a warm-started knowledge window, the proposed `cursor` bounds/row/replay coverage. The job record carries the same `cursor` proposal plus `warm_start_parent`.
 
 ### jobs/_index.json
 

@@ -19,6 +19,7 @@ import { MemoryStorage } from '@saip/shared'
 import { R2StorageProvider } from '@saip/shared/storage'
 import { startFakeS3, FAKE_ACCESS_KEY, FAKE_SECRET_KEY } from '@saip/shared/testing'
 import { R2SyncService } from '../src/plugins/r2-sync.js'
+import { planKnowledgeCursorWindow } from '../src/lib/knowledge-cursor.js'
 
 const NAME = 'coding'
 
@@ -242,5 +243,52 @@ describe('promotion against the S3-shaped endpoint', () => {
       const index = JSON.parse((await storage.get('adapters/_index.json'))!)
       expect(index.adapters.coding.latest).toBe(1)
     } finally { await fake.close() }
+  })
+})
+
+describe('knowledge cursor lineage (#579)', () => {
+  it('writes the accepted cursor keyed by version + snapshot and references it from manifest and index', async () => {
+    const storage = new MemoryStorage()
+    const dir = artifactDir()
+    const { sync } = await boot(storage, dir)
+    const plan = planKnowledgeCursorWindow({
+      adapter: NAME, parentId: 'coding@000001', collections: [],
+      documents: [{ id: 'doc-1', fingerprint: 'fp-1', chunks: [{ content: 'hello', index: 0 }], sampleWeight: 1 }],
+      baseline: null, rowBudget: 1,
+    })
+    await sync.promote({ adapter: NAME, job_id: 'j-cursor-1', path: dir, cursor: plan.cursor })
+    const key = `adapters/${NAME}/cursors/${NAME}@000001/${plan.cursor.collection_digest}.json`
+    const cursorRaw = await storage.get(key)
+    expect(cursorRaw, 'cursor object must be stored beside the version').toBeDefined()
+    expect(JSON.parse(cursorRaw!).parent).toBe('coding@000001')
+    expect(JSON.parse(cursorRaw!).seen['doc-1']).toMatchObject({ next_chunk: 1, chunk_total: 1 })
+    expect(JSON.parse(await storage.get(`adapters/${NAME}/v000001/manifest.json`)!).cursor_key).toBe(key)
+    const idx = JSON.parse(await storage.get('adapters/_index.json')!)
+    expect(idx.adapters[NAME].versions['1'].cursor_key).toBe(key)
+  })
+
+  it('does not advance the accepted index or parent cursor when the leaf gate defers', async () => {
+    const storage = new MemoryStorage()
+    const dir = artifactDir()
+    const { sync } = await boot(storage, dir)
+    await sync.promote({ adapter: NAME, job_id: 'j-base', path: artifactDir() })
+    const plan = planKnowledgeCursorWindow({
+      adapter: NAME, parentId: 'coding@000001', collections: [],
+      documents: [{ id: 'doc-1', fingerprint: 'fp-1', chunks: [{ content: 'hello', index: 0 }], sampleWeight: 1 }],
+      baseline: null, rowBudget: 1,
+    })
+    const result = await sync.promoteGated(
+      { adapter: NAME, job_id: 'j-deferred', path: artifactDir(), cursor: plan.cursor },
+      { margin: 0.01 },
+      async () => ({ candidate: 0.5, incumbent: 0.5 }),
+    )
+    expect(result.decision.decision).toBe('deferred')
+    const idx = JSON.parse(await storage.get('adapters/_index.json')!)
+    expect(idx.adapters[NAME].latest).toBe(1)
+    expect(idx.adapters[NAME].versions['2']).toBeUndefined()
+    const baseManifest = JSON.parse(await storage.get(`adapters/${NAME}/v000001/manifest.json`)!)
+    expect(baseManifest.cursor_key).toBeUndefined()
+    const stagedManifest = JSON.parse(await storage.get(`adapters/${NAME}/v000002/manifest.json`)!)
+    expect(stagedManifest.cursor_key).toContain(`/${plan.cursor.collection_digest}.json`)
   })
 })

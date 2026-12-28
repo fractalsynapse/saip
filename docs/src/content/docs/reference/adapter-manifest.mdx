@@ -23,6 +23,7 @@ Defined in [`shared/src/types.ts`](https://github.com/fractalsynapse/saip/blob/m
 | `strategy`        | `string`                                          | No | Registry strategy that trained this version (mirrors `training_method`; extensible for plugin strategies). |
 | `data_scopes`     | `string[]`                                        | No | Data types consumed by the training run (`documents`, `sessions`, `feedback`, …). |
 | `composition`     | `CompositionRecord`                               | No | **Compiled composite artifacts only** — provenance of the merge (see below). |
+| `cursor_key`      | `string`                                          | No | Storage key of the accepted knowledge data cursor for this version (#579). |
 | `metrics`         | `Record<string, number>`                          | No       | Evaluation metrics from training (e.g. `loss`, `accuracy`).      |
 | `created_at`      | `string` (ISO 8601)                               | Yes      | Timestamp when this adapter version was created.                  |
 | `updated_at`      | `string` (ISO 8601)                               | Yes      | Timestamp of last metadata update.                                |

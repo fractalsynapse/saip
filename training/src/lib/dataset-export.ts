@@ -25,7 +25,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { LearningJobRecord, StorageProvider } from '@saip/shared'
+import type { KnowledgeCursor, LearningJobRecord, StorageProvider } from '@saip/shared'
 import { canonicalReview, compareRows, findStrategy, type StrategyReview, type StrategyRow, type TrainingStrategyPlugin } from './strategy.js'
 import { hostPath } from './workspace.js'
 
@@ -98,6 +98,8 @@ export interface DatasetExportResult {
   truncated?: Array<{ message_id: string; from: number; to: number }>
   /** Graph-context snapshot, coverage and used/unused counts from a strategy metadata build (#506). */
   graph_context?: Record<string, unknown>
+  /** Proposed knowledge data cursor for this job (#579); committed to lineage only by the leaf gate. */
+  cursor?: KnowledgeCursor
 }
 
 export interface DatasetExportOptions {
@@ -463,6 +465,12 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
     }
   }
 
+  const cursor = strategyMetadata && typeof strategyMetadata === 'object'
+    && (strategyMetadata as Record<string, unknown>).cursor
+    && typeof (strategyMetadata as Record<string, unknown>).cursor === 'object'
+    ? (strategyMetadata as Record<string, unknown>).cursor as KnowledgeCursor
+    : undefined
+
   // Buckets in fixed order: the hash must not depend on which ones happened to be populated first.
   for (const bucket of BUCKETS) {
     const rowsIn = targets.get(bucket.name) ?? []
@@ -543,6 +551,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
       ...(improvedResponseRecords ? { improved_response_records: improvedResponseRecords } : {}),
       ...(reviewSidecar ? { review_metadata: reviewSidecar } : {}),
       ...(graphContext ? { graph_context: graphContext } : {}),
+      ...(cursor ? { cursor } : {}),
       files,
       rejected_records: rejected.length,
       // Rows this layer removed and why (#255). Without it, an export that produced *fewer* rows than the
@@ -579,6 +588,7 @@ export async function exportDataset(opts: DatasetExportOptions): Promise<Dataset
     ...(improvedResponseRecords ? { improved_response_records: improvedResponseRecords } : {}),
     ...(reviewSidecar ? { review_metadata: reviewSidecar } : {}),
     ...(graphContext ? { graph_context: graphContext } : {}),
+    ...(cursor ? { cursor } : {}),
     ...(skipped.length ? { skipped } : {}),
     ...(trimmed.length ? { truncated: trimmed } : {}),
     ...(isKto ? {

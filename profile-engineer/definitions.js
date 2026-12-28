@@ -26,6 +26,9 @@ export default {
         sequence_len: 2048,
         micro_batch_size: 1,
         warm_start: true,
+        // Deterministic replay window: every bounded cycle trains unseen/changed chunks plus this
+        // fraction of previously-seen rows so the accepted parent's knowledge is not forgotten.
+        replay_fraction: 0.2,
         learning_rate: 0.000016,
         lora_r: 32,
         lora_alpha: 64,

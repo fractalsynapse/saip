@@ -101,6 +101,68 @@ export interface CompositionRecord {
   components: Array<{ id: string; version: number; weight: number }>
 }
 
+/**
+ * Durable data-progression cursor for the knowledge leg (#579).
+ *
+ * A cursor is keyed by the accepted parent version it belongs to and the collection snapshot it was
+ * computed against. It records which document/chunk prefixes were trained (seen), how many rows the
+ * last accepted window consumed, and the deterministic replay round. The accepted cursor lives in
+ * the adapter lineage (manifest/index cursor_key); the proposal is carried on the job record and
+ * dataset manifest until the leaf gate commits the version.
+ */
+export interface KnowledgeCursorCollection {
+  name: string
+  digest: string
+  snapshot_id?: string
+  updated_at?: string
+}
+
+export interface KnowledgeCursorSeen {
+  /** Content fingerprint of the document at the time it was seen. */
+  hash: string
+  /** Number of chunks from the start of this document already trained. */
+  next_chunk: number
+  /** Total chunks in the document when this progress was recorded; a mismatch is a stale cursor. */
+  chunk_total: number
+}
+
+export interface KnowledgeCursorBounds {
+  from_document: string | null
+  to_document: string | null
+  from_chunk: number | null
+  to_chunk: number | null
+}
+
+export interface KnowledgeCursorWindow {
+  /** Row budget derived from max_steps × micro_batch_size × gradient_accumulation_steps; null means unbounded. */
+  row_budget: number | null
+  selected_rows: number
+  selected_chunks: number
+  new_rows: number
+  replay_rows: number
+  new_rows_available: number
+  replay_rows_available: number
+  replay_fraction: number
+  replay_fraction_requested: number
+  new_row_coverage: number
+  new_bounds: KnowledgeCursorBounds
+  replay_bounds: KnowledgeCursorBounds
+}
+
+export interface KnowledgeCursor {
+  schema_version: 1
+  adapter: string
+  /** Accepted parent id this cursor belongs to; null in the job/dataset proposal before promotion. */
+  parent: string | null
+  /** Parent whose accepted cursor seeded this window (the parent that was committed at cycle start). */
+  trained_with_parent: string
+  collections: KnowledgeCursorCollection[]
+  collection_digest: string
+  seen: Record<string, KnowledgeCursorSeen>
+  replay_round: number
+  window: KnowledgeCursorWindow
+}
+
 /** Adapter manifest stored in R2 at adapters/<id>/manifest.json */
 export interface AdapterManifest {
   id: string
@@ -120,6 +182,8 @@ export interface AdapterManifest {
   /** Optuna trial that selected the job parameters producing this leaf version, when enabled. */
   optuna_trial?: number
   optuna_study?: string
+  /** Storage key of the accepted knowledge cursor for this version (#579). */
+  cursor_key?: string
   metrics?: Record<string, number>
   created_at: string
   updated_at: string
@@ -133,6 +197,8 @@ export interface AdapterVersionEntry {
   records?: number
   /** Accepted warm-start parent id for this version, when it continued an earlier adapter. */
   parent?: string
+  /** Storage key of the accepted data cursor for this version, when the knowledge leg produced one (#579). */
+  cursor_key?: string
 }
 
 /** One adapter lineage: its versions and the pointer `@latest` resolves through. */
@@ -231,6 +297,8 @@ export interface LearningJobRecord {
   optuna_trial?: number
   /** Optuna study that issued `optuna_trial`. */
   optuna_study?: string
+  /** Proposed knowledge data cursor for this job (#579); committed to lineage only by the leaf gate. */
+  cursor?: KnowledgeCursor
   history: JobHistoryEntry[]
   created_at: string
   updated_at: string
