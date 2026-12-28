@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Incremental data progression for the knowledge leg (#579).** `engineer-knowledge` sets `replay_fraction: 0.2`; each bounded warm-started cycle trains unseen/changed chunks plus a deterministic replay window and records its cursor in the job and adapter lineage.
 - **Continual warm-start and monitored/optimized knowledge cycles (#577).** `engineer-knowledge` now sets `warm_start: true`, and the repo deployment pins the two operator-eval seed sessions for the held-out behavior/preference suites so the profile gate can measure candidates.
 ### Fixed
 - **Engineer knowledge fits the 16 GB card (#575).** The knowledge leg now budgets `sequence_len: 2048`, `micro_batch_size: 1`, `num_epochs: 1` and `max_steps: 500`; graph-enriched 4,096-token rows OOM'd the RTX 3080 at step 3, while the new budget leaves the exported dataset, manifest and graph metadata sidecar intact.

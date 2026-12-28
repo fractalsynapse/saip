@@ -19,7 +19,7 @@ import type { GpuProbe } from '@saip/shared'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AdapterDefinition, LearningJobRecord, StorageProvider } from '@saip/shared'
+import type { AdapterDefinition, KnowledgeCursor, LearningJobRecord, StorageProvider } from '@saip/shared'
 import { JobStore } from '../lib/job-store.js'
 import { jobTransitionHook, type MetricsLike } from '../lib/lifecycle-metrics.js'
 import { materializeConfig, resolveSequenceLen } from '../lib/axolotl-config.js'
@@ -28,6 +28,7 @@ import { redactSecrets } from '../lib/secret-scan.js'
 import { containerOutputPath, containerPath } from '../lib/workspace.js'
 import { runRetention } from '../lib/artifact-retention.js'
 import { exportDataset } from '../lib/dataset-export.js'
+import { KnowledgeCursorError } from '../lib/knowledge-cursor.js'
 import type { TrainingStrategyPlugin } from '../lib/strategy.js'
 import { CorrectiveSftService, asPlugin } from './strategy-corrective-sft.js'
 import { Context } from 'cordis'
@@ -38,7 +39,7 @@ declare module 'cordis' {
   }
   interface Events {
     /** P6 done, P7 waiting: promotion (#198b) consumes this and nothing else. */
-    'learning/adapter-trained'(payload: { adapter: string; job_id: string; path: string; parent?: string; optuna_trial?: number; optuna_study?: string }): void
+    'learning/adapter-trained'(payload: { adapter: string; job_id: string; path: string; parent?: string; optuna_trial?: number; optuna_study?: string; cursor?: KnowledgeCursor }): void
   }
 }
 
@@ -416,7 +417,9 @@ export class AxolotlRunnerService extends Service {
         maxInstructionChars: resolveSequenceLen(this.cfg.config ?? {}, running, adapter),
       })
     } catch (e) {
-      const code = /no strategy plugin/.test((e as Error).message) ? 'unknown_strategy' : 'no_dataset_rows'
+      const code = e instanceof KnowledgeCursorError
+        ? e.code
+        : /no strategy plugin/.test((e as Error).message) ? 'unknown_strategy' : 'no_dataset_rows'
       await this.store.transition(job.id, 'failed', { error: { code, message: (e as Error).message } }, this.redact(tail(e)))
       return { jobId: job.id, status: 'failed' }
     }
@@ -441,7 +444,9 @@ export class AxolotlRunnerService extends Service {
     }
 
     // Artifact hashes are recorded, not announced as a transition: the job was already running.
-    await this.store.annotate(job.id, { dataset, config })
+    // The proposed data cursor travels with the dataset manifest and the job record (#579); only a
+    // committing leaf gate writes it into adapter lineage.
+    await this.store.annotate(job.id, { dataset, config, ...(dataset.cursor ? { cursor: dataset.cursor } : {}) })
 
     // P5 execution. The token is handed to the worker as an environment variable, never written into
     // the stored config bytes.
@@ -551,6 +556,7 @@ export class AxolotlRunnerService extends Service {
       ...(warmStart ? { parent: warmStart.parent.id } : {}),
       ...(running.optuna_trial !== undefined ? { optuna_trial: running.optuna_trial } : {}),
       ...(running.optuna_study ? { optuna_study: running.optuna_study } : {}),
+      ...(dataset.cursor ? { cursor: dataset.cursor } : {}),
     })
     // Retention (#409) runs on completion, automatically — the disk-full incident's manual cleanup
     // is now a sweep. Best-effort by construction: maintenance is not a verdict, and a failure here

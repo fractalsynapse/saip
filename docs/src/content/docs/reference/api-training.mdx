@@ -141,6 +141,8 @@ paragraphs, tables, formulas, figures, code blocks, assets, references), code sy
 resolved call/type references when the document is source code, and cross-document relationships. The envelope is outside the chunk body,
 so stripping it still reproduces the source text.
 
+For a warm-started knowledge job, the dataset is also a **bounded data window**. The strategy reads the committed parent's cursor (`adapters/<leg>/cursors/<parent>/<snapshot>.json` via the parent manifest `cursor_key`), treats chunks from unseen or changed documents plus the untrained remainder of partial documents as new, and takes a deterministic replay window from fully-seen documents (`params.replay_fraction`, default 0.25 with the engineer leg at 0.2). The row budget is `max_steps × micro_batch_size × gradient_accumulation_steps`; weighted code chunks count by their emitted rows. The job record and dataset manifest record the proposed cursor under `cursor`: its bounds, selected/new/replay row counts, replay fraction and new-row coverage. The cursor is keyed by the committed parent and collection snapshot; a leaf-gate commit writes the cursor key into the version manifest and adapter index, while a deferred or unmeasured candidate leaves the accepted parent's cursor unchanged. Missing, stale or incompatible state fails with `cursor_missing`, `cursor_stale` or `cursor_incompatible`.
+
 The dataset manifest records `graph_context` with the snapshot id, `graph_digest`,
 `table_projection`, `context_fingerprint`, collections, coverage (requested/covered documents, nodes,
 edges, assets, symbols, imports, cross-document edges, diagnostics, pending links) and used/unused

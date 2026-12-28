@@ -33,6 +33,10 @@ import {
   buildUnifiedGraphChunkContexts, chartAvailableIds, countGraphEntities, graphContextCoverage,
   loadUnifiedGraphContext, type GraphEntityCounts, type LoadedGraphContext,
 } from '../lib/unified-graph-context.js'
+import {
+  currentKnowledgeCollectionSnapshots, knowledgeDocumentFingerprint, loadAcceptedKnowledgeCursor,
+  planKnowledgeCursorWindow,
+} from '../lib/knowledge-cursor.js'
 
 /** Characters per record. Sized to the profile's `sequence_len` at the call site; this is the default. */
 const DEFAULT_CHUNK_CHARS = 1800
@@ -116,16 +120,30 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       })
     }
 
+    // Read the knowledge index once for stable document fingerprints (used by the data cursor).
+    let knowledgeIndexDocs: Record<string, Record<string, unknown>> = {}
+    try {
+      const rawIndex = await storage.get('knowledge/_index.json')
+      if (rawIndex) {
+        const parsed = JSON.parse(rawIndex) as { documents?: Record<string, Record<string, unknown>> }
+        knowledgeIndexDocs = parsed.documents ?? {}
+      }
+    } catch { knowledgeIndexDocs = {} }
+
     // The scope resolver hands back ONE object per document (selectKnowledgeObject). Read the manifest so
     // the *processed* text is used when it exists — that is the normalized form the processors produce —
     // while never needing the raw upload to have been kept under the same key (#198).
-    const rows: StrategyRow[] = []
+    interface PreparedKnowledgeDoc {
+      id: string
+      manifest: KnowledgeManifest | undefined
+      text: string
+      chunks: ReturnType<typeof chunkText>
+      sampleWeight: number
+      createdAt: string
+    }
+    const prepared: PreparedKnowledgeDoc[] = []
     const empty: string[] = []
-    const perDoc = new Map<string, number>()
-    const graphRows: Array<Record<string, unknown>> = []
-    const graphRowKeys = new Set<string>()
-    const usedNodeIds = new Set<string>()
-    const usedEdgeIds = new Set<string>()
+    const maxChars = Number(job.params?.chunk_chars ?? DEFAULT_CHUNK_CHARS)
     for (const key of keys) {
       const id = docId(key)
       const manifest = await readJson<KnowledgeManifest>(storage, `knowledge/${id}/manifest.json`)
@@ -139,7 +157,6 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
         if (text === undefined) text = await storage.get(key)
       }
       if (!text || !text.trim()) { empty.push(id); continue }
-      const maxChars = Number(job.params?.chunk_chars ?? DEFAULT_CHUNK_CHARS)
 
       // #376: Load structure graph for structure-aware chunking when available.
       // This chunks by semantic boundaries (headings, functions) instead of paragraph breaks.
@@ -173,30 +190,94 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
         sourceType: manifest?.source_type as 'document' | 'repository' | 'dataset' | undefined,
       }
       const chunks = chunkText(text, { maxChars, sequenceLen: Math.ceil(maxChars / 2) }, chunkerMeta)
-      perDoc.set(id, chunks.length)
-      const graphContexts = graphContextEnabled && loadedGraph && loadedGraph.documents.has(id)
-        ? buildUnifiedGraphChunkContexts({ loaded: loadedGraph, documentId: id, chunks, text })
-        : []
-      for (const context of graphContexts) {
-        for (const nodeId of context.nodeIds) usedNodeIds.add(nodeId)
-        for (const edgeId of context.edgeIds) usedEdgeIds.add(edgeId)
-        if (!graphRowKeys.has(String(context.metadata.row_key))) {
-          graphRowKeys.add(String(context.metadata.row_key))
-          graphRows.push(context.metadata)
-        }
+      prepared.push({
+        id, manifest, text, chunks, sampleWeight,
+        createdAt: String((manifest as unknown as { created_at?: string })?.created_at ?? '0000-00-00T00:00:00Z'),
+      })
+    }
+
+    // #579: warm-started knowledge cycles select new/changed chunks plus a deterministic replay
+    // window from the accepted parent's cursor. The proposal is carried in metadata -> dataset
+    // manifest -> job record, and is persisted to lineage only by the leaf gate on this version.
+    const cursorParent = job.params?.warm_start === true && typeof job.warm_start_parent === 'string' && job.warm_start_parent.length > 0
+      ? job.warm_start_parent
+      : undefined
+    let cursorPlan: ReturnType<typeof planKnowledgeCursorWindow> | undefined
+    if (cursorParent) {
+      const accepted = await loadAcceptedKnowledgeCursor({ storage, adapter: job.adapter, parentId: cursorParent })
+      const snapshots = await currentKnowledgeCollectionSnapshots(storage, resolvedCollections)
+      const maxSteps = Number(job.params?.max_steps)
+      const microBatch = Number(job.params?.micro_batch_size ?? 1)
+      const gradAccum = Number(job.params?.gradient_accumulation_steps ?? 1)
+      const rowBudget = Number.isFinite(maxSteps) && maxSteps > 0
+        ? maxSteps * (Number.isFinite(microBatch) && microBatch > 0 ? microBatch : 1) * (Number.isFinite(gradAccum) && gradAccum > 0 ? gradAccum : 1)
+        : undefined
+      cursorPlan = planKnowledgeCursorWindow({
+        adapter: job.adapter,
+        parentId: cursorParent,
+        collections: snapshots,
+        documents: prepared.map((doc) => ({
+          id: doc.id,
+          fingerprint: knowledgeDocumentFingerprint(doc.id, knowledgeIndexDocs[doc.id] ?? null, doc.manifest as unknown as Record<string, unknown>),
+          chunks: doc.chunks.map((c) => ({ content: c.content, index: c.index })),
+          sampleWeight: doc.sampleWeight,
+        })),
+        baseline: accepted.cursor,
+        ...(rowBudget !== undefined ? { rowBudget } : {}),
+        ...(job.params?.replay_fraction !== undefined ? { replayFraction: Number(job.params.replay_fraction) } : {}),
+      })
+    }
+
+    const rows: StrategyRow[] = []
+    const graphRows: Array<Record<string, unknown>> = []
+    const graphRowKeys = new Set<string>()
+    const usedNodeIds = new Set<string>()
+    const usedEdgeIds = new Set<string>()
+    const graphContextCache = new Map<string, ReturnType<typeof buildUnifiedGraphChunkContexts>>()
+    const graphContextsFor = (doc: PreparedKnowledgeDoc) => {
+      if (!graphContextEnabled || !loadedGraph || !loadedGraph.documents.has(doc.id)) return []
+      let cached = graphContextCache.get(doc.id)
+      if (!cached) {
+        cached = buildUnifiedGraphChunkContexts({ loaded: loadedGraph, documentId: doc.id, chunks: doc.chunks, text: doc.text })
+        graphContextCache.set(doc.id, cached)
       }
-      chunks.forEach((c, chunkIndex) => {
+      return cached
+    }
+    const emit = (doc: PreparedKnowledgeDoc, chunkIndexes: number[]) => {
+      const graphContexts = graphContextsFor(doc)
+      for (const chunkIndex of chunkIndexes) {
+        const c = doc.chunks[chunkIndex]
+        if (!c) continue
+        const context = graphContexts[chunkIndex]
+        if (context) {
+          for (const nodeId of context.nodeIds) usedNodeIds.add(nodeId)
+          for (const edgeId of context.edgeIds) usedEdgeIds.add(edgeId)
+          if (!graphRowKeys.has(String(context.metadata.row_key))) {
+            graphRowKeys.add(String(context.metadata.row_key))
+            graphRows.push(context.metadata)
+          }
+        }
         // Duplicate rows for weighted sampling (simple oversampling)
-        const rowContent = graphContexts[chunkIndex] ? `${graphContexts[chunkIndex].header}\n${c.content}` : c.content
-        for (let w = 0; w < sampleWeight; w++) {
+        const rowContent = context ? `${context.header}\n${c.content}` : c.content
+        for (let w = 0; w < doc.sampleWeight; w++) {
           rows.push({
             role: 'assistant',
             content: rowContent,
-            provenance: { session_id: '', doc_id: id, chunk: c.index, chunks: c.total ?? chunks.length } as never,
-            created_at: String((manifest as unknown as { created_at?: string })?.created_at ?? '0000-00-00T00:00:00Z'),
+            provenance: { session_id: '', doc_id: doc.id, chunk: c.index, chunks: c.total ?? doc.chunks.length } as never,
+            created_at: doc.createdAt,
           })
         }
-      })
+      }
+    }
+
+    if (cursorPlan) {
+      const byId = new Map(prepared.map((doc) => [doc.id, doc]))
+      for (const selection of cursorPlan.selected) {
+        const doc = byId.get(selection.documentId)
+        if (doc) emit(doc, [selection.chunkIndex])
+      }
+    } else {
+      for (const doc of prepared) emit(doc, doc.chunks.map((_, index) => index))
     }
 
     if (!rows.length) {
@@ -209,7 +290,9 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     if (empty.length) {
       this.ctx.logger?.warn?.(`${this.name}: skipped ${empty.length} empty document(s): ${empty.slice(0, 5).join(', ')}`)
     }
-    if (!graphContextEnabled || !loadedGraph) return { rows }
+    if (!graphContextEnabled || !loadedGraph) {
+      return cursorPlan ? { rows, metadata: { cursor: cursorPlan.cursor } } : { rows }
+    }
     const documentIds = [...new Set(keys.map(docId))].sort()
     const available = chartAvailableIds(loadedGraph, documentIds)
     const availableCounts = countGraphEntities(loadedGraph, available.nodeIds, available.edgeIds, documentIds)
@@ -234,6 +317,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
         unused: unusedCounts,
       },
       graph_rows: graphRowsSorted,
+      ...(cursorPlan ? { cursor: cursorPlan.cursor } : {}),
     }
     return { rows, metadata }
   }

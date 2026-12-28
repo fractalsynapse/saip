@@ -10,7 +10,7 @@ import { Context } from 'cordis'
 import { AdapterRegistryService, SecretsService } from '@saip/shared/services'
 import { BearerTokenAuth, MemoryStorage, AllowAllDevAuth, MetricsService, loadYamlConfig, storageProviderFor, defaultSecretsProvider, compileComposition, BUILTIN_STRATEGY_PLUGIN_SCOPES,
   readServiceProfileConfig,
-  type AuthProvider, type AdapterDefinition, type CollectionDefinition, type ProfileDefinition, type ReviewDefinition, type StrategyDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider , monitoringProviderFor} from '@saip/shared'
+  type AuthProvider, type AdapterDefinition, type CollectionDefinition, type KnowledgeCursor, type ProfileDefinition, type ReviewDefinition, type StrategyDefinition, type MonitoringProvider, type SecretsProvider, type StorageConfig, type StorageProvider , monitoringProviderFor} from '@saip/shared'
 import { loadExtensions, resolveExtensionsRoot } from '@saip/extensions'
 import { applyTierTrainingDefaults } from './lib/axolotl-config.js'
 import { traceStorage } from './lib/storage-trace.js'
@@ -647,7 +647,7 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
     ...(opts.mergeRun ? { run: opts.mergeRun } : {}),
   })
 
-  ctx.on('learning/adapter-trained', (payload: { adapter: string; job_id: string; path: string; parent?: string; optuna_trial?: number; optuna_study?: string }) => {
+  ctx.on('learning/adapter-trained', (payload: { adapter: string; job_id: string; path: string; parent?: string; optuna_trial?: number; optuna_study?: string; cursor?: KnowledgeCursor }) => {
     // #385: with `promotion.gate: recall-benchmark` on the adapter, success at the trainer is not
     // enough to serve — the version is staged, benchmarked against the incumbent in one engine
     // session, and committed only on measured improvement beyond the margin. Without the gate the
@@ -704,12 +704,12 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
     void (gate?.gate === 'recall-benchmark'
       ? (ctx as any).r2Sync
           .promoteGated(
-            { adapter: payload.adapter, job_id: payload.job_id, path: payload.path, ...(payload.parent ? { parent: payload.parent } : {}), ...(payload.optuna_trial !== undefined ? { optuna_trial: payload.optuna_trial } : {}), ...(payload.optuna_study ? { optuna_study: payload.optuna_study } : {}) },
+            { adapter: payload.adapter, job_id: payload.job_id, path: payload.path, ...(payload.parent ? { parent: payload.parent } : {}), ...(payload.optuna_trial !== undefined ? { optuna_trial: payload.optuna_trial } : {}), ...(payload.optuna_study ? { optuna_study: payload.optuna_study } : {}), ...(payload.cursor ? { cursor: payload.cursor } : {}) },
             { margin: gate.margin },
             gateEvaluate,
           )
       : (ctx as any).r2Sync
-          .promote({ adapter: payload.adapter, job_id: payload.job_id, path: payload.path, ...(payload.parent ? { parent: payload.parent } : {}), ...(payload.optuna_trial !== undefined ? { optuna_trial: payload.optuna_trial } : {}), ...(payload.optuna_study ? { optuna_study: payload.optuna_study } : {}) })
+          .promote({ adapter: payload.adapter, job_id: payload.job_id, path: payload.path, ...(payload.parent ? { parent: payload.parent } : {}), ...(payload.optuna_trial !== undefined ? { optuna_trial: payload.optuna_trial } : {}), ...(payload.optuna_study ? { optuna_study: payload.optuna_study } : {}), ...(payload.cursor ? { cursor: payload.cursor } : {}) })
           .then((r: { version: number }) => ({ ...r, decision: null as null | { decision: string } })))
       // A version assignment is not a status change — the job already succeeded — so it is recorded
       // with annotate rather than appending a second `succeeded` row to history.

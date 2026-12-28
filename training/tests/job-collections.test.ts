@@ -32,6 +32,7 @@ const adapters = [
 
 let storage: MemoryStorage
 let app: any
+let queuedSnapshot: Promise<LearningJobRecord> | undefined
 
 beforeEach(async () => {
   storage = new MemoryStorage()
@@ -51,6 +52,10 @@ beforeEach(async () => {
     created_at: '2026-02-02T00:00:00Z',
   }))
   const ctx = new Context()
+  queuedSnapshot = undefined
+  ctx.on('learning/job-queued', async ({ jobId }: { jobId: string }) => {
+    queuedSnapshot = (async () => JSON.parse((await storage.get(`jobs/${jobId}.json`))!) as LearningJobRecord)()
+  })
   await ctx.plugin(LearningApiService, {
     storage,
     adapters,
@@ -66,6 +71,14 @@ const post = (body: Record<string, unknown>) => app.request('/v1/learning/jobs',
 })
 
 describe('learning jobs resolve named collections (#422)', () => {
+  it('makes the job visible only after its resolved collection snapshot is already stored (#579 race)', async () => {
+    const res = await post({ adapter: 'engineer-behavior' })
+    expect(res.status).toBe(202)
+    const observed = await queuedSnapshot
+    expect(observed?.resolved_collections?.length).toBe(3)
+    expect(observed?.resolved_collections?.[0].keys.length).toBeGreaterThan(0)
+  })
+
   it('inherits attached collections and records a resolved snapshot on the job', async () => {
     const res = await post({ adapter: 'engineer-behavior' })
     expect(res.status).toBe(202)
