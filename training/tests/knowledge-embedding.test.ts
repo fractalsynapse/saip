@@ -194,6 +194,22 @@ describe('the generated config for a knowledge job (#317)', () => {
     // Knowledge is not a preference objective.
     expect(cfg).not.toMatch(/^rl:/m)
   })
+
+  it('lets the adapter budget override the method sequence_len and derived max_steps', async () => {
+    const { buildAxolotlConfig } = await import('../src/lib/axolotl-config.js')
+    const cfg = buildAxolotlConfig({
+      job: job(),
+      adapter: { name: 'engineer-knowledge', base: 'Qwen/Qwen3.5-4B', training: {
+        params: { num_epochs: 1, sequence_len: 2048, max_steps: 500, micro_batch_size: 1, graph_context: true },
+      } } as never,
+      datasets: [{ key: 'jobs/train-20261203-kep-0001/dataset/knowledge_embedding.jsonl', sha256: 'x', records: 48144, role: 'target', type: 'pretrain' }],
+      config: { training: { precision: '4bit', methods: { knowledge_embedding: { sequence_len: 4096 } } } } as never,
+    } as never)
+    expect(cfg).toMatch(/^sequence_len: 2048$/m)
+    expect(cfg).toMatch(/^max_steps: 500$/m)
+    expect(cfg).toMatch(/^num_epochs: 1$/m)
+    expect(cfg).toMatch(/^micro_batch_size: 1$/m)
+  })
 })
 
 /**

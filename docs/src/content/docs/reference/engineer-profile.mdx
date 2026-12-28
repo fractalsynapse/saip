@@ -32,7 +32,10 @@ rather than silently dropping a leg or review target.
 - **Three strategy legs**:
   - `engineer-knowledge` (`knowledge_embedding`) over `machine-learning` and
     `fractalsynapse-projects`, with `graph_context: true` so rows carry
-    reconstructable graph envelopes;
+    reconstructable graph envelopes. Its 16 GB training budget is `sequence_len: 2048`,
+    `micro_batch_size: 1`, `num_epochs: 1` and `max_steps: 500`; the graph envelope makes
+    4,096-token rows exceed the card (OOM at step 3), while the step cap bounds the run without
+    shrinking or changing the exported dataset, manifest or `graph_metadata.jsonl` sidecar;
   - `engineer-behavior` (`corrective_sft`) over `engineer-sessions` and `engineer-feedback`;
   - `engineer-preference` (`weighted_kto`) over the same session/feedback collections; its params
     set `include_improved_response: true`, so reaction reviews carrying an improved response yield a
