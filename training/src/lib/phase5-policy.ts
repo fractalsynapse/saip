@@ -83,3 +83,12 @@ export function staleLegReasons(args: {
     return []
   })
 }
+
+
+/** Budget a training row to a hard character limit; reports whether truncation occurred. */
+export function budgetTextRow(content: string, maxChars: number, suffix = '\n...[truncated]'): { content: string; truncated: boolean; original_chars: number; max_chars: number } {
+  const limit = Math.max(1, Math.floor(maxChars))
+  if (content.length <= limit) return { content, truncated: false, original_chars: content.length, max_chars: limit }
+  const tail = suffix.length < limit ? suffix : ''
+  return { content: content.slice(0, Math.max(0, limit - tail.length)) + tail, truncated: true, original_chars: content.length, max_chars: limit }
+}

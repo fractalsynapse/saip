@@ -147,6 +147,15 @@ export interface KnowledgeCursorWindow {
   new_row_coverage: number
   new_bounds: KnowledgeCursorBounds
   replay_bounds: KnowledgeCursorBounds
+  /** Phase 5 deterministic balanced-selection metadata. */
+  selection_policy?: 'balanced-diversity-v1'
+  selection_seed?: string
+  max_chunks_per_document?: number
+  collection_coverage?: Record<string, number>
+  format_coverage?: Record<string, number>
+  graph_coverage?: { covered_documents: number; uncovered_documents: number; uncovered_ids?: string[] }
+  changed_rows?: number
+  per_document_chunks?: Record<string, number>
 }
 
 export interface KnowledgeCursor {

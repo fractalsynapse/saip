@@ -35,6 +35,11 @@ export interface KnowledgeCursorDocumentInput {
   fingerprint: string
   chunks: Array<{ content: string; index: number }>
   sampleWeight: number
+  /** Optional bounded diversity metadata for Phase 5 balanced selection. */
+  collection?: string
+  format?: string
+  sourceType?: string
+  graphCovered?: boolean
 }
 
 export interface KnowledgeCursorSelection {
@@ -248,6 +253,34 @@ function sortReplayDocs(docs: KnowledgeCursorDocumentInput[], adapter: string, p
  * (partially-trained documents resume at next_chunk); replay is a seeded window over fully-seen
  * documents. Nothing is committed here — the returned cursor is a proposal for the job.
  */
+/**
+ * Deterministic balanced document order: bucket by collection/format/source/graph coverage, shuffle
+ * buckets and members by hash(seed), then round-robin across buckets. No ambient randomness; the
+ * same seed and corpus always produce the same order, and diversity is a property of the order.
+ */
+export function balancedKnowledgeDocumentOrder<T extends { id: string; collection?: string; format?: string; sourceType?: string; graphCovered?: boolean }>(
+  documents: T[], seed: string,
+): T[] {
+  const score = (text: string): string => sha256(`${seed}|${text}`)
+  const buckets = new Map<string, T[]>()
+  for (const doc of documents) {
+    const key = `${doc.collection ?? 'unknown'}|${doc.format ?? 'unknown'}|${doc.sourceType ?? 'unknown'}|${doc.graphCovered === false ? 'no-graph' : 'graph'}`
+    const list = buckets.get(key) ?? []
+    list.push(doc); buckets.set(key, list)
+  }
+  const orderedBuckets = [...buckets.entries()].sort(([a], [b]) => score(a).localeCompare(score(b))).map(([, list]) => list.sort((a, b) => score(a.id).localeCompare(score(b.id))))
+  const out: T[] = []
+  for (let round = 0; ; round++) {
+    let added = false
+    for (const bucket of orderedBuckets) {
+      const item = bucket[round]
+      if (item) { out.push(item); added = true }
+    }
+    if (!added) break
+  }
+  return out
+}
+
 export function planKnowledgeCursorWindow(args: {
   adapter: string
   parentId: string
@@ -256,8 +289,12 @@ export function planKnowledgeCursorWindow(args: {
   baseline: KnowledgeCursor | null
   rowBudget?: number
   replayFraction?: number
+  maxChunksPerDocument?: number
+  seed?: string
 }): KnowledgeCursorPlan {
   const { adapter, parentId, collections, baseline } = args
+  const maxChunksPerDocument = Math.max(1, Math.floor(args.maxChunksPerDocument ?? 4))
+  const selectionSeed = args.seed ?? `${adapter}|${parentId}|${baseline?.collection_digest ?? ''}|${baseline?.replay_round ?? 0}`
   const documents = [...args.documents].filter((d) => d.chunks.length > 0).sort((a, b) => a.id.localeCompare(b.id))
   const collectionDigest = combinedCollectionDigest(collections)
   if (baseline) {
@@ -295,6 +332,8 @@ export function planKnowledgeCursorWindow(args: {
     }
   }
 
+  const balancedNewDocs = balancedKnowledgeDocumentOrder(newDocs.map((entry) => ({ ...entry, id: entry.doc.id, collection: entry.doc.collection, format: entry.doc.format, sourceType: entry.doc.sourceType, graphCovered: entry.doc.graphCovered })), selectionSeed)
+  const orderedNew = balancedNewDocs.map((entry) => newDocs.find((candidate) => candidate.doc.id === entry.id)!).filter(Boolean)
   const replayCandidates = sortReplayDocs(replayDocs, adapter, parentId, baseline?.collection_digest ?? collectionDigest, baseline?.replay_round ?? 0)
   const hasReplay = replayCandidates.length > 0 && replayRowsAvailable > 0
 
@@ -315,28 +354,32 @@ export function planKnowledgeCursorWindow(args: {
   const newSelectedByDoc = new Map<string, { start: number; count: number }>()
   let selectedNewRows = 0
   let newFull = false
-  // New first, in sorted document order. Stop at the first chunk that does not fit so each
-  // document's progress remains a contiguous prefix.
-  outer: for (const entry of newDocs) {
+  // Phase 5: round-robin over the balanced document order, one chunk per document per round, up to
+  // maxChunksPerDocument. Each selected document still advances by a contiguous prefix, so cursor
+  // progress remains monotone; stopping at the budget leaves later documents untouched.
+  outer: for (let round = 0; round < maxChunksPerDocument; round++) {
     if (newFull) break
-    let count = 0
-    for (const chunk of entry.chunks) {
+    for (const entry of orderedNew) {
+      const chunk = entry.chunks[round]
+      if (!chunk) continue
       if (newBudget !== null && selectedNewRows + chunk.weight > newBudget) { newFull = true; break outer }
       selected.push({ documentId: entry.doc.id, chunkIndex: chunk.index, role: 'new' })
-      newSelectedByDoc.set(entry.doc.id, { start: entry.start, count: count + 1 })
+      const prior = newSelectedByDoc.get(entry.doc.id)
+      newSelectedByDoc.set(entry.doc.id, { start: entry.start, count: (prior?.count ?? 0) + 1 })
       selectedNewRows += chunk.weight
-      count++
     }
   }
 
   let selectedReplayRows = 0
   if (hasReplay) {
     const remaining = rowBudget === null ? (replayTarget ?? 0) : Math.max(0, rowBudget - selectedNewRows)
-    outerReplay: for (const doc of replayCandidates) {
-      const weight = Math.max(1, Math.floor(doc.sampleWeight || 1))
-      const start = hashInt(`${adapter}|${parentId}|${baseline?.collection_digest ?? collectionDigest}|${baseline?.replay_round ?? 0}|${doc.id}`) % doc.chunks.length
-      for (let n = 0; n < doc.chunks.length; n++) {
-        const chunk = doc.chunks[(start + n) % doc.chunks.length]
+    const orderedReplay = balancedKnowledgeDocumentOrder(replayCandidates.map((doc) => ({ ...doc, collection: doc.collection, format: doc.format, sourceType: doc.sourceType, graphCovered: doc.graphCovered })), `${selectionSeed}|replay`)
+    outerReplay: for (let round = 0; round < maxChunksPerDocument; round++) {
+      for (const doc of orderedReplay) {
+        const weight = Math.max(1, Math.floor(doc.sampleWeight || 1))
+        if (round >= doc.chunks.length) continue
+        const start = hashInt(`${adapter}|${parentId}|${baseline?.collection_digest ?? collectionDigest}|${baseline?.replay_round ?? 0}|${doc.id}`) % doc.chunks.length
+        const chunk = doc.chunks[(start + round) % doc.chunks.length]
         if (selectedReplayRows + weight > remaining) break outerReplay
         selected.push({ documentId: doc.id, chunkIndex: chunk.index, role: 'replay' })
         selectedReplayRows += weight
@@ -360,6 +403,17 @@ export function planKnowledgeCursorWindow(args: {
     new_row_coverage: newRowsAvailable > 0 ? selectedNewRows / newRowsAvailable : 0,
     new_bounds: newBounds,
     replay_bounds: replayBounds,
+    selection_policy: 'balanced-diversity-v1',
+    selection_seed: selectionSeed,
+    max_chunks_per_document: maxChunksPerDocument,
+    collection_coverage: Object.fromEntries((() => { const m = new Map<string, number>(); for (const s of selected) { const doc = byId.get(s.documentId); const k = doc?.collection ?? 'unknown'; m.set(k, (m.get(k) ?? 0) + 1) } return [...m.entries()] })()),
+    format_coverage: Object.fromEntries((() => { const m = new Map<string, number>(); for (const s of selected) { const doc = byId.get(s.documentId); const k = doc?.format ?? 'unknown'; m.set(k, (m.get(k) ?? 0) + 1) } return [...m.entries()] })()),
+    graph_coverage: {
+      covered_documents: documents.filter((d) => d.graphCovered !== false).length,
+      uncovered_documents: documents.filter((d) => d.graphCovered === false).length,
+      uncovered_ids: documents.filter((d) => d.graphCovered === false).map((d) => d.id).slice(0, 50),
+    },
+    per_document_chunks: Object.fromEntries([...newSelectedByDoc.entries()].map(([id, info]) => [id, info.count])),
   }
 
   const nextSeen: Record<string, KnowledgeCursorSeen> = {}

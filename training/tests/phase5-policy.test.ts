@@ -1,11 +1,12 @@
 /** Phase 5 benchmark tracks and gate policy helpers (#581). */
+import { budgetGraphHeader } from '../src/lib/unified-graph-context.js'
 import { describe, expect, it } from 'vitest'
 import {
   BENCHMARK_TRACKS, MINIMUM_BENCHMARK_SAMPLES, abstentionScore, buildAbstentionPrompt,
   buildGroundedPrompt, isAbstention,
 } from '../src/lib/benchmark-tracks.js'
 import {
-  bootstrapMeanCi, minimumSampleGate, pairedProfileGate, staleLegReasons,
+  bootstrapMeanCi, budgetTextRow, minimumSampleGate, pairedProfileGate, staleLegReasons,
 } from '../src/lib/phase5-policy.js'
 
 describe('Phase 5 benchmark tracks (#581)', () => {
@@ -62,5 +63,26 @@ describe('Phase 5 gate policy helpers (#581)', () => {
     expect(staleLegReasons({ legs: [{ adapter: 'engineer-knowledge', action: 'skipped', input_fingerprint: 'a', current_fingerprint: 'b' }] }))
       .toEqual(['stale_leg: engineer-knowledge was skipped although its input fingerprint changed'])
     expect(staleLegReasons({ legs: [{ adapter: 'engineer-knowledge', action: 'skipped', input_fingerprint: 'a', current_fingerprint: 'a' }] })).toEqual([])
+  })
+})
+
+describe('Phase 5 graph-envelope/row budgets (#581)', () => {
+  it('budgets long rows and reports truncation risk', () => {
+    const short = budgetTextRow('short', 100)
+    expect(short).toMatchObject({ content: 'short', truncated: false, original_chars: 5, max_chars: 100 })
+    const long = budgetTextRow('x'.repeat(200), 50)
+    expect(long.truncated).toBe(true)
+    expect(long.content.length).toBe(50)
+    expect(long.content.endsWith('...[truncated]')).toBe(true)
+  })
+
+  it('budgets graph headers without dropping the envelope identity', () => {
+    const original = `[graph snapshot=snap digest=abc doc=doc-a ${'node '.repeat(100)}]`
+    const budgeted = budgetGraphHeader(original, 80)
+    expect(budgeted.truncated).toBe(true)
+    expect(budgeted.header.length).toBe(80)
+    expect(budgeted.header).toContain('snapshot=snap')
+    expect(budgeted.original_chars).toBe(original.length)
+    expect(budgetGraphHeader(original, undefined)).toMatchObject({ truncated: false })
   })
 })

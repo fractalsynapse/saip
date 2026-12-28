@@ -398,11 +398,21 @@ export interface GraphChunkContext {
  * Node/edge ids, sections, DocLang facts, code symbols/imports and cross-document edges are
  * derived from the materialized graph filtered by the training collections.
  */
+/** Budget the graph envelope to a bounded character count (Phase 5). */
+export function budgetGraphHeader(header: string, maxChars: number | undefined): { header: string; truncated: boolean; original_chars: number; max_chars?: number } {
+  if (maxChars === undefined || !Number.isFinite(maxChars) || maxChars <= 0) return { header, truncated: false, original_chars: header.length }
+  const limit = Math.floor(maxChars)
+  if (header.length <= limit) return { header, truncated: false, original_chars: header.length, max_chars: limit }
+  return { header: `${header.slice(0, Math.max(0, limit - 1))}\u2026`, truncated: true, original_chars: header.length, max_chars: limit }
+}
+
 export function buildUnifiedGraphChunkContexts(input: {
   loaded: LoadedGraphContext
   documentId: string
   chunks: Array<{ content: string }>
   text: string
+  /** Phase 5: bound the graph envelope so it cannot crowd out the body. */
+  maxHeaderChars?: number
 }): GraphChunkContext[] {
   const document = input.loaded.documents.get(input.documentId)
   if (!document) throw new GraphContextError('graph_stale', `document ${input.documentId} is absent from the loaded unified graph`, { document_id: input.documentId })
@@ -464,8 +474,15 @@ export function buildUnifiedGraphChunkContexts(input: {
     ])].sort()
     const links = doclang.references.map((reference) => reference.target).filter((value): value is string => typeof value === 'string').sort()
     const section = sections[0] ?? ''
-    const header = `[graph snapshot=${input.loaded.snapshotId} digest=${input.loaded.digest} doc=${input.documentId} source=${document.source} chunk=${index + 1}/${input.chunks.length} obs=${JSON.stringify(document.observationIds)} parsers=${JSON.stringify(document.parserVersions)} nodes=${JSON.stringify(nodeList)} section=${JSON.stringify(section)} sections=${JSON.stringify(sections)} doclang=${JSON.stringify(doclang)} ${codeDocument ? `code=${JSON.stringify(code)}` : 'code=none'} cross=${JSON.stringify(crossDocument)} unresolved=${JSON.stringify(relatedDiagnostics)} assets=${JSON.stringify(assets)} links=${JSON.stringify(links)}]`
+    const fullHeader = `[graph snapshot=${input.loaded.snapshotId} digest=${input.loaded.digest} doc=${input.documentId} source=${document.source} chunk=${index + 1}/${input.chunks.length} obs=${JSON.stringify(document.observationIds)} parsers=${JSON.stringify(document.parserVersions)} nodes=${JSON.stringify(nodeList)} section=${JSON.stringify(section)} sections=${JSON.stringify(sections)} doclang=${JSON.stringify(doclang)} ${codeDocument ? `code=${JSON.stringify(code)}` : 'code=none'} cross=${JSON.stringify(crossDocument)} unresolved=${JSON.stringify(relatedDiagnostics)} assets=${JSON.stringify(assets)} links=${JSON.stringify(links)}]`
+    const budgetedHeader = budgetGraphHeader(fullHeader, input.maxHeaderChars)
+    const headerTruncated = budgetedHeader.truncated
+    const header = budgetedHeader.header
     const metadata: Record<string, unknown> = {
+      header_truncated: headerTruncated,
+      header_chars: header.length,
+      header_original_chars: budgetedHeader.original_chars,
+      body_chars: chunk.content.length,
       row_key: `${input.documentId}#c${index}`,
       snapshot_id: input.loaded.snapshotId,
       graph_digest: input.loaded.digest,

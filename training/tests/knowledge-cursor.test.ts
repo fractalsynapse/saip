@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { Context } from 'cordis'
 import { MemoryStorage, type AdapterDefinition, type KnowledgeCursor, type LearningJobRecord } from '@saip/shared'
 import {
-  combinedCollectionDigest, knowledgeCursorKey, loadAcceptedKnowledgeCursor, planKnowledgeCursorWindow,
+  balancedKnowledgeDocumentOrder, combinedCollectionDigest, knowledgeCursorKey, loadAcceptedKnowledgeCursor, planKnowledgeCursorWindow,
   sameKnowledgeCursorWindow, type KnowledgeCursorDocumentInput,
 } from '../src/lib/knowledge-cursor.js'
 import { requireAcceptedWarmStartParent } from '../src/lib/warm-start.js'
@@ -52,13 +52,16 @@ describe('knowledge data cursor (#579)', () => {
       documents: papers(), baseline: null, rowBudget: 4, replayFraction: 0.2,
     })
     expect(first.bootstrap).toBe(true)
-    expect(first.selected.map((s) => `${s.documentId}:${s.chunkIndex}`)).toEqual(['doc-a:0', 'doc-a:1', 'doc-a:2', 'doc-a:3'])
+    expect(first.selected.map((s) => `${s.documentId}:${s.chunkIndex}`)).toEqual(['doc-a:0', 'doc-c:0', 'doc-b:0'])
     expect(first.cursor.window).toMatchObject({
       selected_rows: 4, new_rows: 4, replay_rows: 0, row_budget: 4,
       new_rows_available: 9, new_row_coverage: 4 / 9,
     })
-    expect(first.cursor.seen['doc-a']).toEqual({ hash: 'fp-doc-a-1', next_chunk: 4, chunk_total: 4 })
-    expect(first.cursor.seen['doc-b']).toBeUndefined()
+    expect(first.cursor.seen['doc-a']).toEqual({ hash: 'fp-doc-a-1', next_chunk: 1, chunk_total: 4 })
+    expect(first.cursor.seen['doc-c']).toEqual({ hash: 'fp-doc-c-1', next_chunk: 1, chunk_total: 1 })
+    expect(first.cursor.window.selection_policy).toBe('balanced-diversity-v1')
+    expect(first.cursor.window.max_chunks_per_document).toBe(4)
+    expect(first.cursor.seen['doc-b'].next_chunk).toBe(1)
 
     const committed: KnowledgeCursor = { ...first.cursor, parent: PARENT }
     const second = planKnowledgeCursorWindow({
@@ -67,11 +70,10 @@ describe('knowledge data cursor (#579)', () => {
     })
     const ids = second.selected.map((s) => `${s.documentId}:${s.chunkIndex}:${s.role}`)
     expect(ids).not.toEqual(first.selected.map((s) => `${s.documentId}:${s.chunkIndex}:${s.role}`))
-    expect(ids).toContain('doc-b:0:new')
-    expect(ids).toContain('doc-c:0:new')
+    expect(ids).toContain('doc-b:1:new')
     expect(second.selected.some((s) => s.role === 'replay')).toBe(true)
-    expect(second.cursor.window).toMatchObject({ selected_rows: 9, new_rows: 5, replay_rows: 4, new_row_coverage: 1 })
-    expect(second.cursor.window.replay_fraction).toBeCloseTo(4 / 9, 6)
+    expect(second.cursor.window).toMatchObject({ selected_rows: 6, new_rows: 5, replay_rows: 1, new_row_coverage: 1 })
+    expect(second.cursor.window.replay_fraction).toBeCloseTo(1 / 6, 6)
     expect(second.cursor.seen['doc-b'].next_chunk).toBe(2)
     expect(second.cursor.seen['doc-c'].next_chunk).toBe(1)
     expect(second.cursor.replay_round).toBe(2)
@@ -220,6 +222,10 @@ describe('knowledge data cursor (#579)', () => {
       replay_fraction: cursor?.window.replay_fraction,
     })
     expect(manifest.data_quality.graph_envelope_ratio).toBeGreaterThanOrEqual(0)
+    expect(manifest.data_quality).toHaveProperty('graph_uncovered_documents')
+    expect(manifest.data_quality).toHaveProperty('max_row_chars')
+    expect(manifest.data_quality.documents[0]).toHaveProperty('graph_covered')
+    expect(manifest.data_quality.documents[0]).toHaveProperty('graph_context_status')
     expect(manifest.data_quality.documents).toHaveLength(2)
     expect(manifest.data_quality.documents.reduce((sum: number, doc: any) => sum + doc.chunks, 0)).toBe(14)
     expect(manifest.data_quality.documents.every((doc: any) => doc.chars > 0 && doc.max_chunk_chars > 0)).toBe(true)
@@ -227,5 +233,37 @@ describe('knowledge data cursor (#579)', () => {
     expect(exported.correlation?.job_id).toBe('train-cursor-1')
     expect(manifest.correlation?.cursor_collection_digest).toBe(cursor?.collection_digest)
     expect(manifest.correlation?.dataset_sha256).toBe(exported.sha256)
+  })
+
+  it('balanced selection is deterministic, diversifies buckets, caps per document and records coverage', () => {
+    const docs=[
+      { ...doc('a1',['1','2','3','4','5']), collection: 'c1', format: 'code', sourceType: 'repository', graphCovered: true },
+      { ...doc('a2',['1','2','3','4','5']), collection: 'c1', format: 'code', sourceType: 'repository', graphCovered: true },
+      { ...doc('b1',['1','2','3']), collection: 'c2', format: 'document', sourceType: 'uploads', graphCovered: false },
+      { ...doc('b2',['1','2','3']), collection: 'c2', format: 'document', sourceType: 'uploads', graphCovered: false },
+    ]
+    const first=planKnowledgeCursorWindow({adapter:'engineer-knowledge',parentId:PARENT,collections:COLLECTIONS,documents:docs,baseline:null,rowBudget:6,replayFraction:0,seed:'fixed-seed',maxChunksPerDocument:2})
+    const again=planKnowledgeCursorWindow({adapter:'engineer-knowledge',parentId:PARENT,collections:COLLECTIONS,documents:docs,baseline:null,rowBudget:6,replayFraction:0,seed:'fixed-seed',maxChunksPerDocument:2})
+    expect(first.selected).toEqual(again.selected)
+    expect(first.cursor.window.max_chunks_per_document).toBe(2)
+    expect(Math.max(...Object.values(first.cursor.window.per_document_chunks ?? {}))).toBeLessThanOrEqual(2)
+    expect(Object.keys(first.cursor.window.collection_coverage ?? {}).sort()).toEqual(['c1','c2'])
+    expect(first.cursor.window.graph_coverage).toMatchObject({ covered_documents: 2, uncovered_documents: 2 })
+    expect(first.cursor.window.graph_coverage?.uncovered_ids).toEqual(['b1','b2'])
+    expect(first.cursor.window.selection_seed).toBe('fixed-seed')
+    expect(new Set(first.selected.map((s) => s.documentId)).size).toBeGreaterThanOrEqual(3)
+    const order=balancedKnowledgeDocumentOrder(docs,'fixed-seed')
+    expect(order.map((d) => d.id)).toEqual(balancedKnowledgeDocumentOrder([...docs].reverse(),'fixed-seed').map((d) => d.id))
+    expect(order[0].collection).not.toBe(order[1].collection)
+  })
+
+  it('cap stops duplicate chunk inflation while cursor progress advances from the next chunk', () => {
+    const docs=[{ ...doc('big',['0','1','2','3','4','5']), collection:'c1', format:'doc', sourceType:'uploads', graphCovered:true }]
+    const first=planKnowledgeCursorWindow({adapter:'engineer-knowledge',parentId:PARENT,collections:COLLECTIONS,documents:docs,baseline:null,rowBudget:10,replayFraction:0,seed:'s',maxChunksPerDocument:2})
+    expect(first.selected.map((s) => s.chunkIndex)).toEqual([0,1])
+    expect(first.cursor.seen['big'].next_chunk).toBe(2)
+    const second=planKnowledgeCursorWindow({adapter:'engineer-knowledge',parentId:PARENT,collections:COLLECTIONS,documents:docs,baseline:{...first.cursor,parent:PARENT},rowBudget:10,replayFraction:0,seed:'s',maxChunksPerDocument:2})
+    expect(second.selected.map((s) => s.chunkIndex)).toEqual([2,3])
+    expect(second.cursor.seen['big'].next_chunk).toBe(4)
   })
 })

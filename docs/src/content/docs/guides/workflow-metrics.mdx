@@ -185,6 +185,15 @@ provisioning/layout links drift.
   margin), minimum-sample gates and stale-leg detection. The profile gate applies the paired rule
   when both candidate and incumbent have at least four per-sample leg results; sparse suites retain
   the historical aggregate rule.
-- **Known data/training gaps** remain for the next increment: balanced cursor selection,
-  compact graph-envelope budgets, validation checkpoints/retention probes and full behavior/
-  preference retraining on the current corpus are not yet wired into the live loop.
+- **Balanced cursor selection and graph-envelope budgets.** Cursor windows now use
+  `balanced-diversity-v1`: documents are bucketed by collection/format/source/graph coverage,
+  bucket/member order is hashed from a deterministic seed, and rows are selected round-robin
+  across docs with a per-document chunk cap (default 4). New/changed rows and the replay reserve
+  stay separate; cursor progress remains a contiguous per-document prefix, and the window records
+  selection policy/seed, collection/format coverage, graph coverage/uncovered IDs, changed/new/
+  replay counts and per-document chunk counts. Graph headers are bounded (`graph_header_max_chars`,
+  default 4000) and rows are hard-budgeted (`sequence_len × 4` chars) with truncation-risk counts,
+  envelope/body ratios and missing-graph rows represented explicitly in dataset `data_quality`.
+- **Known data/training gaps** remain for the next increment: validation checkpoints/retention
+  probes and full behavior/preference retraining on the current corpus are not yet wired into the
+  live loop.
