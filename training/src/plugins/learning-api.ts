@@ -210,7 +210,17 @@ export class LearningApiService extends Service {
     this.registryAdapters = config.registryAdapters
     this.indexStorage = config.indexStorage
     this.storageRef = config.storage
-    this.store = new JobStore(config.storage, { onTransition: jobTransitionHook(config.metrics) })
+    const metricsHook = jobTransitionHook(config.metrics)
+    this.store = new JobStore(config.storage, {
+      onTransition: (event) => {
+        metricsHook?.(event)
+        // A trial asked for this job must never stay RUNNING after the job fails before any profile
+        // gate can measure it (the queue-race failure of #579 leaked trial 2 this way).
+        if (event.to === 'failed' && this.optuna && typeof event.record.optuna_trial === 'number') {
+          void this.optuna.tell({ trial: event.record.optuna_trial, fidelity: null }).catch(() => undefined)
+        }
+      },
+    })
     this.ready = this.store.sweepInterrupted().then(() => undefined)
     this.routes()
   }

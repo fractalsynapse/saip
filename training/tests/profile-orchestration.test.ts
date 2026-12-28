@@ -260,4 +260,19 @@ describe('profile orchestration with Optuna (#577)', () => {
     expect(await a.jobs()).toHaveLength(3)
     expect(told).toEqual([])
   })
+
+  it('tells a failed trial as FAIL when its job fails before reaching a profile gate', async () => {
+    const told: Array<{ trial: number; fidelity?: number | null }> = []
+    const advisor = {
+      study: 'engineer-study', storage: 'sqlite:///test.db',
+      async ask() { return { trial: 7, params: { learning_rate: 2e-5, code_weight: 2 } } },
+      async tell(record: { trial: number; fidelity?: number | null }) { told.push(record); return true },
+    }
+    const a = await app(true, undefined, {}, { optuna: advisor })
+    await a.post()
+    const knowledgeJob = (await a.jobs()).find((job: any) => job.adapter === 'leg-b')!
+    await a.ctx.learningApi.store.transition(knowledgeJob.id, 'failed', { error: { code: 'no_dataset_rows', message: 'boom' } })
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(told).toContainEqual({ trial: 7, fidelity: null })
+  })
 })
