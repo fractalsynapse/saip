@@ -25,6 +25,7 @@
  * `instruction`/`output` would quietly turn "the model learned this document" into "the model learned to
  * answer this question", which is a different claim about the artifact.
  */
+import { budgetTextRow } from '../lib/phase5-policy.js'
 import { Service } from 'cordis'
 import { resolveScopes, type StorageProvider } from '@saip/shared'
 import { readJson, type StrategyBuildResult, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
@@ -134,6 +135,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     // the *processed* text is used when it exists — that is the normalized form the processors produce —
     // while never needing the raw upload to have been kept under the same key (#198).
     interface PreparedKnowledgeDoc {
+  graphCovered: boolean;
       id: string
       manifest: KnowledgeManifest | undefined
       text: string
@@ -193,6 +195,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       prepared.push({
         id, manifest, text, chunks, sampleWeight,
         createdAt: String((manifest as unknown as { created_at?: string })?.created_at ?? '0000-00-00T00:00:00Z'),
+        graphCovered: !graphContextEnabled || !loadedGraph ? true : loadedGraph.documents.has(id),
       })
     }
 
@@ -221,10 +224,16 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
           fingerprint: knowledgeDocumentFingerprint(doc.id, knowledgeIndexDocs[doc.id] ?? null, doc.manifest as unknown as Record<string, unknown>),
           chunks: doc.chunks.map((c) => ({ content: c.content, index: c.index })),
           sampleWeight: doc.sampleWeight,
+          collection: resolvedCollections.length === 1 ? resolvedCollections[0] : 'multi',
+          format: typeof ((doc.manifest as unknown as Record<string, unknown>)?.source_type) === 'string' ? String((doc.manifest as unknown as Record<string, unknown>).source_type) : 'document',
+          sourceType: typeof ((doc.manifest as unknown as Record<string, unknown>)?.source_type) === 'string' ? String((doc.manifest as unknown as Record<string, unknown>).source_type) : 'unknown',
+          graphCovered: doc.graphCovered,
         })),
         baseline: accepted.cursor,
         ...(rowBudget !== undefined ? { rowBudget } : {}),
         ...(job.params?.replay_fraction !== undefined ? { replayFraction: Number(job.params.replay_fraction) } : {}),
+        maxChunksPerDocument: Number(job.params?.max_chunks_per_document ?? 4),
+        seed: `${job.adapter}|${cursorParent}|${job.profile ?? 'default'}|${maxSteps ?? 'unbounded'}`,
       })
     }
 
@@ -237,6 +246,8 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     let selectedChunkChars = 0
     let selectedChunkCount = 0
     let maxChunkChars = 0
+    let headerTruncatedChunks = 0
+    let missingGraphRows = 0
     const selectedDocIds = new Set<string>()
     const graphRows: Array<Record<string, unknown>> = []
     const graphRowKeys = new Set<string>()
@@ -247,7 +258,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       if (!graphContextEnabled || !loadedGraph || !loadedGraph.documents.has(doc.id)) return []
       let cached = graphContextCache.get(doc.id)
       if (!cached) {
-        cached = buildUnifiedGraphChunkContexts({ loaded: loadedGraph, documentId: doc.id, chunks: doc.chunks, text: doc.text })
+        cached = buildUnifiedGraphChunkContexts({ loaded: loadedGraph, documentId: doc.id, chunks: doc.chunks, text: doc.text, maxHeaderChars: Number(job.params?.graph_header_max_chars ?? 4000) })
         graphContextCache.set(doc.id, cached)
       }
       return cached
@@ -267,14 +278,19 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
           }
         }
         // Duplicate rows for weighted sampling (simple oversampling)
-        const rowContent = context ? `${context.header}\n${c.content}` : c.content
+        let rowContent = context ? `${context.header}\n${c.content}` : c.content
+        if (context && (context.metadata as Record<string, unknown>).header_truncated === true) headerTruncatedChunks++
+        if (graphContextEnabled && loadedGraph && !loadedGraph.documents.has(doc.id)) missingGraphRows += doc.sampleWeight
+        const budgetedRow = budgetTextRow(rowContent, charBudget)
+        const rowTruncated = budgetedRow.truncated
+        rowContent = budgetedRow.content
         selectedChunkCount++
         selectedChunkChars += c.content.length
         maxChunkChars = Math.max(maxChunkChars, c.content.length)
         selectedDocIds.add(doc.id)
         totalRowChars += rowContent.length * doc.sampleWeight
         envelopeChars += Math.max(0, rowContent.length - c.content.length) * doc.sampleWeight
-        if (rowContent.length > charBudget) truncationRiskRows += doc.sampleWeight
+        if (rowTruncated) truncationRiskRows += doc.sampleWeight
         for (let w = 0; w < doc.sampleWeight; w++) {
           rows.push({
             role: 'assistant',
@@ -306,6 +322,11 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       graph_envelope_ratio: totalRowChars > 0 ? envelopeChars / totalRowChars : 0,
       truncation_risk: truncationRiskRows,
       truncation_char_budget: charBudget,
+      max_row_chars: rows.reduce((max, row) => Math.max(max, String(row.content).length), 0),
+      graph_header_truncated_chunks: headerTruncatedChunks,
+      graph_header_max_chars: Number(job.params?.graph_header_max_chars ?? 4000),
+      graph_missing_rows: missingGraphRows,
+      graph_uncovered_documents: prepared.filter((doc) => doc.graphCovered === false).map((doc) => doc.id),
       rows: rows.length,
       ...(cursorPlan ? {
         new_row_coverage: cursorPlan.cursor.window.new_row_coverage,
@@ -319,6 +340,8 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
         chunks: doc.chunks.length,
         chars: doc.chunks.reduce((sum, chunk) => sum + chunk.content.length, 0),
         max_chunk_chars: doc.chunks.reduce((max, chunk) => Math.max(max, chunk.content.length), 0),
+        graph_covered: doc.graphCovered,
+        graph_context_status: doc.graphCovered === false ? 'missing' : 'covered',
       })),
     }
 
