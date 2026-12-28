@@ -49,7 +49,10 @@ describe('GET /metrics — inference gateway', () => {
     const res = await call(ctx, '/metrics', { headers: { authorization: `Bearer ${TOKEN}` } })
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toContain('text/plain')
-    expect(await res.text()).toContain('saip_inference_test_emission{where="inference"} 1')
+    const body = await res.text()
+    expect(body).toContain('saip_inference_test_emission{where="inference"} 1')
+    expect(body).toContain('saip_metrics_plugins_registered 1')
+    expect(body).toContain('saip_metrics_descriptors_registered')
   })
 
   it('noop default: 200 with an empty exposition', async () => {

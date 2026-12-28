@@ -12,6 +12,7 @@ import type {
   KnowledgeSourceContribution,
   ReviewTaskContribution,
 } from '@saip/extensions'
+import type { WorkflowMetricPlugin } from '@saip/shared'
 import { BUILTIN_PROCESSORS } from './doc-processors.js'
 
 export interface InferenceContributionRegistry {
@@ -19,6 +20,7 @@ export interface InferenceContributionRegistry {
   knowledgeSources: Record<string, KnowledgeSourceContribution>
   chunkers: Record<string, ChunkerContribution>
   reviewTasks: Record<string, ReviewTaskContribution>
+  metricPlugins: WorkflowMetricPlugin[]
 }
 
 const BUILTIN_SOURCE_TYPES = ['uploads', 'git', 'arxiv']
@@ -31,6 +33,7 @@ export function validateInferenceContributions(contributions: ExtensionTargetCon
   const knowledgeSources: Record<string, KnowledgeSourceContribution> = {}
   const chunkers: Record<string, ChunkerContribution> = {}
   const reviewTasks: Record<string, ReviewTaskContribution> = {}
+  const metricPlugins: WorkflowMetricPlugin[] = []
   const processorNames = new Set(BUILTIN_PROCESSORS.map((processor) => processor.name))
   const sourceTypes = new Set(BUILTIN_SOURCE_TYPES)
   const chunkerNames = new Set(BUILTIN_CHUNKER_NAMES)
@@ -92,11 +95,19 @@ export function validateInferenceContributions(contributions: ExtensionTargetCon
         reviewTasks[value.name] = value as ReviewTaskContribution
         break
       }
+      case 'metric-plugin': {
+        if (!isRecord(value) || value.id !== contribution.name || typeof value.install !== 'function'
+          || !Array.isArray(value.workflows) || !Array.isArray(value.descriptors)) {
+          throw new Error(`invalid extension contribution: metric-plugin "${contribution.name}" does not implement the metric plugin contract`)
+        }
+        metricPlugins.push(value as unknown as WorkflowMetricPlugin)
+        break
+      }
       default:
         throw new Error(`invalid extension contribution: inference target does not accept kind "${contribution.kind}" ("${contribution.name}")`)
     }
   }
-  return { documentProcessors, knowledgeSources, chunkers, reviewTasks }
+  return { documentProcessors, knowledgeSources, chunkers, reviewTasks, metricPlugins }
 }
 
 /** Every configured knowledge source type must have a built-in or contributed implementation. */

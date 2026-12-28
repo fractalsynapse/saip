@@ -19,7 +19,7 @@ import type { GpuProbe } from '@saip/shared'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AdapterDefinition, KnowledgeCursor, LearningJobRecord, StorageProvider } from '@saip/shared'
+import type { AdapterDefinition, KnowledgeCursor, LearningJobRecord, RunCorrelation, StorageProvider } from '@saip/shared'
 import { JobStore } from '../lib/job-store.js'
 import { jobTransitionHook, type MetricsLike } from '../lib/lifecycle-metrics.js'
 import { materializeConfig, resolveSequenceLen } from '../lib/axolotl-config.js'
@@ -39,7 +39,7 @@ declare module 'cordis' {
   }
   interface Events {
     /** P6 done, P7 waiting: promotion (#198b) consumes this and nothing else. */
-    'learning/adapter-trained'(payload: { adapter: string; job_id: string; path: string; parent?: string; optuna_trial?: number; optuna_study?: string; cursor?: KnowledgeCursor }): void
+    'learning/adapter-trained'(payload: { adapter: string; job_id: string; path: string; parent?: string; optuna_trial?: number; optuna_study?: string; cursor?: KnowledgeCursor; correlation?: RunCorrelation }): void
   }
 }
 
@@ -446,7 +446,7 @@ export class AxolotlRunnerService extends Service {
     // Artifact hashes are recorded, not announced as a transition: the job was already running.
     // The proposed data cursor travels with the dataset manifest and the job record (#579); only a
     // committing leaf gate writes it into adapter lineage.
-    await this.store.annotate(job.id, { dataset, config, ...(dataset.cursor ? { cursor: dataset.cursor } : {}) })
+    await this.store.annotate(job.id, { dataset, config, ...(dataset.cursor ? { cursor: dataset.cursor } : {}), ...(dataset.correlation ? { correlation: dataset.correlation } : {}) })
 
     // P5 execution. The token is handed to the worker as an environment variable, never written into
     // the stored config bytes.
@@ -557,6 +557,7 @@ export class AxolotlRunnerService extends Service {
       ...(running.optuna_trial !== undefined ? { optuna_trial: running.optuna_trial } : {}),
       ...(running.optuna_study ? { optuna_study: running.optuna_study } : {}),
       ...(dataset.cursor ? { cursor: dataset.cursor } : {}),
+      ...(dataset.correlation ? { correlation: dataset.correlation } : {}),
     })
     // Retention (#409) runs on completion, automatically — the disk-full incident's manual cleanup
     // is now a sweep. Best-effort by construction: maintenance is not a verdict, and a failure here

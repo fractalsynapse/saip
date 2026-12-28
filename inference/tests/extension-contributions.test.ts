@@ -60,13 +60,16 @@ describe('inference extension contributions', () => {
       { kind: 'document-processor', name: 'custom-proc', value: { name: 'custom-proc', accepts: () => false, async process() { return { intermediate: '', processedBy: 'custom-proc' } } } },
       { kind: 'chunker', name: 'custom-chunk', value: { name: 'custom-chunk', accepts: () => true, chunk: (text: string) => [{ content: text, index: 0 }] } },
       { kind: 'review-task', name: 'custom-review', value: { name: 'custom-review', kind: 'success', prompt: () => [], responseSchema: { name: 'x', schema: {} }, parse: () => ({ success: true, strengths: '', guidance: '' }) } },
+      { kind: 'metric-plugin', name: 'custom-metrics', value: { id: 'custom-metrics', workflows: ['training'], descriptors: [], install() {} } },
     ])
     expect(Object.keys(valid.knowledgeSources)).toEqual(['custom'])
     expect(valid.documentProcessors).toHaveLength(1)
     expect(Object.keys(valid.chunkers)).toEqual(['custom-chunk'])
     expect(Object.keys(valid.reviewTasks)).toEqual(['custom-review'])
+    expect(valid.metricPlugins.map((p) => p.id)).toEqual(['custom-metrics'])
 
     expect(() => validateInferenceContributions([{ kind: 'nope', name: 'x', value: {} }])).toThrow(/does not accept kind/)
+    expect(() => validateInferenceContributions([{ kind: 'metric-plugin', name: 'bad', value: { id: 'bad', workflows: [], descriptors: [] } }])).toThrow(/does not implement/)
     expect(() => validateInferenceContributions([{ kind: 'document-processor', name: 'x', value: { name: 'x' } }])).toThrow(/does not implement/)
     expect(() => validateInferenceContributions([{
       kind: 'document-processor', name: 'bad-priority',

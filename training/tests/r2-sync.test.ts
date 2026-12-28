@@ -256,13 +256,15 @@ describe('knowledge cursor lineage (#579)', () => {
       documents: [{ id: 'doc-1', fingerprint: 'fp-1', chunks: [{ content: 'hello', index: 0 }], sampleWeight: 1 }],
       baseline: null, rowBudget: 1,
     })
-    await sync.promote({ adapter: NAME, job_id: 'j-cursor-1', path: dir, cursor: plan.cursor })
+    await sync.promote({ adapter: NAME, job_id: 'j-cursor-1', path: dir, cursor: plan.cursor, correlation: { job_id: 'j-cursor-1', adapter: NAME, profile: 'engineer' } })
     const key = `adapters/${NAME}/cursors/${NAME}@000001/${plan.cursor.collection_digest}.json`
     const cursorRaw = await storage.get(key)
     expect(cursorRaw, 'cursor object must be stored beside the version').toBeDefined()
     expect(JSON.parse(cursorRaw!).parent).toBe('coding@000001')
     expect(JSON.parse(cursorRaw!).seen['doc-1']).toMatchObject({ next_chunk: 1, chunk_total: 1 })
-    expect(JSON.parse(await storage.get(`adapters/${NAME}/v000001/manifest.json`)!).cursor_key).toBe(key)
+    const manifest = JSON.parse(await storage.get(`adapters/${NAME}/v000001/manifest.json`)!)
+    expect(manifest.cursor_key).toBe(key)
+    expect(manifest.correlation).toEqual({ job_id: 'j-cursor-1', adapter: NAME, profile: 'engineer' })
     const idx = JSON.parse(await storage.get('adapters/_index.json')!)
     expect(idx.adapters[NAME].versions['1'].cursor_key).toBe(key)
   })

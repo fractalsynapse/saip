@@ -303,13 +303,13 @@ The engine exposes its native Prometheus metrics at `http://localhost:8000/metri
 :::
 
 :::tip[SAIP Metrics]
-With `SAIP_MONITORING_PROVIDER=prometheus` (set by the dev compose), both gateways expose their own counters at `GET /metrics` — **bearer-guarded**, like the rest of the API:
+Every local compose path sets `SAIP_MONITORING_PROVIDER=prometheus` (the `.env.example` records the same default for native runs), so both gateways expose their own counters at `GET /metrics` — **bearer-guarded**, like the rest of the API:
 
 ```bash
 curl -H "Authorization: Bearer $SAIP_GATEWAY_TOKEN" http://localhost:8001/metrics
 ```
 
-The dev stack also runs a Prometheus server at `http://localhost:9090` preconfigured to scrape both gateways (with the token), the engine's native endpoint, the Docling sidecar's native `/metrics` endpoint (job `docling`; default `host.docker.internal:5001`) and Prometheus itself (job `prometheus`); `saip_chat_requests_total`, `saip_learning_jobs_queued_total` and friends appear under Status → Targets. Without the provider set, `/metrics` answers an empty exposition — observation is opt-in and never fatal (#403).
+The dev stack also runs a Prometheus server at `http://localhost:9090` preconfigured to scrape both gateways (with the token), the engine's native endpoint, the Docling sidecar's native `/metrics` endpoint (job `docling`; default `host.docker.internal:5001`) and Prometheus itself (job `prometheus`); `saip_chat_requests_total`, `saip_learning_jobs_queued_total` and friends appear under Status → Targets. Its TSDB lives on the named `prometheus-data` volume with a 30-day retention window (`SAIP_PROMETHEUS_RETENTION`) so samples survive container recreation; the training and Prometheus containers carry healthchecks. Without an explicit provider value a native deployment still keeps the observe-only noop default (#403).
 
 Beyond the business counters, both gateways emit request and lifecycle telemetry:
 

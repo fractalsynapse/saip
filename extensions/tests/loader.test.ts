@@ -86,6 +86,7 @@ describe('extension package loader', () => {
     expect(training.trainingContributions.map((c) => `${c.kind}:${c.name}`)).toEqual([
       'strategy:fixture_strategy',
       'benchmark-provider:fixture-benchmark',
+      'metric-plugin:fixture-metrics',
     ])
 
     // The fixture's definitions are real composition inputs, not just loader payloads.

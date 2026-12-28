@@ -32,7 +32,7 @@ import { join } from 'node:path'
 // #335: the same tail-preserving bounded capture the axolotl runner uses, shared rather than duplicated —
 // two copies of a cap is how one of them ends up unbounded.
 import { appendBounded } from './axolotl-runner.js'
-import type { CompilePlan, CompositionRecord, StorageProvider } from '@saip/shared'
+import type { CompilePlan, CompositionRecord, RunCorrelation, StorageProvider } from '@saip/shared'
 import { adapterVersionDir, padAdapterVersion } from '@saip/shared'
 import { CONTAINER_DATA_ROOT } from '../lib/workspace.js'
 import type { ProfileEvaluation } from '../lib/profile-benchmark.js'
@@ -86,6 +86,8 @@ export interface CompositeGateDecision {
   components?: Array<{ id: string; version: number; fidelity: number }>
   blockedBy?: Array<{ id: string; version: number; fidelity: number }>
   reason?: string
+  /** Cross-system correlation identity for the candidate components (#581). */
+  correlation?: RunCorrelation
 }
 
 /** The profile aggregate gate's decision (#422): paired leg-suite evidence and the weighted scalar. */
@@ -112,6 +114,8 @@ export interface ProfileGateDecision {
     legs?: ProfileEvaluation['legs']
     error?: string
   } | null
+  /** Cross-system correlation identity for the candidate components (#581). */
+  correlation?: RunCorrelation
 }
 
 export type MergeErrorCode =
@@ -411,6 +415,28 @@ export class CompositeMergeService extends Service {
    * Every verdict — including the component scores that drove it — is written to
    * `adapters/<name>/decisions/vNNNNNN.json`, the composite mirror of the leaf gate's record.
    */
+  private async correlationForPlan(plan: CompilePlan, version: number, decision: string): Promise<RunCorrelation> {
+    let jobIds: Record<string, string> = {}
+    try {
+      const raw = await this.cfg.storage.get('adapters/_index.json')
+      const index = raw ? JSON.parse(raw) as { adapters?: Record<string, { versions?: Record<string, { job_id?: string }> }> } : {}
+      for (const c of plan.components) {
+        const jobId = index.adapters?.[c.id]?.versions?.[String(c.version)]?.job_id
+        if (jobId) jobIds[`${c.id}@${c.version}`] = jobId
+      }
+    } catch { /* correlation is best-effort; measurements remain valid without the index hint */ }
+    return {
+      adapter: plan.name,
+      profile: plan.name,
+      profile_version: version,
+      components: plan.components.map((c) => ({
+        adapter: c.id, version: c.version,
+        ...(jobIds[`${c.id}@${c.version}`] ? { job_id: jobIds[`${c.id}@${c.version}`] } : {}),
+      })),
+      gate_decision: decision,
+    }
+  }
+
   async mergeGated(
     plan: CompilePlan,
     gate: { margin?: number },
@@ -440,6 +466,7 @@ export class CompositeMergeService extends Service {
           reason: (e as Error).message,
         }
       }
+      decision = { ...decision, correlation: await this.correlationForPlan(plan, staged.version, decision.decision) }
       if (decision.decision === 'committed') await this.commitIndex(plan, staged)
       await this.cfg.storage.put(
         `adapters/${plan.name}/decisions/${padAdapterVersion(staged.version)}.json`,
@@ -550,6 +577,7 @@ export class CompositeMergeService extends Service {
         }
       }
 
+      decision = { ...decision, correlation: await this.correlationForPlan(plan, staged.version, decision.decision) }
       await this.cfg.storage.put(
         `adapters/${plan.name}/decisions/${padAdapterVersion(staged.version)}.json`,
         JSON.stringify(decision, null, 2),
