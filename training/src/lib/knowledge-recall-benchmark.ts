@@ -21,6 +21,7 @@
 
 import { readFileSync } from 'node:fs'
 import type { StorageProvider, TableProjection } from '@saip/shared'
+import { abstentionScore, buildAbstentionPrompt, buildGroundedPrompt, type BenchmarkTrack } from './benchmark-tracks.js'
 import {
   buildUnifiedGraphChunkContexts, loadUnifiedGraphContext, type LoadedGraphContext,
 } from './unified-graph-context.js'
@@ -76,6 +77,8 @@ export interface RecallTestCase {
   representation?: RecallRepresentation
   /** Ablation arm that produced this test (default: auto). */
   variant?: RecallVariant
+  /** Phase 5 measurement track. */
+  track?: BenchmarkTrack
   /** Unified graph snapshot used by a graph_context arm. */
   snapshotId?: string
 }
@@ -269,6 +272,8 @@ export async function generateRecallTests(
     graphCollections?: string[]
     /** Consumer-side table projection for graph_context arms; defaults to expanded from compact storage. */
     tableProjection?: TableProjection
+    /** Phase 5 benchmark track: holdout (default), grounded (context supplied) or abstention (unseen). */
+    track?: BenchmarkTrack
   } = {},
 ): Promise<RecallTestCase[]> {
   const maxTestsPerDoc = options.maxTestsPerDoc ?? 3
@@ -279,6 +284,14 @@ export async function generateRecallTests(
   const index = JSON.parse(indexRaw) as { documents: Record<string, { id: string; processed_key?: string; source_key?: string; source?: string; ext?: string }> }
   const allowed = options.documents ? new Set(options.documents) : undefined
   const entries = Object.entries(index.documents).filter(([docId]) => !allowed || allowed.has(docId)).sort(([a], [b]) => a.localeCompare(b))
+  if (options.track === 'abstention') {
+    return entries.slice(0, maxTestsPerDoc).map(([docId], i) => ({
+      id: `abstain-${docId}-${i}`, documentId: docId,
+      prompt: buildAbstentionPrompt(docId),
+      expectedOutput: '',
+      category: 'abstention', representation: 'processed', track: 'abstention' as const,
+    }))
+  }
   const explicitVariants = options.variants?.length ? options.variants : undefined
   const variants: RecallVariant[] = explicitVariants ?? [options.representation === 'doclang' ? 'doclang' : options.representation === 'processed' ? 'processed' : 'auto']
   let graphLoaded: LoadedGraphContext | undefined
@@ -330,15 +343,19 @@ export async function generateRecallTests(
         }
         const prefix = header ? `${header}\n${section.content.slice(0, 60)}` : section.content.slice(0, 60)
         const id = explicitVariants ? `${docId}-${variant}-section-${i}` : `${docId}-section-${i}`
-        const prompt = createRecallPrompt(section, entry.id, expected.length)
+        const rawPrompt = createRecallPrompt(section, entry.id, expected.length)
+        const prompt = options.track === 'grounded'
+          ? buildGroundedPrompt(section.content, 'Reproduce the key technical content of this section in your own words.')
+          : header ? `${header}\n${rawPrompt}` : rawPrompt
         tests.push({
-          id, documentId: docId, sectionTitle: section.title,
-          prompt: header ? `${header}\n${prompt}` : prompt,
-          completionPrefix: prefix,
+          id: options.track ? `${id}-${options.track}` : id, documentId: docId, sectionTitle: section.title,
+          prompt,
+          ...(options.track === 'grounded' ? {} : { completionPrefix: prefix }),
           expectedOutput: expected,
           category: categorizeDocument(source),
           representation,
           variant,
+          ...(options.track ? { track: options.track } : {}),
           ...(variant === 'graph_context' && graphLoaded ? { snapshotId: graphLoaded.snapshotId } : {}),
         })
       }
@@ -496,21 +513,31 @@ export async function runRecallBenchmark(
 
     const latencyMs = Date.now() - start
 
-    results.push({
-      testCaseId: test.id,
-      prompt: test.completionPrefix ?? test.prompt,
-      modelOutput,
-      expectedOutput: test.expectedOutput,
-      fidelityScore: lcsRatio(modelOutput, test.expectedOutput),
-      tokenOverlap: tokenOverlap(modelOutput, test.expectedOutput),
-      coverageScore: coverageScore(test.expectedOutput, modelOutput),
-      hallucinationRate: hallucinationRate(test.expectedOutput, modelOutput),
-      structuralAccuracy: structuralAccuracy(test.expectedOutput, modelOutput),
-      latencyMs,
-      httpStatus,
-      probeMode: httpStatus === 200 ? probeMode : 'chat',
-      modelId: config.modelId ?? config.adapterId,
-    })
+    if (test.track === 'abstention') {
+      const score = abstentionScore(modelOutput)
+      results.push({
+        testCaseId: test.id, prompt: test.prompt, modelOutput, expectedOutput: '',
+        fidelityScore: score, tokenOverlap: 0, coverageScore: score, hallucinationRate: score === 1 ? 0 : 1,
+        structuralAccuracy: score, latencyMs, httpStatus, probeMode: httpStatus === 200 ? probeMode : 'chat',
+        modelId: config.modelId ?? config.adapterId,
+      })
+    } else {
+      results.push({
+        testCaseId: test.id,
+        prompt: test.completionPrefix ?? test.prompt,
+        modelOutput,
+        expectedOutput: test.expectedOutput,
+        fidelityScore: lcsRatio(modelOutput, test.expectedOutput),
+        tokenOverlap: tokenOverlap(modelOutput, test.expectedOutput),
+        coverageScore: coverageScore(test.expectedOutput, modelOutput),
+        hallucinationRate: hallucinationRate(test.expectedOutput, modelOutput),
+        structuralAccuracy: structuralAccuracy(test.expectedOutput, modelOutput),
+        latencyMs,
+        httpStatus,
+        probeMode: httpStatus === 200 ? probeMode : 'chat',
+        modelId: config.modelId ?? config.adapterId,
+      })
+    }
   }
 
   // #385: a pinned run where the engine never served the pin is not a completion measurement.

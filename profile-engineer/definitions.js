@@ -112,7 +112,7 @@ export default {
         {
           provider: 'knowledge-eval',
           weight: 1,
-          params: { collection: 'engineer-knowledge-eval', sampleSize: 15 },
+          params: { collection: 'engineer-knowledge-eval', sampleSize: 15, tracks: ['holdout', 'grounded', 'abstention'], min_samples: 5 },
         },
       ],
     },

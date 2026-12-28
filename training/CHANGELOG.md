@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Phase 5 benchmark/policy helpers (#581).** Added split benchmark tracks, grounded/abstention prompts and scoring, track-aware recall generation, per-track minimum samples, deterministic bootstrap CIs, paired profile gate and stale-leg guard tests.
 - **Phase 4 workflow dashboards and guards (#581).** Added nine provisioned Perses workflow dashboards and extended `monitoring-dashboards.test.ts` with workflow/capability/descriptor coverage, label allowlist and bounded-variable checks.
 - **Phase 3 Trackio/Optuna cycle evidence (#581).** Added the HTTP Trackio bridge/sink (run config, metrics, tables, artifacts, traces, alerts with redaction and failure isolation), runner/gate/benchmark integration, Optuna helper attrs/metrics/status/PRUNED/stratification, terminal-state tells and the trial-state reconciler.
 - **Phase 2 workflow observations and quality measures (#581).** Emits dataset/graph/chunking, training, Optuna, benchmarking, gate and composite observations; dataset manifests carry `data_quality` (graph-envelope ratio, truncation risk, per-document chunk counts/sizes, cursor coverage); recall records persist eligible sample counts, standard deviation and 95% CI.
