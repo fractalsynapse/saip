@@ -357,8 +357,8 @@ forwards `TRACKIO_SERVER_URL` into the worker exec by name. The dashboard lives 
 The dev stack also runs **Perses** at `http://localhost:8080` (loopback-only, like Prometheus at
 `:9090` — both re-expose scraped series without their own auth, so neither is published widely).
 Perses is **the central monitoring surface**: the `saip` project holds six function-split
-dashboards, each provisioned as code in `monitoring/perses/provisioning/dashboards/` and linked
-from the others:
+dashboards plus nine workflow-focused dashboards, each provisioned as code in
+`monitoring/perses/provisioning/dashboards/` and linked from the others:
 
 | Dashboard | What it shows |
 |---|---|
@@ -368,12 +368,25 @@ from the others:
 | **SAIP Training — Learning & Jobs** (`saip-training`) | Job lifecycle counts and transition rates, queued counter, job-duration p50/p95/p99/average by outcome, fidelity over time, profile automation runs and per-leg outcomes, profile gate decisions, paired aggregate scores, seconds since last profile promotion, and scrape health. |
 | **SAIP Docling — Document Conversion** (`saip-docling`) | Docling sidecar scrape health and native process/HTTP metrics, plus gateway conversion counts/rates by outcome and format, failure ratio, latency p50/p95, input bytes by format, active HTTP requests and HTTP 5xx rate. |
 | **SAIP Telemetry — Scrape & Metrics Catalog** (`saip-telemetry`) | Scrape health across all jobs, Prometheus runtime health (CPU/RSS/FDs, Go heap/GC/goroutines, TSDB head, samples, storage, compactions, HTTP handler) and two live, filterable catalog tables listing **every** metric name Prometheus holds (application and Prometheus runtime). |
+| **Workflow 1 — Data Acquisition & Submission** (`saip-workflow-data-acquisition`) | Submission/import runs, bytes, duplicates, failures and source cursors. |
+| **Workflow 2 — Parsing & Collections** (`saip-workflow-parsing-collections`) | Parse/conversion jobs and latency, fallbacks, collection materialization, membership and freshness. |
+| **Workflow 3 — Knowledge Graph** (`saip-workflow-knowledge-graph`) | Graph ingest/build latency, documents, link resolution/unresolved links, staleness and quality scores. |
+| **Workflow 4 — Chunking & Dataset Preparation** (`saip-workflow-chunking-dataset`) | Chunk sizes, graph-envelope ratio, truncation risk, cursor new/replay coverage, rows, skipped/held-out counts and export latency. |
+| **Workflow 5 — Training & Optimization** (`saip-workflow-training-optimization`) | Training lifecycle/duration, steps/loss/throughput/memory/artifacts and Optuna ask/tell/trial outcomes. |
+| **Workflow 6 — Benchmarking & Promotion** (`saip-workflow-benchmarking-promotion`) | Benchmark suites/scores/samples/variance/unmeasured, gate decisions/deltas, composite compiles and cursor commits. |
+| **Workflow 7 — Inference & Composite Serving** (`saip-workflow-inference-serving`) | Inference requests/latency/tokens, adapter loads, fallbacks and composite serving health. |
+| **Workflow 8 — Sessions & Feedback** (`saip-workflow-sessions-feedback`) | Session processing/messages/failures and feedback/review coverage, backlog and latency. |
+| **Workflow 9 — Workflow Health & Catalog** (`saip-workflow-health-catalog`) | Metric kernel/plugin/reconciler/ledger health plus the complete descriptor catalog table (every workflow, capability and descriptor) with Prometheus/Trackio drilldown links. |
 
-The catalog tables query Prometheus itself with `count by (job, __name__)`, so any new metric
+The workflow dashboards use only bounded static variables (`profile`, `leg`, `adapter`, `collection`,
+`workflow`, `strategy`; no IDs, paths or free text), query the real descriptor-declared series emitted
+by the workflow metric plugins, and link to Trackio/Prometheus for per-run/per-record drilldown. The
+catalog tables query Prometheus itself with `count by (job, __name__)`, so any new metric
 appears automatically; sort and filter the columns to search. A coverage guard in
-`training/tests/monitoring-dashboards.test.ts` fails if any `saip_*` metric emitted in gateway code,
-any metric in the pinned engine exposition fixture (`monitoring/perses/engine-metrics.v0.31.0.txt`)
-or any scrape-health metric is missing from the panels. The reverse drift guard still fails if a
+`training/tests/monitoring-dashboards.test.ts` fails if any `saip_*` metric emitted in gateway code or declared by a workflow metric plugin,
+any metric in the pinned engine exposition fixture (`monitoring/perses/engine-metrics.v0.31.0.txt`),
+any scrape-health metric, workflow, capability or descriptor is missing from the panels/catalog;
+it also fails on a panel querying an unknown metric or an unbounded label, or on non-static variables. The reverse drift guard still fails if a
 panel queries a series nothing emits or a `vllm:*` name the guide does not document. Histograms use
 custom buckets (1 s–1 h for jobs, 5 ms–5 min for HTTP), and the cumulative lifecycle/HTTP stat
 panels make the first event after a gateway restart visible (a rate of a lazily-created counter

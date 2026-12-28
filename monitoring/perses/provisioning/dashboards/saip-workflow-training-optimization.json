@@ -1,0 +1,948 @@
+{
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "saip-workflow-training-optimization",
+    "project": "saip"
+  },
+  "spec": {
+    "display": {
+      "name": "Workflow 5 \u2014 Training & Optimization",
+      "description": "Training lifecycle/duration, steps/loss/throughput/memory/artifacts and Optuna ask/tell/trial outcomes."
+    },
+    "duration": "6h",
+    "refreshInterval": "30s",
+    "variables": [
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "profile",
+          "display": {
+            "name": "Profile",
+            "description": "Bounded profile values; no IDs, paths or free text."
+          },
+          "allowMultiple": true,
+          "allowAllValue": true,
+          "plugin": {
+            "kind": "StaticListVariable",
+            "spec": {
+              "values": [
+                "engineer"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "leg",
+          "display": {
+            "name": "Leg",
+            "description": "Bounded leg values; no IDs, paths or free text."
+          },
+          "allowMultiple": true,
+          "allowAllValue": true,
+          "plugin": {
+            "kind": "StaticListVariable",
+            "spec": {
+              "values": [
+                "engineer-knowledge",
+                "engineer-behavior",
+                "engineer-preference"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "adapter",
+          "display": {
+            "name": "Adapter",
+            "description": "Bounded adapter values; no IDs, paths or free text."
+          },
+          "allowMultiple": true,
+          "allowAllValue": true,
+          "plugin": {
+            "kind": "StaticListVariable",
+            "spec": {
+              "values": [
+                "engineer",
+                "engineer-knowledge",
+                "engineer-behavior",
+                "engineer-preference"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "collection",
+          "display": {
+            "name": "Collection",
+            "description": "Bounded collection values; no IDs, paths or free text."
+          },
+          "allowMultiple": true,
+          "allowAllValue": true,
+          "plugin": {
+            "kind": "StaticListVariable",
+            "spec": {
+              "values": [
+                "engineer-knowledge",
+                "engineer-behavior",
+                "engineer-preference",
+                "machine-learning",
+                "fractalsynapse-projects",
+                "engineer-sessions",
+                "engineer-feedback",
+                "engineer-knowledge-eval",
+                "engineer-sessions-eval",
+                "engineer-feedback-eval"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "workflow",
+          "display": {
+            "name": "Workflow",
+            "description": "Bounded workflow values; no IDs, paths or free text."
+          },
+          "allowMultiple": true,
+          "allowAllValue": true,
+          "plugin": {
+            "kind": "StaticListVariable",
+            "spec": {
+              "values": [
+                "data-submission",
+                "import",
+                "parsing-collections",
+                "knowledge-graph",
+                "chunking-linking",
+                "dataset-preparation",
+                "training",
+                "hyperparameter-tuning",
+                "benchmarking",
+                "compilation-promotion",
+                "inference-composite",
+                "session-processing",
+                "feedback-rating",
+                "metrics-health"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "strategy",
+          "display": {
+            "name": "Strategy",
+            "description": "Bounded strategy values; no IDs, paths or free text."
+          },
+          "allowMultiple": true,
+          "allowAllValue": true,
+          "plugin": {
+            "kind": "StaticListVariable",
+            "spec": {
+              "values": [
+                "knowledge_embedding",
+                "corrective_sft",
+                "weighted_kto",
+                "knowledge_assembled"
+              ]
+            }
+          }
+        }
+      }
+    ],
+    "links": [
+      {
+        "name": "Workflow 1 \u2014 Data Acquisition & Submission",
+        "url": "/projects/saip/dashboards/saip-workflow-data-acquisition",
+        "tooltip": "Submission, import/provider runs, source cursors, duplicates and failure rates across knowledge ingestion.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 2 \u2014 Parsing & Collections",
+        "url": "/projects/saip/dashboards/saip-workflow-parsing-collections",
+        "tooltip": "Parse/conversion outcomes, fallbacks, collection materialization, membership and freshness.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 3 \u2014 Knowledge Graph",
+        "url": "/projects/saip/dashboards/saip-workflow-knowledge-graph",
+        "tooltip": "Graph ingest/build latency, document coverage, link resolution/unresolved diagnostics, staleness and quality scores.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 4 \u2014 Chunking & Dataset Preparation",
+        "url": "/projects/saip/dashboards/saip-workflow-chunking-dataset",
+        "tooltip": "Chunk sizes/envelope ratio/truncation risk, cursor new/replay coverage, export rows, skipped/held-out counts and duration.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 6 \u2014 Benchmarking & Promotion",
+        "url": "/projects/saip/dashboards/saip-workflow-benchmarking-promotion",
+        "tooltip": "Benchmark suites/scores/samples/variance/unmeasured, gate decisions/deltas, composite compiles and cursor commits.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 7 \u2014 Inference & Composite Serving",
+        "url": "/projects/saip/dashboards/saip-workflow-inference-serving",
+        "tooltip": "Inference requests/latency/tokens, adapter loads, fallbacks and composite serving health.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 8 \u2014 Sessions & Feedback",
+        "url": "/projects/saip/dashboards/saip-workflow-sessions-feedback",
+        "tooltip": "Session collection/import/message counts/failures and feedback/review coverage, backlog and latency.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 9 \u2014 Workflow Health & Catalog",
+        "url": "/projects/saip/dashboards/saip-workflow-health-catalog",
+        "tooltip": "Metric kernel health, plugin/reconciler/ledger status and the complete descriptor/catalog table with Trackio/Prometheus drilldown.",
+        "targetBlank": false
+      },
+      {
+        "name": "Prometheus \u2014 Targets",
+        "url": "http://localhost:9090/targets",
+        "tooltip": "Scrape health for all SAIP jobs.",
+        "targetBlank": true
+      },
+      {
+        "name": "Prometheus \u2014 Graph",
+        "url": "http://localhost:9090/graph",
+        "tooltip": "Run ad-hoc PromQL on the same series.",
+        "targetBlank": true
+      },
+      {
+        "name": "Trackio \u2014 Training runs",
+        "url": "http://localhost:7860",
+        "tooltip": "Per-job config, metrics, tables, artifacts, traces and alerts.",
+        "targetBlank": true
+      },
+      {
+        "name": "SAIP Platform \u2014 Overview",
+        "url": "/projects/saip/dashboards/saip-platform",
+        "tooltip": "Health, top-line metrics and the map of the specialized dashboards.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Inference \u2014 vLLM Engine",
+        "url": "/projects/saip/dashboards/saip-inference-engine",
+        "tooltip": "vLLM engine capacity, tokens, caches and latency.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Inference \u2014 Gateway",
+        "url": "/projects/saip/dashboards/saip-inference-gateway",
+        "tooltip": "Gateway requests, sessions, stored data and HTTP health.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Training \u2014 Learning & Jobs",
+        "url": "/projects/saip/dashboards/saip-training",
+        "tooltip": "Training job lifecycle, benchmarks and profile gates.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Telemetry \u2014 Scrape & Metrics Catalog",
+        "url": "/projects/saip/dashboards/saip-telemetry",
+        "tooltip": "Scrape health and the live Prometheus metric catalog.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Docling \u2014 Document Conversion",
+        "url": "/projects/saip/dashboards/saip-docling",
+        "tooltip": "Docling conversion health and native metrics.",
+        "targetBlank": false
+      }
+    ],
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Overview",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 24,
+              "height": 5,
+              "content": {
+                "$ref": "#/spec/panels/overview"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Descriptor series",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipTrainingJobsTotal"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipTrainingDurationSecondsP95"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipTrainingStepsTotal"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipTrainingLoss"
+              }
+            },
+            {
+              "x": 8,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipTrainingThroughputTokens"
+              }
+            },
+            {
+              "x": 16,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipTrainingMemoryBytes"
+              }
+            },
+            {
+              "x": 0,
+              "y": 12,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipTrainingArtifactBytes"
+              }
+            },
+            {
+              "x": 8,
+              "y": 12,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipOptunaAsksTotal"
+              }
+            },
+            {
+              "x": 16,
+              "y": 12,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipOptunaTellsTotal"
+              }
+            },
+            {
+              "x": 0,
+              "y": 18,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipOptunaTrialsTotal"
+              }
+            },
+            {
+              "x": 8,
+              "y": 18,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipOptunaTrialValue"
+              }
+            },
+            {
+              "x": 16,
+              "y": 18,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipOptunaFailuresTotal"
+              }
+            },
+            {
+              "x": 0,
+              "y": 24,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipOptunaTrialDurationSecondsP95"
+              }
+            },
+            {
+              "x": 8,
+              "y": 24,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipOptunaBestTrialValue"
+              }
+            },
+            {
+              "x": 16,
+              "y": 24,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipOptunaLatestTrialState"
+              }
+            },
+            {
+              "x": 0,
+              "y": 30,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipOptunaRunningTrials"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "panels": {
+      "overview": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "How to read this workflow dashboard"
+          },
+          "plugin": {
+            "kind": "Markdown",
+            "spec": {
+              "text": "Training lifecycle/duration, steps/loss/throughput/memory/artifacts and Optuna ask/tell/trial outcomes.\n\nEvery panel queries a built-in workflow metric descriptor. Variables are static bounded lists (profile, leg, adapter, collection, workflow, strategy); labels never include job IDs, paths or free text. Trace and per-record detail lives in Trackio, linked below."
+            }
+          }
+        }
+      },
+      "saipTrainingJobsTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Training jobs by strategy and state.",
+            "description": "saip_training_jobs_total (counter; workflow training; bounded labels: strategy, state)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (strategy,state) (rate(saip_training_jobs_total{strategy=~\"$strategy\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipTrainingDurationSecondsP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Training job duration by strategy and outcome.",
+            "description": "saip_training_duration_seconds (histogram; workflow training; bounded labels: strategy, outcome)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, strategy, outcome) (rate(saip_training_duration_seconds_bucket{strategy=~\"$strategy\"}[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipTrainingStepsTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Training steps completed.",
+            "description": "saip_training_steps_total (counter; workflow training; bounded labels: strategy)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (strategy) (rate(saip_training_steps_total{strategy=~\"$strategy\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipTrainingLoss": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Last observed training loss by strategy and kind.",
+            "description": "saip_training_loss (gauge; workflow training; bounded labels: strategy, kind)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (strategy,kind) (saip_training_loss{strategy=~\"$strategy\"})"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipTrainingThroughputTokens": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Training tokens per second by strategy.",
+            "description": "saip_training_throughput_tokens (gauge; workflow training; bounded labels: strategy)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (strategy) (saip_training_throughput_tokens{strategy=~\"$strategy\"})"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipTrainingMemoryBytes": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Training GPU memory bytes by strategy.",
+            "description": "saip_training_memory_bytes (gauge; workflow training; bounded labels: strategy)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (strategy) (saip_training_memory_bytes{strategy=~\"$strategy\"})"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipTrainingArtifactBytes": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Training artifact bytes by strategy.",
+            "description": "saip_training_artifact_bytes (gauge; workflow training; bounded labels: strategy)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (strategy) (saip_training_artifact_bytes{strategy=~\"$strategy\"})"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipOptunaAsksTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Optuna ask calls by study, space and outcome.",
+            "description": "saip_optuna_asks_total (counter; workflow hyperparameter-tuning; bounded labels: study, space, outcome)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (study,space,outcome) (rate(saip_optuna_asks_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipOptunaTellsTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Optuna tell calls by study, outcome and trial state.",
+            "description": "saip_optuna_tells_total (counter; workflow hyperparameter-tuning; bounded labels: study, outcome, state)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (study,outcome,state) (rate(saip_optuna_tells_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipOptunaTrialsTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Optuna trials by study and state.",
+            "description": "saip_optuna_trials_total (counter; workflow hyperparameter-tuning; bounded labels: study, state)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (study,state) (rate(saip_optuna_trials_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipOptunaTrialValue": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Trial objective value by study.",
+            "description": "saip_optuna_trial_value (gauge; workflow hyperparameter-tuning; bounded labels: study)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (study) (saip_optuna_trial_value)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipOptunaFailuresTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Optuna failures by study and reason.",
+            "description": "saip_optuna_failures_total (counter; workflow hyperparameter-tuning; bounded labels: study, reason)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (study,reason) (rate(saip_optuna_failures_total[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipOptunaTrialDurationSecondsP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Optuna trial duration by study and state.",
+            "description": "saip_optuna_trial_duration_seconds (histogram; workflow hyperparameter-tuning; bounded labels: study, state)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, study, state) (rate(saip_optuna_trial_duration_seconds_bucket[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipOptunaBestTrialValue": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Best completed trial value by study.",
+            "description": "saip_optuna_best_trial_value (gauge; workflow hyperparameter-tuning; bounded labels: study)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (study) (saip_optuna_best_trial_value)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipOptunaLatestTrialState": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Latest trial state (one-hot) by study and state.",
+            "description": "saip_optuna_latest_trial_state (gauge; workflow hyperparameter-tuning; bounded labels: study, state)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (study,state) (saip_optuna_latest_trial_state)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipOptunaRunningTrials": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Running trial count by study.",
+            "description": "saip_optuna_running_trials (gauge; workflow hyperparameter-tuning; bounded labels: study)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (study) (saip_optuna_running_trials)"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,948 @@
+{
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "saip-workflow-chunking-dataset",
+    "project": "saip"
+  },
+  "spec": {
+    "display": {
+      "name": "Workflow 4 \u2014 Chunking & Dataset Preparation",
+      "description": "Chunk sizes/envelope ratio/truncation risk, cursor new/replay coverage, export rows, skipped/held-out counts and duration."
+    },
+    "duration": "6h",
+    "refreshInterval": "30s",
+    "variables": [
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "profile",
+          "display": {
+            "name": "Profile",
+            "description": "Bounded profile values; no IDs, paths or free text."
+          },
+          "allowMultiple": true,
+          "allowAllValue": true,
+          "plugin": {
+            "kind": "StaticListVariable",
+            "spec": {
+              "values": [
+                "engineer"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "leg",
+          "display": {
+            "name": "Leg",
+            "description": "Bounded leg values; no IDs, paths or free text."
+          },
+          "allowMultiple": true,
+          "allowAllValue": true,
+          "plugin": {
+            "kind": "StaticListVariable",
+            "spec": {
+              "values": [
+                "engineer-knowledge",
+                "engineer-behavior",
+                "engineer-preference"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "adapter",
+          "display": {
+            "name": "Adapter",
+            "description": "Bounded adapter values; no IDs, paths or free text."
+          },
+          "allowMultiple": true,
+          "allowAllValue": true,
+          "plugin": {
+            "kind": "StaticListVariable",
+            "spec": {
+              "values": [
+                "engineer",
+                "engineer-knowledge",
+                "engineer-behavior",
+                "engineer-preference"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "collection",
+          "display": {
+            "name": "Collection",
+            "description": "Bounded collection values; no IDs, paths or free text."
+          },
+          "allowMultiple": true,
+          "allowAllValue": true,
+          "plugin": {
+            "kind": "StaticListVariable",
+            "spec": {
+              "values": [
+                "engineer-knowledge",
+                "engineer-behavior",
+                "engineer-preference",
+                "machine-learning",
+                "fractalsynapse-projects",
+                "engineer-sessions",
+                "engineer-feedback",
+                "engineer-knowledge-eval",
+                "engineer-sessions-eval",
+                "engineer-feedback-eval"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "workflow",
+          "display": {
+            "name": "Workflow",
+            "description": "Bounded workflow values; no IDs, paths or free text."
+          },
+          "allowMultiple": true,
+          "allowAllValue": true,
+          "plugin": {
+            "kind": "StaticListVariable",
+            "spec": {
+              "values": [
+                "data-submission",
+                "import",
+                "parsing-collections",
+                "knowledge-graph",
+                "chunking-linking",
+                "dataset-preparation",
+                "training",
+                "hyperparameter-tuning",
+                "benchmarking",
+                "compilation-promotion",
+                "inference-composite",
+                "session-processing",
+                "feedback-rating",
+                "metrics-health"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "strategy",
+          "display": {
+            "name": "Strategy",
+            "description": "Bounded strategy values; no IDs, paths or free text."
+          },
+          "allowMultiple": true,
+          "allowAllValue": true,
+          "plugin": {
+            "kind": "StaticListVariable",
+            "spec": {
+              "values": [
+                "knowledge_embedding",
+                "corrective_sft",
+                "weighted_kto",
+                "knowledge_assembled"
+              ]
+            }
+          }
+        }
+      }
+    ],
+    "links": [
+      {
+        "name": "Workflow 1 \u2014 Data Acquisition & Submission",
+        "url": "/projects/saip/dashboards/saip-workflow-data-acquisition",
+        "tooltip": "Submission, import/provider runs, source cursors, duplicates and failure rates across knowledge ingestion.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 2 \u2014 Parsing & Collections",
+        "url": "/projects/saip/dashboards/saip-workflow-parsing-collections",
+        "tooltip": "Parse/conversion outcomes, fallbacks, collection materialization, membership and freshness.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 3 \u2014 Knowledge Graph",
+        "url": "/projects/saip/dashboards/saip-workflow-knowledge-graph",
+        "tooltip": "Graph ingest/build latency, document coverage, link resolution/unresolved diagnostics, staleness and quality scores.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 5 \u2014 Training & Optimization",
+        "url": "/projects/saip/dashboards/saip-workflow-training-optimization",
+        "tooltip": "Training lifecycle/duration, steps/loss/throughput/memory/artifacts and Optuna ask/tell/trial outcomes.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 6 \u2014 Benchmarking & Promotion",
+        "url": "/projects/saip/dashboards/saip-workflow-benchmarking-promotion",
+        "tooltip": "Benchmark suites/scores/samples/variance/unmeasured, gate decisions/deltas, composite compiles and cursor commits.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 7 \u2014 Inference & Composite Serving",
+        "url": "/projects/saip/dashboards/saip-workflow-inference-serving",
+        "tooltip": "Inference requests/latency/tokens, adapter loads, fallbacks and composite serving health.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 8 \u2014 Sessions & Feedback",
+        "url": "/projects/saip/dashboards/saip-workflow-sessions-feedback",
+        "tooltip": "Session collection/import/message counts/failures and feedback/review coverage, backlog and latency.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 9 \u2014 Workflow Health & Catalog",
+        "url": "/projects/saip/dashboards/saip-workflow-health-catalog",
+        "tooltip": "Metric kernel health, plugin/reconciler/ledger status and the complete descriptor/catalog table with Trackio/Prometheus drilldown.",
+        "targetBlank": false
+      },
+      {
+        "name": "Prometheus \u2014 Targets",
+        "url": "http://localhost:9090/targets",
+        "tooltip": "Scrape health for all SAIP jobs.",
+        "targetBlank": true
+      },
+      {
+        "name": "Prometheus \u2014 Graph",
+        "url": "http://localhost:9090/graph",
+        "tooltip": "Run ad-hoc PromQL on the same series.",
+        "targetBlank": true
+      },
+      {
+        "name": "Trackio \u2014 Training runs",
+        "url": "http://localhost:7860",
+        "tooltip": "Per-job config, metrics, tables, artifacts, traces and alerts.",
+        "targetBlank": true
+      },
+      {
+        "name": "SAIP Platform \u2014 Overview",
+        "url": "/projects/saip/dashboards/saip-platform",
+        "tooltip": "Health, top-line metrics and the map of the specialized dashboards.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Inference \u2014 vLLM Engine",
+        "url": "/projects/saip/dashboards/saip-inference-engine",
+        "tooltip": "vLLM engine capacity, tokens, caches and latency.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Inference \u2014 Gateway",
+        "url": "/projects/saip/dashboards/saip-inference-gateway",
+        "tooltip": "Gateway requests, sessions, stored data and HTTP health.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Training \u2014 Learning & Jobs",
+        "url": "/projects/saip/dashboards/saip-training",
+        "tooltip": "Training job lifecycle, benchmarks and profile gates.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Telemetry \u2014 Scrape & Metrics Catalog",
+        "url": "/projects/saip/dashboards/saip-telemetry",
+        "tooltip": "Scrape health and the live Prometheus metric catalog.",
+        "targetBlank": false
+      },
+      {
+        "name": "SAIP Docling \u2014 Document Conversion",
+        "url": "/projects/saip/dashboards/saip-docling",
+        "tooltip": "Docling conversion health and native metrics.",
+        "targetBlank": false
+      }
+    ],
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Overview",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 24,
+              "height": 5,
+              "content": {
+                "$ref": "#/spec/panels/overview"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Descriptor series",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipChunkDocumentsTotal"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipChunkCountTotal"
+              }
+            },
+            {
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipChunkSizeCharsP95"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipChunkGraphEnvelopeRatio"
+              }
+            },
+            {
+              "x": 8,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipChunkTruncationRiskTotal"
+              }
+            },
+            {
+              "x": 16,
+              "y": 6,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipChunkLinkDiagnosticsTotal"
+              }
+            },
+            {
+              "x": 0,
+              "y": 12,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipChunkWeightedRowsTotal"
+              }
+            },
+            {
+              "x": 8,
+              "y": 12,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipDatasetExportsTotal"
+              }
+            },
+            {
+              "x": 16,
+              "y": 12,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipDatasetExportDurationSecondsP95"
+              }
+            },
+            {
+              "x": 0,
+              "y": 18,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipDatasetRowsTotal"
+              }
+            },
+            {
+              "x": 8,
+              "y": 18,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipDatasetCursorNewRowCoverage"
+              }
+            },
+            {
+              "x": 16,
+              "y": 18,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipDatasetCursorReplayFraction"
+              }
+            },
+            {
+              "x": 0,
+              "y": 24,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipDatasetCursorSelectedRows"
+              }
+            },
+            {
+              "x": 8,
+              "y": 24,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipDatasetSkippedRowsTotal"
+              }
+            },
+            {
+              "x": 16,
+              "y": 24,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipDatasetHeldoutExclusionsTotal"
+              }
+            },
+            {
+              "x": 0,
+              "y": 30,
+              "width": 8,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/saipDatasetRowLengthCharsP95"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "panels": {
+      "overview": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "How to read this workflow dashboard"
+          },
+          "plugin": {
+            "kind": "Markdown",
+            "spec": {
+              "text": "Chunk sizes/envelope ratio/truncation risk, cursor new/replay coverage, export rows, skipped/held-out counts and duration.\n\nEvery panel queries a built-in workflow metric descriptor. Variables are static bounded lists (profile, leg, adapter, collection, workflow, strategy); labels never include job IDs, paths or free text. Trace and per-record detail lives in Trackio, linked below."
+            }
+          }
+        }
+      },
+      "saipChunkDocumentsTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Documents chunked by strategy, format and chunker.",
+            "description": "saip_chunk_documents_total (counter; workflow chunking-linking; bounded labels: strategy, format, chunker)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (strategy,format,chunker) (rate(saip_chunk_documents_total{strategy=~\"$strategy\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipChunkCountTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Chunks produced by strategy, format and chunker.",
+            "description": "saip_chunk_count_total (counter; workflow chunking-linking; bounded labels: strategy, format, chunker)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (strategy,format,chunker) (rate(saip_chunk_count_total{strategy=~\"$strategy\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipChunkSizeCharsP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Chunk size in characters by strategy and format.",
+            "description": "saip_chunk_size_chars (histogram; workflow chunking-linking; bounded labels: strategy, format)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, strategy, format) (rate(saip_chunk_size_chars_bucket{strategy=~\"$strategy\"}[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipChunkGraphEnvelopeRatio": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Share of row text occupied by the graph envelope.",
+            "description": "saip_chunk_graph_envelope_ratio (gauge; workflow chunking-linking; bounded labels: strategy, format)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (strategy,format) (saip_chunk_graph_envelope_ratio{strategy=~\"$strategy\"})"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipChunkTruncationRiskTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Rows at risk of sequence truncation by strategy and reason.",
+            "description": "saip_chunk_truncation_risk_total (counter; workflow chunking-linking; bounded labels: strategy, reason)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (strategy,reason) (rate(saip_chunk_truncation_risk_total{strategy=~\"$strategy\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipChunkLinkDiagnosticsTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Per-chunk link diagnostics by strategy and kind.",
+            "description": "saip_chunk_link_diagnostics_total (counter; workflow chunking-linking; bounded labels: strategy, kind)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (strategy,kind) (rate(saip_chunk_link_diagnostics_total{strategy=~\"$strategy\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipChunkWeightedRowsTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Weighted training rows by strategy and kind.",
+            "description": "saip_chunk_weighted_rows_total (counter; workflow chunking-linking; bounded labels: strategy, kind)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (strategy,kind) (rate(saip_chunk_weighted_rows_total{strategy=~\"$strategy\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipDatasetExportsTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Dataset exports by strategy and outcome.",
+            "description": "saip_dataset_exports_total (counter; workflow dataset-preparation; bounded labels: strategy, outcome)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (strategy,outcome) (rate(saip_dataset_exports_total{strategy=~\"$strategy\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipDatasetExportDurationSecondsP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Dataset export latency by strategy.",
+            "description": "saip_dataset_export_duration_seconds (histogram; workflow dataset-preparation; bounded labels: strategy)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, strategy) (rate(saip_dataset_export_duration_seconds_bucket{strategy=~\"$strategy\"}[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipDatasetRowsTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Dataset rows by strategy and role.",
+            "description": "saip_dataset_rows_total (counter; workflow dataset-preparation; bounded labels: strategy, role)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (strategy,role) (rate(saip_dataset_rows_total{strategy=~\"$strategy\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipDatasetCursorNewRowCoverage": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "New-row coverage of the cursor window by strategy and profile.",
+            "description": "saip_dataset_cursor_new_row_coverage (gauge; workflow dataset-preparation; bounded labels: strategy, profile)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (strategy,profile) (saip_dataset_cursor_new_row_coverage{strategy=~\"$strategy\",profile=~\"$profile\"})"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipDatasetCursorReplayFraction": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Replay fraction of the cursor window by strategy and profile.",
+            "description": "saip_dataset_cursor_replay_fraction (gauge; workflow dataset-preparation; bounded labels: strategy, profile)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (strategy,profile) (saip_dataset_cursor_replay_fraction{strategy=~\"$strategy\",profile=~\"$profile\"})"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipDatasetCursorSelectedRows": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Selected rows in the cursor window by strategy and kind.",
+            "description": "saip_dataset_cursor_selected_rows (gauge; workflow dataset-preparation; bounded labels: strategy, kind)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "max by (strategy,kind) (saip_dataset_cursor_selected_rows{strategy=~\"$strategy\"})"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipDatasetSkippedRowsTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Rows dropped before export by strategy and reason.",
+            "description": "saip_dataset_skipped_rows_total (counter; workflow dataset-preparation; bounded labels: strategy, reason)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (strategy,reason) (rate(saip_dataset_skipped_rows_total{strategy=~\"$strategy\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipDatasetHeldoutExclusionsTotal": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Records excluded as held-out evaluation by strategy and reason.",
+            "description": "saip_dataset_heldout_exclusions_total (counter; workflow dataset-preparation; bounded labels: strategy, reason)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (strategy,reason) (rate(saip_dataset_heldout_exclusions_total{strategy=~\"$strategy\"}[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "saipDatasetRowLengthCharsP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Export row length in characters by strategy.",
+            "description": "saip_dataset_row_length_chars (histogram; workflow dataset-preparation; bounded labels: strategy)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le, strategy) (rate(saip_dataset_row_length_chars_bucket{strategy=~\"$strategy\"}[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

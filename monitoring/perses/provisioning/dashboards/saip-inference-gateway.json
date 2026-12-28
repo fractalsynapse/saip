@@ -6,40 +6,94 @@
   },
   "spec": {
     "display": {
-      "name": "SAIP Inference — Gateway",
+      "name": "SAIP Inference \u2014 Gateway",
       "description": "Gateway business counters, HTTP traffic by matched route, collection sync health and model-review health."
     },
     "duration": "1h",
     "refreshInterval": "30s",
     "links": [
       {
-        "name": "SAIP Platform — Overview",
+        "name": "SAIP Platform \u2014 Overview",
         "url": "/projects/saip/dashboards/saip-platform",
         "tooltip": "Health, top-line metrics and the map of the specialized dashboards.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Inference — vLLM Engine",
+        "name": "SAIP Inference \u2014 vLLM Engine",
         "url": "/projects/saip/dashboards/saip-inference-engine",
         "tooltip": "Every vLLM 0.31.0 engine metric: capacity, tokens, caches, latency, request shape, HTTP server and process/Python runtime.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Training — Learning & Jobs",
+        "name": "SAIP Training \u2014 Learning & Jobs",
         "url": "/projects/saip/dashboards/saip-training",
         "tooltip": "Learning-job lifecycle, durations by outcome, queue activity and benchmark fidelity.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Telemetry — Scrape & Metrics Catalog",
+        "name": "SAIP Telemetry \u2014 Scrape & Metrics Catalog",
         "url": "/projects/saip/dashboards/saip-telemetry",
         "tooltip": "Scrape health across jobs, Prometheus runtime health and a live, filterable catalog of every metric in Prometheus.",
         "targetBlank": false
       },
       {
-        "name": "SAIP Docling — Document Conversion",
+        "name": "SAIP Docling \u2014 Document Conversion",
         "url": "/projects/saip/dashboards/saip-docling",
         "tooltip": "Docling sidecar scrape health, native process/HTTP metrics and gateway conversion outcomes, latency and bytes by format.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 1 \u2014 Data Acquisition & Submission",
+        "url": "/projects/saip/dashboards/saip-workflow-data-acquisition",
+        "tooltip": "Submission, import/provider runs, cursors and failures.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 2 \u2014 Parsing & Collections",
+        "url": "/projects/saip/dashboards/saip-workflow-parsing-collections",
+        "tooltip": "Parse/conversion outcomes, fallbacks and collection materialization.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 3 \u2014 Knowledge Graph",
+        "url": "/projects/saip/dashboards/saip-workflow-knowledge-graph",
+        "tooltip": "Graph ingest, coverage, link resolution and staleness.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 4 \u2014 Chunking & Dataset Preparation",
+        "url": "/projects/saip/dashboards/saip-workflow-chunking-dataset",
+        "tooltip": "Chunk sizes, graph envelope, truncation risk, cursor and export rows.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 5 \u2014 Training & Optimization",
+        "url": "/projects/saip/dashboards/saip-workflow-training-optimization",
+        "tooltip": "Training lifecycle and Optuna trial outcomes.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 6 \u2014 Benchmarking & Promotion",
+        "url": "/projects/saip/dashboards/saip-workflow-benchmarking-promotion",
+        "tooltip": "Suites, scores, samples, gate decisions, compiles and cursor commits.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 7 \u2014 Inference & Composite Serving",
+        "url": "/projects/saip/dashboards/saip-workflow-inference-serving",
+        "tooltip": "Inference requests, latency, tokens, adapter loads and fallbacks.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 8 \u2014 Sessions & Feedback",
+        "url": "/projects/saip/dashboards/saip-workflow-sessions-feedback",
+        "tooltip": "Session processing and feedback/review coverage and backlog.",
+        "targetBlank": false
+      },
+      {
+        "name": "Workflow 9 \u2014 Workflow Health & Catalog",
+        "url": "/projects/saip/dashboards/saip-workflow-health-catalog",
+        "tooltip": "Metric kernel health and the complete descriptor catalog.",
         "targetBlank": false
       }
     ],
@@ -127,7 +181,7 @@
         "spec": {
           "display": {
             "name": "Stored data by kind (since gateway start)",
-            "description": "saip_data_stored_total{kind} — feedback, documents, sessions, … (the series appears after the first stored record of each kind)."
+            "description": "saip_data_stored_total{kind} \u2014 feedback, documents, sessions, \u2026 (the series appears after the first stored record of each kind)."
           },
           "plugin": {
             "kind": "StatChart",
@@ -466,7 +520,7 @@
         "spec": {
           "display": {
             "name": "HTTP latency p95 (s) by route, cumulative since gateway start",
-            "description": "histogram_quantile(0.95, ... saip_http_request_duration_seconds_bucket) — cumulative buckets, so the first requests are visible immediately."
+            "description": "histogram_quantile(0.95, ... saip_http_request_duration_seconds_bucket) \u2014 cumulative buckets, so the first requests are visible immediately."
           },
           "plugin": {
             "kind": "TimeSeriesChart",
@@ -496,7 +550,7 @@
         "spec": {
           "display": {
             "name": "Gateway scrape target up",
-            "description": "up{job=\"saip-inference\"} — 1 while Prometheus can scrape the inference gateway."
+            "description": "up{job=\"saip-inference\"} \u2014 1 while Prometheus can scrape the inference gateway."
           },
           "plugin": {
             "kind": "StatChart",
@@ -631,7 +685,7 @@
         "spec": {
           "display": {
             "name": "Collection sync attempts",
-            "description": "saip_collection_syncs_total{collection,status} — cumulative sync attempts by collection and outcome."
+            "description": "saip_collection_syncs_total{collection,status} \u2014 cumulative sync attempts by collection and outcome."
           },
           "plugin": {
             "kind": "StatChart",
@@ -664,7 +718,7 @@
         "spec": {
           "display": {
             "name": "Failed collection syncs",
-            "description": "saip_collection_syncs_total{status=\"failed\"} — cumulative failed sync attempts by collection; pair with GET /v1/data/collections/:name/status for the recorded errors."
+            "description": "saip_collection_syncs_total{status=\"failed\"} \u2014 cumulative failed sync attempts by collection; pair with GET /v1/data/collections/:name/status for the recorded errors."
           },
           "plugin": {
             "kind": "StatChart",
@@ -697,7 +751,7 @@
         "spec": {
           "display": {
             "name": "Seconds since collection sync",
-            "description": "time() - saip_collection_last_sync_timestamp_seconds{collection} — age of the last sync attempt."
+            "description": "time() - saip_collection_last_sync_timestamp_seconds{collection} \u2014 age of the last sync attempt."
           },
           "plugin": {
             "kind": "StatChart",
@@ -730,7 +784,7 @@
         "spec": {
           "display": {
             "name": "Review outcomes",
-            "description": "saip_review_outcomes_total{kind,status} — completed and failed reviewer outputs."
+            "description": "saip_review_outcomes_total{kind,status} \u2014 completed and failed reviewer outputs."
           },
           "plugin": {
             "kind": "StatChart",
@@ -763,7 +817,7 @@
         "spec": {
           "display": {
             "name": "Pending review sessions",
-            "description": "saip_reviews_pending — review sessions waiting for a reviewer model or retry."
+            "description": "saip_reviews_pending \u2014 review sessions waiting for a reviewer model or retry."
           },
           "plugin": {
             "kind": "StatChart",
@@ -795,7 +849,7 @@
         "spec": {
           "display": {
             "name": "Failed review artifacts",
-            "description": "saip_reviews_failed — failed-review artifacts awaiting operator inspection."
+            "description": "saip_reviews_failed \u2014 failed-review artifacts awaiting operator inspection."
           },
           "plugin": {
             "kind": "StatChart",
