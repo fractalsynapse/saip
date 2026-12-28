@@ -83,7 +83,7 @@ describe('@saip/profile-engineer', () => {
     expect(knowledge.training).toMatchObject({
       strategy: 'knowledge_embedding',
       collections: ['machine-learning', 'fractalsynapse-projects'],
-      params: { graph_context: true },
+      params: { graph_context: true, sequence_len: 2048, max_steps: 500, num_epochs: 1, micro_batch_size: 1 },
     })
     const behavior = compiled.adapters.find((adapter) => adapter.name === 'engineer-behavior')!
     expect(behavior.training).toMatchObject({

@@ -1,6 +1,8 @@
 # Changelog — @saip/profile-engineer
 
 ## [Unreleased]
+### Fixed
+- **Engineer knowledge fits the 16 GB card (#575).** The knowledge leg now budgets `sequence_len: 2048`, `micro_batch_size: 1`, `num_epochs: 1` and `max_steps: 500`; graph-enriched 4,096-token rows OOM'd the RTX 3080 at step 3, while the new budget leaves the exported dataset, manifest and graph metadata sidecar intact.
 ### Changed
 - **Merged machine-learning collection (#543).** The knowledge leg consumes `machine-learning` and `fractalsynapse-projects`; `machine-learning` combines the arxiv searches and uploads formerly split across `engineer-knowledge` and `arxiv-ml-methods`.
 

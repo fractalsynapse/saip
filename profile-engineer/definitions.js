@@ -18,7 +18,13 @@ export default {
       benchmark: 'engineer-knowledge-suite',
       params: {
         chunk_chars: 1600,
-        num_epochs: 2,
+        num_epochs: 1,
+        // The graph envelope is large: at sequence_len 4096 the 48,144-row live corpus OOMs the
+        // 16 GB RTX 3080 at step 3. 2048 fits (measured 9.35 GiB active / 10.76 GiB reserved); max_steps
+        // caps this card's experiment without changing the exported dataset, manifest or graph sidecar.
+        max_steps: 500,
+        sequence_len: 2048,
+        micro_batch_size: 1,
         learning_rate: 0.000016,
         lora_r: 32,
         lora_alpha: 64,
