@@ -134,4 +134,24 @@ describe('workflow metric plugin kernel (#581)', () => {
     expect(exposition).toContain('saip_training_jobs_total{state="completed",strategy="knowledge_embedding"} 1')
     expect(exposition).toContain('saip_training_duration_seconds_count{outcome="succeeded",strategy="knowledge_embedding"} 1')
   })
+
+  it('a reconciler can emit the built-in Optuna trial-state descriptors', async () => {
+    const { hub, metrics } = await boot()
+    await hub.installBuiltins()
+    await hub.registerPlugin({
+      id: 'optuna-reconciler-test', workflows: ['hyperparameter-tuning'], descriptors: [],
+      install(api) {
+        api.registerReconciler('trial-state', async () => {
+          api.emitMetric('saip_optuna_best_trial_value', { study: 'study-x' }, 0.42)
+          api.emitMetric('saip_optuna_latest_trial_state', { study: 'study-x', state: 'PRUNED' }, 1)
+          api.emitMetric('saip_optuna_running_trials', { study: 'study-x' }, 0)
+        })
+      },
+    })
+    await hub.reconcile()
+    const exposition = metrics.exposition()
+    expect(exposition).toContain('saip_optuna_best_trial_value{study="study-x"} 0.42')
+    expect(exposition).toContain('saip_optuna_latest_trial_state{state="PRUNED",study="study-x"} 1')
+    expect(exposition).toContain('saip_optuna_running_trials{study="study-x"} 0')
+  })
 })

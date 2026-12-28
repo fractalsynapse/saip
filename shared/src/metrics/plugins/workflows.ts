@@ -82,6 +82,9 @@ export const WORKFLOW_OBSERVATION_DESCRIPTORS: readonly MetricDescriptor[] = [
   D('saip_optuna_trial_value', 'gauge', 'hyperparameter-tuning', 'Trial objective value by study.', 'value', ['study'], ['objective']),
   D('saip_optuna_failures_total', 'counter', 'hyperparameter-tuning', 'Optuna failures by study and reason.', 'failures', ['study', 'reason'], ['failure']),
   D('saip_optuna_trial_duration_seconds', 'histogram', 'hyperparameter-tuning', 'Optuna trial duration by study and state.', 'duration_seconds', ['study', 'state'], ['trial'], SHORT),
+  D('saip_optuna_best_trial_value', 'gauge', 'hyperparameter-tuning', 'Best completed trial value by study.', undefined, ['study'], ['objective', 'trial']),
+  D('saip_optuna_latest_trial_state', 'gauge', 'hyperparameter-tuning', 'Latest trial state (one-hot) by study and state.', undefined, ['study', 'state'], ['trial']),
+  D('saip_optuna_running_trials', 'gauge', 'hyperparameter-tuning', 'Running trial count by study.', undefined, ['study'], ['trial']),
   // benchmarking
   D('saip_benchmark_suites_total', 'counter', 'benchmarking', 'Benchmark suite/provider runs by adapter, suite and status.', 'suites', ['adapter', 'suite', 'provider', 'status'], ['suite']),
   D('saip_benchmark_duration_seconds', 'histogram', 'benchmarking', 'Benchmark suite duration by suite.', 'duration_seconds', ['suite'], ['suite'], SHORT),

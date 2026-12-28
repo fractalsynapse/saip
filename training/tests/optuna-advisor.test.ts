@@ -45,8 +45,44 @@ describe('Optuna advisor (#577)', () => {
       async tell(record) { told.push(record); return true },
     }
     await tellOptunaForProfileDecision({ advisor, storage, decision: { adapter: 'engineer', version: 2, decision: 'deferred', candidate: { aggregate: 0.2 } } })
-    expect(told).toEqual([{ trial: 9, fidelity: 0.2 }])
+    expect(told[0]).toMatchObject({ trial: 9, fidelity: 0.2, state: 'complete', attrs: expect.objectContaining({ 'saip.profile': 'engineer', 'saip.profile_version': 2, 'saip.gate_decision': 'deferred' }) })
     await tellOptunaForProfileDecision({ advisor, storage, decision: { adapter: 'engineer', version: 2, decision: 'unmeasured', candidate: {} } })
-    expect(told[1]).toEqual({ trial: 9, fidelity: null })
+    expect(told[1]).toMatchObject({ trial: 9, fidelity: null, state: 'fail' })
+  })
+
+  it('stores trial attrs/metrics, supports PRUNED and status, and reports failures', async () => {
+    const calls: string[][] = []
+    const failures: string[] = []
+    const advisor = createOptunaAdvisor(
+      { SAIP_OPTUNA: '1', SAIP_OPTUNA_STUDY: 'study-y', SAIP_OPTUNA_STORAGE: 'sqlite:///y.db', SAIP_OPTUNA_OBJECTIVE: 'knowledge_recall', SAIP_OPTUNA_PARENT: 'parent@1' },
+      {
+        exec: async (argv) => {
+          calls.push(argv)
+          if (argv[0] === 'status') return { code: 0, stdout: JSON.stringify({ best: { trial: 1, value: 0.4 }, latest: { trial: 2, state: 'PRUNED', value: null }, running: [], counts: { COMPLETE: 1, PRUNED: 1 } }), stderr: '' }
+          if (argv[0] === 'ask' && argv.includes('--fail-now')) return { code: 1, stdout: '', stderr: 'ask broke' }
+          return { code: 0, stdout: '', stderr: '' }
+        },
+        onFailure: (op, detail) => failures.push(`${op}:${detail}`),
+      },
+    )!
+    expect(advisor.study).toMatch(/^study-y--[0-9a-f]{10}$/)
+    await advisor.tell({ trial: 3, fidelity: 0.3, attrs: { 'saip.job_id': 'job-3', 'saip.leg': 'knowledge' }, metrics: { profile_aggregate: 0.3 } })
+    expect(calls[0]).toEqual(expect.arrayContaining(['tell', '--trial', '3', '--value', '0.3', '--attrs', JSON.stringify({ 'saip.job_id': 'job-3', 'saip.leg': 'knowledge' }), '--metrics', JSON.stringify({ profile_aggregate: 0.3 })]))
+    expect(await advisor.tell({ trial: 4, state: 'prune', attrs: { 'saip.terminal_state': 'pruned' } })).toBe(true)
+    expect(calls[1]).toEqual(expect.arrayContaining(['tell', '--trial', '4', '--prune', '--attrs']))
+    expect(await advisor.status?.()).toEqual(expect.objectContaining({ best: { trial: 1, value: 0.4 }, latest: expect.objectContaining({ state: 'PRUNED' }) }))
+    expect(calls[2][0]).toBe('status')
+    await advisor.ask({ space: 'full', attrs: { 'saip.job_id': 'j' }, objective: 'knowledge_recall', parent: 'parent@1', dataWindow: 'window-1' })
+    expect(calls[3]).toEqual(expect.arrayContaining(['--objective', 'knowledge_recall', '--parent', 'parent@1', '--data-window', 'window-1', '--attrs']))
+  })
+
+  it('records ask failure through the failure callback', async () => {
+    const failures: string[] = []
+    const advisor = createOptunaAdvisor({ SAIP_OPTUNA: '1' }, {
+      exec: async () => ({ code: 1, stdout: '', stderr: 'no study' }),
+      onFailure: (op, detail) => failures.push(`${op}:${detail}`),
+    })!
+    expect(await advisor.ask()).toBeNull()
+    expect(failures).toEqual(['ask:no study'])
   })
 })

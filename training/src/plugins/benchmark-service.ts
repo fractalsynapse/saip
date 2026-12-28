@@ -36,6 +36,7 @@ import {
   type RecallTestCase,
   type RecallBenchmarkResult,
 } from '../lib/knowledge-recall-benchmark.js'
+import { sharedTrackioSink } from '../lib/trackio-bridge.js'
 
 export interface BenchmarkServiceConfig {
   storage: StorageProvider
@@ -179,6 +180,47 @@ export class BenchmarkService extends Service {
         duration_seconds: Math.max(0, (Date.now() - startedAt) / 1000),
       },
     })
+
+    // #581 Phase 3: attach per-test results, weak spots and the record to the latest training run.
+    try {
+      const keys = await this.storage.list('jobs/')
+      const jobs: Array<{ id: string; adapter: string; profile?: string; created_at?: string }> = []
+      for (const key of keys.filter((k) => k.endsWith('.json'))) {
+        try {
+          const raw = await this.storage.get(key)
+          if (raw) jobs.push(JSON.parse(raw) as { id: string; adapter: string; profile?: string; created_at?: string })
+        } catch { /* skip unreadable job */ }
+      }
+      const latest = jobs.filter((job) => job.adapter === adapterId).sort((a, b) => String(b.created_at ?? b.id).localeCompare(String(a.created_at ?? a.id)))[0]
+      if (latest) {
+        const sink = sharedTrackioSink(process.env, latest.id, `${latest.profile ?? 'unprofiled'}/${adapterId}`)
+        if (sink) {
+          await sink.metrics({
+            'saip.benchmark.recall.mean_fidelity': result.meanFidelity,
+            'saip.benchmark.recall.eligible_samples': result.eligibleSamples,
+            'saip.benchmark.recall.stddev': result.fidelityStdDev,
+            'saip.benchmark.recall.ci95_low': result.fidelityCi95.low,
+            'saip.benchmark.recall.ci95_high': result.fidelityCi95.high,
+          })
+          await sink.table('benchmark_tests', ['test_id', 'fidelity', 'coverage', 'hallucination', 'structural', 'latency_ms'], result.results.map((r) => [
+            r.testCaseId, r.fidelityScore, r.coverageScore, r.hallucinationRate, r.structuralAccuracy, r.latencyMs,
+          ]))
+          await sink.table('benchmark_weak_spots', ['test_id', 'document_id', 'fidelity', 'section'], result.weakSpots.map((spot) => [
+            spot.testId, spot.documentId, spot.fidelity, spot.section ?? '',
+          ]))
+          await sink.table('benchmark_categories', ['category', 'fidelity', 'coverage', 'count'], Object.entries(result.scoresByCategory).map(([category, score]) => [
+            category, score.fidelity, score.coverage, score.count,
+          ]))
+          await sink.artifact({ name: 'benchmark_record', type: 'benchmark-record', description: 'Recall benchmark record', files: [{ name: 'benchmark.json', content: JSON.stringify(result, null, 2) }] })
+          await sink.trace('benchmark', {
+            messages: [{ role: 'assistant', content: `recall benchmark ${result.id} for ${adapterId}` }],
+            metadata: { stage: 'benchmark', job_id: latest.id, adapter: adapterId, suite: 'knowledge-recall', test_set_digest: result.testSetDigest ?? null },
+            spans: [{ id: 'recall-run', name: 'recall-benchmark', kind: 'span', status: 'ok', metadata: { samples: result.eligibleSamples, mean_fidelity: result.meanFidelity } }],
+          })
+          if (result.eligibleSamples < 5) await sink.alert('warn', 'benchmark_sample_size_low', `recall benchmark evaluated only ${result.eligibleSamples} samples`)
+        }
+      }
+    } catch { /* Trackio logging is observe-only */ }
 
     // Emit event
     this.ctx.emit('benchmark/completed', {

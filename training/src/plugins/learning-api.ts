@@ -220,8 +220,15 @@ export class LearningApiService extends Service {
         metricsHook?.(event)
         // A trial asked for this job must never stay RUNNING after the job fails before any profile
         // gate can measure it (the queue-race failure of #579 leaked trial 2 this way).
-        if (event.to === 'failed' && this.optuna && typeof event.record.optuna_trial === 'number') {
-          void this.optuna.tell({ trial: event.record.optuna_trial, fidelity: null }).catch(() => undefined)
+        if ((event.to === 'failed' || event.to === 'cancelled') && this.optuna && typeof event.record.optuna_trial === 'number') {
+          void this.optuna.tell({
+            trial: event.record.optuna_trial, fidelity: null, state: 'fail',
+            attrs: {
+              'saip.job_id': event.record.id, 'saip.profile': event.record.profile, 'saip.leg': event.record.adapter,
+              'saip.optuna_trial': event.record.optuna_trial, 'saip.terminal_state': event.to === 'cancelled' ? 'cancelled' : 'failed',
+            },
+            metrics: { terminal_state: 0 },
+          }).catch(() => undefined)
           void this.workflowMetrics?.observe({
             workflow: 'hyperparameter-tuning', stage: 'trial.failed', source: 'training', outcome: 'failed',
             dimensions: { study: this.optuna.study, outcome: 'failed', state: 'fail' },
@@ -924,7 +931,14 @@ export class LearningApiService extends Service {
             // accepted parent or the 16 GB step budget; the advisor selects the compatible space.
             const base = { ...((adapter.training?.params ?? {}) as Record<string, unknown>), ...(override ?? {}) }
             const warmStart = base.warm_start === true
-            const asked = await this.optuna.ask({ space: warmStart ? 'warm-start' : 'full' })
+            const asked = await this.optuna.ask({
+              space: warmStart ? 'warm-start' : 'full',
+              attrs: {
+                'saip.profile': profileName, 'saip.leg': legName, 'saip.strategy': plugin,
+                'saip.parent': typeof base.warm_start_parent === 'string' ? base.warm_start_parent : null,
+                'saip.input_fingerprint': fingerprint.fingerprint,
+              },
+            })
             void this.workflowMetrics?.observe({
               workflow: 'hyperparameter-tuning', stage: 'trial.asked', source: 'training',
               outcome: asked ? 'succeeded' : 'failed',
@@ -956,7 +970,11 @@ export class LearningApiService extends Service {
             })
           } else {
             if (optunaTrial && this.optuna) {
-              void this.optuna.tell({ trial: optunaTrial.trial, fidelity: null })
+              void this.optuna.tell({
+                trial: optunaTrial.trial, fidelity: null, state: 'fail',
+                attrs: { 'saip.profile': profileName, 'saip.leg': legName, 'saip.optuna_trial': optunaTrial.trial, 'saip.terminal_state': 'enqueue_failed' },
+                metrics: { terminal_state: 0 },
+              })
               void this.workflowMetrics?.observe({
                 workflow: 'hyperparameter-tuning', stage: 'trial.failed', source: 'training', outcome: 'failed',
                 dimensions: { study: this.optuna.study, outcome: 'failed', state: 'fail' },

@@ -247,7 +247,7 @@ describe('profile orchestration with Optuna (#577)', () => {
     expect(knowledgeJob.params).toMatchObject({ learning_rate: 2e-5, code_weight: 3 })
     expect(knowledgeJob.optuna_trial).toBe(1)
     expect(knowledgeJob.optuna_study).toBe('engineer-study')
-    expect(asked).toEqual([{ space: 'full' }])
+    expect(asked).toEqual([{ space: 'full', attrs: expect.objectContaining({ 'saip.profile': expect.any(String), 'saip.leg': 'leg-b', 'saip.strategy': 'knowledge_embedding' }) }])
     // While the first trial is still active the leg is reused (no wasted draw). Once it has
     // succeeded, the next profile run asks again and queues a fresh knowledge trial even though the
     // input fingerprint is unchanged.
@@ -273,6 +273,21 @@ describe('profile orchestration with Optuna (#577)', () => {
     const knowledgeJob = (await a.jobs()).find((job: any) => job.adapter === 'leg-b')!
     await a.ctx.learningApi.store.transition(knowledgeJob.id, 'failed', { error: { code: 'no_dataset_rows', message: 'boom' } })
     await new Promise((resolve) => setImmediate(resolve))
-    expect(told).toContainEqual({ trial: 7, fidelity: null })
+    expect(told).toContainEqual(expect.objectContaining({ trial: 7, fidelity: null, state: 'fail', attrs: expect.objectContaining({ 'saip.job_id': knowledgeJob.id, 'saip.terminal_state': 'failed' }) }))
+  })
+
+  it('tells a cancelled-before-evaluation trial as FAIL with terminal-state attrs', async () => {
+    const told: Array<any> = []
+    const advisor = {
+      study: 'engineer-study', storage: 'sqlite:///test.db',
+      async ask() { return { trial: 8, params: { learning_rate: 2e-5, code_weight: 2 } } },
+      async tell(record: any) { told.push(record); return true },
+    }
+    const a = await app(true, undefined, {}, { optuna: advisor })
+    await a.post()
+    const knowledgeJob = (await a.jobs()).find((job: any) => job.adapter === 'leg-b')!
+    await a.ctx.learningApi.store.transition(knowledgeJob.id, 'cancelled')
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(told).toContainEqual(expect.objectContaining({ trial: 8, state: 'fail', attrs: expect.objectContaining({ 'saip.terminal_state': 'cancelled' }) }))
   })
 })

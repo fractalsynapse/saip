@@ -115,3 +115,33 @@ observation emission site:
 The coverage guard (`shared/tests/workflow-coverage.test.ts`) fails when a declared workflow or
 capability lacks a plugin descriptor, when a non-kernel workflow has no emission site in
 `inference/src`, `training/src` or `cli/src`, or when the hub catalog misses a built-in descriptor.
+
+## Phase 3 — Trackio and Optuna integration
+
+Training cycles attach to one Trackio run named by the job id and grouped by
+`profile/leg`; the bridge activates only when both `SAIP_TRACKIO_URL` and
+`SAIP_TRACKIO_WRITE_TOKEN` are set. The run config records job/profile/leg/base/parent
+correlation, dataset/cursor window and coverage, graph snapshot/digest/coverage, collection
+digests, Optuna study/trial, benchmark test digest, git commit and profile weights; a gate
+update merges the gate decision and version into the same run config. Axolotl's step and
+system metrics continue to arrive on that same run. The sink also writes evaluation
+metrics (suite, leg, provider components, gate aggregate/incumbent/delta/margin/decision),
+tables (`saip_cursor_window`, `saip_graph_coverage`, `saip_dataset_chunks`,
+`benchmark_tests`, `benchmark_weak_spots`, `benchmark_categories`,
+`benchmark_leg_results`, `benchmark_components`, `saip_gate_decision`), artifacts
+(dataset manifest, graph metadata, cursor state, adapter config/manifest, benchmark
+records, gate decision, Optuna trial summary) and traces for
+import/parse/graph/chunk/dataset/train/benchmark/gate/compile. Alerts cover gate deferral
+streaks, unmeasured/failed gates, training OOM/non-finite loss, cursor stall/rollback,
+low benchmark sample size and graph coverage staleness. All logging is failure-isolated
+and redacts secret values/keys; token values are sent only as headers.
+
+Optuna trials now store user attributes and numeric metrics (job/profile/leg/parent, dataset
+and graph identities, benchmark/leg scores, gate decision and margin) through the helper;
+study metadata records objective, space, search bounds, sampler/seed and parameter-space
+version. Studies can be stratified by objective/parent/data window through
+`SAIP_OPTUNA_OBJECTIVE`, `SAIP_OPTUNA_PARENT` and `SAIP_OPTUNA_DATA_WINDOW`; terminal
+states include FAIL for unmeasured/failed/cancelled-before-evaluation trials and PRUNED when
+intermediate evaluation exists. Ask/tell/status failures are recorded as metrics/observations,
+and a Prometheus reconciler exposes `saip_optuna_best_trial_value`,
+`saip_optuna_latest_trial_state` and `saip_optuna_running_trials`.
