@@ -19,6 +19,7 @@
 import { Service } from 'cordis'
 import { resolveScopes, type LearningJobRecord, type StorageProvider } from '@saip/shared'
 import { correctionStreakTracker, readConversation, sessionsWithVerdicts, readJson, sessionId, type SessionMessage, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
+import { evaluateCorpusEligibility } from '../lib/phase5-training.js'
 import { isHumanVerdict, isLegacySelfRating, isSuccessReview, latestReview, matchesMessage, pickVerdict, reviewMetadata } from '../lib/review-feedback.js'
 import type { FeedbackRecord } from '@saip/shared'
 
@@ -150,6 +151,14 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
       }
     }
 
+    const ratings = relevant.map((record) => (record as { rating?: unknown }).rating).filter((rating): rating is number => typeof rating === 'number')
+    const eligibility = evaluateCorpusEligibility({
+      kind: 'behavior', rows: rows.length, sessions: sessionKeys.length, feedbackRecords: relevant.length,
+      reviewedRecords: relevant.filter((record) => (record as { review_kind?: unknown }).review_kind !== undefined).length,
+      ratings, minRows: Number(job.params?.min_rows ?? 0), minReviews: Number(job.params?.min_reviews ?? 0),
+    })
+    ;(this as any).lastCorpusEligibility = eligibility
+    if (!eligibility.eligible) throw new Error(eligibility.reasons.join('; '))
     if (!rows.some((r) => r.label)) {
       // Every row being context means the join produced nothing to learn from — a dataset of pure
       // context trains the model on its own past answers. Fail the export instead.
@@ -158,6 +167,11 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
         + ' — nothing to correct. Refusing to export a context-only dataset.')
     }
     return rows
+  }
+
+  async buildWithMetadata(input: StrategyInput) {
+    const rows = await this.build(input)
+    return { rows, metadata: { data_quality: { corpus_eligibility: (this as any).lastCorpusEligibility ?? null } } }
   }
 }
 

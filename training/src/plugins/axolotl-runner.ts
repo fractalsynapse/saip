@@ -26,6 +26,7 @@ import { materializeConfig, resolveSequenceLen } from '../lib/axolotl-config.js'
 import { expectedAdapterShape, pinnedWarmStartParent, prepareWarmStart, requireAcceptedWarmStartParent, resolvePinnedWarmStartParent, WarmStartError, warmStartRequested } from '../lib/warm-start.js'
 import { redactSecrets } from '../lib/secret-scan.js'
 import { sharedTrackioSink, type TrackioBridge } from '../lib/trackio-bridge.js'
+import { collectTrainingEvidence, planValidationSplit } from '../lib/phase5-training.js'
 import { containerOutputPath, containerPath } from '../lib/workspace.js'
 import { runRetention } from '../lib/artifact-retention.js'
 import { exportDataset } from '../lib/dataset-export.js'
@@ -706,15 +707,34 @@ export class AxolotlRunnerService extends Service {
       return { jobId: job.id, status: 'failed' }
     }
 
-    const artifact = { prefix: outDir, base_model: adapter.base ?? '' }
+    const validationPlan = job.strategy === 'knowledge_embedding' ? planValidationSplit(dataset.records, Number(job.params?.validation_fraction ?? 0.1), `${job.adapter}|${job.id}`) : undefined
+    const trainingEvidence = collectTrainingEvidence(outDir, { patience: Number(job.params?.early_stopping_patience ?? 3) })
+    const evidence = { ...trainingEvidence, ...(validationPlan ? { validation: validationPlan } : {}) }
+    try { writeFileSync(join(outDir, 'training_evidence.json'), JSON.stringify(evidence, null, 2), 'utf8') } catch { /* artifact evidence is best-effort */ }
+    const correlationWithEvidence = dataset.correlation
+      ? { ...dataset.correlation, checkpoint: evidence.checkpoint as unknown as Record<string, unknown>, ...(validationPlan ? { validation: validationPlan as unknown as Record<string, unknown> } : {}), ...(evidence.retention ? { retention: evidence.retention as unknown as Record<string, unknown> } : {}) }
+      : undefined
+    const artifact = { prefix: outDir, base_model: adapter.base ?? '', checkpoint: evidence.checkpoint, ...(evidence.retention ? { retention: evidence.retention } : {}), ...(validationPlan ? { validation: validationPlan } : {}) }
     await this.store.transition(job.id, 'succeeded', { artifact }, `exit 0; artifact at ${outDir}`)
+    {
+      const sink = sharedTrackioSink(process.env, job.id, `${job.profile ?? 'unprofiled'}/${job.adapter}`, { bridge: this.cfg.trackioBridge })
+      if (sink) {
+        await sink.metrics({
+          'saip.training.best_checkpoint_step': evidence.checkpoint.best_step ?? 0,
+          ...(evidence.checkpoint.best_metric !== null ? { 'saip.training.best_checkpoint_metric': evidence.checkpoint.best_metric } : {}),
+          ...(evidence.retention ? { 'saip.training.retention_ratio': evidence.retention.retention_ratio, 'saip.training.retention_forgetting': evidence.retention.forgetting_delta } : {}),
+        })
+        await sink.table('training_checkpoints', ['field', 'value'], Object.entries(evidence.checkpoint).map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : v]))
+        await sink.artifact({ name: 'training_evidence', type: 'training-evidence', description: 'Checkpoint selection, validation split and retention probes', files: [{ name: 'training_evidence.json', content: JSON.stringify(evidence, null, 2) }] })
+      }
+    }
     this.ctx.emit('learning/adapter-trained', {
       adapter: job.adapter, job_id: job.id, path: outDir,
       ...(warmStart ? { parent: warmStart.parent.id } : {}),
       ...(running.optuna_trial !== undefined ? { optuna_trial: running.optuna_trial } : {}),
       ...(running.optuna_study ? { optuna_study: running.optuna_study } : {}),
       ...(dataset.cursor ? { cursor: dataset.cursor } : {}),
-      ...(dataset.correlation ? { correlation: dataset.correlation } : {}),
+      ...(correlationWithEvidence ? { correlation: correlationWithEvidence } : {}),
     })
     // Retention (#409) runs on completion, automatically — the disk-full incident's manual cleanup
     // is now a sweep. Best-effort by construction: maintenance is not a verdict, and a failure here

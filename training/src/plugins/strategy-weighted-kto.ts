@@ -30,6 +30,7 @@ import { Service } from 'cordis'
 import { resolveScopes, type LearningJobRecord, type StorageProvider } from '@saip/shared'
 import type { FeedbackRecord } from '@saip/shared'
 import { correctionStreakTracker, readConversation, sessionsWithVerdicts, readJson, sessionId, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
+import { evaluateCorpusEligibility } from '../lib/phase5-training.js'
 import { isHumanVerdict, isLegacySelfRating, isReactionReview, latestReview, matchesMessage, pickVerdict, reviewMetadata } from '../lib/review-feedback.js'
 
 /** One KTO row. Field order is fixed by serialization determinism (#196b). */
@@ -192,11 +193,24 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
     if (includeImproved && improvedEmitted === 0) {
       this.notes.push(`${this.name}: include_improved_response was enabled but no reviewer-supplied improved completion was emitted`)
     }
+    const ratings = relevant.map((record) => (record as { rating?: unknown }).rating).filter((rating): rating is number => typeof rating === 'number')
+    const eligibility = evaluateCorpusEligibility({
+      kind: 'preference', rows: rows.length, sessions: sessionKeys.length, feedbackRecords: relevant.length,
+      reviewedRecords: relevant.filter((record) => (record as { review_kind?: unknown }).review_kind !== undefined).length,
+      ratings, minRows: Number(job.params?.min_rows ?? 0), minReviews: Number(job.params?.min_reviews ?? 0),
+    })
+    ;(this as any).lastCorpusEligibility = eligibility
+    if (!eligibility.eligible) throw new Error(eligibility.reasons.join('; '))
     if (!rows.length) {
       // Same refusal as the sibling strategy: an empty dataset "succeeds" and un-learns behaviour.
       throw new Error(`${this.name}: no rated turns in the resolved corpus — verdicts are what preference tuning learns from`)
     }
     return rows
+  }
+
+  async buildWithMetadata(input: StrategyInput) {
+    const rows = await this.build(input)
+    return { rows, metadata: { data_quality: { corpus_eligibility: (this as any).lastCorpusEligibility ?? null } } }
   }
 }
 
