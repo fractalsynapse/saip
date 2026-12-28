@@ -25,6 +25,7 @@ export default {
         max_steps: 500,
         sequence_len: 2048,
         micro_batch_size: 1,
+        warm_start: true,
         learning_rate: 0.000016,
         lora_r: 32,
         lora_alpha: 64,

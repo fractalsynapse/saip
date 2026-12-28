@@ -37,6 +37,11 @@ export interface PromoteRequest {
   records?: number
   /** The checkpoint the adapter was trained against; must match the leaf's `base`. */
   base_model?: string
+  /** Accepted warm-start parent id, when this artifact continued an earlier adapter. */
+  parent?: string
+  /** Optuna trial that selected the job params, for gate-time tell (#577). */
+  optuna_trial?: number
+  optuna_study?: string
 }
 
 export interface PromoteResult {
@@ -168,6 +173,9 @@ export class R2SyncService extends Service {
       version,
       base_model: req.base_model ?? '',
       training_run: req.job_id,
+      ...(req.parent ? { parent: req.parent } : {}),
+      ...(req.optuna_trial !== undefined ? { optuna_trial: req.optuna_trial } : {}),
+      ...(req.optuna_study ? { optuna_study: req.optuna_study } : {}),
       records: req.records,
       // Structured, with the hashes this function just verified on read-back (#233).
       //
@@ -207,6 +215,7 @@ export class R2SyncService extends Service {
       base_model: req.base_model ?? '',
       trained_at: at,
       ...(req.records !== undefined ? { records: req.records } : {}),
+      ...(req.parent ? { parent: req.parent } : {}),
     })
     return staged
   }
@@ -273,6 +282,7 @@ export class R2SyncService extends Service {
         base_model: req.base_model ?? '',
         trained_at: at,
         ...(req.records !== undefined ? { records: req.records } : {}),
+        ...(req.parent ? { parent: req.parent } : {}),
       })
     }
 

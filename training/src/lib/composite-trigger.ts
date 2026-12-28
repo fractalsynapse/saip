@@ -61,7 +61,7 @@ export interface TriggerOptions {
     incumbentVersion: number | null,
   ) => Promise<{ candidate: ProfileEvaluation; incumbent: ProfileEvaluation | null }>
   /** Observe-only notification of every profile gate verdict, including unpublished ones. */
-  onProfileDecision?: (info: { profile: string; version: number; decision: ProfileGateDecision }) => void
+  onProfileDecision?: (info: { profile: string; version: number; decision: ProfileGateDecision }) => void | Promise<void>
 }
 
 /**
@@ -139,7 +139,7 @@ export async function triggerCompositeRecompile(opts: TriggerOptions): Promise<T
         const d = out.decision.decision
         result.gated.push({ name: plan.name, version: out.version, decision: d })
         try {
-          opts.onProfileDecision?.({ profile: plan.name, version: out.version, decision: out.decision })
+          await opts.onProfileDecision?.({ profile: plan.name, version: out.version, decision: out.decision })
         } catch { /* observation must never block the compile it observes */ }
         if (d === 'committed' || d === 'first_version') {
           result.succeeded.push(out.artifactId)

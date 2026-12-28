@@ -117,6 +117,9 @@ export interface AdapterManifest {
   data_scopes?: string[]
   /** Present when this artifact was compiled from components (composite adapters) */
   composition?: CompositionRecord
+  /** Optuna trial that selected the job parameters producing this leaf version, when enabled. */
+  optuna_trial?: number
+  optuna_study?: string
   metrics?: Record<string, number>
   created_at: string
   updated_at: string
@@ -128,6 +131,8 @@ export interface AdapterVersionEntry {
   base_model: string
   trained_at: string
   records?: number
+  /** Accepted warm-start parent id for this version, when it continued an earlier adapter. */
+  parent?: string
 }
 
 /** One adapter lineage: its versions and the pointer `@latest` resolves through. */
@@ -220,6 +225,12 @@ export interface LearningJobRecord {
   artifact?: { prefix: string; base_model: string }
   /** Assigned at promotion ONLY; links back via the adapters index. */
   version?: number
+  /** Accepted warm-start parent id, when this job continued from an earlier adapter. */
+  warm_start_parent?: string
+  /** Optuna trial that selected this job's training parameters, when optimization is enabled. */
+  optuna_trial?: number
+  /** Optuna study that issued `optuna_trial`. */
+  optuna_study?: string
   history: JobHistoryEntry[]
   created_at: string
   updated_at: string

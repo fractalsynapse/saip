@@ -19,6 +19,8 @@ import { clearDirtyCollection, listDirtyCollections, resolveScopes } from '@saip
 import { collectProfileLoopStatus } from '../lib/profile-loop-status.js'
 import type { TrainingStrategyPlugin } from '../lib/strategy.js'
 import { recallVariantsFromParams } from '../lib/knowledge-recall-benchmark.js'
+import { mergeOptunaParams } from '../lib/optuna-params.js'
+import type { OptunaAdvisor } from '../lib/optuna-advisor.js'
 import {
   strategyInputFingerprint,
   newProfileRunId,
@@ -69,6 +71,8 @@ export interface LearningApiConfig {
   /** Suite runner + declared suites for POST /v1/benchmark/suite (#406). Absent = 503 by name. */
   suiteRunner?: { run(spec: import('../lib/benchmark-suite.js').SuiteSpec, target: { adapter: string; version: number }): Promise<import('../lib/benchmark-suite.js').SuiteResult> }
   suites?: import('../lib/benchmark-suite.js').SuiteSpec[]
+  /** Optuna ask/tell advisor for bounded incremental training cycles (#577). */
+  optuna?: OptunaAdvisor
   /** Minimum interval between automatic runs of the same profile (#483); 0 disables the limit. */
   profileAutomationMinIntervalMs?: number
   /**
@@ -114,6 +118,8 @@ export interface EnqueueJobOptions {
   profile?: string
   profile_run_id?: string
   input_fingerprint?: string
+  /** Optuna trial that selected this job's parameters; recorded for later gate tell (#577). */
+  optuna?: { trial: number; study: string }
 }
 
 export interface EnqueueJobResult {
@@ -166,6 +172,7 @@ export class LearningApiService extends Service {
   private benchmark?: LearningApiConfig['benchmark']
   private suiteRunner?: LearningApiConfig['suiteRunner']
   private suites?: LearningApiConfig['suites']
+  private optuna?: OptunaAdvisor
   private capacity?: LearningApiConfig['capacity']
   private collections: CollectionDefinition[]
   private registryAdapters?: import('@saip/shared').AdapterDefinition[]
@@ -194,6 +201,7 @@ export class LearningApiService extends Service {
     this.r2Sync = config.r2Sync
     this.suiteRunner = config.suiteRunner
     this.suites = config.suites
+    this.optuna = config.optuna
     this.capacity = config.capacity
     this.metricsSink = config.metrics
     this.profileAutomationMinIntervalMs = Number(config.profileAutomationMinIntervalMs ?? 0) || 0
@@ -546,7 +554,10 @@ export class LearningApiService extends Service {
       let body: any = {}
       try { body = await c.req.json() } catch { body = {} }
       try {
-        const record = await this.runProfile(c.req.param('name'), { force: body?.force === true })
+        const legParams = body?.params && typeof body.params === 'object' && !Array.isArray(body.params)
+          ? body.params as Record<string, Record<string, unknown>>
+          : undefined
+        const record = await this.runProfile(c.req.param('name'), { force: body?.force === true, ...(legParams ? { legParams } : {}) })
         return c.json(record, 202)
       } catch (e) {
         const err = e as { code?: string; message: string }
@@ -645,6 +656,7 @@ export class LearningApiService extends Service {
       ...(options.profile ? { profile: options.profile } : {}),
       ...(options.profile_run_id ? { profile_run_id: options.profile_run_id } : {}),
       ...(options.input_fingerprint ? { input_fingerprint: options.input_fingerprint } : {}),
+      ...(options.optuna ? { optuna_trial: options.optuna.trial, optuna_study: options.optuna.study } : {}),
       ...(job.data_ids ? { data_ids: job.data_ids } : {}),
       params: job.params ?? {},
       inherited: job.inherited,
@@ -788,7 +800,7 @@ export class LearningApiService extends Service {
    * fingerprint is skipped; failures stay per-leg so one bad leg does not block other legs or the
    * profile already serving.
    */
-  async runProfile(profileName: string, options: { force?: boolean } = {}): Promise<ProfileRunRecord> {
+  async runProfile(profileName: string, options: { force?: boolean; legParams?: Record<string, Record<string, unknown>> } = {}): Promise<ProfileRunRecord> {
     await this.ready
     return this.serializeProfileRun(profileName, async () => {
       const profile = this.adapters.find((adapter) => adapter.name === profileName && adapter.profile && adapter.composite)
@@ -868,18 +880,39 @@ export class LearningApiService extends Service {
             continue
           }
           const latest = existing[0]
-          if (!options.force && latest?.status === 'succeeded' && latest.input_fingerprint === fingerprint.fingerprint) {
+          const override = options.legParams?.[legName]
+          const optunaLeg = this.optuna && plugin === 'knowledge_embedding'
+          if (!options.force && !optunaLeg && !override && latest?.status === 'succeeded' && latest.input_fingerprint === fingerprint.fingerprint) {
             legs.push({
               adapter: legName, strategy: plugin, action: 'skipped', job_id: latest.id,
               input_fingerprint: fingerprint.fingerprint, job_status: latest.status, reason: 'unchanged',
             })
             continue
           }
-          const enqueued = await this.enqueueJob({ adapter: legName } as JobRequest, {
+          let jobParams: Record<string, unknown> | undefined = override ? { ...override } : undefined
+          let optunaTrial: { trial: number; study: string } | undefined
+          if (optunaLeg && this.optuna) {
+            // The continual warm-start study must not sample a rank/epoch that conflicts with the
+            // accepted parent or the 16 GB step budget; the advisor selects the compatible space.
+            const base = { ...((adapter.training?.params ?? {}) as Record<string, unknown>), ...(override ?? {}) }
+            const warmStart = base.warm_start === true
+            const asked = await this.optuna.ask({ space: warmStart ? 'warm-start' : 'full' })
+            if (asked) {
+              jobParams = mergeOptunaParams(base, asked)
+              optunaTrial = { trial: asked.trial, study: this.optuna.study }
+            } else {
+              process.stderr.write(`[saip-learning] optuna ask returned no trial for ${legName}; keeping profile params\n`)
+            }
+          }
+          const enqueued = await this.enqueueJob({
+            adapter: legName,
+            ...(jobParams ? { params: jobParams } : {}),
+          } as JobRequest, {
             caller: 'profile-orchestrator',
             profile: profileName,
             profile_run_id: runId,
             input_fingerprint: fingerprint.fingerprint,
+            ...(optunaTrial ? { optuna: optunaTrial } : {}),
           })
           if (enqueued.status === 202) {
             legs.push({
@@ -888,6 +921,7 @@ export class LearningApiService extends Service {
               job_status: enqueued.body?.status ?? 'queued',
             })
           } else {
+            if (optunaTrial && this.optuna) void this.optuna.tell({ trial: optunaTrial.trial, fidelity: null })
             const error = enqueued.body?.error ?? { code: 'enqueue_failed', message: `status ${enqueued.status}` }
             const jobId = enqueued.body?.job?.id
             legs.push({

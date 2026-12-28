@@ -113,6 +113,7 @@ async function resolveScannedSecretValues(secrets: any, env: NodeJS.ProcessEnv):
 }
 import { triggerCompositeRecompile } from './lib/composite-trigger.js'
 import { evaluateProfileVersion } from './lib/profile-benchmark.js'
+import { createOptunaAdvisor, tellOptunaForProfileDecision } from './lib/optuna-advisor.js'
 import type { TrainingStrategyPlugin } from './lib/strategy.js'
 import { TrainingServerService } from './plugins/server.js'
 import { createMiddleware } from 'hono/factory'
@@ -195,6 +196,8 @@ export interface CreateAppOptions {
   mergeRun?: (cmd: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>
   /** Injected suite exec for tests; defaults to docker-exec into the evals container (#406). */
   suiteRun?: SuiteExecCommand
+  /** Injected Optuna advisor for hermetic tests; production builds the docker-exec advisor from env. */
+  optuna?: import('./lib/optuna-advisor.js').OptunaAdvisor
   /** Declared suites, injected (tests/operators); defaults to the `suites:` config block. */
   suites?: SuiteSpec[]
   /**
@@ -521,11 +524,15 @@ export async function createApp(opts: CreateAppOptions = {}) {
         .then((s) => s.score)
     }
 
+  // #577: the incremental profile loop's Optuna advisor. Construction is inert unless the operator
+  // explicitly opts in; the evals container owns the study and this gateway only asks/tells.
+  const optunaAdvisor = opts.optuna ?? createOptunaAdvisor(opts.env ?? process.env)
   await ctx.plugin(LearningApiService, {
     storage,
     adapters: registryAdapters,
     strategies: plugins,
     collections,
+    ...(optunaAdvisor ? { optuna: optunaAdvisor } : {}),
     compositeMerge: (ctx as any).compositeMerge,
     // #376: injected like compositeMerge — the benchmark routes refuse an undeclared ctx read.
     benchmark: (ctx as any).benchmarkService,
@@ -640,7 +647,7 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
     ...(opts.mergeRun ? { run: opts.mergeRun } : {}),
   })
 
-  ctx.on('learning/adapter-trained', (payload: { adapter: string; job_id: string; path: string }) => {
+  ctx.on('learning/adapter-trained', (payload: { adapter: string; job_id: string; path: string; parent?: string; optuna_trial?: number; optuna_study?: string }) => {
     // #385: with `promotion.gate: recall-benchmark` on the adapter, success at the trainer is not
     // enough to serve — the version is staged, benchmarked against the incumbent in one engine
     // session, and committed only on measured improvement beyond the margin. Without the gate the
@@ -697,12 +704,12 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
     void (gate?.gate === 'recall-benchmark'
       ? (ctx as any).r2Sync
           .promoteGated(
-            { adapter: payload.adapter, job_id: payload.job_id, path: payload.path },
+            { adapter: payload.adapter, job_id: payload.job_id, path: payload.path, ...(payload.parent ? { parent: payload.parent } : {}), ...(payload.optuna_trial !== undefined ? { optuna_trial: payload.optuna_trial } : {}), ...(payload.optuna_study ? { optuna_study: payload.optuna_study } : {}) },
             { margin: gate.margin },
             gateEvaluate,
           )
       : (ctx as any).r2Sync
-          .promote({ adapter: payload.adapter, job_id: payload.job_id, path: payload.path })
+          .promote({ adapter: payload.adapter, job_id: payload.job_id, path: payload.path, ...(payload.parent ? { parent: payload.parent } : {}), ...(payload.optuna_trial !== undefined ? { optuna_trial: payload.optuna_trial } : {}), ...(payload.optuna_study ? { optuna_study: payload.optuna_study } : {}) })
           .then((r: { version: number }) => ({ ...r, decision: null as null | { decision: string } })))
       // A version assignment is not a status change — the job already succeeded — so it is recorded
       // with annotate rather than appending a second `succeeded` row to history.
@@ -763,8 +770,13 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
                 const candidate = await evaluateOne(candidateVersion)
                 return { candidate, incumbent }
               },
-              onProfileDecision: ({ profile: profileName, decision }) => {
+              onProfileDecision: async ({ profile: profileName, decision }) => {
                 observeProfileDecision((ctx as any).metrics, { profile: profileName, decision })
+                try {
+                  await tellOptunaForProfileDecision({ advisor: optunaAdvisor, storage, decision })
+                } catch (e) {
+                  process.stderr.write(`[saip-training] optuna tell failed (ignored): ${(e as Error).message}\n`)
+                }
               },
             })
             if (res.failed.length) {

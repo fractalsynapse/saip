@@ -62,7 +62,7 @@ async function seededStorage(withKnowledge = true): Promise<MemoryStorage> {
   return storage
 }
 
-async function app(withKnowledge = true, monitoring?: MonitoringProvider, extraEnv: NodeJS.ProcessEnv = {}) {
+async function app(withKnowledge = true, monitoring?: MonitoringProvider, extraEnv: NodeJS.ProcessEnv = {}, extra: Record<string, unknown> = {}) {
   const storage = await seededStorage(withKnowledge)
   const dataDir = mkdtempSync(join(tmpdir(), 'saip-po-data-'))
   const ctx = (await createApp({
@@ -75,6 +75,7 @@ async function app(withKnowledge = true, monitoring?: MonitoringProvider, extraE
       ...extraEnv,
     },
     ...(monitoring ? { monitoring } : {}),
+    ...extra,
   })) as any
   const post = (body: Record<string, unknown> = {}) => ctx.learningApi.app.request('/v1/learning/profiles/engineer/run', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -224,5 +225,39 @@ describe('profile orchestration', () => {
     }
     expect(await a.storage.get('dirty/collections/knowledge.json')).toBeUndefined()
     expect(await a.jobs()).toHaveLength(2)
+  })
+})
+
+
+describe('profile orchestration with Optuna (#577)', () => {
+  it('asks the advisor before queueing the knowledge leg, records the trial, and queues a new trial even when inputs are unchanged', async () => {
+    const asked: Array<{ space?: string }> = []
+    const told: Array<{ trial: number; fidelity?: number | null }> = []
+    const advisor = {
+      study: 'engineer-study', storage: 'sqlite:///test.db',
+      async ask(opts?: { space?: 'full' | 'warm-start' }) {
+        asked.push(opts ?? {})
+        return { trial: asked.length, params: { learning_rate: 2e-5, code_weight: 3 } }
+      },
+      async tell(record: { trial: number; fidelity?: number | null }) { told.push(record); return true },
+    }
+    const a = await app(true, undefined, {}, { optuna: advisor })
+    const first = await (await a.post()).json()
+    const knowledgeJob = (await a.jobs()).find((job: any) => job.adapter === 'leg-b')!
+    expect(knowledgeJob.params).toMatchObject({ learning_rate: 2e-5, code_weight: 3 })
+    expect(knowledgeJob.optuna_trial).toBe(1)
+    expect(knowledgeJob.optuna_study).toBe('engineer-study')
+    expect(asked).toEqual([{ space: 'full' }])
+    // While the first trial is still active the leg is reused (no wasted draw). Once it has
+    // succeeded, the next profile run asks again and queues a fresh knowledge trial even though the
+    // input fingerprint is unchanged.
+    const reused = await (await a.post()).json()
+    expect(reused.legs.find((leg: any) => leg.adapter === 'leg-b').action).toBe('reused')
+    for (const job of await a.jobs()) await a.ctx.learningApi.store.transition(job.id, 'succeeded')
+    const second = await (await a.post()).json()
+    expect(second.legs.find((leg: any) => leg.adapter === 'leg-b').action).toBe('queued')
+    expect(second.legs.find((leg: any) => leg.adapter === 'leg-a').action).toBe('skipped')
+    expect(await a.jobs()).toHaveLength(3)
+    expect(told).toEqual([])
   })
 })

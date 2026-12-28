@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Added
+- **Warm-start lineage and Optuna/Trackio cycle wiring (#577).** Runner resolves the committed-profile parent, stages `adapter_config.json` + `adapter_model.safetensors` into the job workspace, validates base/rank/alpha/target-module compatibility, injects `lora_model_dir`, records `warm_start_parent` on the job and `parent` on the adapter manifest/index, and emits the measured gate aggregate to the Optuna study after profile decisions. The profile orchestrator asks the persisted study before queueing knowledge legs (with a warm-start-safe space) and drops named warm-start failures before dataset materialization.
 ### Fixed
 - **Graph-context coverage and manifest metadata (#573).** `graph_context` datasets now keep non-graph-supported collection documents as rows with honest requested/covered/missing coverage instead of failing on unsupported file types, and the production strategy registry preserves `buildWithMetadata` so `graph_metadata.jsonl` and the manifest `graph_context` block survive dataset export.
 ### Changed

@@ -87,10 +87,11 @@ The shipped engineer profile uses evaluation-only collections for its three leg 
 `engineer-knowledge-eval` (knowledge documents), `engineer-sessions-eval` and
 `engineer-feedback-eval` (held-out sessions/reviews). Training collections automatically exclude any
 records belonging to evaluation collections of the same kind, and the composition compiler refuses to
-attach an evaluation collection to a strategy. The shipped session/feedback evaluation selectors start
-empty — add explicit held-out session ids (or pin a date range) before expecting behavior/preference
-suite scores; with no members a provider fails and the suite is recorded `unmeasured`, leaving the
-incumbent profile serving.
+attach an evaluation collection to a strategy. The repository's engineer deployment pins the two
+operator-eval seed sessions (`sess-fact-041`, `sess-fact-042`) in both session/feedback evaluation
+selectors; a deployment choosing its own held-out data must add explicit ids (or pin a date range)
+before expecting behavior/preference suite scores. With no members a provider fails and the suite is
+recorded `unmeasured`, leaving the incumbent profile serving.
 
 ## Limits, stated
 
