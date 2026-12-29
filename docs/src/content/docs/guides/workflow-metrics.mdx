@@ -229,3 +229,11 @@ per leg were knowledge 10/10/6 (holdout/grounded/abstention), behavior 8, prefer
 Evidence (raw decision, Trackio config/metrics/traces/alerts, Optuna status, Prometheus series,
 Perses dashboards, scope-isolation result) is stored under
 `var/issue-581-live-gate-20261229T005919Z/`.
+
+### Representative knowledge export window
+
+`max_steps` bounds optimizer steps, not the exported cursor window. The knowledge strategy now
+uses `min_selection_rows` (default 32, max `max_selection_rows` default 500) so a `max_steps: 1`
+live cycle still selects a balanced multi-document window instead of one chunk; balanced
+diversity ordering, per-document chunk caps, replay fraction, held-out exclusion and the
+bounded cursor window are preserved. The dataset manifest records the bounded `row_budget`.

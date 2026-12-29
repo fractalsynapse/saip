@@ -1,10 +1,11 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Fixed
+- **Phase 5 representative knowledge export window (#581).** Minimum selection rows floor with bounded cap; cursor tests cover multi-document balanced selection under `max_steps: 1`.
 ### Added
 - **Phase 5 held-out corpus audit and measured gate evidence (#581).** Eval selectors updated with ingested held-out sessions/reviews; scope isolation verified; measured gate decision recorded.
 - **Phase 5 bounded profile suite budget (#581).** Configurable sampleSize/repeats/max_tokens, behavior/preference min-sample gates and regression test.
-### Fixed
 - **Phase 5 Optuna routing, abstention expansion and review coverage fixes (#581).** Tell study override, unseen-topic abstention probes, verdict-bearing review coverage count and tests.
 - **Phase 5 training controls/leg gates (#581).** Added checkpoint/retention helpers and runner evidence persistence; behavior/preference strategies now report corpus eligibility/review metrics, enforce minimum-row/min-review gates and refuse stale seeded legs.
 - **Phase 5 balanced cursor and envelope budgets (#581).** Added balanced deterministic cursor ordering with per-document caps/coverage metadata, graph header budgets, hard row-character truncation and explicit missing-graph document representation, with cursor/truncation tests.
