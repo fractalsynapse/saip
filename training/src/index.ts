@@ -516,6 +516,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
         id: t.testCaseId, score: t.fidelityScore, fidelity: t.fidelityScore, coverage: t.coverageScore,
         hallucination: t.hallucinationRate, structural: t.structuralAccuracy, latency_ms: t.latencyMs,
         track: track ?? null, model_id: t.modelId, http_status: t.httpStatus, probe_mode: t.probeMode,
+        model_output: t.modelOutput ?? null, expected_output: t.expectedOutput ?? '',
       }))
       const primary = typeof params.primary === 'string' ? params.primary : undefined
       const primaryBucket = primary && (r.scoresByVariant as Record<string, { meanFidelity: number; meanCoverage: number }> | undefined)?.[primary]

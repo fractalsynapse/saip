@@ -4,6 +4,7 @@ import {
   createBehaviorEvalProvider,
   createKnowledgeEvalProvider,
   createPreferenceEvalProvider,
+  gradedResponseScore,
 } from '../src/lib/engineer-eval-benchmarks.js'
 
 const knowledgeCollections: CollectionDefinition[] = [
@@ -130,6 +131,11 @@ describe('engineer held-out benchmark providers', () => {
     expect(JSON.stringify(requests[0].messages)).not.toContain('You did not run the tests')
     expect(sample.score).toBe(1)
     expect(sample.components).toMatchObject({ samples: 1, mean_overlap: 1 })
+    expect(sample.tests?.[0]).toMatchObject({
+      model_output: 'I fixed the import and ran the tests.',
+      reference: 'I fixed the import and ran the tests.',
+      overlap: 1,
+    })
     expect(sample.identity).toMatchObject({ version: 'behavior-eval-v1', reviewer: 'behavior-eval' })
     expect(sample.identity?.testSetDigest).toMatch(/^[0-9a-f]{64}$/)
   })
@@ -155,6 +161,7 @@ describe('engineer held-out benchmark providers', () => {
     // 0.6 and a non-matching improved completion => 0. Weighted mean = 0.8 / 1.4.
     expect(sample.score).toBeCloseTo(0.8 / 1.4, 8)
     expect(sample.components).toMatchObject({ samples: 2, weighted_overlap: sample.score })
+    expect(sample.tests?.every((test) => typeof test.model_output === 'string' && typeof test.reference === 'string')).toBe(true)
     expect(sample.identity).toMatchObject({ version: 'preference-eval-v1', reviewer: 'preference-eval' })
     expect(sample.identity?.testSetDigest).toMatch(/^[0-9a-f]{64}$/)
   })
@@ -185,4 +192,23 @@ describe('engineer held-out benchmark providers', () => {
       feedback_collection: 'engineer-feedback',
     })).rejects.toThrow(/not an evaluation collection/)
   })
+
+  it('graded behavior/preference scoring distinguishes close responses and penalizes fabrication', () => {
+    const reference = 'A bounded validation split holds out trainable rows for checkpoint selection, and retention probes compare baseline against candidate scores.'
+    const partial = 'A bounded validation split holds out trainable rows for checkpoint selection.'
+    const partialAlt = 'A bounded validation split holds out trainable rows for validation.'
+    const complete = reference
+    const fabricated = `${complete} It also uses Redis with a 42 ms timeout and Kubernetes.`
+    const partialScore = gradedResponseScore(partial, reference)
+    const completeScore = gradedResponseScore(complete, reference)
+    const fabricatedScore = gradedResponseScore(fabricated, reference)
+    expect(completeScore).toBe(1)
+    expect(completeScore).not.toBe(partialScore)
+    expect(completeScore).toBeGreaterThan(partialScore)
+    expect(partialScore).toBeGreaterThan(0)
+    expect(partialScore).not.toBe(gradedResponseScore(partialAlt, reference))
+    expect(fabricatedScore).toBeLessThan(completeScore)
+    expect(fabricatedScore).toBeLessThan(1)
+  })
+
 })

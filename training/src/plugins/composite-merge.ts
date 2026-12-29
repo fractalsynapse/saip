@@ -102,7 +102,7 @@ export interface ProfileGateDecision {
   reason?: string
   weights?: Record<string, number>
   /** Candidate-versus-incumbent per-test rows (leg, suite, provider, test id, scores, delta). */
-  perTest?: Array<{ leg: string; suite: string; provider: string; test_id: string; candidate: number | null; incumbent: number | null; delta: number | null }>
+  perTest?: Array<{ leg: string; suite: string; provider: string; test_id: string; candidate: number | null; incumbent: number | null; delta: number | null; candidate_output?: string | null; incumbent_output?: string | null; reference?: string | null; identical_output?: boolean }>
   candidate: {
     version: number
     aggregate?: number
@@ -123,9 +123,9 @@ export interface ProfileGateDecision {
 
 /** Pair per-test rows from candidate and incumbent legs for the measured gate evidence. */
 export function perTestComparison(candidate: ProfileGateDecision['candidate'], incumbent: ProfileGateDecision['incumbent']): Array<{
-  leg: string; suite: string; provider: string; test_id: string; candidate: number | null; incumbent: number | null; delta: number | null;
+  leg: string; suite: string; provider: string; test_id: string; candidate: number | null; incumbent: number | null; delta: number | null; candidate_output?: string | null; incumbent_output?: string | null; reference?: string | null; identical_output?: boolean;
 }> {
-  const out: Array<{ leg: string; suite: string; provider: string; test_id: string; candidate: number | null; incumbent: number | null; delta: number | null }> = []
+  const out: Array<{ leg: string; suite: string; provider: string; test_id: string; candidate: number | null; incumbent: number | null; delta: number | null; candidate_output?: string | null; incumbent_output?: string | null; reference?: string | null; identical_output?: boolean }> = []
   for (const candidateLeg of candidate.legs ?? []) {
     const incumbentLeg = (incumbent?.legs ?? []).find((leg) => leg.strategy === candidateLeg.strategy)
     for (const bench of candidateLeg.perBenchmark ?? []) {
@@ -134,10 +134,19 @@ export function perTestComparison(candidate: ProfileGateDecision['candidate'], i
         const other = incumbentBench?.tests?.find((candidate) => candidate.id === test.id)
         const candidateScore = typeof test.score === 'number' ? test.score : null
         const incumbentScore = typeof other?.score === 'number' ? other.score : null
+        const candidateOutput = typeof test.model_output === 'string' ? test.model_output : null
+        const incumbentOutput = typeof other?.model_output === 'string' ? other.model_output : null
+        const reference = typeof test.reference === 'string' ? test.reference
+          : typeof test.expected_output === 'string' ? test.expected_output : null
         out.push({
           leg: candidateLeg.strategy, suite: candidateLeg.suite, provider: bench.provider, test_id: test.id,
           candidate: candidateScore, incumbent: incumbentScore,
           delta: candidateScore !== null && incumbentScore !== null ? candidateScore - incumbentScore : null,
+          ...(candidateOutput !== null || incumbentOutput !== null ? {
+            candidate_output: candidateOutput, incumbent_output: incumbentOutput,
+            identical_output: candidateOutput !== null && incumbentOutput !== null && candidateOutput === incumbentOutput,
+          } : {}),
+          ...(reference !== null ? { reference } : {}),
         })
       }
     }

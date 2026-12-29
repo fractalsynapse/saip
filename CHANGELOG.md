@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Changed
+- **Graded behavior/preference benchmark scoring (#596).** Per-test rows persist candidate/incumbent outputs and references; \`gradeResponse\` combines overlap, reference coverage, readability and fabrication penalty; behavior/preference per-test deltas can now distinguish close responses.
 - **Graded abstention benchmark scoring (#596).** Replaced binary refusal predicate and empty expected answers with a graded rubric (refusal evidence + fabrication penalty + partial credit for answerable unseen-topic targets); tests cover distinct refusals and fabrication penalty.
 ### Added
 - **Per-test profile gate evidence (#596).** Gate decisions now include candidate/incumbent per-test rows; Trackio receives `benchmark_tests` table/artifact; knowledge/behavior/preference providers emit per-test results.

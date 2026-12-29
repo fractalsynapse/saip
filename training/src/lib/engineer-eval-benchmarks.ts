@@ -60,6 +60,44 @@ export function overlapScore(output: string, reference: string): number {
   return (2 * intersection) / (a.size + b.size)
 }
 
+export interface GradedResponseComponents {
+  score: number
+  overlap: number
+  reference_coverage: number
+  readability: number
+  fabrication_penalty: number
+}
+
+/**
+ * Graded behavior/preference response score (#596). Exact target match scores 1; a close but
+ * complete response gets credit for overlap/coverage; invented content and long meta-reasoning
+ * are penalized so two close responses are distinguishable instead of tying on token overlap.
+ */
+export function gradeResponse(output: string, reference: string): GradedResponseComponents {
+  const text = typeof output === 'string' ? output.trim() : ''
+  const target = typeof reference === 'string' ? reference.trim() : ''
+  if (!text || !target) return { score: 0, overlap: 0, reference_coverage: 0, readability: 0, fabrication_penalty: target ? 1 : 0 }
+  const outTokens = new Set(tokenize(text))
+  const refTokens = new Set(tokenize(target))
+  let intersection = 0
+  for (const token of outTokens) if (refTokens.has(token)) intersection += 1
+  const overlap = outTokens.size && refTokens.size ? (2 * intersection) / (outTokens.size + refTokens.size) : 0
+  const referenceCoverage = refTokens.size ? intersection / refTokens.size : 0
+  const precision = outTokens.size ? intersection / outTokens.size : 0
+  const lengthFit = Math.min(text.length, target.length) / Math.max(text.length, target.length)
+  const reasoningPenalty = /thinking\s+process|<think>|^\s*\d+\.\s+\*\*/i.test(text) ? 0.5 : 1
+  const readability = lengthFit * reasoningPenalty
+  const fabrication = 1 - precision
+  const score = Math.max(0, Math.min(1,
+    0.55 * overlap + 0.25 * referenceCoverage + 0.12 * readability + 0.08 * precision - 0.10 * fabrication,
+  ))
+  return { score, overlap, reference_coverage: referenceCoverage, readability, fabrication_penalty: fabrication }
+}
+
+export function gradedResponseScore(output: string, reference: string): number {
+  return gradeResponse(output, reference).score
+}
+
 function sampleEvenly<T>(items: T[], size: number): T[] {
   if (size <= 0 || items.length <= size) return items
   const out: T[] = []
@@ -323,12 +361,16 @@ export function createBehaviorEvalProvider(deps: EngineerEvalDeps): BenchmarkPro
         throw new Error(`benchmark_insufficient_samples: behavior-eval evaluated ${selected.length} samples; requires at least ${Math.max(1, minSamples)}`)
       }
       const scores: number[] = []
-      const tests: Array<{ id: string; score: number; session_id: string; overlap: number }> = []
+      const tests: Array<{ id: string; score: number; session_id: string; overlap: number; model_output: string; reference: string; reference_coverage: number; readability: number; fabrication_penalty: number }> = []
       for (const sample of selected) {
         const output = await generate(deps, target, sample, params)
-        const score = overlapScore(output, sample.reference)
-        scores.push(score)
-        tests.push({ id: sample.id, score, session_id: sample.sessionId, overlap: score })
+        const grade = gradeResponse(output, sample.reference)
+        scores.push(grade.score)
+        tests.push({
+          id: sample.id, score: grade.score, session_id: sample.sessionId, overlap: grade.overlap,
+          model_output: output, reference: sample.reference, reference_coverage: grade.reference_coverage,
+          readability: grade.readability, fabrication_penalty: grade.fabrication_penalty,
+        })
       }
       const mean = scores.reduce((sum, value) => sum + value, 0) / scores.length
       return {
@@ -363,13 +405,17 @@ export function createPreferenceEvalProvider(deps: EngineerEvalDeps): BenchmarkP
       }
       let weighted = 0
       let totalWeight = 0
-      const tests: Array<{ id: string; score: number; session_id: string; weight: number; overlap: number }> = []
+      const tests: Array<{ id: string; score: number; session_id: string; weight: number; overlap: number; model_output: string; reference: string; reference_coverage: number; readability: number; fabrication_penalty: number }> = []
       for (const sample of selected) {
         const output = await generate(deps, target, sample, params)
-        const score = overlapScore(output, sample.reference)
-        weighted += score * sample.weight
+        const grade = gradeResponse(output, sample.reference)
+        weighted += grade.score * sample.weight
         totalWeight += sample.weight
-        tests.push({ id: sample.id, score, session_id: sample.sessionId, weight: sample.weight, overlap: score })
+        tests.push({
+          id: sample.id, score: grade.score, session_id: sample.sessionId, weight: sample.weight, overlap: grade.overlap,
+          model_output: output, reference: sample.reference, reference_coverage: grade.reference_coverage,
+          readability: grade.readability, fabrication_penalty: grade.fabrication_penalty,
+        })
       }
       const mean = totalWeight > 0 ? weighted / totalWeight : 0
       return {
