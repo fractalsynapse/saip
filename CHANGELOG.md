@@ -6,13 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- **Per-test profile gate evidence (#596).** Gate decisions now include candidate/incumbent per-test rows; Trackio receives `benchmark_tests` table/artifact; knowledge/behavior/preference providers emit per-test results.
 ### Changed
 - **Engineer profile advancement attempt (#594).** Bounded knowledge export window raised to 128 rows with a 16 GB-safe worker probe; measured gate `engineer@v17` remained DEFERRED (delta +0.002435 < 0.02 margin); evaluator selectors and gate policy unchanged.
-### Added
 - **Phase 5 closeout evidence and decision record (#581).** Plan §8 decisions marked resolved; docs record the measured DEFERRED live gate (`0.2806326` vs `0.2799898`, delta `0.000643` < `0.02` margin) with no RUNNING Optuna trials.
 ### Fixed
 - **Phase 5 knowledge export window (#581).** Knowledge cycles with `max_steps: 1` now export a bounded representative multi-document window (default minimum 32 rows, cap 500) while `max_steps` still bounds optimizer steps; regression test updated.
-### Added
 - **Phase 5 held-out behavior/preference corpus and measured gate (#581).** Curated five new held-out sessions with success/reaction reviews into eval-only selectors; live bounded profile cycle produced a measured DEFERRED gate (candidate 0.27957 vs incumbent 0.27939, margin 0.02).
 - **Phase 5 bounded live gate budget (#581).** Engineer suites now use bounded sampleSize/repeats/max_tokens while preserving knowledge minimum-sample gates; behavior/preference enforce minimum samples; recall passes max_tokens through to the engine.
 - **Phase 5 live-gate fixes (#581).** Optuna profile tells route by the leg manifest/job study (regression-tested); abstention probes synthesize at least five unseen topics for small eval collections; review coverage counts all verdict-bearing feedback so full-corpus behavior/preference legs pass while stale seeds are refused.

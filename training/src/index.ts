@@ -512,11 +512,17 @@ export async function createApp(opts: CreateAppOptions = {}) {
         ...(collection ? { graphCollections: [collection], heldOutCollections: [collection] } : {}),
         ...(track ? { track } : {}),
       })
+      const tests = (r.results ?? []).map((t: any) => ({
+        id: t.testCaseId, score: t.fidelityScore, fidelity: t.fidelityScore, coverage: t.coverageScore,
+        hallucination: t.hallucinationRate, structural: t.structuralAccuracy, latency_ms: t.latencyMs,
+        track: track ?? null, model_id: t.modelId, http_status: t.httpStatus, probe_mode: t.probeMode,
+      }))
       const primary = typeof params.primary === 'string' ? params.primary : undefined
       const primaryBucket = primary && (r.scoresByVariant as Record<string, { meanFidelity: number; meanCoverage: number }> | undefined)?.[primary]
       const score = primaryBucket ? primaryBucket.meanFidelity : r.meanFidelity as number
       return {
         score,
+        ...(tests.length ? { tests } : {}),
         components: {
           fidelity: score,
           samples: r.eligibleSamples,
@@ -957,6 +963,12 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
                     await sink.metrics(evalMetrics)
                     await sink.table('benchmark_leg_results', ['strategy', 'suite', 'weight', 'candidate', 'incumbent', 'delta'], legRows)
                     await sink.table('benchmark_components', ['suite', 'strategy', 'provider', 'value', 'samples'], componentRows)
+                    const perTestRows = (decision.perTest ?? []).map((row) => [row.leg, row.suite, row.provider, row.test_id, row.candidate, row.incumbent, row.delta])
+                    await sink.table('benchmark_tests', ['leg', 'suite', 'provider', 'test_id', 'candidate', 'incumbent', 'delta'], perTestRows)
+                    await sink.artifact({
+                      name: 'benchmark_tests', type: 'benchmark-tests', description: 'Profile gate per-test candidate-versus-incumbent rows',
+                      files: [{ name: 'tests.json', content: JSON.stringify(decision.perTest ?? [], null, 2) }],
+                    })
                     await sink.artifact({ name: 'gate_decision', type: 'gate-decision', description: 'Profile gate decision', files: [{ name: 'decision.json', content: JSON.stringify(decision, null, 2) }] })
                     await sink.trace('gate', {
                       messages: [{ role: 'assistant', content: `profile gate ${decision.decision} for ${profileName}@v${decision.version}` }],

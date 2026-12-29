@@ -71,7 +71,7 @@ describe('engineer held-out benchmark providers', () => {
       inferenceUrl: 'http://gateway.invalid',
       runRecall: async (target, params, members) => {
         seen = { target, params, members }
-        return { score: 0.75, components: { fidelity: 0.75 }, identity: { version: 'recall-v1', testSetDigest: 'abc', reviewer: 'recall-benchmark' } }
+        return { score: 0.75, tests: [{ id: 't1', score: 0.75 }], components: { fidelity: 0.75 }, identity: { version: 'recall-v1', testSetDigest: 'abc', reviewer: 'recall-benchmark' } }
       },
     })
     const sample = await provider.run({ adapter: 'engineer-knowledge', version: 7 }, { collection: 'engineer-knowledge-eval', sampleSize: 3 })
@@ -81,6 +81,7 @@ describe('engineer held-out benchmark providers', () => {
       score: 0.75,
       components: { fidelity: 0.75, evaluation_members: 2 },
       identity: { version: 'knowledge-eval-v1', testSetDigest: 'abc', reviewer: 'recall-benchmark' },
+      tests: [{ id: 't1', score: 0.75 }],
     })
   })
 
