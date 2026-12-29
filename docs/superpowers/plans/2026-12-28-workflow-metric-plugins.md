@@ -231,7 +231,7 @@ Dashboard standards: bounded variables (profile, leg, adapter, collection, workf
 3. **Behavior/preference legs (P0).** Materialize and retrain behavior/preference on the current 2,343-session/155-feedback corpus (with quality filters and review coverage), not the legacy 4/8-row adapters. Add minimum-row/min-review thresholds before a leg can be a profile candidate; ensure a profile run does not score a candidate against stale legs that its own data invalidation should have retrained (explicit leg selection in experiments must mark/track skipped legs). Add review coverage/rating distribution metrics to validate the data before training.
 4. **Training/forgetting controls (P1).** Use a validation split drawn from trainable documents (not held-out eval docs), checkpoint selection/early stopping, retention probes and replay/forgetting metrics; sweep LR/epochs/rank/chunk policy with Optuna after the benchmark is fixed; record loss and benchmark together in Trackio so divergent training loss vs benchmark is visible.
 5. **Gate/promotion policy (P1, pending decision).** Run leaf gates for knowledge/behavior/preference, decide whether the profile aggregate should weight legs by data/sample reliability, and require significant paired improvement before commit. Document that a deferred candidate leaves accepted parent/cursor unchanged (already implemented) and surface accepted-parent/staged-leaf age metrics.
-6. **Re-run the continual loop after 1–5.** Use Trackio/Prometheus/Perses evidence to demonstrate an accepted profile advancement or report a precise remaining blocker (e.g. benchmark not significant, insufficient data, gate margin), not just a deferred verdict.
+6. **Re-run the continual loop after 1–5.** Use Trackio/Prometheus/Perses evidence to demonstrate an accepted profile advancement or report a precise remaining blocker (e.g. benchmark not significant, insufficient data, gate margin), not just a deferred verdict. **Measured 2026-12-29:** bounded cycle with vLLM/inference serving produced `engineer@v16` DEFERRED — candidate aggregate `0.2806325714` vs incumbent `0.2799898278`, delta `+0.0006427436`, configured margin `0.02` unchanged; per-leg samples knowledge holdout/grounded/abstention 10/10/10, behavior 8, preference 8; Optuna study `saip-engineer-knowledge--2d67861fd6` trial 0 COMPLETE, `running: []`. Precise remaining blocker: measured improvement did not clear the required 0.02 margin (not a measurement failure).
 
 ---
 
@@ -245,11 +245,11 @@ Dashboard standards: bounded variables (profile, leg, adapter, collection, workf
 
 ---
 
-## 8. Pending decisions / approvals
+## 8. Decisions (resolved and implemented)
 
-1. **Benchmark semantics:** approve the two-track redesign (training-corpus holdout/retention + grounded/retrieval held-out tasks, plus abstention on unseen docs) and the minimum sample counts/confidence-based promotion rule. Without this, improving accepted progress is not statistically meaningful.
-2. **Gate policy:** approve leaf gates for all knowledge/behavior/preference legs and the revised profile weighting/margin policy (current weights put 60% on suites with one sample each).
-3. **Evidence policy:** approve Prometheus for bounded aggregate metrics + durable ledger/Trackio/Optuna artifacts for per-record details, rather than high-cardinality Prometheus labels.
-4. **Metric plugin loading:** approve built-in metric plugins plus extension-package metric plugins under the existing trusted extension loader; no runtime sandbox is proposed for metric plugin code.
+1. **Benchmark semantics — resolved/implemented.** Three-track knowledge split (`holdout`, `grounded`, `abstention`), per-track minimum samples, bounded suite budget, abstention probes on unseen topics, and paired confidence-based promotion rule are implemented and tested.
+2. **Gate policy — resolved/implemented.** Leaf gates run for knowledge/behavior/preference; profile weights are 0.4/0.35/0.25; the 0.02 margin remains configured. The 2026-12-29 bounded live gate produced a measured `DEFERRED` verdict (delta 0.000643 < 0.02), leaving incumbent/parent cursor unchanged.
+3. **Evidence policy — resolved/implemented.** Prometheus carries bounded aggregate metric families; durable ledger, dataset/artifact records, Trackio runs and Optuna trial attributes hold per-record details and correlation fields.
+4. **Metric plugin loading — resolved/implemented.** Built-in metric plugin packs plus extension-package metric plugins through the existing trusted extension loader (no runtime plugin sandbox).
 
 If approved, the first implementation increment should be Phase 0 + Phase 1 (activation/persistence and the core plugin kernel), with an issue-linked branch and tests; Phase 2 workflow instrumentation can then land per workflow without changing the core again.

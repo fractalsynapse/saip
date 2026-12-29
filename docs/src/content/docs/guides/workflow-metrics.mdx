@@ -200,8 +200,13 @@ provisioning/layout links drift.
   dataset correlation and Trackio run/metrics/tables/artifacts. Behavior/preference exports compute
   review coverage and rating distribution, enforce `min_rows`/`min_reviews` (engineer profile: 50/20)
   and refuse stale seeded corpora with `leg_insufficient_rows` / `leg_insufficient_reviews`.
-- **Known data/training gaps** remain for the next increment: a live bounded engineer cycle with the
-  serving engine available so the profile gate is actually measured.
+- **Measured live gate (2026-12-29).** A bounded cycle with the serving engine produced a measured
+  decision: `engineer@v16` **DEFERRED**, candidate aggregate `0.2806325714` vs incumbent
+  `0.2799898278` (delta `+0.000643`, required margin `0.02` unchanged). Knowledge selected 32 rows
+  (balanced window), behavior 98 records and preference 143 records; samples per leg were knowledge
+  10/10/10 holdout/grounded/abstention, behavior 8, preference 8; Optuna study
+  `saip-engineer-knowledge--2d67861fd6` trial 0 COMPLETE with no RUNNING trials. The precise
+  remaining blocker is the measured improvement below the configured margin, not a measurement gap.
 
 ### Live-gate fixes
 
