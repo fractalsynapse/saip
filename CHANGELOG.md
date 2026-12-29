@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Phase 5 held-out behavior/preference corpus and measured gate (#581).** Curated five new held-out sessions with success/reaction reviews into eval-only selectors; live bounded profile cycle produced a measured DEFERRED gate (candidate 0.27957 vs incumbent 0.27939, margin 0.02).
 - **Phase 5 bounded live gate budget (#581).** Engineer suites now use bounded sampleSize/repeats/max_tokens while preserving knowledge minimum-sample gates; behavior/preference enforce minimum samples; recall passes max_tokens through to the engine.
 ### Fixed
 - **Phase 5 live-gate fixes (#581).** Optuna profile tells route by the leg manifest/job study (regression-tested); abstention probes synthesize at least five unseen topics for small eval collections; review coverage counts all verdict-bearing feedback so full-corpus behavior/preference legs pass while stale seeds are refused.

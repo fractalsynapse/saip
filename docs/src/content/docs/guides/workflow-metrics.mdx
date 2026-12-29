@@ -212,3 +212,20 @@ provisioning/layout links drift.
 ### Bounded live gate budget
 
 The engineer profile suites now use a bounded live budget while keeping the knowledge track minimums (`holdout` ≥10, `grounded` ≥10, `abstention` ≥5): knowledge suite `sampleSize: 10`, `max_tokens: 256`, `repeats: 1`; behavior/preference suites `sampleSize: 8`, `min_samples: 5`, `repeats: 1`. The recall evaluator passes `max_tokens` through to the engine, cutting the gate from ~150 long generations to at most ~30 knowledge plus ~16 behavior/preference requests. Behavior and preference providers now also enforce their own `min_samples` eligibility.
+
+### Held-out behavior/preference curation and measured gate
+
+`engineer-sessions-eval` and `engineer-feedback-eval` now pin `sess-fact-041..047`; five new
+sessions with success and reaction reviews were ingested through the Data API
+(`/v1/data/sessions`, `/v1/data/feedback` with `source: model-review`) and only added to those
+evaluation selectors. `verify-training-scope-isolation.mjs --json` reports `ok: true` with 7
+held-out sessions/26 feedback keys and zero leaked training keys.
+
+The subsequent bounded profile cycle trained all three legs (knowledge 1, behavior 98,
+preference 143 records), ran with vLLM and the inference gateway serving, and produced a
+**measured gate decision**: `engineer@v14` was **DEFERRED** with candidate aggregate
+`0.2795695` vs incumbent `0.2793887` (delta `0.00018`, required margin `0.02`). Sample counts
+per leg were knowledge 10/10/6 (holdout/grounded/abstention), behavior 8, preference 8.
+Evidence (raw decision, Trackio config/metrics/traces/alerts, Optuna status, Prometheus series,
+Perses dashboards, scope-isolation result) is stored under
+`var/issue-581-live-gate-20261229T005919Z/`.

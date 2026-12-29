@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- **Phase 5 held-out corpus audit and measured gate evidence (#581).** Eval selectors updated with ingested held-out sessions/reviews; scope isolation verified; measured gate decision recorded.
 - **Phase 5 bounded profile suite budget (#581).** Configurable sampleSize/repeats/max_tokens, behavior/preference min-sample gates and regression test.
 ### Fixed
 - **Phase 5 Optuna routing, abstention expansion and review coverage fixes (#581).** Tell study override, unseen-topic abstention probes, verdict-bearing review coverage count and tests.

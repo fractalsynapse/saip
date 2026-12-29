@@ -197,14 +197,14 @@ collections:
       seed sessions carry the reviewed completions used by the shipped benchmark"
     evaluation: true
     selector:
-      session_ids: [sess-fact-041, sess-fact-042]
+      session_ids: [sess-fact-041, sess-fact-042, sess-fact-043, sess-fact-044, sess-fact-045, sess-fact-046, sess-fact-047]
   - name: engineer-feedback-eval
     kind: feedback
     description: "Held-out success/reaction reviews for behavior/preference suites;
       the operator-eval seed reviews on those sessions"
     evaluation: true
     selector:
-      session_ids: [sess-fact-041, sess-fact-042]
+      session_ids: [sess-fact-041, sess-fact-042, sess-fact-043, sess-fact-044, sess-fact-045, sess-fact-046, sess-fact-047]
 
 # User → model mapping (file-based for MVP). Profile runs select their leg adapters
 # explicitly; the legacy `adapters.training` mapping is not used by the shipped config.
