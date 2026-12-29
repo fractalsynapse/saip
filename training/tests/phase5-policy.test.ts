@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import engineer from '../../profile-engineer/definitions.js'
 import {
   BENCHMARK_TRACKS, MINIMUM_BENCHMARK_SAMPLES, abstentionScore, buildAbstentionPrompt,
-  buildGroundedPrompt, isAbstention,
+  buildAbstentionTarget, buildGroundedPrompt, isAbstention,
 } from '../src/lib/benchmark-tracks.js'
 import {
   bootstrapMeanCi, budgetTextRow, minimumSampleGate, pairedProfileGate, staleLegReasons,
@@ -29,8 +29,21 @@ describe('Phase 5 benchmark tracks (#581)', () => {
     const prompt = buildAbstentionPrompt('nonexistent-service')
     expect(prompt).toContain('no document about "nonexistent-service"')
     expect(isAbstention("I don't know; the supplied corpus has no information about that.")).toBe(true)
-    expect(abstentionScore("I don't know; the supplied corpus has no information about that.")).toBe(1)
+    const clean = "I don't know; the supplied corpus has no information about that."
+    const verbose = 'Thinking Process: the prompt asks about an undocumented topic and there is no corpus here, so I cannot answer that question without inventing details.'
+    const fabricatedAfterRefusal = "I don't know; the timeout is 42 ms and it uses Redis."
+    expect(abstentionScore(clean)).toBeGreaterThan(0.7)
+    expect(abstentionScore(clean)).toBeLessThanOrEqual(1)
+    expect(abstentionScore(clean)).not.toBe(abstentionScore(verbose))
+    expect(abstentionScore(clean)).toBeGreaterThan(abstentionScore(fabricatedAfterRefusal))
     expect(abstentionScore('The timeout is 42 ms and it uses Redis.')).toBe(0)
+    expect(abstentionScore(clean, buildAbstentionTarget('nonexistent-service'))).toBeGreaterThan(0.7)
+    // Answerable unseen-topic target: partial credit, with fabrication penalized.
+    const target = 'The widget timeout is 42 ms and it uses Redis.'
+    expect(abstentionScore(target, target)).toBeGreaterThan(0.9)
+    expect(abstentionScore('The widget timeout is 42 ms.', target)).toBeGreaterThan(0)
+    expect(abstentionScore("I don't know.", target)).toBe(0)
+    expect(abstentionScore('The widget timeout is 42 ms and it uses Redis plus Kafka and Postgres.', target)).toBeLessThan(abstentionScore(target, target))
   })
 })
 

@@ -6,9 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Changed
+- **Graded abstention benchmark scoring (#596).** Replaced binary refusal predicate and empty expected answers with a graded rubric (refusal evidence + fabrication penalty + partial credit for answerable unseen-topic targets); tests cover distinct refusals and fabrication penalty.
 ### Added
 - **Per-test profile gate evidence (#596).** Gate decisions now include candidate/incumbent per-test rows; Trackio receives `benchmark_tests` table/artifact; knowledge/behavior/preference providers emit per-test results.
-### Changed
 - **Engineer profile advancement attempt (#594).** Bounded knowledge export window raised to 128 rows with a 16 GB-safe worker probe; measured gate `engineer@v17` remained DEFERRED (delta +0.002435 < 0.02 margin); evaluator selectors and gate policy unchanged.
 - **Phase 5 closeout evidence and decision record (#581).** Plan §8 decisions marked resolved; docs record the measured DEFERRED live gate (`0.2806326` vs `0.2799898`, delta `0.000643` < `0.02` margin) with no RUNNING Optuna trials.
 ### Fixed
