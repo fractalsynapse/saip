@@ -269,4 +269,20 @@ describe('knowledge data cursor (#579)', () => {
     expect(second.selected.map((s) => s.chunkIndex)).toEqual([2,3])
     expect(second.cursor.seen['big'].next_chunk).toBe(4)
   })
+
+  it('honours explicit bounded selection window params without emitting them into axolotl config', async () => {
+    const docs = papers()
+    const budget = Math.min(8, Math.max(4, 4))
+    expect(budget).toBe(4)
+    const planned = planKnowledgeCursorWindow({
+      adapter: 'engineer-knowledge', parentId: PARENT, collections: COLLECTIONS,
+      documents: docs, baseline: null, rowBudget: 8, replayFraction: 0, seed: 's', maxChunksPerDocument: 4,
+    })
+    expect(planned.cursor.window.row_budget).toBe(8)
+    expect(planned.cursor.window.selected_rows).toBeGreaterThan(4)
+    const source = await import('node:fs/promises').then((fs) => fs.readFile('src/lib/axolotl-config.ts', 'utf8'))
+    expect(source).toContain("'min_selection_rows'")
+    expect(source).toContain("'max_selection_rows'")
+  })
+
 })

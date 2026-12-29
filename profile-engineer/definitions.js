@@ -18,6 +18,10 @@ export default {
       benchmark: 'engineer-knowledge-suite',
       params: {
         chunk_chars: 1600,
+        // Larger live export window for the #594 advancement attempt; max_steps still bounds
+        // optimizer steps and the 16 GB worker budget is validated by a short probe.
+        min_selection_rows: 128,
+        max_selection_rows: 128,
         num_epochs: 1,
         // The graph envelope is large: at sequence_len 4096 the 48,144-row live corpus OOMs the
         // 16 GB RTX 3080 at step 3. 2048 fits (measured 9.35 GiB active / 10.76 GiB reserved); max_steps

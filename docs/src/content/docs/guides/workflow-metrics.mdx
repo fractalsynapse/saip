@@ -242,3 +242,19 @@ uses `min_selection_rows` (default 32, max `max_selection_rows` default 500) so 
 live cycle still selects a balanced multi-document window instead of one chunk; balanced
 diversity ordering, per-document chunk caps, replay fraction, held-out exclusion and the
 bounded cursor window are preserved. The dataset manifest records the bounded `row_budget`.
+
+### Engineer profile advancement attempt (#594)
+
+Knowledge export selection can be raised per profile run via
+`legParams`/`params.engineer-knowledge.min_selection_rows` (and `max_selection_rows`), without
+changing the accepted gate margin, benchmark policy or evaluation selectors. The knowledge strategy
+profile now requests a 128-row bounded export window; the live worker probe at `sequence_len: 2048`
+used `max_steps: 4` and stayed within the 16 GB card (observed ~2.2 GiB used). Behavior and
+preference adapters were kept at their current trained v4/v5 versions.
+
+The resulting measured gate for `engineer@v17` was **DEFERRED**: candidate aggregate
+`0.2804975802728845` vs incumbent `0.2780625210629898`, delta `+0.0024350592`, margin `0.02`
+unchanged. Per-leg scores were knowledge `0.5029013536` (holdout/grounded/abstention samples
+10/10/10), behavior `0.1435106808` (8 samples), preference `0.1164332021` (8 samples). Optuna
+study `saip-engineer-knowledge--6c2b6b0f66` trial 0 `COMPLETE` value `0.2804975803`, `running: []`.
+Evidence: `var/issue-581-advance-20261229T025810Z/`.
