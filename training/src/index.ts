@@ -501,9 +501,11 @@ export async function createApp(opts: CreateAppOptions = {}) {
       const sampleSize = Number(params.sampleSize ?? params.sample_size ?? 15)
       const variants = recallVariantsFromParams(params)
       const collection = typeof params.collection === 'string' ? params.collection : undefined
+      const maxTokens = Number(params.max_tokens ?? params.maxTokens ?? 900)
       const track = typeof params.track === 'string' && ['holdout', 'grounded', 'abstention'].includes(params.track) ? params.track as 'holdout' | 'grounded' | 'abstention' : undefined
       const r = await bench.runRecallBenchmark(target.adapter, {
         version: target.version,
+        ...(Number.isFinite(maxTokens) && maxTokens > 0 ? { maxTokens } : {}),
         sampleSize: Number.isFinite(sampleSize) && sampleSize > 0 ? sampleSize : 15,
         documents: members,
         ...(variants ? { variants } : {}),

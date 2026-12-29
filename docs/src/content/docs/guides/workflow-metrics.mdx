@@ -209,3 +209,6 @@ provisioning/layout links drift.
 - Abstention generation cycles genuinely unseen synthetic topics up to `max(5, maxTestsPerDoc × members)` so small held-out evaluation collections still yield the required five abstention probes without polluting training collections.
 - Behavior/preference review coverage counts verdict-bearing feedback records (model reviews, ratings, successes, feedback text and human rewards) rather than only `review_kind`, so the full current corpus passes eligibility while empty/stale seeded corpora are refused.
 
+### Bounded live gate budget
+
+The engineer profile suites now use a bounded live budget while keeping the knowledge track minimums (`holdout` ≥10, `grounded` ≥10, `abstention` ≥5): knowledge suite `sampleSize: 10`, `max_tokens: 256`, `repeats: 1`; behavior/preference suites `sampleSize: 8`, `min_samples: 5`, `repeats: 1`. The recall evaluator passes `max_tokens` through to the engine, cutting the gate from ~150 long generations to at most ~30 knowledge plus ~16 behavior/preference requests. Behavior and preference providers now also enforce their own `min_samples` eligibility.
