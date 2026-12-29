@@ -202,22 +202,25 @@ describe('knowledge data cursor (#579)', () => {
     const built = await ke.buildWithMetadata({ storage, job })
     const cursor = built.metadata?.cursor as KnowledgeCursor | undefined
     expect(cursor).toBeDefined()
-    expect(cursor?.window.selected_rows).toBe(1)
-    expect(cursor?.window.row_budget).toBe(1)
-    expect(cursor?.window.selected_chunks).toBe(1)
+    // max_steps=1 still exports a representative bounded window (capped by available balanced chunks).
+    expect(cursor?.window.row_budget).toBe(32)
+    expect(cursor?.window.selected_rows).toBe(8)
+    expect(cursor?.window.selected_chunks).toBe(8)
     expect(cursor?.trained_with_parent).toBe(PARENT)
-    expect(built.rows.length).toBe(1)
+    expect(built.rows.length).toBe(8)
+    const selectedDocs = Object.keys(cursor?.window.per_document_chunks ?? {})
+    expect(selectedDocs.length).toBeGreaterThan(1)
 
     const { exportDataset } = await import('../src/index.js')
     const exported = await exportDataset({
       job, storage, strategies: [ke], config: { training: { methods: { knowledge_embedding: {} } } },
     } as never)
-    expect(exported.cursor?.window.selected_rows).toBe(1)
+    expect(exported.cursor?.window.selected_rows).toBe(8)
     const manifest = JSON.parse((await storage.get(exported.key))!)
-    expect(manifest.cursor.window.selected_rows).toBe(1)
-    expect(manifest.cursor.window.row_budget).toBe(1)
+    expect(manifest.cursor.window.selected_rows).toBe(8)
+    expect(manifest.cursor.window.row_budget).toBe(32)
     expect(manifest.data_quality).toMatchObject({
-      chunk_count: 14, selected_chunks: 1, document_count: 2,
+      chunk_count: 14, selected_chunks: 8, document_count: 2,
       new_row_coverage: cursor?.window.new_row_coverage,
       replay_fraction: cursor?.window.replay_fraction,
     })
@@ -229,7 +232,7 @@ describe('knowledge data cursor (#579)', () => {
     expect(manifest.data_quality.documents).toHaveLength(2)
     expect(manifest.data_quality.documents.reduce((sum: number, doc: any) => sum + doc.chunks, 0)).toBe(14)
     expect(manifest.data_quality.documents.every((doc: any) => doc.chars > 0 && doc.max_chunk_chars > 0)).toBe(true)
-    expect(exported.data_quality?.selected_chunks).toBe(1)
+    expect(exported.data_quality?.selected_chunks).toBe(8)
     expect(exported.correlation?.job_id).toBe('train-cursor-1')
     expect(manifest.correlation?.cursor_collection_digest).toBe(cursor?.collection_digest)
     expect(manifest.correlation?.dataset_sha256).toBe(exported.sha256)

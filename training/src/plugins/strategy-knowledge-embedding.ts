@@ -212,8 +212,18 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       const maxSteps = Number(job.params?.max_steps)
       const microBatch = Number(job.params?.micro_batch_size ?? 1)
       const gradAccum = Number(job.params?.gradient_accumulation_steps ?? 1)
+      // max_steps bounds trainable optimization steps; it must not collapse the export window to a
+      // single row. Keep a representative multi-record window (bounded above) while max_steps still
+      // controls how many steps the trainer runs.
+      const requestedBudget = maxSteps * (Number.isFinite(microBatch) && microBatch > 0 ? microBatch : 1) * (Number.isFinite(gradAccum) && gradAccum > 0 ? gradAccum : 1)
+      const minSelection = Number.isFinite(Number(job.params?.min_selection_rows)) && Number(job.params?.min_selection_rows) > 0
+        ? Math.floor(Number(job.params?.min_selection_rows))
+        : 32
+      const maxSelection = Number.isFinite(Number(job.params?.max_selection_rows)) && Number(job.params?.max_selection_rows) > 0
+        ? Math.max(minSelection, Math.floor(Number(job.params?.max_selection_rows)))
+        : 500
       const rowBudget = Number.isFinite(maxSteps) && maxSteps > 0
-        ? maxSteps * (Number.isFinite(microBatch) && microBatch > 0 ? microBatch : 1) * (Number.isFinite(gradAccum) && gradAccum > 0 ? gradAccum : 1)
+        ? Math.min(maxSelection, Math.max(requestedBudget, minSelection))
         : undefined
       cursorPlan = planKnowledgeCursorWindow({
         adapter: job.adapter,
