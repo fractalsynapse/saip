@@ -101,6 +101,8 @@ export interface ProfileGateDecision {
   rule: string
   reason?: string
   weights?: Record<string, number>
+  /** Candidate-versus-incumbent per-test rows (leg, suite, provider, test id, scores, delta). */
+  perTest?: Array<{ leg: string; suite: string; provider: string; test_id: string; candidate: number | null; incumbent: number | null; delta: number | null }>
   candidate: {
     version: number
     aggregate?: number
@@ -117,6 +119,30 @@ export interface ProfileGateDecision {
   } | null
   /** Cross-system correlation identity for the candidate components (#581). */
   correlation?: RunCorrelation
+}
+
+/** Pair per-test rows from candidate and incumbent legs for the measured gate evidence. */
+export function perTestComparison(candidate: ProfileGateDecision['candidate'], incumbent: ProfileGateDecision['incumbent']): Array<{
+  leg: string; suite: string; provider: string; test_id: string; candidate: number | null; incumbent: number | null; delta: number | null;
+}> {
+  const out: Array<{ leg: string; suite: string; provider: string; test_id: string; candidate: number | null; incumbent: number | null; delta: number | null }> = []
+  for (const candidateLeg of candidate.legs ?? []) {
+    const incumbentLeg = (incumbent?.legs ?? []).find((leg) => leg.strategy === candidateLeg.strategy)
+    for (const bench of candidateLeg.perBenchmark ?? []) {
+      const incumbentBench = incumbentLeg?.perBenchmark?.find((candidate) => candidate.provider === bench.provider)
+      for (const test of bench.tests ?? []) {
+        const other = incumbentBench?.tests?.find((candidate) => candidate.id === test.id)
+        const candidateScore = typeof test.score === 'number' ? test.score : null
+        const incumbentScore = typeof other?.score === 'number' ? other.score : null
+        out.push({
+          leg: candidateLeg.strategy, suite: candidateLeg.suite, provider: bench.provider, test_id: test.id,
+          candidate: candidateScore, incumbent: incumbentScore,
+          delta: candidateScore !== null && incumbentScore !== null ? candidateScore - incumbentScore : null,
+        })
+      }
+    }
+  }
+  return out
 }
 
 export type MergeErrorCode =
@@ -530,6 +556,7 @@ export class CompositeMergeService extends Service {
           candidate,
           incumbent: null,
         }
+        decision.perTest = perTestComparison(candidate, { version: 0 })
         await this.commitIndex(plan, staged, candidate.aggregate !== undefined ? { score: candidate.aggregate } : {})
       } else {
         try {
@@ -573,6 +600,8 @@ export class CompositeMergeService extends Service {
             incumbent: existing,
             ...(beats ? {} : { reason: paired?.reason ?? 'candidate aggregate did not clear incumbent + margin' }),
           }
+          const perTest = perTestComparison(candidate, existing)
+          decision.perTest = perTest
           if (beats) await this.commitIndex(plan, staged, { score: candidate.aggregate })
         } catch (e) {
           decision = {

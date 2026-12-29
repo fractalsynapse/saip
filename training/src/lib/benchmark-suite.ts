@@ -42,6 +42,7 @@ export interface SuiteBenchmarkResult {
   samples: number[]
   mean: number
   components?: Record<string, number>
+  tests?: Array<{ id: string; score: number; [key: string]: unknown }>
   identity?: BenchmarkProviderIdentity
 }
 
@@ -72,6 +73,7 @@ export class SuiteRunner {
       }
       const samples: number[] = []
       let components: Record<string, number> | undefined
+      let tests: Array<{ id: string; score: number; [key: string]: unknown }> | undefined
       let identity: BenchmarkProviderIdentity | undefined
       for (let i = 0; i < repeats; i++) {
         try {
@@ -81,6 +83,7 @@ export class SuiteRunner {
           }
           samples.push(s.score)
           components = s.components ?? components
+          if (s.tests?.length) tests = s.tests.map((t) => ({ ...t, id: `${b.provider}:${t.id}` }))
           if (s.identity) identity = s.identity
         } catch (e) {
           throw new Error(`suite_benchmark_failed: provider "${b.provider}" on ${target.adapter}@${target.version}: ${(e as Error).message}`)
@@ -91,6 +94,7 @@ export class SuiteRunner {
       perBenchmark.push({
         provider: b.provider, weight, samples, mean,
         ...(components ? { components } : {}),
+        ...(tests ? { tests } : {}),
         ...(identity ? { identity } : {}),
       })
       weighted += mean * weight
@@ -181,6 +185,7 @@ export class ExecBenchmarkProvider implements BenchmarkProvider {
     return {
       score: parsed.score,
       ...(parsed.components && typeof parsed.components === 'object' ? { components: parsed.components } : {}),
+      ...(Array.isArray(parsed.tests) ? { tests: parsed.tests } : {}),
       identity: {
         version: `${this.name}-exec`,
         testSetDigest: createHash('sha256')

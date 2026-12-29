@@ -110,11 +110,19 @@ export interface BenchmarkProviderIdentity {
   ablation?: string
 }
 
+export interface BenchmarkTestResult {
+  id: string
+  score: number
+  [key: string]: unknown
+}
+
 export interface BenchmarkSample {
   /** The provider's scalar for this run. */
   score: number
   /** Optional per-component breakdown carried into the suite result for diagnosis. */
   components?: Record<string, number>
+  /** Optional per-test rows for benchmark evidence and candidate/incumbent comparison. */
+  tests?: BenchmarkTestResult[]
   /** Optional evidence identity recorded with the suite result. */
   identity?: BenchmarkProviderIdentity
 }

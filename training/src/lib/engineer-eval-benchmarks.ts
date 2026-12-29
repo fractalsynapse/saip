@@ -259,6 +259,7 @@ export function createKnowledgeEvalProvider(deps: EngineerEvalDeps): BenchmarkPr
         }
         return {
           score: sample.score,
+          ...(sample.tests?.length ? { tests: sample.tests } : {}),
           ...(sample.components ? { components: { ...sample.components, evaluation_members: members.length } } : {}),
           identity: {
             ...(sample.identity ?? {}),
@@ -271,6 +272,7 @@ export function createKnowledgeEvalProvider(deps: EngineerEvalDeps): BenchmarkPr
       let weighted = 0
       let totalWeight = 0
       const digests: string[] = []
+      const tests: Array<{ id: string; score: number; [key: string]: unknown }> = []
       for (const track of tracks) {
         const sample = await deps.runRecall(target, { ...params, track }, members)
         const samples = Number(sample.components?.samples ?? 0)
@@ -287,9 +289,11 @@ export function createKnowledgeEvalProvider(deps: EngineerEvalDeps): BenchmarkPr
           if (key !== 'samples') components[`${track}_${key}`] = value
         }
         if (sample.identity?.testSetDigest) digests.push(sample.identity.testSetDigest)
+        for (const test of sample.tests ?? []) tests.push({ ...test, track: test.track ?? track })
       }
       return {
         score: totalWeight > 0 ? weighted / totalWeight : 0,
+        ...(tests.length ? { tests } : {}),
         components,
         identity: {
           version: 'knowledge-eval-v2-split',
@@ -319,13 +323,17 @@ export function createBehaviorEvalProvider(deps: EngineerEvalDeps): BenchmarkPro
         throw new Error(`benchmark_insufficient_samples: behavior-eval evaluated ${selected.length} samples; requires at least ${Math.max(1, minSamples)}`)
       }
       const scores: number[] = []
+      const tests: Array<{ id: string; score: number; session_id: string; overlap: number }> = []
       for (const sample of selected) {
         const output = await generate(deps, target, sample, params)
-        scores.push(overlapScore(output, sample.reference))
+        const score = overlapScore(output, sample.reference)
+        scores.push(score)
+        tests.push({ id: sample.id, score, session_id: sample.sessionId, overlap: score })
       }
       const mean = scores.reduce((sum, value) => sum + value, 0) / scores.length
       return {
         score: mean,
+        tests,
         components: { samples: selected.length, mean_overlap: mean },
         identity: { version: 'behavior-eval-v1', testSetDigest: sampleDigest(selected), reviewer: 'behavior-eval' },
       }
@@ -355,15 +363,18 @@ export function createPreferenceEvalProvider(deps: EngineerEvalDeps): BenchmarkP
       }
       let weighted = 0
       let totalWeight = 0
+      const tests: Array<{ id: string; score: number; session_id: string; weight: number; overlap: number }> = []
       for (const sample of selected) {
         const output = await generate(deps, target, sample, params)
         const score = overlapScore(output, sample.reference)
         weighted += score * sample.weight
         totalWeight += sample.weight
+        tests.push({ id: sample.id, score, session_id: sample.sessionId, weight: sample.weight, overlap: score })
       }
       const mean = totalWeight > 0 ? weighted / totalWeight : 0
       return {
         score: mean,
+        tests,
         components: { samples: selected.length, weighted_overlap: mean },
         identity: { version: 'preference-eval-v1', testSetDigest: sampleDigest(selected), reviewer: 'preference-eval' },
       }

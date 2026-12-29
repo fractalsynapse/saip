@@ -1,11 +1,12 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Added
+- **Per-test profile gate evidence (#596).** `perTest` rows in `profile-gate-decision.json` and Trackio `benchmark_tests` artifact; suite/provider contracts carry tests; hermetic regression coverage.
 ### Changed
 - **Knowledge selection window profile params (#594).** `min_selection_rows`/`max_selection_rows` accepted by the strategy allowlist; 128-row advance attempt measured and documented.
 ### Fixed
 - **Phase 5 representative knowledge export window (#581).** Minimum selection rows floor with bounded cap; cursor tests cover multi-document balanced selection under `max_steps: 1`.
-### Added
 - **Phase 5 held-out corpus audit and measured gate evidence (#581).** Eval selectors updated with ingested held-out sessions/reviews; scope isolation verified; measured gate decision recorded.
 - **Phase 5 bounded profile suite budget (#581).** Configurable sampleSize/repeats/max_tokens, behavior/preference min-sample gates and regression test.
 - **Phase 5 Optuna routing, abstention expansion and review coverage fixes (#581).** Tell study override, unseen-topic abstention probes, verdict-bearing review coverage count and tests.

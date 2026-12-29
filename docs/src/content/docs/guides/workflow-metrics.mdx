@@ -258,3 +258,13 @@ unchanged. Per-leg scores were knowledge `0.5029013536` (holdout/grounded/absten
 10/10/10), behavior `0.1435106808` (8 samples), preference `0.1164332021` (8 samples). Optuna
 study `saip-engineer-knowledge--6c2b6b0f66` trial 0 `COMPLETE` value `0.2804975803`, `running: []`.
 Evidence: `var/issue-581-advance-20261229T025810Z/`.
+
+### Per-test gate evidence (#596)
+
+Profile benchmark decisions now carry `perTest`: paired rows containing leg, suite, provider,
+test id, candidate score, incumbent score and delta. The knowledge-eval provider forwards the
+recall benchmark's per-test results (candidate rows); behavior/preference providers emit per-test
+overlap scores. The profile gate artifact (`gate_decision`) and Trackio `benchmark_tests`
+artifact/table record these rows so the 0.02 margin comparison can be inspected per test instead
+of only as a length-1 suite aggregate. The 0.02 margin, `saip.yaml` evaluation selectors and gate
+policy are unchanged.

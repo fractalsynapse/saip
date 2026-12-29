@@ -5,6 +5,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs'
+import { vi, afterEach } from 'vitest'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MemoryStorage } from '@saip/shared'
@@ -48,7 +49,7 @@ function leafArtifact() {
   return dir
 }
 
-async function app(scores: Record<string, number | 'fail'>, options: { seedProfile?: boolean } = {}) {
+async function app(scores: Record<string, number | 'fail'>, options: { seedProfile?: boolean; env?: Record<string, string> } = {}) {
   const storage = new MemoryStorage()
   for (const id of ['leg-a', 'leg-b']) {
     await storage.put(`adapters/${id}/v000001/manifest.json`, JSON.stringify({ files: [] }))
@@ -88,7 +89,7 @@ async function app(scores: Record<string, number | 'fail'>, options: { seedProfi
       if (score === undefined || score === 'fail') {
         return { code: 2, stdout: '', stderr: `suite provider failed for ${key}` }
       }
-      return { code: 0, stdout: JSON.stringify({ score, components: { [task]: score } }), stderr: '' }
+      return { code: 0, stdout: JSON.stringify({ score, components: { [task]: score }, ...(scores[`${model}/test-1`] !== undefined || scores[`${model}/test-2`] !== undefined ? { tests: [{ id: 'test-1', score: scores[`${model}/test-1`] ?? score }, { id: 'test-2', score: scores[`${model}/test-2`] ?? score }] } : {}) }), stderr: '' }
     },
     mergeRun: async (_cmd: string, a: string[]) => {
       const idx = a.indexOf('--out')
@@ -103,6 +104,7 @@ async function app(scores: Record<string, number | 'fail'>, options: { seedProfi
       SAIP_TRAINING_DATA_DIR: dataDir,
       SAIP_ADAPTER_OUTPUT_DIR: dataDir,
       SAIP_GATE_RETRY_DELAY_MS: '5',
+      ...(options.env ?? {}),
     },
   })) as any
 
@@ -215,4 +217,38 @@ describe('profile aggregate gate', () => {
     expect(await a.latest('engineer')).toBe(1)
     expect((await a.indexEntry('engineer', 1)).score).toBeCloseTo(0.6, 6)
   })
+
+  it('records per-test rows in the profile-gate decision JSON and emits benchmark_tests Trackio artifact', async () => {
+    const calls: Array<{ url: string; body: any }> = []
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any, init: any) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null
+      calls.push({ url: String(input), body })
+      return new Response(JSON.stringify({ data: [], paths: ['/tmp/staged-file'] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    const a = await app({
+      'engineer@000001/task-a': 0.5,
+      'engineer@000001/task-b': 0.4,
+      'engineer@000002/task-a': 0.8,
+      'engineer@000002/task-b': 0.7,
+      'engineer@000001/test-1': 0.25,
+      'engineer@000001/test-2': 0.75,
+      'engineer@000002/test-1': 0.5,
+      'engineer@000002/test-2': 0.9,
+    }, { env: { SAIP_TRACKIO_URL: 'http://trackio.invalid', SAIP_TRACKIO_WRITE_TOKEN: 'test-token' } })
+    await a.trainLeg('leg-a')
+    expect(await a.settle(async () => (await a.decisionOf(2)) !== undefined)).toBe(true)
+    const d = await a.decisionOf(2)
+    expect(d.perTest).toEqual(expect.arrayContaining([
+      expect.objectContaining({ leg: 'leg-a', suite: 'suite-a', provider: 'lm-eval', test_id: 'lm-eval:test-1', candidate: 0.5, incumbent: 0.25 }),
+      expect.objectContaining({ leg: 'leg-a', suite: 'suite-a', provider: 'lm-eval', test_id: 'lm-eval:test-2', candidate: 0.9, incumbent: 0.75 }),
+    ]))
+    const raw = await a.storage.get('adapters/engineer/decisions/000002.json')
+    expect(JSON.parse(raw!).perTest.length).toBe(4)
+    const artifactCalls = calls.filter((call) => call.url.includes('/api/artifact_log'))
+    const artifactCall = artifactCalls.find((call) => call.body?.name === 'benchmark_tests')
+    expect(artifactCall?.body?.name).toBe('benchmark_tests')
+    expect(artifactCall).toBeDefined()
+    fetchSpy.mockRestore()
+  })
+
 })
