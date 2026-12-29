@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- **Phase 5 closeout evidence and decision record (#581).** Plan §8 decisions marked resolved; docs record the measured DEFERRED live gate (`0.2806326` vs `0.2799898`, delta `0.000643` < `0.02` margin) with no RUNNING Optuna trials.
 ### Fixed
 - **Phase 5 knowledge export window (#581).** Knowledge cycles with `max_steps: 1` now export a bounded representative multi-document window (default minimum 32 rows, cap 500) while `max_steps` still bounds optimizer steps; regression test updated.
 ### Added
