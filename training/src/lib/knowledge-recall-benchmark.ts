@@ -21,7 +21,7 @@
 
 import { readFileSync } from 'node:fs'
 import type { StorageProvider, TableProjection } from '@saip/shared'
-import { abstentionScore, buildAbstentionPrompt, buildGroundedPrompt, type BenchmarkTrack } from './benchmark-tracks.js'
+import { abstentionScore, buildAbstentionPrompt, buildAbstentionTarget, buildGroundedPrompt, type BenchmarkTrack } from './benchmark-tracks.js'
 import {
   buildUnifiedGraphChunkContexts, loadUnifiedGraphContext, type LoadedGraphContext,
 } from './unified-graph-context.js'
@@ -296,7 +296,7 @@ export async function generateRecallTests(
       return {
         id: `abstain-${i}-${docId}`, documentId: docId,
         prompt: buildAbstentionPrompt(topic),
-        expectedOutput: '',
+        expectedOutput: buildAbstentionTarget(topic),
         category: 'abstention', representation: 'processed', track: 'abstention' as const,
       }
     })
@@ -523,10 +523,11 @@ export async function runRecallBenchmark(
     const latencyMs = Date.now() - start
 
     if (test.track === 'abstention') {
-      const score = abstentionScore(modelOutput)
+      const score = abstentionScore(modelOutput, test.expectedOutput)
       results.push({
-        testCaseId: test.id, prompt: test.prompt, modelOutput, expectedOutput: '',
-        fidelityScore: score, tokenOverlap: 0, coverageScore: score, hallucinationRate: score === 1 ? 0 : 1,
+        testCaseId: test.id, prompt: test.prompt, modelOutput, expectedOutput: test.expectedOutput,
+        fidelityScore: score, tokenOverlap: tokenOverlap(modelOutput, test.expectedOutput), coverageScore: score,
+        hallucinationRate: Math.max(0, 1 - score),
         structuralAccuracy: score, latencyMs, httpStatus, probeMode: httpStatus === 200 ? probeMode : 'chat',
         modelId: config.modelId ?? config.adapterId,
       })

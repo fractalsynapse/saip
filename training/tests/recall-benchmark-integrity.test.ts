@@ -190,6 +190,7 @@ describe('runRecallBenchmark — unmeasured is not zero', () => {
       const topic = /no document about "([^"]+)"/.exec(test.prompt)?.[1]
       expect(topic).toBeTruthy()
       expect(topic).not.toBe('doc-1')
+      expect(test.expectedOutput).toContain('no document about')
     }
   })
 

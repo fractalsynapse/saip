@@ -1,9 +1,10 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Changed
+- **Graded abstention scoring (#596).** `abstentionScore` rubric, canonical abstention targets and per-test graded output persistence.
 ### Added
 - **Per-test profile gate evidence (#596).** `perTest` rows in `profile-gate-decision.json` and Trackio `benchmark_tests` artifact; suite/provider contracts carry tests; hermetic regression coverage.
-### Changed
 - **Knowledge selection window profile params (#594).** `min_selection_rows`/`max_selection_rows` accepted by the strategy allowlist; 128-row advance attempt measured and documented.
 ### Fixed
 - **Phase 5 representative knowledge export window (#581).** Minimum selection rows floor with bounded cap; cursor tests cover multi-document balanced selection under `max_steps: 1`.

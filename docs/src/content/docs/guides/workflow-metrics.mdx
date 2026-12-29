@@ -268,3 +268,14 @@ overlap scores. The profile gate artifact (`gate_decision`) and Trackio `benchma
 artifact/table record these rows so the 0.02 margin comparison can be inspected per test instead
 of only as a length-1 suite aggregate. The 0.02 margin, `saip.yaml` evaluation selectors and gate
 policy are unchanged.
+
+### Graded abstention scoring (#596)
+
+The abstention track no longer uses `isAbstention ? 1 : 0` with an empty expected answer.
+Generated unseen-topic tests now carry a canonical refusal target (`buildAbstentionTarget`), and
+`abstentionScore(output, expectedOutput)` applies a bounded rubric: an explicit refusal contributes
+the base and clarity signals, invented concrete claims subtract a fabrication penalty, and a clean
+refusal scores near 1 while a fabricated answer scores 0. When a non-refusal unseen-topic target is
+supplied (answerable case), the score becomes partial-credit token matching against that target
+minus an invented-content penalty. Holdout/grounded tracks and the minimum sample counts
+(holdout 10, grounded 10, abstention 5) are unchanged; no margin or `saip.yaml` selector changes.
