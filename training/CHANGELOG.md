@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Changed
+- **Knowledge selection window profile params (#594).** `min_selection_rows`/`max_selection_rows` accepted by the strategy allowlist; 128-row advance attempt measured and documented.
 ### Fixed
 - **Phase 5 representative knowledge export window (#581).** Minimum selection rows floor with bounded cap; cursor tests cover multi-document balanced selection under `max_steps: 1`.
 ### Added
@@ -19,7 +21,6 @@
 - **Failed knowledge jobs close their Optuna trial as FAIL (#579).** A job that fails before any profile gate (for example an export refusal) now tells its recorded trial `FAIL` from the job transition hook instead of leaving it RUNNING forever; the queue-race incident's leaked trial was repaired and a regression test covers the transition.
 - **Queued jobs are visible only with their resolved collection snapshot (#579).** Scope resolution now runs before the job record is written and the `resolved_collections` snapshot is included in that first write; previously a runner tick could claim a job between record creation and annotation and fail it with `collection_not_found` because the strategy had no collection definitions. A regression test observes the stored snapshot from the `learning/job-queued` event.
 - **Graph-context coverage and manifest metadata (#573).** `graph_context` datasets now keep non-graph-supported collection documents as rows with honest requested/covered/missing coverage instead of failing on unsupported file types, and the production strategy registry preserves `buildWithMetadata` so `graph_metadata.jsonl` and the manifest `graph_context` block survive dataset export.
-### Changed
 - **Refuse stale unified graphs (#561).** Graph-context loading and graph-quality evaluation now fail with `graph_stale` (freshness causes + invalidated dependency-edge details) when durable freshness state is stale/unreadable or its snapshot mismatches, instead of consuming an outdated graph.
 - **Consumer-expanded graph context (#559).** `graph_context` materializes compact table rows/cells on demand for the in-memory context (default expanded; `params.graph_table_projection: "compact"` opts out), while the stored graph stays compact. Graph metadata and per-chunk rows carry `table_projection` and projection-aware `context_fingerprint`; recall benchmark accepts a `tableProjection` consumer option.
 - **Phase 3 graph consumer support (#555).** Graph quality and graph context recognize table row/cell DocLang nodes; recall/evidence validation runs on the Phase 3 snapshot.
@@ -51,7 +52,6 @@
 - **True per-example KTO loss weighting (#422).** KTO dataset rows now include `weight`; the worker image ships `saip_kto.SaipKTOTrainer` and its weighted collator, selected by generated config `trainer_cls`, applying `kto_*_weight * row.weight` to each example's KTO loss before the batch mean. KTO manifests record `kto_weights` and `kto_weight_semantics` and omit SFT sampling-fraction claims. The operator must rebuild the worker image.
 - **SFT and KTO consume model reviews (#422).** `corrective_sft` joins success reviews by `message_id`/`message_index`, trains on improved responses when supplied, excludes unsuccessful turns without an improvement, and retains guidance/reviewer provenance. `weighted_kto` accepts reaction ratings on the −5..+5 scale with human > reaction > legacy self-rating precedence, keeps the following human message out of prompts, and attaches review metadata. Exports add a `review_metadata.jsonl` sidecar (manifest `review_metadata`, `guidance_records`) while KTO row files keep prompt/completion/label.
 - **Named collection resolution for learning jobs (#422).** A strategy adapter may declare `training.collections`; jobs inherit them or request a subset and record `resolved_collections` snapshots. Knowledge collections resolve from materialized manifests, session and feedback selectors resolve from stored sessions/feedback (including `sources` and `review_kinds` filters), and evaluation collections are refused. Legacy `data_scopes` resolution remains for adapters without collections.
-### Changed
 - **Composite merges fail closed on serving rank ceilings and materialize components from storage (#458).** `CompositeMergeService` reads each promoted component's model and config from the adapter store into the worker bind mount before invoking the merge, validates the summed and actual merged LoRA rank against the strictest LoRA-enabled service profile ceiling, and maps `merge_rank_exceeds_serving` / `merge_component_invalid` to 422s on the compile API.
 - **Tier training defaults select through `serviceProfiles`/`serviceProfile` or `SAIP_SERVICE_PROFILE`, with legacy spellings still working and warning (#422).** The precedence chain and warning for unselected tier blocks are unchanged; only the config and environment names moved.
 
@@ -168,7 +168,6 @@
 - **A failed training job now says why** (#258). `error.message` used to be `axolotl exited 1` while the captured output went only into `history[].detail`; the field an operator reads first was the one that explained nothing, and diagnosing §D's demo required re-running `axolotl train` by hand inside the worker. `message` now carries the last exception-looking line from the output (the traceback, not a telemetry banner that follows it), with the full tail still retained in `detail`.
 - **CUDA out-of-memory is its own code, `training_oom`, with the remedy attached** (#258). §P's single-card time-sharing makes OOM the expected outcome of training while the engine serves — previously indistinguishable, in the record, from a configuration fault. The message names `saip sleep` and the `sequence_len` / batch-size levers.
 
-### Changed
 - **The claim queue is strategy-ranked FIFO (#362, operator-directed).** A queued `weighted_kto` job now claims before older `corrective_sft`/`knowledge_embedding` jobs — live human-verdict signal reaches the card first. Every other strategy, including future ones, keeps FIFO by `created_at` (one named rank map; unknown strategies default to the FIFO rank, so adding a strategy can never silently preempt the queue). The stale-index full-scan path applies the same ranking — rank first, recency within rank — pinned by a test where recency alone would return the wrong job. And a VRAM-gate deferral (#345) no longer ends the claim tick: the runner re-asks with declined candidates excluded, so a deferred KTO job waits without starving feasible work behind it (tested: KTO deferred at its adapter's 14,000 MiB floor while a corrective job claims at the default 12,000 with 13,210 MiB free). **This changes queued-order semantics**: jobs queued before this change may claim in a different order than their `created_at` suggests.
 - `api-training.mdx` documents `training_oom` / `training_failed` and states where the log tail lives, since "the reason was in the record but not where I looked" is itself the defect #258 came out of.
 
@@ -183,7 +182,6 @@
 - `CompilePlan` moved to `@saip/shared` rather than being redefined in `training`: inference plans it, training executes it, and two hand-written copies of a cross-package shape is the mistake #233 was paid for.
 - The merge's first real run reproduced #240's ownership trap — output landed `0600 root` on the bind mount and the host upload got EACCES. The exec now runs under `umask 0022` with a trailing `chmod -R a+rX`, paths positional rather than interpolated, asserted by the command-shape test.
 
-### Changed
 - The promotion manifest's `files` entry is now structured — `{ name, sha256, size }` per file — instead of a bare array of names. `r2-sync` verified every object's bytes and then discarded the evidence; the serving side (#233) needs it to prove the engine loads exactly what was promoted. Pinned by a new test that recomputes each hash from the bucket (#233).
 
 - `corrective_sft` dataset buckets no longer discard rows. #229 treated Axolotl's dataset `weight` as a loss weight and shipped bucket defaults 1.0 / 0.6 / 0.3; the installed schema defines it as a **sampling fraction** (`gt=0.0, le=1.0`, "the dataset is shuffled and subsampled to (weight * dataset_size) examples"), so those defaults randomly deleted 40% of moderate and 70% of light corrections. Every bucket now defaults to 1.0, a declared fraction in (0,1] is honoured, and a value above 1 (e.g. the profile's `magnitude_weights[3]: 1.5`) is clamped rather than dropped — the previous clamp-free path was what made a real run fail validation outright. `dataset/manifest.json` records `weights`, `weights_requested`, `weights_clamped` and `weights_semantics` (#230).
@@ -191,7 +189,6 @@
 - `training.methods.<strategy>.enabled` is enforced: a strategy disabled in the profile is refused at `POST /v1/learning/jobs` with `422 method_disabled`, and no job record is created. The section was documented in `reference/configuration.md` and read by nothing (#230).
 - Generated Axolotl configs honour `training.methods.<strategy>.*` (notably `sequence_len: 4096`, which `saip.yaml` has always declared) with precedence profile → method → `adapters[].training.params` → job params; `pnpm --filter @saip/training dump-worker-schema` captures the trainer's schema and `tests/axolotl-schema.test.ts` fails on any emitted key Axolotl does not declare — the guard that would have caught `r`, `target_modules` and `hf_token_env` without a GPU (#230).
 
-### Changed
 - `corrective_sft` dataset bucket weights come from `training.methods.weighted_kto.magnitude_weights` when the profile declares them; `dataset/manifest.json` records `weights` and `weights_source` (`profile` or `default`) so a dataset says which numbers shaped it (#230).
 - The documented public param `epochs` maps to Axolotl's `num_epochs`. Previously both were written-or-ignored depending on spelling: the reference pages and the training tutorial say `epochs`, the trainer declares only `num_epochs`, so a tutorial-following run silently trained at the upstream epoch default (#230).
 
@@ -218,7 +215,6 @@
 
 - `POST /v1/learning/jobs` resolves the job's scopes before accepting, refusing with a structured `422` (`empty_scope` / `unknown_scope` / `library_not_found`) and writing the refusal as a `failed` record — no event, no materialized config, no silent zero-record dataset (#196).
 
-### Changed
 - **`POST /v1/learning/jobs` returns the record, not a summary**: `job_id` is now `id`, and `inherited` carries the `{ strategy, data_scopes }` booleans from `ResolvedJob` instead of re-listing the scopes. No in-repo consumer read the old body; `api-training.mdx` and the training tutorial were updated in the same commit (#197a).
 
 - `lib/job-store.ts`: the `jobs/<id>.json` + `jobs/_index.json` store — write-ahead `create()`, append-only `history` via `transition()`, index-filtered `list()` that reads objects rather than trusting the index, `sweepInterrupted()` at boot, and `findSecretParam()` enforcing the params rule (#197a).
