@@ -314,6 +314,10 @@ export function createBehaviorEvalProvider(deps: EngineerEvalDeps): BenchmarkPro
         return { reference, weight: 1 }
       })
       const selected = sampleEvenly(samples, Number(params.sample_size ?? params.sampleSize ?? 20))
+      const minSamples = Number(params.min_samples ?? params.minSamples ?? 0)
+      if (selected.length < Math.max(1, minSamples)) {
+        throw new Error(`benchmark_insufficient_samples: behavior-eval evaluated ${selected.length} samples; requires at least ${Math.max(1, minSamples)}`)
+      }
       const scores: number[] = []
       for (const sample of selected) {
         const output = await generate(deps, target, sample, params)
@@ -345,6 +349,10 @@ export function createPreferenceEvalProvider(deps: EngineerEvalDeps): BenchmarkP
         return { reference, weight: Math.min(5, Math.abs(record.rating)) / 5 }
       })
       const selected = sampleEvenly(samples, Number(params.sample_size ?? params.sampleSize ?? 20))
+      const minSamples = Number(params.min_samples ?? params.minSamples ?? 0)
+      if (selected.length < Math.max(1, minSamples)) {
+        throw new Error(`benchmark_insufficient_samples: preference-eval evaluated ${selected.length} samples; requires at least ${Math.max(1, minSamples)}`)
+      }
       let weighted = 0
       let totalWeight = 0
       for (const sample of selected) {

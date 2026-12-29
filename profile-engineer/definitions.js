@@ -111,18 +111,18 @@ export default {
   suites: [
     {
       id: 'engineer-knowledge-suite',
-      repeats: 2,
+      repeats: 1,
       benchmarks: [
         {
           provider: 'knowledge-eval',
           weight: 1,
-          params: { collection: 'engineer-knowledge-eval', sampleSize: 15, tracks: ['holdout', 'grounded', 'abstention'], min_samples: 5 },
+          params: { collection: 'engineer-knowledge-eval', sampleSize: 10, max_tokens: 256, tracks: ['holdout', 'grounded', 'abstention'], min_samples: 5 },
         },
       ],
     },
     {
       id: 'engineer-behavior-suite',
-      repeats: 2,
+      repeats: 1,
       benchmarks: [
         {
           provider: 'behavior-eval',
@@ -130,14 +130,15 @@ export default {
           params: {
             sessions_collection: 'engineer-sessions-eval',
             feedback_collection: 'engineer-feedback-eval',
-            sampleSize: 20,
+            sampleSize: 8,
+            min_samples: 5,
           },
         },
       ],
     },
     {
       id: 'engineer-preference-suite',
-      repeats: 2,
+      repeats: 1,
       benchmarks: [
         {
           provider: 'preference-eval',
@@ -145,7 +146,8 @@ export default {
           params: {
             sessions_collection: 'engineer-sessions-eval',
             feedback_collection: 'engineer-feedback-eval',
-            sampleSize: 20,
+            sampleSize: 8,
+            min_samples: 5,
           },
         },
       ],

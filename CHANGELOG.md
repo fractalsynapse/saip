@@ -6,9 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- **Phase 5 bounded live gate budget (#581).** Engineer suites now use bounded sampleSize/repeats/max_tokens while preserving knowledge minimum-sample gates; behavior/preference enforce minimum samples; recall passes max_tokens through to the engine.
 ### Fixed
 - **Phase 5 live-gate fixes (#581).** Optuna profile tells route by the leg manifest/job study (regression-tested); abstention probes synthesize at least five unseen topics for small eval collections; review coverage counts all verdict-bearing feedback so full-corpus behavior/preference legs pass while stale seeds are refused.
-### Added
 - **Phase 5 training controls and behavior/preference eligibility (#581).** Added deterministic validation splits, eval checkpoint selection/early stopping, retention/forgetting probes persisted in job/dataset/correlation/Trackio evidence, and review coverage/rating distribution plus minimum-row/min-review eligibility for behavior and preference legs.
 - **Phase 5 balanced cursor windows and graph-envelope budgets (#581).** Knowledge datasets now select rows through a deterministic balanced order across collection/format/source/graph buckets with a per-document chunk cap, record selection policy/seed/coverage/cursor metadata, budget graph headers and hard-limit row characters with truncation-risk and missing-graph reporting.
 - **Phase 5 benchmark split and paired gate policy (#581).** Knowledge evaluation now splits holdout, grounded (context supplied) and abstention tracks with per-track minimum sample gates; added deterministic bootstrap CIs, paired profile gate decisions and stale-leg detection; the profile gate uses the paired rule when leg samples are sufficient.

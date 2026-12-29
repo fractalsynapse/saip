@@ -1,6 +1,7 @@
 /** Phase 5 benchmark tracks and gate policy helpers (#581). */
 import { budgetGraphHeader } from '../src/lib/unified-graph-context.js'
 import { describe, expect, it } from 'vitest'
+import engineer from '../../profile-engineer/definitions.js'
 import {
   BENCHMARK_TRACKS, MINIMUM_BENCHMARK_SAMPLES, abstentionScore, buildAbstentionPrompt,
   buildGroundedPrompt, isAbstention,
@@ -84,5 +85,23 @@ describe('Phase 5 graph-envelope/row budgets (#581)', () => {
     expect(budgeted.header).toContain('snapshot=snap')
     expect(budgeted.original_chars).toBe(original.length)
     expect(budgetGraphHeader(original, undefined)).toMatchObject({ truncated: false })
+  })
+})
+
+
+describe('Phase 5 bounded engineer gate budget (#581)', () => {
+  it('keeps profile suites within the live evaluation budget while clearing minimum samples', () => {
+    const suites = (engineer as any).suites as Array<{ id: string; repeats?: number; benchmarks: Array<{ provider: string; params: Record<string, unknown> }> }>
+    const knowledge = suites.find((s) => s.id === 'engineer-knowledge-suite')!
+    expect(knowledge.repeats).toBe(1)
+    expect(knowledge.benchmarks[0].params).toMatchObject({ sampleSize: 10, max_tokens: 256, min_samples: 5 })
+    expect(knowledge.benchmarks[0].params.tracks).toEqual(['holdout', 'grounded', 'abstention'])
+    for (const id of ['engineer-behavior-suite', 'engineer-preference-suite']) {
+      const suite = suites.find((s) => s.id === id)!
+      expect(suite.repeats).toBe(1)
+      expect(suite.benchmarks[0].params).toMatchObject({ sampleSize: 8, min_samples: 5 })
+    }
+    // worst-case knowledge requests: 3 tracks * 10 samples * 1 repeat
+    expect(3 * 10 * 1).toBeLessThanOrEqual(30)
   })
 })

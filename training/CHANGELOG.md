@@ -1,9 +1,10 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Added
+- **Phase 5 bounded profile suite budget (#581).** Configurable sampleSize/repeats/max_tokens, behavior/preference min-sample gates and regression test.
 ### Fixed
 - **Phase 5 Optuna routing, abstention expansion and review coverage fixes (#581).** Tell study override, unseen-topic abstention probes, verdict-bearing review coverage count and tests.
-### Added
 - **Phase 5 training controls/leg gates (#581).** Added checkpoint/retention helpers and runner evidence persistence; behavior/preference strategies now report corpus eligibility/review metrics, enforce minimum-row/min-review gates and refuse stale seeded legs.
 - **Phase 5 balanced cursor and envelope budgets (#581).** Added balanced deterministic cursor ordering with per-document caps/coverage metadata, graph header budgets, hard row-character truncation and explicit missing-graph document representation, with cursor/truncation tests.
 - **Phase 5 benchmark/policy helpers (#581).** Added split benchmark tracks, grounded/abstention prompts and scoring, track-aware recall generation, per-track minimum samples, deterministic bootstrap CIs, paired profile gate and stale-leg guard tests.
