@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 ### Added
+- **Refusal replay (#600).** `abstention_augment`, `refusal_count`; deterministic non-held-out topics.
+### Added
 - **Raw-only mode (#600).** `training_format: raw`, `raw_only`, `cloze_count: 0`; `data_quality.raw_row_count`.
 ### Added
 - **Warm-start focus replay (#600).**  re-trains declared focus chunks from the accepted leaf weights, bypassing the seen-chunk cursor filter.

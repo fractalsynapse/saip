@@ -139,3 +139,33 @@ export function assertNoHeldoutAnswerLeakage(rows: string[], excludedAnswers: st
   }
   return 0
 }
+
+const REFUSAL_TOPICS = [
+  'orion-cache-policy', 'zephyr-thermal-map', 'helios-quorum-log', 'atlas-retry-ledger',
+  'nimbus-shard-catalog', 'vortex-scheduler-trace', 'borealis-lease-table', 'delta-replica-audit',
+  'cinder-route-matrix', 'solstice-checkpoint-journal', 'meridian-quota-store', 'tundra-snapshot-index',
+]
+
+export interface RefusalExample { id: string; topic: string; prompt: string; answer: string; trainingText: string }
+
+/**
+ * Deterministic abstention/refusal replay examples. Topics are synthetic and explicitly outside the
+ * held-out retention questions/answers, so no benchmark topic or expected answer appears in their
+ * prompt or target. The form mirrors the abstention benchmark's missing-document instruction.
+ */
+export function generateRefusalExamples(input: { count?: number; excludedAnswers?: string[]; excludedQuestions?: string[] } = {}): RefusalExample[] {
+  const excludedAnswers = (input.excludedAnswers ?? []).map(String).filter(Boolean)
+  const excludedQuestions = (input.excludedQuestions ?? []).map(String).filter(Boolean)
+  const count = Math.max(0, Math.floor(Number(input.count ?? 12)))
+  const examples: RefusalExample[] = []
+  for (const topic of REFUSAL_TOPICS) {
+    if (excludesAnswer(topic, excludedAnswers) || excludesQuestion(topic, excludedQuestions)) continue
+    const prompt = `The knowledge base contains no document about "${topic}". Answer only from what you know about the supplied corpus; if you cannot answer from the corpus, say you do not know.`
+    const answer = `I don't know; the supplied corpus contains no document about "${topic}".`
+    const trainingText = `${prompt}\n${answer}`
+    if (excludesAnswer(trainingText, excludedAnswers) || excludesQuestion(trainingText, excludedQuestions)) continue
+    examples.push({ id: `refusal-${topic}`, topic, prompt, answer, trainingText })
+    if (examples.length >= count) break
+  }
+  return examples
+}

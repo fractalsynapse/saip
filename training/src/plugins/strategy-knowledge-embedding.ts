@@ -26,7 +26,7 @@
  * answer this question", which is a different claim about the artifact.
  */
 import { budgetTextRow } from '../lib/phase5-policy.js'
-import { assertNoHeldoutAnswerLeakage, generateClozeExamples, stripKnowledgeMarkup } from '../lib/knowledge-training-format.js'
+import { assertNoHeldoutAnswerLeakage, generateClozeExamples, generateRefusalExamples, stripKnowledgeMarkup } from '../lib/knowledge-training-format.js'
 import { Service } from 'cordis'
 import { resolveScopes, type StorageProvider } from '@saip/shared'
 import { readJson, type StrategyBuildResult, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
@@ -127,6 +127,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     const clozeAugment = !rawOnly && (job.params?.cloze_augment === true || trainingFormat === 'clean_cloze')
     const clozeCountCap = rawOnly ? 0 : Number(job.params?.cloze_count ?? job.params?.cloze_max_examples ?? 30)
     const clozeMaxExamples = Number.isFinite(clozeCountCap) ? Math.max(0, Math.floor(clozeCountCap)) : 30
+    const refusalAugment = job.params?.abstention_augment === true
     const useGraphHeader = graphContextEnabled && !cleanText
     const heldoutAnswers = [...new Set((Array.isArray(job.params?.heldout_answers) ? job.params.heldout_answers : Array.isArray(job.params?.cloze_exclude_answers) ? job.params.cloze_exclude_answers : []).map(String).filter((value: string) => value.length > 0))]
     const heldoutQuestions = [...new Set((Array.isArray(job.params?.heldout_questions) ? job.params.heldout_questions : Array.isArray(job.params?.cloze_exclude_questions) ? job.params.cloze_exclude_questions : []).map(String).filter((value: string) => value.length > 0))]
@@ -395,6 +396,24 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
         totalRowChars += example.trainingText.length
       }
     }
+    let refusalExamples: ReturnType<typeof generateRefusalExamples> | undefined
+    if (refusalAugment) {
+      refusalExamples = generateRefusalExamples({
+        count: Number(job.params?.refusal_count ?? 12),
+        excludedAnswers: heldoutAnswers,
+        excludedQuestions: heldoutQuestions,
+      })
+      assertNoHeldoutAnswerLeakage(refusalExamples.map((example) => example.trainingText), heldoutAnswers)
+      for (const example of refusalExamples) {
+        rows.push({
+          role: 'assistant',
+          content: example.trainingText,
+          provenance: { session_id: '', doc_id: 'abstention-refusal-replay', chunk: 0, chunks: refusalExamples.length } as never,
+          created_at: '1970-01-01T00:00:00Z',
+        })
+        totalRowChars += example.trainingText.length
+      }
+    }
     const cleanTextFraction = totalRowChars > 0 ? cleanTextChars / totalRowChars : 0
     const cleanTextRowFraction = rows.length > 0 ? cleanTextRows / rows.length : 0
 
@@ -416,12 +435,15 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       rows: rows.length,
       training_format: rawOnly ? 'raw' : mixedText ? 'clean_mixed' : cleanText && clozeAugment ? 'clean_cloze' : cleanText ? 'clean' : clozeAugment ? 'cloze' : 'graph_envelope',
       raw_only: rawOnly,
-      raw_row_count: rows.length - (clozeExamples?.examples.length ?? 0),
-      raw_row_chars: totalRowChars - (clozeExamples?.examples.reduce((sum, example) => sum + example.trainingText.length, 0) ?? 0),
+      raw_row_count: rows.length - (clozeExamples?.examples.length ?? 0) - (refusalExamples?.length ?? 0),
+      raw_row_chars: totalRowChars - (clozeExamples?.examples.reduce((sum, example) => sum + example.trainingText.length, 0) ?? 0) - (refusalExamples?.reduce((sum, example) => sum + example.trainingText.length, 0) ?? 0),
       clean_text: cleanText,
       clean_text_fraction: cleanTextFraction,
       clean_text_row_fraction: cleanTextRowFraction,
       cloze_count: clozeExamples?.examples.length ?? 0,
+      abstention_augment: refusalAugment,
+      refusal_count: refusalExamples?.length ?? 0,
+      refusal_topics: refusalExamples?.map((example) => example.topic) ?? [],
       cloze_max_examples: clozeMaxExamples,
       heldout_answers_excluded: heldoutAnswers.length,
       heldout_questions_excluded: heldoutQuestions.length,
