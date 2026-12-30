@@ -122,7 +122,7 @@ export default {
         {
           provider: 'knowledge-qa-eval',
           weight: 1,
-          params: { collection: 'engineer-knowledge-eval', sampleSize: 10, max_tokens: 128, tracks: ['holdout', 'grounded', 'abstention'], min_samples: 5 },
+          params: { collection: 'engineer-knowledge-eval', sampleSize: 10, max_tokens: 128, tracks: ['holdout', 'grounded', 'abstention'], min_samples: 5, holdout_documents: ['doc-20261221-001', 'doc-20261222-1312', 'doc-20261222-1359', 'doc-20261222-1451', 'doc-20261222-1498', 'doc-20261222-1546'] },
         },
       ],
     },
