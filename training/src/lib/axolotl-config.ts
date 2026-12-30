@@ -46,6 +46,8 @@ export interface AxolotlConfigInput {
   datasets: DatasetFile[]
   /** Container path of a staged parent adapter; emitted as `lora_model_dir` for a warm-start job. */
   warmStartLoraDir?: string
+  /** Validation-split datasets; emitted as Axolotl `test_datasets` for evaluated checkpoint selection. */
+  validationDatasets?: DatasetFile[]
 }
 
 export class AxolotlConfigError extends Error {
@@ -249,10 +251,7 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
     (knowledgeRowCount
       * Number(adapterParams.num_epochs ?? training.num_epochs ?? 1))
     / (Math.max(1, Number(doc0Batch ?? 1)) * Math.max(1, Number(adapterParams.gradient_accumulation_steps ?? training.gradient_accumulation_steps ?? 1)))))
-  const validationFraction = Number(job.params?.validation_fraction ?? 0.1)
-  const validationRows = job.strategy === 'knowledge_embedding' && knowledgeRowCount >= 10 && validationFraction > 0
-    ? Math.max(1, Math.min(knowledgeRowCount - 1, Math.floor(knowledgeRowCount * validationFraction)))
-    : 0
+  const hasValidation = (input.validationDatasets?.length ?? 0) > 0
   const requestedEvalSteps = Number(job.params?.eval_steps ?? job.params?.validation_eval_steps)
   const evalSteps = Math.max(1, Math.floor(Number.isFinite(requestedEvalSteps) && requestedEvalSteps > 0
     ? requestedEvalSteps
@@ -295,8 +294,16 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
       // Flooring to 1 keeps a single-row corpus trainable instead of producing max_steps=0, which the
       // trainer would treat as "do nothing" and report as success.
       max_steps: knowledgeMaxSteps,
-      ...(validationRows > 0 ? {
-        val_set_size: validationRows,
+      ...(hasValidation ? {
+        // Axolotl rejects val_set_size with pretraining_dataset; evaluation must be an explicit
+        // test_datasets list. The runner splits the exported rows deterministically and mounts the
+        // validation file alongside the training file.
+        test_datasets: (input.validationDatasets ?? []).map((d) => ({
+          path: 'json',
+          data_files: containerPath(job.id, `dataset/${d.key.split('/').pop()}`),
+          type: 'pretrain',
+          text_column: 'text',
+        })),
         eval_strategy: 'steps',
         eval_steps: evalSteps,
         save_strategy: 'steps',

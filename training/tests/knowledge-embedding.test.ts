@@ -201,10 +201,13 @@ describe('the generated config for a knowledge job (#317)', () => {
     const cfg = buildAxolotlConfig({
       job: job({ params: { max_steps: 64, validation_fraction: 0.1, eval_steps: 16, early_stopping_patience: 2 } }),
       adapter: { name: 'engineer-knowledge', base: 'Qwen/Qwen3.5-4B', training: { params: { num_epochs: 1, sequence_len: 2048, micro_batch_size: 1 } } } as never,
-      datasets: [{ key: 'jobs/train-20261203-kep-0001/dataset/knowledge_embedding.jsonl', sha256: 'x', records: 135, role: 'target', type: 'pretrain' }],
+      datasets: [{ key: 'jobs/train-20261203-kep-0001/dataset/knowledge_embedding.jsonl', sha256: 'x', records: 122, role: 'target', type: 'pretrain' }],
+      validationDatasets: [{ key: 'jobs/train-20261203-kep-0001/dataset/knowledge_embedding.validation.jsonl', sha256: 'x', records: 13, role: 'target', type: 'pretrain' }],
       config: { training: { precision: '4bit' } } as never,
     } as never)
-    expect(cfg).toMatch(/^val_set_size: 13$/m)
+    expect(cfg).not.toMatch(/^val_set_size:/m)
+    expect(cfg).toMatch(/^test_datasets:/m)
+    expect(cfg).toMatch(/knowledge_embedding\.validation\.jsonl/)
     expect(cfg).toMatch(/^eval_strategy: steps$/m)
     expect(cfg).toMatch(/^eval_steps: 16$/m)
     expect(cfg).toMatch(/^save_strategy: steps$/m)
