@@ -295,6 +295,9 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
       // trainer would treat as "do nothing" and report as success.
       max_steps: knowledgeMaxSteps,
       ...(hasValidation ? {
+        // Axolotl's pretraining collator returns None for eval; disabling concatenation gives the
+        // held-out eval dataloader a real Seq2Seq collator so eval_loss can be computed.
+        pretraining_sample_concatenation: false,
         // Axolotl rejects val_set_size with pretraining_dataset; evaluation must be an explicit
         // test_datasets list. The runner splits the exported rows deterministically and mounts the
         // validation file alongside the training file.
@@ -302,7 +305,7 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
           // SFT/test_datasets treats data_files as a Hub filename; a local validation file goes in
           // `path` so Axolotl's local loader opens it (the pretraining_dataset branch uses data_files).
           path: containerPath(job.id, `dataset/${d.key.split('/').pop()}`),
-          type: 'pretrain',
+          type: 'alpaca',
         })),
         eval_strategy: 'steps',
         eval_steps: evalSteps,

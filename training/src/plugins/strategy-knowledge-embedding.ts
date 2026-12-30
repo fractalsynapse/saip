@@ -106,6 +106,12 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     if (!resolution.ok) throw new Error(`${this.name}: ${resolution.error.message}`)
     const documentScopes = resolution.scopes.filter((scope) => scope.kind === 'documents')
     const keys = [...new Set(documentScopes.flatMap((scope) => scope.keys))].sort()
+    // Curated retention runs name focus documents: filter before graph loading and document reads so
+    // a focused run does not load the entire corpus only to discard it.
+    const focusDocs = Array.isArray(job.params?.focus_documents)
+      ? new Set(job.params.focus_documents.map(String))
+      : undefined
+    const scopedKeys = focusDocs && focusDocs.size > 0 ? keys.filter((key) => focusDocs.has(docId(key))) : keys
     const resolvedCollections = [...new Set(documentScopes.map((scope) => scope.collection).filter((name): name is string => Boolean(name)))].sort()
     const graphContextEnabled = job.params?.graph_context === true
     const graphTableProjection = job.params?.graph_table_projection
@@ -116,7 +122,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     if (graphContextEnabled) {
       loadedGraph = await loadUnifiedGraphContext(storage, {
         ...(resolvedCollections.length ? { collections: resolvedCollections } : {}),
-        documentIds: [...new Set(keys.map(docId))].sort(),
+        documentIds: [...new Set(scopedKeys.map(docId))].sort(),
         ...(graphTableProjection ? { tableProjection: graphTableProjection } : {}),
       })
     }
@@ -146,7 +152,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     const prepared: PreparedKnowledgeDoc[] = []
     const empty: string[] = []
     const maxChars = Number(job.params?.chunk_chars ?? DEFAULT_CHUNK_CHARS)
-    for (const key of keys) {
+    for (const key of scopedKeys) {
       const id = docId(key)
       const manifest = await readJson<KnowledgeManifest>(storage, `knowledge/${id}/manifest.json`)
       // DocLang is the canonical stored representation; prefer it for training.
@@ -205,13 +211,6 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     const cursorParent = job.params?.warm_start === true && typeof job.warm_start_parent === 'string' && job.warm_start_parent.length > 0
       ? job.warm_start_parent
       : undefined
-    const focusDocs = Array.isArray(job.params?.focus_documents)
-      ? new Set(job.params.focus_documents.map(String))
-      : undefined
-    if (focusDocs && focusDocs.size > 0) {
-      for (let i = prepared.length - 1; i >= 0; i--) if (!focusDocs.has(prepared[i].id)) prepared.splice(i, 1)
-    }
-
     let cursorPlan: ReturnType<typeof planKnowledgeCursorWindow> | undefined
     if (cursorParent) {
       const accepted = await loadAcceptedKnowledgeCursor({ storage, adapter: job.adapter, parentId: cursorParent })
