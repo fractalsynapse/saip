@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assertReferenceReplayIsolation, BEHAVIOR_REFERENCE_REPLAY, REFERENCE_STYLE_PREFERENCE_REPLAY } from '../src/lib/behavior-reference-replay.js'
+import { assertReferenceReplayIsolation, BEHAVIOR_REFERENCE_REPLAY, REFERENCE_STYLE_PREFERENCE_REPLAY, referenceStylePreferenceReplayRows } from '../src/lib/behavior-reference-replay.js'
 import { gradeResponse } from '../src/lib/engineer-eval-benchmarks.js'
 
 describe('reference-style behavior replay (#600)', () => {
@@ -43,6 +43,17 @@ describe('reference-style behavior replay (#600)', () => {
       const row = REFERENCE_STYLE_PREFERENCE_REPLAY.find((candidate) => candidate.prompt === prompt)!
       expect(gradeResponse(row.answer, reference).score).toBeGreaterThan(gradeResponse(row.rejected, reference).score)
     }
+  })
+
+
+  it('repeats chosen/rejected preference pairs according to replay_weight', () => {
+    expect(referenceStylePreferenceReplayRows()).toHaveLength(16)
+    const weighted = referenceStylePreferenceReplayRows(4)
+    expect(weighted).toHaveLength(64)
+    expect(weighted.filter((entry) => entry.label)).toHaveLength(32)
+    expect(weighted.filter((entry) => !entry.label)).toHaveLength(32)
+    expect(referenceStylePreferenceReplayRows(0)).toHaveLength(16)
+    expect(referenceStylePreferenceReplayRows(999)).toHaveLength(160)
   })
 
 })
