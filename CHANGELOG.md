@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Explicit raw-only focus-chunk mode (#600).** `training_format: raw` / `cloze_count: 0` emits zero cloze rows and records raw row counts in `data_quality`.
+### Added
 - **Warm-start focus replay (#600).**  re-trains declared focus chunks from the accepted leaf weights, bypassing the seen-chunk cursor filter.
 ### Fixed
 - **Grounded answerability validation (#600).** QA generation rejects non-ASCII/ellipsis-truncated corrupt answers and walks to a valid sentence, removing the malformed grounded garbage-output task.

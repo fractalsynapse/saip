@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 ### Added
+- **Raw-only mode (#600).** `training_format: raw`, `raw_only`, `cloze_count: 0`; `data_quality.raw_row_count`.
+### Added
 - **Warm-start focus replay (#600).**  re-trains declared focus chunks from the accepted leaf weights, bypassing the seen-chunk cursor filter.
 ### Fixed
 - **Minimal grounded answerability guard (#600).** Malformed selected answers are dropped without shifting valid task IDs/answers.
