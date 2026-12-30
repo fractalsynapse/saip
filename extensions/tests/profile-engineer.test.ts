@@ -39,7 +39,7 @@ describe('@saip/profile-engineer', () => {
       ['engineer-reaction', 'reaction'],
     ])
     expect(result.definitions.suites).toMatchObject([
-      { id: 'engineer-knowledge-suite', benchmarks: [{ provider: 'knowledge-eval', params: { collection: 'engineer-knowledge-eval' } }] },
+      { id: 'engineer-knowledge-suite', benchmarks: [{ provider: 'knowledge-qa-eval', params: { collection: 'engineer-knowledge-eval' } }] },
       { id: 'engineer-behavior-suite', benchmarks: [{ provider: 'behavior-eval', params: { sessions_collection: 'engineer-sessions-eval', feedback_collection: 'engineer-feedback-eval' } }] },
       { id: 'engineer-preference-suite', benchmarks: [{ provider: 'preference-eval', params: { sessions_collection: 'engineer-sessions-eval', feedback_collection: 'engineer-feedback-eval' } }] },
     ])
