@@ -77,7 +77,7 @@ describe('@saip/profile-engineer', () => {
           'engineer-preference': 'engineer-preference-suite',
         },
       },
-      promotion: { gate: 'profile-benchmark', margin: 0.02 },
+      promotion: { gate: 'profile-benchmark' },
     })
     const knowledge = compiled.adapters.find((adapter) => adapter.name === 'engineer-knowledge')!
     expect(knowledge.training).toMatchObject({
