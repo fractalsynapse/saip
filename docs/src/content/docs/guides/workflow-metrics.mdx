@@ -322,7 +322,7 @@ Knowledge jobs with at least ten rows now split the export deterministically int
 validation files and emit evaluated validation controls to Axolotl: `test_datasets` with the validation file's local `path` (Axolotl rejects `val_set_size` with `pretraining_dataset`, and treats `data_files` in `test_datasets` as a Hub filename), `eval_strategy: steps`/`eval_steps` (default
 `max_steps/4`), `save_strategy: steps`, `load_best_model_at_end`,
 `metric_for_best_model: eval_loss`, `greater_is_better: false`, and `early_stopping_patience`.
-The runner reads `trainer_state.json` from the root and every `checkpoint-*` directory, persists
+The worker raises its open-file soft limit before training so evaluation dataloaders do not hit the default 1024 descriptors. The runner reads `trainer_state.json` from the root and every `checkpoint-*` directory, persists
 per-checkpoint eval losses and the selected best step in `training_evidence.json`, and publishes
 the best checkpoint's adapter at the job root. Profile gates evaluate each leg against its leaf
 adapter and version (using the profile's composition records) instead of the merged composite;
