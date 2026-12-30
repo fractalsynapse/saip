@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- **Behavior/preference graded response scoring and output persistence (#596).** Provider per-test rows include model outputs/references; profile perTest includes candidate/incumbent outputs and identical-output flag.
 - **Graded abstention scoring (#596).** `abstentionScore` rubric, canonical abstention targets and per-test graded output persistence.
 ### Added
 - **Per-test profile gate evidence (#596).** `perTest` rows in `profile-gate-decision.json` and Trackio `benchmark_tests` artifact; suite/provider contracts carry tests; hermetic regression coverage.

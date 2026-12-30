@@ -279,3 +279,13 @@ refusal scores near 1 while a fabricated answer scores 0. When a non-refusal uns
 supplied (answerable case), the score becomes partial-credit token matching against that target
 minus an invented-content penalty. Holdout/grounded tracks and the minimum sample counts
 (holdout 10, grounded 10, abstention 5) are unchanged; no margin or `saip.yaml` selector changes.
+
+### Graded behavior/preference response scoring (#596)
+
+Behavior and preference providers now persist `model_output` and `reference` on every per-test
+row, and profile-gate `perTest` rows carry `candidate_output`, `incumbent_output`, `reference`
+and `identical_output`. Scoring uses `gradeResponse`: token overlap plus reference coverage,
+a readability/length-fit term (penalizing long meta-reasoning), and a fabrication penalty for
+tokens absent from the target. Exact target matches score 1; two close responses receive distinct
+scores; fabricated additions score lower. Holdout/grounded/abstention semantics, minimum samples,
+the 0.02 margin and `saip.yaml` selectors are unchanged.
