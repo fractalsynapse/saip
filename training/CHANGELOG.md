@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Changed
+- **Monitoring LAN access (#403).** Perses/Prometheus bind configurable, LAN-published by default.
 ### Fixed
 - **Refusal head scoring (#600).** Full target and both refusal wordings score 1.0.
 ### Fixed

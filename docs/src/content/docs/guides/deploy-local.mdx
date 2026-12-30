@@ -354,8 +354,7 @@ client logs without one, so half-configured reporting stays off rather than fail
 forwards `TRACKIO_SERVER_URL` into the worker exec by name. The dashboard lives at
 `http://localhost:7860` — one run per training job, traceable back to its job record. A job can
 
-The dev stack also runs **Perses** at `http://localhost:8080` (loopback-only, like Prometheus at
-`:9090` — both re-expose scraped series without their own auth, so neither is published widely).
+The dev stack also runs **Perses** at `http://<host>:8080` and Prometheus at `http://<host>:9090` (default bind `0.0.0.0`, so no SSH tunnel is needed; set `SAIP_PERSES_BIND`/`SAIP_PROMETHEUS_BIND` to `127.0.0.1` to restrict them). Both re-expose scraped series without their own auth, so only expose them on a trusted LAN or restrict the ports at the host firewall.
 Perses is **the central monitoring surface**: the `saip` project holds six function-split
 dashboards plus nine workflow-focused dashboards, each provisioned as code in
 `monitoring/perses/provisioning/dashboards/` and linked from the others:

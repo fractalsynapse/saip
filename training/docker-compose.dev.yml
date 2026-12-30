@@ -70,10 +70,10 @@ services:
     user: "0:0"
     command: --config=/etc/perses/config/config.yaml
     ports:
-      # Loopback-only, same reasoning as Prometheus: Perses runs with enable_auth false in the
-      # dev stack (its startup warning says so outright) and its datasource proxy can reach
-      # Prometheus. The dashboard is a local tool here; shared deployments put Perses behind auth.
-      - "127.0.0.1:${SAIP_PERSES_PORT:-8080}:8080"
+      # Published on the host's LAN interface so the dashboards are usable without an SSH tunnel.
+      # Perses has no built-in auth in this dev stack; restrict at the host firewall when the LAN
+      # is not trusted, or set SAIP_PERSES_BIND=127.0.0.1 to return to loopback-only access.
+      - "${SAIP_PERSES_BIND:-0.0.0.0}:${SAIP_PERSES_PORT:-8080}:8080"
     volumes:
       - ../monitoring/perses/config.yaml:/etc/perses/config/config.yaml:ro
       - ../monitoring/perses/provisioning:/etc/perses/provisioning:ro
@@ -123,11 +123,11 @@ services:
     image: prom/prometheus:v2.55.1
     container_name: saip-prometheus
     ports:
-      # Loopback-only: Prometheus re-exposes everything it scraped — including the bearer-guarded
-      # SAIP series — with no auth of its own. Publishing 9090 widely would be an end-run around
-      # the /metrics guard (#403). Remote lookups go through an SSH tunnel; Perses reaches it on
-      # the compose network without any host port.
-      - "127.0.0.1:${SAIP_PROMETHEUS_PORT:-9090}:9090"
+      # Published on the host's LAN interface so Prometheus and the Perses datasource are usable
+      # without an SSH tunnel. Prometheus has no auth of its own and re-exposes scraped series,
+      # so bind to a trusted interface (SAIP_PROMETHEUS_BIND) and restrict at the host firewall
+      # where needed; Perses reaches it over the compose network as well.
+      - "${SAIP_PROMETHEUS_BIND:-0.0.0.0}:${SAIP_PROMETHEUS_PORT:-9090}:9090"
     env_file:
       - ../.env
     volumes:

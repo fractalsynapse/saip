@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Changed
+- **Monitoring dashboards on the LAN (#403).** Perses and Prometheus now publish on `0.0.0.0` by default (configurable via `SAIP_PERSES_BIND` / `SAIP_PROMETHEUS_BIND`), removing the SSH-tunnel requirement.
 ### Fixed
 - **Canonical refusal head scoring (#600).** A leading `I don't know` refusal now counts as a final refusal, so the complete target scores 1.0 in addition to both contraction forms.
 ### Fixed

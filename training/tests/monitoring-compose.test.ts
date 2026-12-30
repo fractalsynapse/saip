@@ -37,4 +37,14 @@ describe('monitoring launch-path activation (#581)', () => {
     expect(dev, 'training-api healthcheck is needed for scrape readiness').toMatch(/health:\/\/127\.0\.0\.1:8001|\/health/)
     expect(dev, 'Prometheus healthcheck').toContain('/-/healthy')
   })
+
+  it('publishes Perses and Prometheus on configurable host bind addresses for real dashboard use', () => {
+    const dev = read('training/docker-compose.dev.yml')
+    expect(dev).toContain('${SAIP_PERSES_BIND:-0.0.0.0}:${SAIP_PERSES_PORT:-8080}:8080')
+    expect(dev).toContain('${SAIP_PROMETHEUS_BIND:-0.0.0.0}:${SAIP_PROMETHEUS_PORT:-9090}:9090')
+    expect(read('.env.example')).toContain('SAIP_PERSES_BIND=0.0.0.0')
+    expect(read('.env.example')).toContain('SAIP_PROMETHEUS_BIND=0.0.0.0')
+    expect(read('docs/src/content/docs/guides/deploy-local.mdx')).not.toContain('loopback-only, like Prometheus')
+  })
+
 })
