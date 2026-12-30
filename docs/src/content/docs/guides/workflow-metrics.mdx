@@ -353,8 +353,7 @@ QA prompts.
 
 Grounded/holdout QA generation now rejects non-answerable expected outputs: non-ASCII or
 ellipsis-truncated corruptions, punctuation-only extracts, and quoted garbage blobs longer than
-16 characters. The generator walks sentences until it finds a valid short answer instead of
-emitting the first candidate, so a corrupt quoted cache-output string can no longer become a
-grounded benchmark answer. The malformed `qa-grounded-doc-20261221-004-8` item is removed from
-the live grounded set and replaced by a valid sentence candidate.
+16 characters. The malformed task is dropped without shifting other valid task IDs/answers, so a corrupt
+quoted cache-output string can no longer become a grounded benchmark answer. The malformed
+`qa-grounded-doc-20261221-004-8` item is removed from the live grounded set.
 
