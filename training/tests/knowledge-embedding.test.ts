@@ -207,7 +207,7 @@ describe('the generated config for a knowledge job (#317)', () => {
     } as never)
     expect(cfg).not.toMatch(/^val_set_size:/m)
     expect(cfg).toMatch(/^test_datasets:/m)
-    expect(cfg).toMatch(/knowledge_embedding\.validation\.jsonl/)
+    expect(cfg).toMatch(/path: \/app\/data\/jobs\/.+knowledge_embedding\.validation\.jsonl/)
     expect(cfg).toMatch(/^eval_strategy: steps$/m)
     expect(cfg).toMatch(/^eval_steps: 16$/m)
     expect(cfg).toMatch(/^save_strategy: steps$/m)

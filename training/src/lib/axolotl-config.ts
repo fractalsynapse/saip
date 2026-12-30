@@ -299,10 +299,10 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
         // test_datasets list. The runner splits the exported rows deterministically and mounts the
         // validation file alongside the training file.
         test_datasets: (input.validationDatasets ?? []).map((d) => ({
-          path: 'json',
-          data_files: containerPath(job.id, `dataset/${d.key.split('/').pop()}`),
+          // SFT/test_datasets treats data_files as a Hub filename; a local validation file goes in
+          // `path` so Axolotl's local loader opens it (the pretraining_dataset branch uses data_files).
+          path: containerPath(job.id, `dataset/${d.key.split('/').pop()}`),
           type: 'pretrain',
-          text_column: 'text',
         })),
         eval_strategy: 'steps',
         eval_steps: evalSteps,
