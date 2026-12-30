@@ -195,6 +195,26 @@ describe('the generated config for a knowledge job (#317)', () => {
     expect(cfg).not.toMatch(/^rl:/m)
   })
 
+
+  it('emits evaluated validation, checkpoint selection and early-stopping controls', async () => {
+    const { buildAxolotlConfig } = await import('../src/lib/axolotl-config.js')
+    const cfg = buildAxolotlConfig({
+      job: job({ params: { max_steps: 64, validation_fraction: 0.1, eval_steps: 16, early_stopping_patience: 2 } }),
+      adapter: { name: 'engineer-knowledge', base: 'Qwen/Qwen3.5-4B', training: { params: { num_epochs: 1, sequence_len: 2048, micro_batch_size: 1 } } } as never,
+      datasets: [{ key: 'jobs/train-20261203-kep-0001/dataset/knowledge_embedding.jsonl', sha256: 'x', records: 135, role: 'target', type: 'pretrain' }],
+      config: { training: { precision: '4bit' } } as never,
+    } as never)
+    expect(cfg).toMatch(/^val_set_size: 13$/m)
+    expect(cfg).toMatch(/^eval_strategy: steps$/m)
+    expect(cfg).toMatch(/^eval_steps: 16$/m)
+    expect(cfg).toMatch(/^save_strategy: steps$/m)
+    expect(cfg).toMatch(/^save_steps: 16$/m)
+    expect(cfg).toMatch(/^load_best_model_at_end: true$/m)
+    expect(cfg).toMatch(/^metric_for_best_model: eval_loss$/m)
+    expect(cfg).toMatch(/^greater_is_better: false$/m)
+    expect(cfg).toMatch(/^early_stopping_patience: 2$/m)
+  })
+
   it('lets the adapter budget override the method sequence_len and derived max_steps', async () => {
     const { buildAxolotlConfig } = await import('../src/lib/axolotl-config.js')
     const cfg = buildAxolotlConfig({

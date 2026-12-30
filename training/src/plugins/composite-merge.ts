@@ -103,6 +103,10 @@ export interface ProfileGateDecision {
   weights?: Record<string, number>
   /** Candidate-versus-incumbent per-test rows (leg, suite, provider, test id, scores, delta). */
   perTest?: Array<{ leg: string; suite: string; provider: string; test_id: string; candidate: number | null; incumbent: number | null; delta: number | null; candidate_output?: string | null; incumbent_output?: string | null; reference?: string | null; identical_output?: boolean }>
+  /** Output-change verification: candidate vs incumbent text actually differed (#600). */
+  outputChange?: { total: number; changed: number; changed_outputs: boolean; recorded: boolean }
+  /** Adapter+version targets used for each gate leg (#600 attribution isolation). */
+  legTargets?: Record<string, { candidate?: { adapter: string; version: number } | null; incumbent?: { adapter: string; version: number } | null }>
   /** Paired per-test bootstrap evidence for the profile gate (#600). */
   paired?: { delta: number; ci: { low: number; high: number; mean: number; samples: number; iterations: number }; margin: number; legs?: Array<{ strategy: string; delta: number; candidate: number; incumbent: number; samples: number }> }
   candidate: {
@@ -566,6 +570,7 @@ export class CompositeMergeService extends Service {
           ...(candidate.aggregate !== undefined ? { weights: candidate.weights } : {}),
           candidate,
           incumbent: null,
+          ...(candidate.legs?.some((leg) => leg.target) ? { legTargets: Object.fromEntries(candidate.legs.map((leg) => [leg.strategy, { candidate: leg.target ?? null, incumbent: null }])) } : {}),
         }
         decision.perTest = perTestComparison(candidate, { version: 0 })
         await this.commitIndex(plan, staged, candidate.aggregate !== undefined ? { score: candidate.aggregate } : {})
@@ -622,7 +627,12 @@ export class CompositeMergeService extends Service {
               })
             : null
           const activeGate = paired ?? fallbackPaired
-          const beats = activeGate ? activeGate.decision === 'committed' : candidate.aggregate > existing.aggregate + margin
+          const perTest = perTestComparison(candidate, existing)
+          const recorded = perTest.some((row) => row.candidate_output !== undefined || row.incumbent_output !== undefined)
+          const changed = perTest.filter((row) => row.identical_output === false || (row.candidate_output != null && row.incumbent_output != null && row.candidate_output !== row.incumbent_output)).length
+          const outputChange = { total: perTest.length, changed, changed_outputs: recorded ? changed > 0 : true, recorded }
+          const gateBeats = activeGate ? activeGate.decision === 'committed' : candidate.aggregate > existing.aggregate + margin
+          const beats = gateBeats && outputChange.changed_outputs
           const action = activeGate?.decision === 'unmeasured' ? 'unmeasured' : beats ? 'committed' : 'deferred'
           decision = {
             decision: action,
@@ -634,10 +644,11 @@ export class CompositeMergeService extends Service {
             weights: candidate.weights,
             candidate,
             incumbent: existing,
+            ...(candidate.legs?.some((leg) => leg.target) ? { legTargets: Object.fromEntries(candidate.legs.map((leg) => [leg.strategy, { candidate: leg.target ?? null, incumbent: existing.legs.find((item) => item.strategy === leg.strategy)?.target ?? null }])) } : {}),
+            outputChange,
             ...(paired ? { paired: { delta: paired.delta, ci: paired.ci, margin: paired.margin, legs: paired.legs } } : {}),
-            ...(action === 'committed' ? {} : { reason: activeGate?.reason ?? 'candidate aggregate did not clear incumbent + margin' }),
+            ...(action === 'committed' ? {} : { reason: !outputChange.changed_outputs ? 'no_output_change: candidate and incumbent outputs are identical on every test' : activeGate?.reason ?? 'candidate aggregate did not clear incumbent + margin' }),
           }
-          const perTest = perTestComparison(candidate, existing)
           decision.perTest = perTest
           if (beats) await this.commitIndex(plan, staged, { score: candidate.aggregate })
         } catch (e) {
