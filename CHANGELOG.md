@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Mixed clean+raw knowledge rows (#600).** `training_format: clean_mixed` emits both raw graph-envelope and clean plain-text rows per chunk to retain grounded/abstention behavior while learning clean formatting.
+### Added
 - **Clean-text and cloze knowledge training rows (#600).** Focus-chunk training can strip doclang/graph envelopes and add deterministic short-answer cloze examples while excluding held-out answers/questions and evaluation collections.
 ### Changed
 - **Reuse identical leg targets in profile gates (#600).** Unchanged behavior/preference legs run once instead of re-sampling the engine and injecting noise into paired deltas.

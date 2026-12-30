@@ -120,7 +120,8 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       throw new Error(`${this.name}: graph_table_projection must be compact or expanded (received ${String(graphTableProjection)})`)
     }
     const trainingFormat = typeof job.params?.training_format === 'string' ? job.params.training_format : undefined
-    const cleanText = job.params?.clean_text === true || trainingFormat === 'clean' || trainingFormat === 'clean_cloze'
+    const mixedText = trainingFormat === 'clean_mixed' || job.params?.clean_mix === true
+    const cleanText = job.params?.clean_text === true || trainingFormat === 'clean' || trainingFormat === 'clean_cloze' || mixedText
     const clozeAugment = job.params?.cloze_augment === true || trainingFormat === 'clean_cloze'
     const useGraphHeader = graphContextEnabled && !cleanText
     const heldoutAnswers = [...new Set((Array.isArray(job.params?.heldout_answers) ? job.params.heldout_answers : Array.isArray(job.params?.cloze_exclude_answers) ? job.params.cloze_exclude_answers : []).map(String).filter((value: string) => value.length > 0))]
@@ -323,31 +324,37 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
           }
         }
         // Duplicate rows for weighted sampling (simple oversampling). Clean mode drops the graph
-        // envelope and doclang tags so the model trains on the plain-text body the QA prompts use.
-        let rowContent = cleanText
-          ? stripKnowledgeMarkup(c.content)
-          : context ? `${context.header}\n${c.content}` : c.content
+        // envelope and doclang tags so the model trains on the plain-text body the QA prompts use;
+        // mixed mode emits both the raw graph-envelope row and the clean body for each chunk.
+        const rawRowContent = context ? `${context.header}\n${c.content}` : c.content
+        const cleanRowContent = stripKnowledgeMarkup(c.content)
+        const variants: Array<{ content: string; clean: boolean }> = mixedText
+          ? [{ content: rawRowContent, clean: false }, { content: cleanRowContent, clean: true }]
+          : cleanText
+            ? [{ content: cleanRowContent, clean: true }]
+            : [{ content: rawRowContent, clean: false }]
         if (!cleanText && context && (context.metadata as Record<string, unknown>).header_truncated === true) headerTruncatedChunks++
         if (!cleanText && graphContextEnabled && loadedGraph && !loadedGraph.documents.has(doc.id)) missingGraphRows += doc.sampleWeight
-        const budgetedRow = budgetTextRow(rowContent, charBudget)
-        const rowTruncated = budgetedRow.truncated
-        rowContent = budgetedRow.content
         selectedChunkCount++
         selectedChunkChars += c.content.length
         maxChunkChars = Math.max(maxChunkChars, c.content.length)
         selectedDocIds.add(doc.id)
         selectedChunks.push({ docId: doc.id, chunkIndex: c.index, text: c.content })
-        totalRowChars += rowContent.length * doc.sampleWeight
-        if (cleanText) { cleanTextRows += doc.sampleWeight; cleanTextChars += rowContent.length * doc.sampleWeight }
-        envelopeChars += Math.max(0, rowContent.length - c.content.length) * doc.sampleWeight
-        if (rowTruncated) truncationRiskRows += doc.sampleWeight
-        for (let w = 0; w < doc.sampleWeight; w++) {
-          rows.push({
-            role: 'assistant',
-            content: rowContent,
-            provenance: { session_id: '', doc_id: doc.id, chunk: c.index, chunks: c.total ?? doc.chunks.length } as never,
-            created_at: doc.createdAt,
-          })
+        for (const variant of variants) {
+          const budgetedRow = budgetTextRow(variant.content, charBudget)
+          const rowContent = budgetedRow.content
+          totalRowChars += rowContent.length * doc.sampleWeight
+          if (variant.clean) { cleanTextRows += doc.sampleWeight; cleanTextChars += rowContent.length * doc.sampleWeight }
+          if (!variant.clean) envelopeChars += Math.max(0, rowContent.length - c.content.length) * doc.sampleWeight
+          if (budgetedRow.truncated) truncationRiskRows += doc.sampleWeight
+          for (let w = 0; w < doc.sampleWeight; w++) {
+            rows.push({
+              role: 'assistant',
+              content: rowContent,
+              provenance: { session_id: '', doc_id: doc.id, chunk: c.index, chunks: c.total ?? doc.chunks.length } as never,
+              created_at: doc.createdAt,
+            })
+          }
         }
       }
     }
@@ -402,7 +409,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       graph_missing_rows: missingGraphRows,
       graph_uncovered_documents: prepared.filter((doc) => doc.graphCovered === false).map((doc) => doc.id),
       rows: rows.length,
-      training_format: cleanText && clozeAugment ? 'clean_cloze' : cleanText ? 'clean' : clozeAugment ? 'cloze' : 'graph_envelope',
+      training_format: mixedText ? 'clean_mixed' : cleanText && clozeAugment ? 'clean_cloze' : cleanText ? 'clean' : clozeAugment ? 'cloze' : 'graph_envelope',
       clean_text: cleanText,
       clean_text_fraction: cleanTextFraction,
       clean_text_row_fraction: cleanTextRowFraction,
