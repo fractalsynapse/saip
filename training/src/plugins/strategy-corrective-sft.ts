@@ -19,6 +19,7 @@
 import { Service } from 'cordis'
 import { resolveScopes, type LearningJobRecord, type StorageProvider } from '@saip/shared'
 import { correctionStreakTracker, readConversation, sessionsWithVerdicts, readJson, sessionId, type SessionMessage, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
+import { BEHAVIOR_REFERENCE_REPLAY } from '../lib/behavior-reference-replay.js'
 import { evaluateCorpusEligibility } from '../lib/phase5-training.js'
 import { isHumanVerdict, isLegacySelfRating, isSuccessReview, latestReview, matchesMessage, pickVerdict, reviewMetadata } from '../lib/review-feedback.js'
 import type { FeedbackRecord } from '@saip/shared'
@@ -160,6 +161,13 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
       }).length,
       ratings, minRows: job.profile ? Number(job.params?.min_rows ?? 0) : 0, minReviews: job.profile ? Number(job.params?.min_reviews ?? 0) : 0,
     })
+    if (job.params?.reference_style_replay === true) {
+      for (const replay of BEHAVIOR_REFERENCE_REPLAY) {
+        rows.push({ role: 'user', content: replay.prompt, provenance: { session_id: 'reference-style-replay' } as never, created_at: '1970-01-01T00:00:00Z' })
+        rows.push({ role: 'assistant', content: replay.answer, provenance: { session_id: 'reference-style-replay' } as never, created_at: '1970-01-01T00:00:00Z', weight: 1, label: 'correct' })
+      }
+      ;(this as any).lastReferenceReplayRows = BEHAVIOR_REFERENCE_REPLAY.length
+    }
     ;(this as any).lastCorpusEligibility = eligibility
     if (!eligibility.eligible) throw new Error(eligibility.reasons.join('; '))
     if (!rows.some((r) => r.label)) {
@@ -174,7 +182,7 @@ export class CorrectiveSftService extends Service implements TrainingStrategyPlu
 
   async buildWithMetadata(input: StrategyInput) {
     const rows = await this.build(input)
-    return { rows, metadata: { data_quality: { corpus_eligibility: (this as any).lastCorpusEligibility ?? null } } }
+    return { rows, metadata: { data_quality: { corpus_eligibility: (this as any).lastCorpusEligibility ?? null, reference_style_replay_rows: (this as any).lastReferenceReplayRows ?? 0 } } }
   }
 }
 

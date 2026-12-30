@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- **Reference-style behavior replay (#600).** `reference_style_replay` adds authored concise policy-claim SFT rows derived outside the evaluation collections; tests prove claim style outscores generic tutorials for failing references.
 ### Changed
 - **Monitoring dashboards on the LAN (#403).** Perses and Prometheus now publish on `0.0.0.0` by default (configurable via `SAIP_PERSES_BIND` / `SAIP_PROMETHEUS_BIND`), removing the SSH-tunnel requirement.
 ### Fixed
