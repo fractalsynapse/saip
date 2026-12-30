@@ -235,7 +235,8 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     // #579: warm-started knowledge cycles select new/changed chunks plus a deterministic replay
     // window from the accepted parent's cursor. The proposal is carried in metadata -> dataset
     // manifest -> job record, and is persisted to lineage only by the leaf gate on this version.
-    const cursorParent = job.params?.warm_start === true && typeof job.warm_start_parent === 'string' && job.warm_start_parent.length > 0
+    const replayFocusChunks = job.params?.replay_focus_chunks === true
+    const cursorParent = !replayFocusChunks && job.params?.warm_start === true && typeof job.warm_start_parent === 'string' && job.warm_start_parent.length > 0
       ? job.warm_start_parent
       : undefined
     let cursorPlan: ReturnType<typeof planKnowledgeCursorWindow> | undefined
