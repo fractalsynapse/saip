@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  assertNoHeldoutAnswerLeakage, generateClozeExamples, generateRefusalExamples, stripKnowledgeMarkup,
+  assertNoHeldoutAnswerLeakage, generateClozeExamples, generateRefusalExamples, REFUSAL_ANSWER_CONTRACT, stripKnowledgeMarkup,
 } from '../src/lib/knowledge-training-format.js'
 
 describe('knowledge training row formats (#600)', () => {
@@ -55,7 +55,8 @@ describe('knowledge training row formats (#600)', () => {
     expect(a).toEqual(b)
     expect(a).toHaveLength(4)
     expect(a.every((example) => example.prompt.includes('say you do not know.'))).toBe(true)
-    expect(a.every((example) => example.answer.startsWith("I don't know; the supplied corpus contains no document about"))).toBe(true)
+    expect(a.every((example) => example.answer === REFUSAL_ANSWER_CONTRACT.replace('<topic>', example.topic))).toBe(true)
+    expect(generateRefusalExamples()).toHaveLength(24)
     expect(a.map((example) => example.topic)).not.toContain('undocumented-topic-0')
     const filtered = generateRefusalExamples({ count: 12, excludedAnswers: ['orion-cache-policy'] })
     expect(filtered.some((example) => example.topic === 'orion-cache-policy')).toBe(false)

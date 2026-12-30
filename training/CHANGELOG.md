@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Changed
+- **Refusal contract replay (#600).** 24 topics; exact target answer contract.
 ### Added
 - **Refusal replay (#600).** `abstention_augment`, `refusal_count`; deterministic non-held-out topics.
 ### Added
