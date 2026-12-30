@@ -17,7 +17,7 @@
 import { Service } from 'cordis'
 import type { GpuProbe } from '@saip/shared'
 import { spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { AdapterDefinition, KnowledgeCursor, LearningJobRecord, RunCorrelation, StorageProvider } from '@saip/shared'
 import { JobStore } from '../lib/job-store.js'
@@ -483,7 +483,14 @@ export class AxolotlRunnerService extends Service {
           if (trainRows.length > 0 && valRows.length > 0) {
             writeFileSync(trainPath, `${trainRows.join('\n')}\n`, 'utf8')
             const valName = baseName.replace(/\.jsonl$/, '') + '.validation.jsonl'
-            writeFileSync(join(dirname(trainPath), valName), `${valRows.join('\n')}\n`, 'utf8')
+            // Axolotl's streaming/pretrain eval path does not tensorize the overflowing pretrain rows,
+            // so the held-out file is emitted in the alpaca continuation form the SFT eval collator
+            // handles: the validation loss is the held-out continuation loss on the training text.
+            const validationLines = valRows.map((line) => {
+              const row = JSON.parse(line) as { text?: string }
+              return JSON.stringify({ instruction: 'Continue the following text.', input: '', output: row.text ?? line })
+            })
+            writeFileSync(join(dirname(trainPath), valName), `${validationLines.join('\n')}\n`, 'utf8')
             configDatasets = configDatasets.map((file) => file === target ? { ...file, records: trainRows.length } : file)
             validationDataset = { key: target.key.replace(baseName, valName), sha256: target.sha256, records: valRows.length, role: 'target', type: 'pretrain' }
           }
@@ -733,7 +740,11 @@ export class AxolotlRunnerService extends Service {
       const bestDir = join(outDir, `checkpoint-${bestStep}`)
       for (const file of ['adapter_model.safetensors', 'adapter_config.json']) {
         if (existsSync(join(bestDir, file)) && statSync(join(bestDir, file)).size > 0) {
-          copyFileSync(join(bestDir, file), join(outDir, file))
+          // Axolotl writes root adapters as root:0644; copyFileSync cannot overwrite a root-owned
+          // destination from the API user. The job output directory is API-owned, so unlink first.
+          const destination = join(outDir, file)
+          if (existsSync(destination)) rmSync(destination, { force: true })
+          copyFileSync(join(bestDir, file), destination)
         }
       }
     }
