@@ -102,7 +102,7 @@ function docSections(text: string, docId: string): DocSection[] {
   return sections
 }
 
-function candidateAnswers(section: string): string[] {
+export function candidateAnswers(section: string): string[] {
   const pick = (re: RegExp): string[] => [...section.matchAll(re)]
     .map((m) => (m[1] ?? m[0]).trim())
     .filter((value) => value.length >= 2 && value.length <= 48 && /[A-Za-z0-9]/.test(value))

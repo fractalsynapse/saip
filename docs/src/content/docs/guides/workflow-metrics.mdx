@@ -336,3 +336,16 @@ re-sampling noise on an unchanged leg from being attributed to the candidate. Be
 to differ on at least one test; identical outputs produce `no_output_change` and a deferred
 decision.
 
+### Clean-text and cloze knowledge training rows (#600)
+
+The knowledge strategy accepts `training_format: clean_cloze` (or `clean_text` plus `cloze_augment`).
+Clean mode strips the graph envelope and doclang/XML tags, training on plain-text chunk bodies that
+match QA prompt text. Cloze mode deterministically adds short-answer fill-in-the-blank rows from the
+selected focus chunks using the benchmark's candidate extractor and prompt form. Any sentence or
+candidate containing a held-out retention answer/statement is skipped, `evaluation_collections` are
+removed before ingestion, and `data_quality` records `cloze_count`, `clean_text_fraction`,
+`clean_text_row_fraction`, the skips, and `heldout_answer_leakage: 0` with
+`heldout_answer_assertion: no_heldout_answer_in_generated_cloze_rows`. The assertion covers the
+synthetic cloze rows; clean source-chunk rows still contain the training corpus facts, not held-out
+QA prompts.
+
