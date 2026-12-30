@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Changed
-- **Evaluated validation, best-checkpoint selection, and per-leg gate attribution (#600).** Knowledge jobs emit validation eval/early-stop controls; the runner persists per-checkpoint eval loss and publishes the best checkpoint; profile gates target leaf adapters with recorded `legTargets` and require actual output change.
+- **Evaluated validation, best-checkpoint selection, and per-leg gate attribution (#600); validation split uses Axolotl `test_datasets` (#600).** Knowledge jobs emit validation eval/early-stop controls; the runner persists per-checkpoint eval loss and publishes the best checkpoint; profile gates target leaf adapters with recorded `legTargets` and require actual output change.
 ### Changed
 - **Answerable knowledge QA benchmark and paired per-test profile gate (#600).** Knowledge holdout/grounded now use short-answer QA tasks with exact/F1 scoring; behavior excludes failed reviews; preference is pairwise chosen-vs-rejected; engineer promotion uses paired per-test bootstrap CI instead of a fixed 0.02 margin.
 - **Graded behavior/preference benchmark scoring (#596).** Per-test rows persist candidate/incumbent outputs and references; \`gradeResponse\` combines overlap, reference coverage, readability and fabrication penalty; behavior/preference per-test deltas can now distinguish close responses.

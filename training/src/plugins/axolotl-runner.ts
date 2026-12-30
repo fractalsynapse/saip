@@ -17,8 +17,8 @@
 import { Service } from 'cordis'
 import type { GpuProbe } from '@saip/shared'
 import { spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import type { AdapterDefinition, KnowledgeCursor, LearningJobRecord, RunCorrelation, StorageProvider } from '@saip/shared'
 import { JobStore } from '../lib/job-store.js'
 import { jobTransitionHook, type MetricsLike } from '../lib/lifecycle-metrics.js'
@@ -27,7 +27,7 @@ import { expectedAdapterShape, pinnedWarmStartParent, prepareWarmStart, requireA
 import { redactSecrets } from '../lib/secret-scan.js'
 import { sharedTrackioSink, type TrackioBridge } from '../lib/trackio-bridge.js'
 import { collectTrainingEvidence, planValidationSplit } from '../lib/phase5-training.js'
-import { containerOutputPath, containerPath } from '../lib/workspace.js'
+import { hostPath, containerOutputPath, containerPath } from '../lib/workspace.js'
 import { runRetention } from '../lib/artifact-retention.js'
 import { exportDataset } from '../lib/dataset-export.js'
 import { KnowledgeCursorError } from '../lib/knowledge-cursor.js'
@@ -463,6 +463,34 @@ export class AxolotlRunnerService extends Service {
       return { jobId: job.id, status: 'failed' }
     }
 
+    // Validation split (#600): Axolotl rejects val_set_size for pretraining_dataset, so split the
+    // exported rows deterministically and mount the validation file as test_datasets. The training
+    // file keeps only train rows; the validation rows are never trained.
+    let validationPlan: undefined | ReturnType<typeof planValidationSplit>
+    let validationDataset: { key: string; sha256: string; records: number; role: 'target'; type: string } | undefined
+    let configDatasets = dataset.files.filter((f) => f.role === 'target')
+    if (job.strategy === 'knowledge_embedding' && dataset.records >= 10) {
+      validationPlan = planValidationSplit(dataset.records, Number(job.params?.validation_fraction ?? 0.1), `${job.adapter}|${job.id}`)
+      const target = configDatasets[0]
+      if (target && validationPlan.validation_count > 0) {
+        const baseName = target.key.split('/').pop()!
+        const trainPath = hostPath(dataDir, job.id, `dataset/${baseName}`)
+        if (existsSync(trainPath)) {
+          const rows = readFileSync(trainPath, 'utf8').split('\n').filter((line) => line.trim().length > 0)
+          const valSet = new Set(validationPlan.validation_indexes)
+          const trainRows = rows.filter((_, index) => !valSet.has(index))
+          const valRows = rows.filter((_, index) => valSet.has(index))
+          if (trainRows.length > 0 && valRows.length > 0) {
+            writeFileSync(trainPath, `${trainRows.join('\n')}\n`, 'utf8')
+            const valName = baseName.replace(/\.jsonl$/, '') + '.validation.jsonl'
+            writeFileSync(join(dirname(trainPath), valName), `${valRows.join('\n')}\n`, 'utf8')
+            configDatasets = configDatasets.map((file) => file === target ? { ...file, records: trainRows.length } : file)
+            validationDataset = { key: target.key.replace(baseName, valName), sha256: target.sha256, records: valRows.length, role: 'target', type: 'pretrain' }
+          }
+        }
+      }
+    }
+
     // #581 Phase 2: export and graph-context observations (aggregate only; corpus detail stays in manifests).
     {
       const exportDuration = Math.max(0, (Date.now() - exportStarted) / 1000)
@@ -592,7 +620,8 @@ export class AxolotlRunnerService extends Service {
         adapter, config: this.cfg.config ?? {}, dataDir, storage: this.cfg.storage, mirrorDir: dataDir,
         // Only the trained buckets. The rejected sidecar exists in the export but must never appear
         // here: listing it would feed the model its own mistakes as the answer to imitate.
-        datasets: dataset.files.filter((f) => f.role === 'target'),
+        datasets: configDatasets,
+        ...(validationDataset ? { validationDatasets: [validationDataset] } : {}),
         ...(warmStart ? { warmStartLoraDir: warmStart.containerDir } : {}),
       })
     } catch (e) {
@@ -697,7 +726,6 @@ export class AxolotlRunnerService extends Service {
     }
 
     // P6 validation: the exit code is not the verdict, the artifact is.
-    const validationPlan = job.strategy === 'knowledge_embedding' ? planValidationSplit(dataset.records, Number(job.params?.validation_fraction ?? 0.1), `${job.adapter}|${job.id}`) : undefined
     const trainingEvidence = collectTrainingEvidence(outDir, { patience: Number(job.params?.early_stopping_patience ?? 3) })
     // When validation evaluation selected an earlier checkpoint, publish THAT adapter at the job root.
     const bestStep = trainingEvidence.checkpoint.best_step
