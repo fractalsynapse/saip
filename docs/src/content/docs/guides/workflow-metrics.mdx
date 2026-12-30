@@ -319,8 +319,7 @@ the serving engine restarts after training.
 ### Validation evaluation, checkpoint selection, and per-leg attribution (#600)
 
 Knowledge jobs with at least ten rows now split the export deterministically into training and
-validation files and emit evaluated validation controls to Axolotl: `test_datasets` for the
-validation file (Axolotl rejects `val_set_size` with `pretraining_dataset`), `eval_strategy: steps`/`eval_steps` (default
+validation files and emit evaluated validation controls to Axolotl: `test_datasets` with the validation file's local `path` (Axolotl rejects `val_set_size` with `pretraining_dataset`, and treats `data_files` in `test_datasets` as a Hub filename), `eval_strategy: steps`/`eval_steps` (default
 `max_steps/4`), `save_strategy: steps`, `load_best_model_at_end`,
 `metric_for_best_model: eval_loss`, `greater_is_better: false`, and `early_stopping_patience`.
 The runner reads `trainer_state.json` from the root and every `checkpoint-*` directory, persists
