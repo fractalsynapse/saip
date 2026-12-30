@@ -661,7 +661,7 @@ export class AxolotlRunnerService extends Service {
       // Paths are passed as positional parameters, never interpolated into the script text, so the
       // shell here stays injection-safe: `bash -c <literal> _ <config> <output>`.
       'bash', '-c',
-      'umask 0022; python -m axolotl.cli.train "$1"; rc=$?; chmod -R a+rX "$2" 2>/dev/null; exit $rc',
+      'ulimit -n 65536 2>/dev/null || true; umask 0022; python -m axolotl.cli.train "$1"; rc=$?; chmod -R a+rX "$2" 2>/dev/null; exit $rc',
       '_',
       this.containerConfigPath(job.id),
       containerOutputPath(job.id),
