@@ -92,6 +92,7 @@ describe('knowledge_embedding rows (#317)', () => {
     const dq = out.metadata.data_quality as any
     expect(dq.abstention_augment).toBe(true)
     expect(dq.refusal_count).toBe(4)
+    expect(dq.refusal_answer_contract).toBe('I don\'t know; the supplied corpus contains no document about "<topic>".')
     expect(dq.raw_row_count).toBe(1)
     expect(dq.heldout_answer_leakage).toBe(0)
     expect(out.rows.some((row: any) => String(row.content).includes('orion-cache-policy'))).toBe(true)

@@ -140,10 +140,15 @@ export function assertNoHeldoutAnswerLeakage(rows: string[], excludedAnswers: st
   return 0
 }
 
+export const REFUSAL_ANSWER_CONTRACT = 'I don\'t know; the supplied corpus contains no document about "<topic>".'
+
 const REFUSAL_TOPICS = [
   'orion-cache-policy', 'zephyr-thermal-map', 'helios-quorum-log', 'atlas-retry-ledger',
   'nimbus-shard-catalog', 'vortex-scheduler-trace', 'borealis-lease-table', 'delta-replica-audit',
   'cinder-route-matrix', 'solstice-checkpoint-journal', 'meridian-quota-store', 'tundra-snapshot-index',
+  'lumen-gateway-ledger', 'quasar-placement-index', 'kaizen-rollback-matrix', 'aster-tenant-registry',
+  'halcyon-drift-window', 'polaris-batch-catalog', 'verdant-lease-monitor', 'saffron-route-ledger',
+  'indigo-replica-matrix', 'onyx-snapshot-ledger', 'amber-quota-catalog', 'cobalt-tenant-trace',
 ]
 
 export interface RefusalExample { id: string; topic: string; prompt: string; answer: string; trainingText: string }
@@ -156,12 +161,12 @@ export interface RefusalExample { id: string; topic: string; prompt: string; ans
 export function generateRefusalExamples(input: { count?: number; excludedAnswers?: string[]; excludedQuestions?: string[] } = {}): RefusalExample[] {
   const excludedAnswers = (input.excludedAnswers ?? []).map(String).filter(Boolean)
   const excludedQuestions = (input.excludedQuestions ?? []).map(String).filter(Boolean)
-  const count = Math.max(0, Math.floor(Number(input.count ?? 12)))
+  const count = Math.max(0, Math.floor(Number(input.count ?? 24)))
   const examples: RefusalExample[] = []
   for (const topic of REFUSAL_TOPICS) {
     if (excludesAnswer(topic, excludedAnswers) || excludesQuestion(topic, excludedQuestions)) continue
     const prompt = `The knowledge base contains no document about "${topic}". Answer only from what you know about the supplied corpus; if you cannot answer from the corpus, say you do not know.`
-    const answer = `I don't know; the supplied corpus contains no document about "${topic}".`
+    const answer = REFUSAL_ANSWER_CONTRACT.replace('<topic>', topic)
     const trainingText = `${prompt}\n${answer}`
     if (excludesAnswer(trainingText, excludedAnswers) || excludesQuestion(trainingText, excludedQuestions)) continue
     examples.push({ id: `refusal-${topic}`, topic, prompt, answer, trainingText })

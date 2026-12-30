@@ -26,7 +26,7 @@
  * answer this question", which is a different claim about the artifact.
  */
 import { budgetTextRow } from '../lib/phase5-policy.js'
-import { assertNoHeldoutAnswerLeakage, generateClozeExamples, generateRefusalExamples, stripKnowledgeMarkup } from '../lib/knowledge-training-format.js'
+import { assertNoHeldoutAnswerLeakage, generateClozeExamples, generateRefusalExamples, REFUSAL_ANSWER_CONTRACT, stripKnowledgeMarkup } from '../lib/knowledge-training-format.js'
 import { Service } from 'cordis'
 import { resolveScopes, type StorageProvider } from '@saip/shared'
 import { readJson, type StrategyBuildResult, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
@@ -399,7 +399,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     let refusalExamples: ReturnType<typeof generateRefusalExamples> | undefined
     if (refusalAugment) {
       refusalExamples = generateRefusalExamples({
-        count: Number(job.params?.refusal_count ?? 12),
+        count: Number(job.params?.refusal_count ?? 24),
         excludedAnswers: heldoutAnswers,
         excludedQuestions: heldoutQuestions,
       })
@@ -444,6 +444,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       abstention_augment: refusalAugment,
       refusal_count: refusalExamples?.length ?? 0,
       refusal_topics: refusalExamples?.map((example) => example.topic) ?? [],
+      refusal_answer_contract: REFUSAL_ANSWER_CONTRACT,
       cloze_max_examples: clozeMaxExamples,
       heldout_answers_excluded: heldoutAnswers.length,
       heldout_questions_excluded: heldoutQuestions.length,
