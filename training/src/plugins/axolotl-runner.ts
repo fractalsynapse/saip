@@ -17,7 +17,7 @@
 import { Service } from 'cordis'
 import type { GpuProbe } from '@saip/shared'
 import { spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { AdapterDefinition, KnowledgeCursor, LearningJobRecord, RunCorrelation, StorageProvider } from '@saip/shared'
 import { JobStore } from '../lib/job-store.js'
