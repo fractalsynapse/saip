@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BEHAVIOR_REFERENCE_REPLAY } from '../src/lib/behavior-reference-replay.js'
+import { assertReferenceReplayIsolation, BEHAVIOR_REFERENCE_REPLAY, REFERENCE_STYLE_PREFERENCE_REPLAY } from '../src/lib/behavior-reference-replay.js'
 import { gradeResponse } from '../src/lib/engineer-eval-benchmarks.js'
 
 describe('reference-style behavior replay (#600)', () => {
@@ -23,4 +23,12 @@ describe('reference-style behavior replay (#600)', () => {
       expect(gradeResponse(replay.answer, reference).score).toBeGreaterThan(gradeResponse(generic, reference).score)
     }
   })
+
+  it('builds preference replay pairs and enforces held-out isolation', () => {
+    expect(REFERENCE_STYLE_PREFERENCE_REPLAY.length).toBe(BEHAVIOR_REFERENCE_REPLAY.length)
+    expect(REFERENCE_STYLE_PREFERENCE_REPLAY.every((row) => row.rejected !== row.answer)).toBe(true)
+    expect(() => assertReferenceReplayIsolation(REFERENCE_STYLE_PREFERENCE_REPLAY.map((row) => ({ prompt: row.prompt, chosen: row.answer, rejected: row.rejected })), ['undocumented-topic-0'], [])).not.toThrow()
+    expect(() => assertReferenceReplayIsolation([{ prompt: 'profile gate', chosen: 'The gate commits only when the paired confidence lower bound exceeds the margin', rejected: 'x' }], ['The gate commits only when the paired confidence lower bound exceeds the margin'], [])).toThrow(/held-out leakage/)
+  })
+
 })
