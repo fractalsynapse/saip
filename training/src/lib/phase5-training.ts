@@ -9,6 +9,18 @@ export interface ValidationSplitPlan { rule: 'deterministic-holdout-v1'; validat
 export interface CheckpointSelection { rule: 'min-eval-loss-v1' | 'latest-checkpoint'; best_step: number | null; best_metric: number | null; stopped_early: boolean; patience: number; evaluated_steps: number; evaluated?: Array<{ step: number; eval_loss: number }> }
 export interface RetentionProbeEvidence { probes: number; baseline_mean: number; candidate_mean: number; retention_ratio: number; forgetting_delta: number; passed: boolean }
 
+/** Minimum validation rows required to evaluate checkpoints and early-stop. */
+export const MIN_VALIDATION_ROWS = 10
+export interface ValidationEvaluationDecision { enabled: boolean; reason?: 'validation_rows_below_minimum'; minimum_validation_rows: number; validation_rows: number }
+
+/** A tiny focus-chunk slice must not evaluate on a self-selected single chunk (or early-stop on it). */
+export function validationEvaluationDecision(plan: ValidationSplitPlan, minimum = MIN_VALIDATION_ROWS): ValidationEvaluationDecision {
+  if (plan.validation_count < minimum) {
+    return { enabled: false, reason: 'validation_rows_below_minimum', minimum_validation_rows: minimum, validation_rows: plan.validation_count }
+  }
+  return { enabled: true, minimum_validation_rows: minimum, validation_rows: plan.validation_count }
+}
+
 /** Deterministic validation split drawn from trainable rows (never held-out eval collections). */
 export function planValidationSplit(rowCount: number, fraction = 0.1, seed = 'saip'): ValidationSplitPlan {
   const count = Math.max(0, Math.floor(rowCount))

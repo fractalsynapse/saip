@@ -26,7 +26,7 @@ import { materializeConfig, resolveSequenceLen } from '../lib/axolotl-config.js'
 import { expectedAdapterShape, pinnedWarmStartParent, prepareWarmStart, requireAcceptedWarmStartParent, resolvePinnedWarmStartParent, WarmStartError, warmStartRequested } from '../lib/warm-start.js'
 import { redactSecrets } from '../lib/secret-scan.js'
 import { sharedTrackioSink, type TrackioBridge } from '../lib/trackio-bridge.js'
-import { collectTrainingEvidence, planValidationSplit } from '../lib/phase5-training.js'
+import { collectTrainingEvidence, planValidationSplit, validationEvaluationDecision } from '../lib/phase5-training.js'
 import { hostPath, containerOutputPath, containerPath } from '../lib/workspace.js'
 import { runRetention } from '../lib/artifact-retention.js'
 import { exportDataset } from '../lib/dataset-export.js'
@@ -467,12 +467,14 @@ export class AxolotlRunnerService extends Service {
     // exported rows deterministically and mount the validation file as test_datasets. The training
     // file keeps only train rows; the validation rows are never trained.
     let validationPlan: undefined | ReturnType<typeof planValidationSplit>
+    let validationEvaluation: undefined | ReturnType<typeof validationEvaluationDecision>
     let validationDataset: { key: string; sha256: string; records: number; role: 'target'; type: string } | undefined
     let configDatasets = dataset.files.filter((f) => f.role === 'target')
     if (job.strategy === 'knowledge_embedding' && dataset.records >= 10) {
       validationPlan = planValidationSplit(dataset.records, Number(job.params?.validation_fraction ?? 0.1), `${job.adapter}|${job.id}`)
+      validationEvaluation = validationEvaluationDecision(validationPlan)
       const target = configDatasets[0]
-      if (target && validationPlan.validation_count > 0) {
+      if (target && validationEvaluation.enabled && validationPlan.validation_count > 0) {
         const baseName = target.key.split('/').pop()!
         const trainPath = hostPath(dataDir, job.id, `dataset/${baseName}`)
         if (existsSync(trainPath)) {
@@ -758,12 +760,12 @@ export class AxolotlRunnerService extends Service {
       return { jobId: job.id, status: 'failed' }
     }
 
-    const evidence = { ...trainingEvidence, ...(validationPlan ? { validation: validationPlan } : {}) }
+    const evidence = { ...trainingEvidence, ...(validationPlan ? { validation: validationPlan } : {}), ...(validationEvaluation ? { validation_evaluation: validationEvaluation } : {}) }
     try { writeFileSync(join(outDir, 'training_evidence.json'), JSON.stringify(evidence, null, 2), 'utf8') } catch { /* artifact evidence is best-effort */ }
     const correlationWithEvidence = dataset.correlation
       ? { ...dataset.correlation, checkpoint: evidence.checkpoint as unknown as Record<string, unknown>, ...(validationPlan ? { validation: validationPlan as unknown as Record<string, unknown> } : {}), ...(evidence.retention ? { retention: evidence.retention as unknown as Record<string, unknown> } : {}) }
       : undefined
-    const artifact = { prefix: outDir, base_model: adapter.base ?? '', checkpoint: evidence.checkpoint, ...(evidence.retention ? { retention: evidence.retention } : {}), ...(validationPlan ? { validation: validationPlan } : {}) }
+    const artifact = { prefix: outDir, base_model: adapter.base ?? '', checkpoint: evidence.checkpoint, ...(evidence.retention ? { retention: evidence.retention } : {}), ...(validationPlan ? { validation: validationPlan } : {}), ...(validationEvaluation ? { validation_evaluation: validationEvaluation } : {}) }
     await this.store.transition(job.id, 'succeeded', { artifact }, `exit 0; artifact at ${outDir}`)
     {
       const sink = sharedTrackioSink(process.env, job.id, `${job.profile ?? 'unprofiled'}/${job.adapter}`, { bridge: this.cfg.trackioBridge })
