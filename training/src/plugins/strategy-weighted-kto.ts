@@ -30,7 +30,7 @@ import { Service } from 'cordis'
 import { resolveScopes, type LearningJobRecord, type StorageProvider } from '@saip/shared'
 import type { FeedbackRecord } from '@saip/shared'
 import { correctionStreakTracker, readConversation, sessionsWithVerdicts, readJson, sessionId, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
-import { assertReferenceReplayIsolation, REFERENCE_STYLE_PREFERENCE_REPLAY } from '../lib/behavior-reference-replay.js'
+import { assertReferenceReplayIsolation, REFERENCE_STYLE_PREFERENCE_REPLAY, referenceStylePreferenceReplayRows } from '../lib/behavior-reference-replay.js'
 import { evaluateCorpusEligibility } from '../lib/phase5-training.js'
 import { isHumanVerdict, isLegacySelfRating, isReactionReview, latestReview, matchesMessage, pickVerdict, reviewMetadata } from '../lib/review-feedback.js'
 
@@ -198,11 +198,14 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
       const excludedAnswers = Array.isArray(job.params.heldout_answers) ? job.params.heldout_answers.map(String) : []
       const excludedQuestions = Array.isArray(job.params.heldout_questions) ? job.params.heldout_questions.map(String) : []
       assertReferenceReplayIsolation(REFERENCE_STYLE_PREFERENCE_REPLAY.map((row) => ({ prompt: row.prompt, chosen: row.answer, rejected: row.rejected })), excludedAnswers, excludedQuestions)
-      for (const replay of REFERENCE_STYLE_PREFERENCE_REPLAY) {
-        rows.push({ role: 'assistant', content: replay.answer, prompt: `user: ${replay.prompt}`, label: true, bucket: 'strong', weight: 1, provenance: { session_id: 'reference-style-preference-replay' }, created_at: '1970-01-01T00:00:00Z' })
-        rows.push({ role: 'assistant', content: replay.rejected, prompt: `user: ${replay.prompt}`, label: false, bucket: 'strong', weight: 1, provenance: { session_id: 'reference-style-preference-replay' }, created_at: '1970-01-01T00:00:00Z' })
+      const replayWeight = Math.max(1, Math.min(10, Math.floor(Number(job.params?.replay_weight ?? 1)) || 1))
+      const emitted = referenceStylePreferenceReplayRows(replayWeight)
+      for (const { row: replay, label } of emitted) {
+        rows.push({ role: 'assistant', content: label ? replay.answer : replay.rejected, prompt: `user: ${replay.prompt}`, label, bucket: 'strong', weight: 1, provenance: { session_id: 'reference-style-preference-replay' }, created_at: '1970-01-01T00:00:00Z' })
       }
-      ;(this as any).lastReferencePreferenceReplayRows = REFERENCE_STYLE_PREFERENCE_REPLAY.length
+      ;(this as any).lastReferencePreferenceReplayRows = emitted.length
+      ;(this as any).lastReferencePreferenceReplayPairs = REFERENCE_STYLE_PREFERENCE_REPLAY.length
+      ;(this as any).lastReferencePreferenceReplayWeight = replayWeight
     }
     const ratings = relevant.map((record) => (record as { rating?: unknown }).rating).filter((rating): rating is number => typeof rating === 'number')
     const eligibility = evaluateCorpusEligibility({
@@ -224,7 +227,7 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
 
   async buildWithMetadata(input: StrategyInput) {
     const rows = await this.build(input)
-    return { rows, metadata: { data_quality: { corpus_eligibility: (this as any).lastCorpusEligibility ?? null, reference_style_preference_replay_rows: (this as any).lastReferencePreferenceReplayRows ?? 0 } } }
+    return { rows, metadata: { data_quality: { corpus_eligibility: (this as any).lastCorpusEligibility ?? null, reference_style_preference_replay_rows: (this as any).lastReferencePreferenceReplayRows ?? 0, reference_style_preference_replay_pairs: (this as any).lastReferencePreferenceReplayPairs ?? 0, reference_style_preference_replay_weight: (this as any).lastReferencePreferenceReplayWeight ?? 1 } } }
   }
 }
 

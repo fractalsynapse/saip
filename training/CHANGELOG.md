@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Added
+- **Replay weight (#600).** `replay_weight`; emitted-row metadata.
 ### Changed
 - **Observed rejections (#600).** Preference replay rejects the run-37 generic outputs; tests assert rejected < chosen.
 ### Added

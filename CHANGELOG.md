@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- **Preference replay weight (#600).** `replay_weight` (default 1, 1–10) repeats chosen/rejected pairs; `data_quality` records emitted rows, pairs and weight.
 ### Changed
 - **Observed-rejection preference replay (#600).** Preference replay now uses the generic outputs observed in run 37 as explicit rejected completions for the regressing Profile Gate/Optuna/graph-envelope/bounded-validation prompts; tests prove rejected scores below chosen.
 ### Added

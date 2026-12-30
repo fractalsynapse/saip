@@ -84,3 +84,16 @@ export function assertReferenceReplayIsolation(
     }
   }
 }
+
+/** Expand the preference pairs; the chosen/rejected pair is emitted `weight` times each. */
+export function referenceStylePreferenceReplayRows(weight = 1): Array<{ row: BehaviorPreferenceReplay; label: boolean }> {
+  const repeat = Math.max(1, Math.min(10, Math.floor(Number.isFinite(Number(weight)) ? Number(weight) : 1)))
+  const rows: Array<{ row: BehaviorPreferenceReplay; label: boolean }> = []
+  for (let i = 0; i < repeat; i++) {
+    for (const row of REFERENCE_STYLE_PREFERENCE_REPLAY) {
+      rows.push({ row, label: true })
+      rows.push({ row, label: false })
+    }
+  }
+  return rows
+}
