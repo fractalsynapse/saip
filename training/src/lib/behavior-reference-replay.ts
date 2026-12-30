@@ -45,3 +45,32 @@ export const BEHAVIOR_REFERENCE_REPLAY: BehaviorReferenceReplay[] = [
     answer: 'Retention probes compare baseline and candidate scores on held-out probes to bound forgetting.',
   },
 ]
+
+export interface BehaviorPreferenceReplay extends BehaviorReferenceReplay {
+  rejected: string
+}
+
+/** The rejected side is a generic tutorial answer, so KTO learns the claim style as the preference. */
+export const REFERENCE_STYLE_PREFERENCE_REPLAY: BehaviorPreferenceReplay[] = BEHAVIOR_REFERENCE_REPLAY.map((row) => ({
+  ...row,
+  rejected: 'This is a broad topic with several considerations; in general, you should review the relevant context carefully and explain the concepts step by step.',
+}))
+
+function normalizeScopeText(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+}
+
+/** Held-out guard: refuse replay rows that reproduce any excluded question or answer text. */
+export function assertReferenceReplayIsolation(
+  rows: Array<{ prompt: string; chosen: string; rejected: string }>,
+  excludedAnswers: string[] = [],
+  excludedQuestions: string[] = [],
+): void {
+  const excludes = [...excludedAnswers, ...excludedQuestions].map((value) => normalizeScopeText(String(value))).filter((value) => value.length >= 2)
+  for (const row of rows) {
+    const haystack = normalizeScopeText(`${row.prompt} ${row.chosen} ${row.rejected}`)
+    for (const excluded of excludes) {
+      if (haystack.includes(excluded)) throw new Error(`reference_style_preference_replay: held-out leakage detected for "${excluded.slice(0, 60)}"`)
+    }
+  }
+}

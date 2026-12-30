@@ -30,6 +30,7 @@ import { Service } from 'cordis'
 import { resolveScopes, type LearningJobRecord, type StorageProvider } from '@saip/shared'
 import type { FeedbackRecord } from '@saip/shared'
 import { correctionStreakTracker, readConversation, sessionsWithVerdicts, readJson, sessionId, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
+import { assertReferenceReplayIsolation, REFERENCE_STYLE_PREFERENCE_REPLAY } from '../lib/behavior-reference-replay.js'
 import { evaluateCorpusEligibility } from '../lib/phase5-training.js'
 import { isHumanVerdict, isLegacySelfRating, isReactionReview, latestReview, matchesMessage, pickVerdict, reviewMetadata } from '../lib/review-feedback.js'
 
@@ -193,6 +194,16 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
     if (includeImproved && improvedEmitted === 0) {
       this.notes.push(`${this.name}: include_improved_response was enabled but no reviewer-supplied improved completion was emitted`)
     }
+    if (job.params?.reference_style_preference_replay === true) {
+      const excludedAnswers = Array.isArray(job.params.heldout_answers) ? job.params.heldout_answers.map(String) : []
+      const excludedQuestions = Array.isArray(job.params.heldout_questions) ? job.params.heldout_questions.map(String) : []
+      assertReferenceReplayIsolation(REFERENCE_STYLE_PREFERENCE_REPLAY.map((row) => ({ prompt: row.prompt, chosen: row.answer, rejected: row.rejected })), excludedAnswers, excludedQuestions)
+      for (const replay of REFERENCE_STYLE_PREFERENCE_REPLAY) {
+        rows.push({ role: 'assistant', content: replay.answer, prompt: `user: ${replay.prompt}`, label: true, bucket: 'strong', weight: 1, provenance: { session_id: 'reference-style-preference-replay' }, created_at: '1970-01-01T00:00:00Z' })
+        rows.push({ role: 'assistant', content: replay.rejected, prompt: `user: ${replay.prompt}`, label: false, bucket: 'strong', weight: 1, provenance: { session_id: 'reference-style-preference-replay' }, created_at: '1970-01-01T00:00:00Z' })
+      }
+      ;(this as any).lastReferencePreferenceReplayRows = REFERENCE_STYLE_PREFERENCE_REPLAY.length
+    }
     const ratings = relevant.map((record) => (record as { rating?: unknown }).rating).filter((rating): rating is number => typeof rating === 'number')
     const eligibility = evaluateCorpusEligibility({
       kind: 'preference', rows: rows.length, sessions: sessionKeys.length, feedbackRecords: relevant.length,
@@ -213,7 +224,7 @@ export class WeightedKtoService extends Service implements TrainingStrategyPlugi
 
   async buildWithMetadata(input: StrategyInput) {
     const rows = await this.build(input)
-    return { rows, metadata: { data_quality: { corpus_eligibility: (this as any).lastCorpusEligibility ?? null } } }
+    return { rows, metadata: { data_quality: { corpus_eligibility: (this as any).lastCorpusEligibility ?? null, reference_style_preference_replay_rows: (this as any).lastReferencePreferenceReplayRows ?? 0 } } }
   }
 }
 
