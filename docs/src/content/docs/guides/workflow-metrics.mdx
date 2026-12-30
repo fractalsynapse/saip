@@ -342,7 +342,7 @@ The knowledge strategy accepts `training_format: clean_cloze` (or `clean_text` p
 Clean mode strips the graph envelope and doclang/XML tags, training on plain-text chunk bodies that
 match QA prompt text. Cloze mode deterministically adds short-answer fill-in-the-blank rows from the
 selected focus chunks using the benchmark's candidate extractor and prompt form. Any sentence or
-candidate containing a held-out retention answer/statement is skipped, `evaluation_collections` are
+candidate containing a held-out retention answer/statement is skipped (short answers such as `WL` or `POL` use term-boundary matching, not substring matching), `evaluation_collections` are
 removed before ingestion, and `data_quality` records `cloze_count`, `clean_text_fraction`,
 `clean_text_row_fraction`, the skips, and `heldout_answer_leakage: 0` with
 `heldout_answer_assertion: no_heldout_answer_in_generated_cloze_rows`. The assertion covers the

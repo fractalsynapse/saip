@@ -60,12 +60,16 @@ function normal(value: string): string {
   return String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
 }
 
+function answerPattern(answer: string): RegExp {
+  const escaped = normal(answer).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // Short technical answers (WL, POL, 900 s) must match as terms, not as substrings of unrelated
+  // words like "flow" or "policy".
+  return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'i')
+}
+
 function excludesAnswer(text: string, excludedAnswers: string[]): boolean {
   const normalized = normal(text)
-  return excludedAnswers.some((answer) => {
-    const needle = normal(answer)
-    return needle.length >= 2 && normalized.includes(needle)
-  })
+  return excludedAnswers.some((answer) => normal(answer).length >= 2 && answerPattern(answer).test(normalized))
 }
 
 function excludesQuestion(text: string, excludedQuestions: string[]): boolean {
@@ -129,7 +133,7 @@ export function generateClozeExamples(input: ClozeGenerationInput): ClozeGenerat
 /** Assert generated cloze rows contain no held-out answer string; returns 0 or throws. */
 export function assertNoHeldoutAnswerLeakage(rows: string[], excludedAnswers: string[]): number {
   const needles = excludedAnswers.map((answer) => normal(answer)).filter((answer) => answer.length >= 2)
-  const leaked = rows.filter((row) => needles.some((needle) => normal(row).includes(needle)))
+  const leaked = rows.filter((row) => excludesAnswer(row, excludedAnswers))
   if (leaked.length > 0) {
     throw new Error(`heldout_answer_leakage: ${leaked.length} generated cloze row(s) contain a held-out retention QA answer`)
   }
