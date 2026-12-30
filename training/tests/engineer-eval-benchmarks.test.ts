@@ -5,6 +5,7 @@ import {
   createKnowledgeEvalProvider,
   createPreferenceEvalProvider,
   gradedResponseScore,
+  pairwisePreferenceScore,
 } from '../src/lib/engineer-eval-benchmarks.js'
 
 const knowledgeCollections: CollectionDefinition[] = [
@@ -209,6 +210,33 @@ describe('engineer held-out benchmark providers', () => {
     expect(partialScore).not.toBe(gradedResponseScore(partialAlt, reference))
     expect(fabricatedScore).toBeLessThan(completeScore)
     expect(fabricatedScore).toBeLessThan(1)
+  })
+
+  it('excludes success:false behavior reviews and scores preference pairwise', async () => {
+    const storage = await evalStorage()
+    await storage.put('feedback/f-success-false.json', JSON.stringify({
+      id: 'f-success-false', session_id: 's2', message_index: 1, source: 'model-review', review_kind: 'success',
+      success: false, improved_response: 'Bad reference should not be a gold target.', created_at: '2026-01-01T00:00:00Z',
+    }))
+    const requests: unknown[] = []
+    const provider = createBehaviorEvalProvider({
+      storage, collections: evalCollections, inferenceUrl: 'http://gateway.invalid',
+      fetchImpl: (async (_url: string, init?: RequestInit) => { requests.push(JSON.parse(String(init?.body))); return reply('I fixed the import and ran the tests.') }) as typeof fetch,
+    })
+    const sample = await provider.run({ adapter: 'engineer-behavior', version: 2 }, {
+      sessions_collection: 'engineer-sessions-eval', feedback_collection: 'engineer-feedback-eval', sampleSize: 5,
+    })
+    expect(requests).toHaveLength(1)
+    expect(sample.tests?.map((test) => test.id)).toEqual(['f-success-s1'])
+    const chosen = 'Use the recorded study, not the advisor current study.'
+    const rejected = 'Use the advisor current study for every tell.'
+    expect(pairwisePreferenceScore(chosen, chosen, rejected)).toBe(1)
+    expect(pairwisePreferenceScore(rejected, chosen, rejected)).toBe(0)
+    const partial = 'Use the recorded study for the tell.'
+    const partialScore = pairwisePreferenceScore(partial, chosen, rejected)
+    expect(partialScore).toBeGreaterThan(0)
+    expect(partialScore).toBeLessThan(1)
+    expect(partialScore).not.toBe(pairwisePreferenceScore('Use the recorded study.', chosen, rejected))
   })
 
 })

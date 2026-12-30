@@ -32,6 +32,7 @@ interface EvalSample {
   sessionId: string
   messages: Array<{ role: string; content: string }>
   reference: string
+  rejected?: string
   weight: number
 }
 
@@ -96,6 +97,25 @@ export function gradeResponse(output: string, reference: string): GradedResponse
 
 export function gradedResponseScore(output: string, reference: string): number {
   return gradeResponse(output, reference).score
+}
+
+/** Pairwise preference score: relative graded match to chosen vs rejected response (0..1). */
+export function pairwisePreferenceScore(output: string, chosen: string, rejected?: string): number {
+  const text = TokenNormalizer(output)
+  const chosenText = TokenNormalizer(chosen)
+  const rejectedText = rejected ? TokenNormalizer(rejected) : ''
+  if (chosenText && text === chosenText) return 1
+  if (rejectedText && text === rejectedText) return 0
+  const chosenScore = gradeResponse(output, chosen).score
+  if (!rejected || !rejected.trim()) return chosenScore
+  const rejectedScore = gradeResponse(output, rejected).score
+  const total = chosenScore + rejectedScore
+  if (total <= 1e-9) return 0
+  return Math.max(0, Math.min(1, chosenScore / total))
+}
+
+function TokenNormalizer(value: string): string {
+  return String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim()
 }
 
 function sampleEvenly<T>(items: T[], size: number): T[] {
@@ -349,7 +369,8 @@ export function createBehaviorEvalProvider(deps: EngineerEvalDeps): BenchmarkPro
     name: 'behavior-eval',
     async run(target, params) {
       const samples = await collectSamples(deps, params, 'behavior-eval', (record, messages, index) => {
-        if (record.review_kind !== 'success') return undefined
+        // Only successful reviews are valid behaviour references; labelled failures are not gold targets.
+        if (record.review_kind !== 'success' || record.success !== true) return undefined
         const reference = typeof record.improved_response === 'string' && record.improved_response.trim()
           ? record.improved_response
           : messages[index].content
@@ -392,11 +413,13 @@ export function createPreferenceEvalProvider(deps: EngineerEvalDeps): BenchmarkP
         const improved = typeof record.improved_response === 'string' && record.improved_response.trim()
           ? record.improved_response
           : undefined
-        // A positive rating says the original answer is preferred; a negative rating needs the review's
-        // improved completion (otherwise there is no preferred target to agree with).
-        const reference = improved ?? (record.rating > 0 ? messages[index].content : '')
-        if (!reference.trim()) return undefined
-        return { reference, weight: Math.min(5, Math.abs(record.rating)) / 5 }
+        const original = messages[index].content
+        // Pairwise preference: positive rating prefers the original answer; negative rating prefers the
+        // review's improved completion and requires it. The opposite response is the rejected target.
+        const chosen = record.rating > 0 ? original : improved
+        const rejected = record.rating > 0 ? improved : original
+        if (!chosen || !chosen.trim()) return undefined
+        return { reference: chosen, ...(rejected && rejected.trim() ? { rejected: rejected.trim() } : {}), weight: Math.min(5, Math.abs(record.rating)) / 5 }
       })
       const selected = sampleEvenly(samples, Number(params.sample_size ?? params.sampleSize ?? 20))
       const minSamples = Number(params.min_samples ?? params.minSamples ?? 0)
@@ -409,12 +432,13 @@ export function createPreferenceEvalProvider(deps: EngineerEvalDeps): BenchmarkP
       for (const sample of selected) {
         const output = await generate(deps, target, sample, params)
         const grade = gradeResponse(output, sample.reference)
-        weighted += grade.score * sample.weight
+        const score = sample.rejected === undefined ? grade.score : pairwisePreferenceScore(output, sample.reference, sample.rejected)
+        weighted += score * sample.weight
         totalWeight += sample.weight
         tests.push({
-          id: sample.id, score: grade.score, session_id: sample.sessionId, weight: sample.weight, overlap: grade.overlap,
-          model_output: output, reference: sample.reference, reference_coverage: grade.reference_coverage,
-          readability: grade.readability, fabrication_penalty: grade.fabrication_penalty,
+          id: sample.id, score, session_id: sample.sessionId, weight: sample.weight, overlap: grade.overlap,
+          model_output: output, reference: sample.reference, ...(sample.rejected !== undefined ? { rejected_reference: sample.rejected } : {}),
+          reference_coverage: grade.reference_coverage, readability: grade.readability, fabrication_penalty: grade.fabrication_penalty,
         })
       }
       const mean = totalWeight > 0 ? weighted / totalWeight : 0

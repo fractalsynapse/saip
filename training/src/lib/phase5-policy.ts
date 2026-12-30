@@ -72,6 +72,106 @@ export function pairedProfileGate(args: {
   return { decision: 'deferred', delta, ci, reason: `paired CI lower bound ${ci.low.toFixed(4)} did not clear margin ${args.margin}` }
 }
 
+
+export interface PairedLegGroup {
+  strategy: string
+  weight: number
+  candidateSamples: number[]
+  incumbentSamples: number[]
+  sampleWeights?: number[]
+}
+
+export interface PairedLegProfileGateResult {
+  decision: 'committed' | 'deferred' | 'unmeasured'
+  delta: number
+  ci: BootstrapCi
+  margin: number
+  legs: Array<{ strategy: string; delta: number; candidate: number; incumbent: number; samples: number }>
+  reason?: string
+}
+
+function weightedMean(values: number[], weights?: number[]): number {
+  if (!values.length) return 0
+  if (!weights || weights.length !== values.length) return values.reduce((sum, value) => sum + value, 0) / values.length
+  let totalWeight = 0
+  let total = 0
+  for (let i = 0; i < values.length; i++) {
+    const w = Number.isFinite(weights[i]) && weights[i] > 0 ? weights[i] : 1
+    total += values[i] * w
+    totalWeight += w
+  }
+  return totalWeight > 0 ? total / totalWeight : 0
+}
+
+/**
+ * Per-test paired profile gate (#600): resample paired tests within each leg, fold each replicate by
+ * the profile leg weights, and promote only when the paired 95% CI lower bound clears the configured
+ * margin (default 0: a confidence-based decision, not an arbitrary point margin). Sample weights
+ * preserve knowledge track weights and preference rating weights so bootstrap leg scores match the
+ * reported leg scores.
+ */
+export function pairedProfileGateByLegs(args: {
+  legs: PairedLegGroup[]
+  minimumSamples?: number
+  margin?: number
+  seed?: string
+  iterations?: number
+}): PairedLegProfileGateResult {
+  const minimum = Math.max(1, args.minimumSamples ?? 5)
+  const margin = Number.isFinite(args.margin) ? Number(args.margin) : 0
+  const seeded = args.seed ?? 'paired-legs'
+  const iterations = Math.max(50, args.iterations ?? 1000)
+  const legs: Array<{ strategy: string; delta: number; candidate: number; incumbent: number; samples: number }> = []
+  const groups = args.legs.map((leg) => {
+    const n = Math.min(leg.candidateSamples.length, leg.incumbentSamples.length)
+    const candidate = leg.candidateSamples.slice(0, n)
+    const incumbent = leg.incumbentSamples.slice(0, n)
+    const weights = leg.sampleWeights?.slice(0, n)
+    const candMean = weightedMean(candidate, weights)
+    const incMean = weightedMean(incumbent, weights)
+    legs.push({ strategy: leg.strategy, delta: candMean - incMean, candidate: candMean, incumbent: incMean, samples: n })
+    return { ...leg, candidate, incumbent, n, weights, candMean, incMean }
+  })
+  for (const leg of groups) {
+    const gate = minimumSampleGate(leg.candidate, minimum)
+    if (!gate.ok) {
+      return { decision: 'unmeasured', delta: 0, ci: { low: 0, high: 0, mean: 0, samples: leg.n, iterations }, margin, legs, reason: `${gate.reason} (${leg.strategy})` }
+    }
+  }
+  const totalWeight = groups.reduce((sum, leg) => sum + (Number.isFinite(leg.weight) ? leg.weight : 0), 0)
+  const seedBase = deterministicSeed(seeded)
+  const rng = mulberry32(seedBase)
+  const deltas: number[] = []
+  for (let i = 0; i < iterations; i++) {
+    let candidateAggregate = 0
+    let incumbentAggregate = 0
+    for (const leg of groups) {
+      const cand: number[] = []
+      const inc: number[] = []
+      const weights: number[] = []
+      for (let j = 0; j < leg.n; j++) {
+        const index = Math.floor(rng() * leg.n)
+        cand.push(leg.candidate[index]!)
+        inc.push(leg.incumbent[index]!)
+        if (leg.weights) weights.push(leg.weights[index]!)
+      }
+      candidateAggregate += leg.weight * weightedMean(cand, leg.weights ? weights : undefined)
+      incumbentAggregate += leg.weight * weightedMean(inc, leg.weights ? weights : undefined)
+    }
+    deltas.push(totalWeight > 0 ? (candidateAggregate - incumbentAggregate) / totalWeight : 0)
+  }
+  deltas.sort((a, b) => a - b)
+  const mean = deltas.reduce((sum, value) => sum + value, 0) / deltas.length
+  const low = deltas[Math.floor(0.025 * (deltas.length - 1))]!
+  const high = deltas[Math.floor(0.975 * (deltas.length - 1))]!
+  const baseCandidate = groups.reduce((sum, leg) => sum + leg.weight * leg.candMean, 0) / (totalWeight || 1)
+  const baseIncumbent = groups.reduce((sum, leg) => sum + leg.weight * leg.incMean, 0) / (totalWeight || 1)
+  const delta = baseCandidate - baseIncumbent
+  const ci: BootstrapCi = { low, high, mean, samples: groups.reduce((sum, leg) => sum + leg.n, 0), iterations }
+  if (low > margin) return { decision: 'committed', delta, ci, margin, legs }
+  return { decision: 'deferred', delta, ci, margin, legs, reason: `paired 95% CI lower bound ${low.toFixed(4)} did not clear margin ${margin}` }
+}
+
 /** Stale-leg guard: a candidate may not be scored against a leg already invalidated by newer inputs. */
 export function staleLegReasons(args: {
   legs: Array<{ adapter: string; action?: string; input_fingerprint?: string; current_fingerprint?: string }>

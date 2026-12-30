@@ -26,7 +26,7 @@
  *    Review #9's failure; a composite without a composition record is `never_compiled` forever.
  */
 import { Service } from 'cordis'
-import { pairedProfileGate } from '../lib/phase5-policy.js'
+import { pairedProfileGate, pairedProfileGateByLegs } from '../lib/phase5-policy.js'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -103,6 +103,8 @@ export interface ProfileGateDecision {
   weights?: Record<string, number>
   /** Candidate-versus-incumbent per-test rows (leg, suite, provider, test id, scores, delta). */
   perTest?: Array<{ leg: string; suite: string; provider: string; test_id: string; candidate: number | null; incumbent: number | null; delta: number | null; candidate_output?: string | null; incumbent_output?: string | null; reference?: string | null; identical_output?: boolean }>
+  /** Paired per-test bootstrap evidence for the profile gate (#600). */
+  paired?: { delta: number; ci: { low: number; high: number; mean: number; samples: number; iterations: number }; margin: number; legs?: Array<{ strategy: string; delta: number; candidate: number; incumbent: number; samples: number }> }
   candidate: {
     version: number
     aggregate?: number
@@ -528,7 +530,7 @@ export class CompositeMergeService extends Service {
   ): Promise<MergeResult & { decision: ProfileGateDecision }> {
     return this.serialize(async () => {
       const staged = await this.stageMerge(plan)
-      const margin = gate.margin ?? 0.01
+      const margin = gate.margin ?? 0
       const raw = await this.cfg.storage.get('adapters/_index.json')
       let incumbent: number | null = null
       if (raw) {
@@ -585,29 +587,55 @@ export class CompositeMergeService extends Service {
             weights: evaluated.incumbent.weights,
             legs: evaluated.incumbent.legs,
           }
-          // #581 Phase 5: when both sides have enough per-sample leg results, require the paired
-          // bootstrap lower bound to clear the margin; low-sample/one-shot runs keep the historical
-          // aggregate rule so first-version and sparse-suites tests remain measurable.
+          // #596/#600: prefer per-test paired evidence. Resample tests within each leg, preserving
+          // track/rating sample weights, and promote only when the paired 95% CI lower bound clears
+          // the configured margin (default 0 = confidence-based, no fixed 0.02 point margin).
+          const pairedLegs = evaluated.candidate.legs.map((leg) => {
+            const incLeg = evaluated.incumbent!.legs.find((item) => item.strategy === leg.strategy)
+            const candidateSamples: number[] = []
+            const incumbentSamples: number[] = []
+            const sampleWeights: number[] = []
+            for (const bench of leg.perBenchmark ?? []) {
+              const incBench = incLeg?.perBenchmark?.find((item) => item.provider === bench.provider)
+              for (const test of bench.tests ?? []) {
+                const other = incBench?.tests?.find((item) => item.id === test.id)
+                if (!other || typeof test.score !== 'number' || typeof other.score !== 'number') continue
+                candidateSamples.push(test.score)
+                incumbentSamples.push(other.score)
+                sampleWeights.push(typeof test.weight === 'number' && test.weight > 0 ? test.weight : 1)
+              }
+            }
+            return { strategy: leg.strategy, weight: leg.weight, candidateSamples, incumbentSamples, sampleWeights }
+          })
+          const paired = pairedLegs.length > 0 && pairedLegs.every((leg) => leg.candidateSamples.length > 0)
+            ? pairedProfileGateByLegs({
+                legs: pairedLegs, minimumSamples: 5, margin,
+                seed: `${plan.name}:${staged.version}:${incumbent}`,
+              })
+            : null
           const candidateSamples = evaluated.candidate.legs.flatMap((leg) => leg.perBenchmark.flatMap((bench) => bench.samples))
           const incumbentSamples = evaluated.incumbent.legs.flatMap((leg) => leg.perBenchmark.flatMap((bench) => bench.samples))
-          const paired = candidateSamples.length >= 4 && incumbentSamples.length >= 4
+          const fallbackPaired = !paired && candidateSamples.length >= 4 && incumbentSamples.length >= 4
             ? pairedProfileGate({
                 candidateSamples, incumbentSamples, margin, minimumSamples: 2,
                 seed: `${plan.name}:${staged.version}:${incumbent}`,
               })
             : null
-          const beats = paired ? paired.decision === 'committed' : candidate.aggregate > existing.aggregate + margin
+          const activeGate = paired ?? fallbackPaired
+          const beats = activeGate ? activeGate.decision === 'committed' : candidate.aggregate > existing.aggregate + margin
+          const action = activeGate?.decision === 'unmeasured' ? 'unmeasured' : beats ? 'committed' : 'deferred'
           decision = {
-            decision: beats ? 'committed' : 'deferred',
+            decision: action,
             adapter: plan.name,
             version: staged.version,
             at,
-            margin,
-            rule,
+            margin: paired ? paired.margin : margin,
+            rule: paired ? 'paired 95% CI lower bound > margin' : rule,
             weights: candidate.weights,
             candidate,
             incumbent: existing,
-            ...(beats ? {} : { reason: paired?.reason ?? 'candidate aggregate did not clear incumbent + margin' }),
+            ...(paired ? { paired: { delta: paired.delta, ci: paired.ci, margin: paired.margin, legs: paired.legs } } : {}),
+            ...(action === 'committed' ? {} : { reason: activeGate?.reason ?? 'candidate aggregate did not clear incumbent + margin' }),
           }
           const perTest = perTestComparison(candidate, existing)
           decision.perTest = perTest

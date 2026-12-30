@@ -7,7 +7,7 @@ import {
   buildAbstentionTarget, buildGroundedPrompt, isAbstention,
 } from '../src/lib/benchmark-tracks.js'
 import {
-  bootstrapMeanCi, budgetTextRow, minimumSampleGate, pairedProfileGate, staleLegReasons,
+  bootstrapMeanCi, budgetTextRow, minimumSampleGate, pairedProfileGate, pairedProfileGateByLegs, staleLegReasons,
 } from '../src/lib/phase5-policy.js'
 
 describe('Phase 5 benchmark tracks (#581)', () => {
@@ -107,7 +107,8 @@ describe('Phase 5 bounded engineer gate budget (#581)', () => {
     const suites = (engineer as any).suites as Array<{ id: string; repeats?: number; benchmarks: Array<{ provider: string; params: Record<string, unknown> }> }>
     const knowledge = suites.find((s) => s.id === 'engineer-knowledge-suite')!
     expect(knowledge.repeats).toBe(1)
-    expect(knowledge.benchmarks[0].params).toMatchObject({ sampleSize: 10, max_tokens: 256, min_samples: 5 })
+    expect(knowledge.benchmarks[0]).toMatchObject({ provider: 'knowledge-qa-eval', params: { sampleSize: 10, max_tokens: 128, min_samples: 5 } })
+    expect((engineer as any).profiles.find((profile: any) => profile.name === 'engineer').promotion.margin).toBeUndefined()
     expect(knowledge.benchmarks[0].params.tracks).toEqual(['holdout', 'grounded', 'abstention'])
     for (const id of ['engineer-behavior-suite', 'engineer-preference-suite']) {
       const suite = suites.find((s) => s.id === id)!
@@ -117,4 +118,29 @@ describe('Phase 5 bounded engineer gate budget (#581)', () => {
     // worst-case knowledge requests: 3 tracks * 10 samples * 1 repeat
     expect(3 * 10 * 1).toBeLessThanOrEqual(30)
   })
+
+  it('per-test paired profile gate commits only when the paired CI lower bound clears the margin', () => {
+    const legs = [
+      { strategy: 'a', weight: 0.4, candidateSamples: [0.8, 0.8, 0.8, 0.8, 0.8], incumbentSamples: [0.5, 0.5, 0.5, 0.5, 0.5], sampleWeights: [1, 1, 1, 1, 1] },
+      { strategy: 'b', weight: 0.6, candidateSamples: [0.7, 0.7, 0.7, 0.7, 0.7], incumbentSamples: [0.6, 0.6, 0.6, 0.6, 0.6], sampleWeights: [1, 1, 1, 1, 1] },
+    ]
+    const committed = pairedProfileGateByLegs({ legs, minimumSamples: 5, seed: 'fixed' })
+    expect(committed.decision).toBe('committed')
+    expect(committed.delta).toBeCloseTo(0.4 * 0.3 + 0.6 * 0.1, 6)
+    expect(committed.ci.low).toBeGreaterThan(0)
+    expect(committed.legs.find((leg) => leg.strategy === 'a')?.delta).toBeCloseTo(0.3, 6)
+    expect(pairedProfileGateByLegs({ legs, minimumSamples: 5, margin: 0.3, seed: 'fixed' }).decision).toBe('deferred')
+    const noisy = pairedProfileGateByLegs({
+      legs: [{ strategy: 'a', weight: 1, candidateSamples: [0.52, 0.48, 0.51, 0.49, 0.50], incumbentSamples: [0.50, 0.50, 0.50, 0.50, 0.50] }],
+      minimumSamples: 5, seed: 'fixed',
+    })
+    expect(noisy.decision).toBe('deferred')
+    expect(noisy.ci.low).toBeLessThan(0)
+    const insufficient = pairedProfileGateByLegs({
+      legs: [{ strategy: 'a', weight: 1, candidateSamples: [0.8, 0.8], incumbentSamples: [0.5, 0.5] }],
+      minimumSamples: 5, seed: 'fixed',
+    })
+    expect(insufficient.decision).toBe('unmeasured')
+  })
+
 })
