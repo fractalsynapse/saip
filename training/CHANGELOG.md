@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Changed
+- **Observed rejections (#600).** Preference replay rejects the run-37 generic outputs; tests assert rejected < chosen.
 ### Added
 - **Preference replay (#600).** `reference_style_preference_replay` KTO pairs + guard.
 ### Added

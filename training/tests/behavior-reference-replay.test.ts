@@ -31,4 +31,18 @@ describe('reference-style behavior replay (#600)', () => {
     expect(() => assertReferenceReplayIsolation([{ prompt: 'profile gate', chosen: 'The gate commits only when the paired confidence lower bound exceeds the margin', rejected: 'x' }], ['The gate commits only when the paired confidence lower bound exceeds the margin'], [])).toThrow(/held-out leakage/)
   })
 
+
+  it('scores each observed rejected completion below its chosen claim for the three regressing question types', () => {
+    const cases: Array<[string, string]> = [
+      ['What does the Profile Gate do in SAIP?', "The gate commits only when the paired confidence lower bound exceeds the margin; otherwise the incumbent keeps serving and the candidate stays staged."],
+      ['Which Optuna study should a leg tell when recording a trial?', "The leg manifest records the study and trial that produced the adapter; telling that study closes the right trial even when the advisor is stratified."],
+      ['How should a graph envelope header be budgeted?', "Compact graph headers preserve snapshot provenance while bounding envelope characters so the body remains within the sequence budget."],
+      ['Why use a bounded validation split for LoRA retention?', "Retention probes are typically scored by comparing the observed retention rate of users who completed the probe against a baseline expectation or a target threshold. Common metrics include:\n\n1. **Absolute Difference**: Subtracting the expected retention rate from the observed rate.\n2. **Lift**: Calculating how much higher the observed retention is compared to a control group or historical average.\n3. **Pass/Fail**: A binary score where the probe passes if observed retention exceeds a predefined minimum threshold.\n\nThe specific metric depends on your business goals; for example, you might prioritize absolute accuracy in high-stakes scenarios or relative improvement (lift) in growth-focused contexts."],
+    ]
+    for (const [prompt, reference] of cases) {
+      const row = REFERENCE_STYLE_PREFERENCE_REPLAY.find((candidate) => candidate.prompt === prompt)!
+      expect(gradeResponse(row.answer, reference).score).toBeGreaterThan(gradeResponse(row.rejected, reference).score)
+    }
+  })
+
 })

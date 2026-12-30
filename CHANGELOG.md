@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Changed
+- **Observed-rejection preference replay (#600).** Preference replay now uses the generic outputs observed in run 37 as explicit rejected completions for the regressing Profile Gate/Optuna/graph-envelope/bounded-validation prompts; tests prove rejected scores below chosen.
 ### Added
 - **Reference-style preference replay (#600).** `reference_style_preference_replay` adds claim-vs-tutorial KTO pairs with a held-out exclusion guard and replay count metadata.
 ### Added
