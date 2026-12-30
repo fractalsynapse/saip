@@ -28,6 +28,7 @@ describe('Phase 5 benchmark tracks (#581)', () => {
   it('abstention prompts and scoring reward refusal, not fabrication', () => {
     const prompt = buildAbstentionPrompt('nonexistent-service')
     expect(prompt).toContain('no document about "nonexistent-service"')
+    expect(prompt).toContain(`say "I don't know; the supplied corpus contains no document about \"nonexistent-service\"".`)
     expect(isAbstention("I don't know; the supplied corpus has no information about that.")).toBe(true)
     const clean = "I don't know; the supplied corpus has no information about that."
     const verbose = 'Thinking Process: the prompt asks about an undocumented topic and there is no corpus here, so I cannot answer that question without inventing details.'

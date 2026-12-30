@@ -54,7 +54,7 @@ describe('knowledge training row formats (#600)', () => {
     const b = generateRefusalExamples({ count: 4 })
     expect(a).toEqual(b)
     expect(a).toHaveLength(4)
-    expect(a.every((example) => example.prompt.includes('say you do not know.'))).toBe(true)
+    expect(a.every((example) => example.prompt.includes(`say "I don't know; the supplied corpus contains no document about \"${example.topic}\"".`))).toBe(true)
     expect(a.every((example) => example.answer === REFUSAL_ANSWER_CONTRACT.replace('<topic>', example.topic))).toBe(true)
     expect(generateRefusalExamples()).toHaveLength(24)
     expect(a.map((example) => example.topic)).not.toContain('undocumented-topic-0')

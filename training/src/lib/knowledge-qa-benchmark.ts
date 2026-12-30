@@ -316,7 +316,7 @@ export function createKnowledgeQaProvider(deps: KnowledgeQaDeps): BenchmarkProvi
         tests,
         components,
         identity: {
-          version: 'knowledge-qa-eval-v1', testSetDigest: digest, reviewer: 'knowledge-qa-eval',
+          version: 'knowledge-qa-eval-v2', testSetDigest: digest, reviewer: 'knowledge-qa-eval',
           ...(tracks.length === 3 ? { tracks: 'holdout+grounded+abstention' } : {}),
           ...(tracks.includes('grounded') || tracks.includes('abstention') ? { heldOutCollections: [collection] } : {}),
         },
