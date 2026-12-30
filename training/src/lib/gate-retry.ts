@@ -23,7 +23,7 @@ export interface EngineRetryOptions {
   onRetry?: (attempt: number, error: Error) => void
 }
 
-const TRANSIENT = /benchmark_unreachable|benchmark_empty|fetch failed|ECONNREFUSED|ECONNRESET|connect ETIMEDOUT/i
+const TRANSIENT = /benchmark_unreachable|benchmark_empty|fetch failed|ECONNREFUSED|ECONNRESET|connect ETIMEDOUT|inference failed with (?:502|503|504)/i
 
 export async function withEngineRetry<T>(fn: () => Promise<T>, opts: EngineRetryOptions = {}): Promise<T> {
   const attempts = opts.attempts ?? 8

@@ -313,7 +313,7 @@ preamble. Knowledge retention tasks can pin the training-corpus documents used f
 (`holdout_documents`), and knowledge jobs accept `focus_documents` so a real run trains on the
 selected corpus slice while QA questions stay held out. The engineer profile pins the six
 holdout QA documents used by the retention benchmark. Gate retries now recognize client
-`fetch failed`/connection errors as engine-transient, so a promotion gate keeps retrying while
+`fetch failed`/connection errors and inference 502/503/504 responses as engine-transient, so a promotion gate keeps retrying while
 the serving engine restarts after training.
 
 ### Validation evaluation, checkpoint selection, and per-leg attribution (#600)
