@@ -80,6 +80,26 @@ describe('knowledge_embedding rows (#317)', () => {
     expect(text, 'the python document never reached a record').toContain('resolve_conflict')
   })
 
+
+  it('emits clean text and deterministic cloze rows with held-out exclusion data quality', async () => {
+    const ke = await plugin()
+    const storage = await corpus()
+    const out = await ke.buildWithMetadata({
+      storage,
+      job: job({ params: { clean_text: true, cloze_augment: true, cloze_max_examples: 10, heldout_answers: ['git rebase --abort'], evaluation_collections: ['engineer-knowledge-eval'] } }),
+    })
+    const dq = out.metadata.data_quality as any
+    expect(dq.clean_text).toBe(true)
+    expect(dq.clean_text_fraction).toBeGreaterThan(0)
+    expect(dq.cloze_count).toBeGreaterThan(0)
+    expect(dq.heldout_answer_leakage).toBe(0)
+    expect(dq.heldout_answer_assertion).toBe('no_heldout_answer_in_generated_cloze_rows')
+    expect(out.rows.every((row: any) => !String(row.content).includes('<text>'))).toBe(true)
+    const clozeRows = out.rows.filter((row: any) => String(row.content).startsWith('Fill in the missing term'))
+    expect(clozeRows.length).toBe(dq.cloze_count)
+    expect(clozeRows.every((row: any) => !String(row.content).includes('git rebase --abort'))).toBe(true)
+  })
+
   it('emits the trainer columns only — text, no instruction/output split', async () => {
     const ke = await plugin()
     const rows = await ke.build({ storage: await corpus(), job: job() })

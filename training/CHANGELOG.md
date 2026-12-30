@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Added
+- **Clean/cloze knowledge rows (#600).** `training_format: clean_cloze`, deterministic cloze generator, held-out answer/question/eval-collection exclusion, and `data_quality` records.
 ### Changed
 - **Reuse identical leg targets (#600).** `evaluateProfileLegs` reuses the candidate result for an incumbent leg with the same adapter+version and records `reusedFromCandidate`.
 ### Changed

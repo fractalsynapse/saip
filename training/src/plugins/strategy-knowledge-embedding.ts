@@ -26,6 +26,7 @@
  * answer this question", which is a different claim about the artifact.
  */
 import { budgetTextRow } from '../lib/phase5-policy.js'
+import { assertNoHeldoutAnswerLeakage, generateClozeExamples, stripKnowledgeMarkup } from '../lib/knowledge-training-format.js'
 import { Service } from 'cordis'
 import { resolveScopes, type StorageProvider } from '@saip/shared'
 import { readJson, type StrategyBuildResult, type StrategyInput, type StrategyRow, type TrainingStrategyPlugin } from '../lib/strategy.js'
@@ -118,6 +119,13 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     if (graphTableProjection !== undefined && graphTableProjection !== 'compact' && graphTableProjection !== 'expanded') {
       throw new Error(`${this.name}: graph_table_projection must be compact or expanded (received ${String(graphTableProjection)})`)
     }
+    const trainingFormat = typeof job.params?.training_format === 'string' ? job.params.training_format : undefined
+    const cleanText = job.params?.clean_text === true || trainingFormat === 'clean' || trainingFormat === 'clean_cloze'
+    const clozeAugment = job.params?.cloze_augment === true || trainingFormat === 'clean_cloze'
+    const useGraphHeader = graphContextEnabled && !cleanText
+    const heldoutAnswers = [...new Set((Array.isArray(job.params?.heldout_answers) ? job.params.heldout_answers : Array.isArray(job.params?.cloze_exclude_answers) ? job.params.cloze_exclude_answers : []).map(String).filter((value: string) => value.length > 0))]
+    const heldoutQuestions = [...new Set((Array.isArray(job.params?.heldout_questions) ? job.params.heldout_questions : Array.isArray(job.params?.cloze_exclude_questions) ? job.params.cloze_exclude_questions : []).map(String).filter((value: string) => value.length > 0))]
+    const evaluationCollections = new Set((Array.isArray(job.params?.evaluation_collections) ? job.params.evaluation_collections : []).map(String))
     let loadedGraph: LoadedGraphContext | undefined
     if (graphContextEnabled) {
       loadedGraph = await loadUnifiedGraphContext(storage, {
@@ -212,6 +220,17 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       })
     }
 
+    let excludedEvaluationDocs = 0
+    if (evaluationCollections.size > 0) {
+      for (let i = prepared.length - 1; i >= 0; i--) {
+        const collections = (prepared[i].manifest as unknown as { collections?: unknown })?.collections
+        if (Array.isArray(collections) && collections.some((name) => evaluationCollections.has(String(name)))) {
+          prepared.splice(i, 1)
+          excludedEvaluationDocs++
+        }
+      }
+    }
+
     // #579: warm-started knowledge cycles select new/changed chunks plus a deterministic replay
     // window from the accepted parent's cursor. The proposal is carried in metadata -> dataset
     // manifest -> job record, and is persisted to lineage only by the leaf gate on this version.
@@ -271,14 +290,17 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     let maxChunkChars = 0
     let headerTruncatedChunks = 0
     let missingGraphRows = 0
+    let cleanTextRows = 0
+    let cleanTextChars = 0
     const selectedDocIds = new Set<string>()
+    const selectedChunks: Array<{ docId: string; chunkIndex: number; text: string }> = []
     const graphRows: Array<Record<string, unknown>> = []
     const graphRowKeys = new Set<string>()
     const usedNodeIds = new Set<string>()
     const usedEdgeIds = new Set<string>()
     const graphContextCache = new Map<string, ReturnType<typeof buildUnifiedGraphChunkContexts>>()
     const graphContextsFor = (doc: PreparedKnowledgeDoc) => {
-      if (!graphContextEnabled || !loadedGraph || !loadedGraph.documents.has(doc.id)) return []
+      if (!useGraphHeader || !loadedGraph || !loadedGraph.documents.has(doc.id)) return []
       let cached = graphContextCache.get(doc.id)
       if (!cached) {
         cached = buildUnifiedGraphChunkContexts({ loaded: loadedGraph, documentId: doc.id, chunks: doc.chunks, text: doc.text, maxHeaderChars: Number(job.params?.graph_header_max_chars ?? 4000) })
@@ -300,10 +322,13 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
             graphRows.push(context.metadata)
           }
         }
-        // Duplicate rows for weighted sampling (simple oversampling)
-        let rowContent = context ? `${context.header}\n${c.content}` : c.content
-        if (context && (context.metadata as Record<string, unknown>).header_truncated === true) headerTruncatedChunks++
-        if (graphContextEnabled && loadedGraph && !loadedGraph.documents.has(doc.id)) missingGraphRows += doc.sampleWeight
+        // Duplicate rows for weighted sampling (simple oversampling). Clean mode drops the graph
+        // envelope and doclang tags so the model trains on the plain-text body the QA prompts use.
+        let rowContent = cleanText
+          ? stripKnowledgeMarkup(c.content)
+          : context ? `${context.header}\n${c.content}` : c.content
+        if (!cleanText && context && (context.metadata as Record<string, unknown>).header_truncated === true) headerTruncatedChunks++
+        if (!cleanText && graphContextEnabled && loadedGraph && !loadedGraph.documents.has(doc.id)) missingGraphRows += doc.sampleWeight
         const budgetedRow = budgetTextRow(rowContent, charBudget)
         const rowTruncated = budgetedRow.truncated
         rowContent = budgetedRow.content
@@ -311,7 +336,9 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
         selectedChunkChars += c.content.length
         maxChunkChars = Math.max(maxChunkChars, c.content.length)
         selectedDocIds.add(doc.id)
+        selectedChunks.push({ docId: doc.id, chunkIndex: c.index, text: c.content })
         totalRowChars += rowContent.length * doc.sampleWeight
+        if (cleanText) { cleanTextRows += doc.sampleWeight; cleanTextChars += rowContent.length * doc.sampleWeight }
         envelopeChars += Math.max(0, rowContent.length - c.content.length) * doc.sampleWeight
         if (rowTruncated) truncationRiskRows += doc.sampleWeight
         for (let w = 0; w < doc.sampleWeight; w++) {
@@ -335,6 +362,30 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       for (const doc of prepared) emit(doc, doc.chunks.map((_, index) => index))
     }
 
+    let clozeExamples: ReturnType<typeof generateClozeExamples> | undefined
+    if (clozeAugment) {
+      clozeExamples = generateClozeExamples({
+        chunks: selectedChunks,
+        excludedAnswers: heldoutAnswers,
+        excludedQuestions: heldoutQuestions,
+        maxExamples: Number(job.params?.cloze_max_examples ?? 30),
+      })
+      assertNoHeldoutAnswerLeakage(clozeExamples.examples.map((example) => example.trainingText), heldoutAnswers)
+      for (const example of clozeExamples.examples) {
+        // The synthetic rows contain no held-out retention answer: any sentence or candidate that
+        // matched an excluded answer/question was skipped by the deterministic generator.
+        rows.push({
+          role: 'assistant',
+          content: example.trainingText,
+          provenance: { session_id: '', doc_id: example.docId, chunk: example.chunkIndex, chunks: selectedChunks.filter((chunk) => chunk.docId === example.docId).length } as never,
+          created_at: '1970-01-01T00:00:00Z',
+        })
+        totalRowChars += example.trainingText.length
+      }
+    }
+    const cleanTextFraction = totalRowChars > 0 ? cleanTextChars / totalRowChars : 0
+    const cleanTextRowFraction = rows.length > 0 ? cleanTextRows / rows.length : 0
+
     const dataQuality = {
       chunk_count: prepared.reduce((sum, doc) => sum + doc.chunks.length, 0),
       selected_chunks: selectedChunkCount,
@@ -351,6 +402,20 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       graph_missing_rows: missingGraphRows,
       graph_uncovered_documents: prepared.filter((doc) => doc.graphCovered === false).map((doc) => doc.id),
       rows: rows.length,
+      training_format: cleanText && clozeAugment ? 'clean_cloze' : cleanText ? 'clean' : clozeAugment ? 'cloze' : 'graph_envelope',
+      clean_text: cleanText,
+      clean_text_fraction: cleanTextFraction,
+      clean_text_row_fraction: cleanTextRowFraction,
+      cloze_count: clozeExamples?.examples.length ?? 0,
+      cloze_max_examples: Number(job.params?.cloze_max_examples ?? 30),
+      heldout_answers_excluded: heldoutAnswers.length,
+      heldout_questions_excluded: heldoutQuestions.length,
+      evaluation_collections: [...evaluationCollections].sort(),
+      evaluation_collection_documents_excluded: excludedEvaluationDocs,
+      heldout_answer_leakage: 0,
+      heldout_answer_assertion: 'no_heldout_answer_in_generated_cloze_rows',
+      heldout_answer_assertion_scope: 'cloze_rows',
+      ...(clozeExamples ? { cloze_generation: { scanned_sentences: clozeExamples.scanned_sentences, skipped_excluded_answers: clozeExamples.skipped_excluded_answers, skipped_excluded_sentences: clozeExamples.skipped_excluded_sentences, skipped_no_candidate: clozeExamples.skipped_no_candidate } } : {}),
       ...(cursorPlan ? {
         new_row_coverage: cursorPlan.cursor.window.new_row_coverage,
         replay_fraction: cursorPlan.cursor.window.replay_fraction,
