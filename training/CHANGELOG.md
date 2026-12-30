@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Added
+- **Behavior reference replay (#600).** `reference_style_replay` rows + tests.
 ### Changed
 - **Monitoring LAN access (#403).** Perses/Prometheus bind configurable, LAN-published by default.
 ### Fixed
