@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Changed
+- **Reuse identical leg targets in profile gates (#600).** Unchanged behavior/preference legs run once instead of re-sampling the engine and injecting noise into paired deltas.
+### Changed
 - **Minimum validation-row guard (#600).** Tiny focus-chunk splits no longer evaluate/early-stop on a self-selected few-row slice; job evidence records the disabled decision.
 ### Changed
 - **Evaluated validation, best-checkpoint selection, and per-leg gate attribution (#600); validation split uses Axolotl `test_datasets` (#600).** Knowledge jobs emit validation eval/early-stop controls; the runner persists per-checkpoint eval loss and publishes the best checkpoint; profile gates target leaf adapters with recorded `legTargets` and require actual output change.

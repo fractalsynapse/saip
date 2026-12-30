@@ -20,6 +20,8 @@ export interface ProfileLegEvaluation {
   perBenchmark: SuiteResult['perBenchmark']
   /** Adapter/version this leg was actually evaluated against (per-leg attribution isolation). */
   target?: { adapter: string; version: number }
+  /** True when candidate and incumbent pinned the same adapter+version; the candidate evaluation is reused. */
+  reusedFromCandidate?: boolean
 }
 
 export interface ProfileEvaluation {
@@ -137,6 +139,32 @@ export async function evaluateProfileLegs(input: {
     return { aggregate: weighted / totalWeight, weights: { ...weights }, legs }
   }
   const candidate = await evaluate(input.candidateComponents)
-  const incumbent = input.incumbentComponents ? await evaluate(input.incumbentComponents) : null
+  let incumbent: ProfileEvaluation | null = null
+  if (input.incumbentComponents) {
+    const legs: ProfileLegEvaluation[] = []
+    let weighted = 0
+    for (const [strategy, weight] of entries) {
+      const candTarget = targets[strategy].candidate
+      const incumbentComponent = componentFor(input.incumbentComponents, strategy)
+      const incumbentTarget = { adapter: incumbentComponent.id, version: incumbentComponent.version }
+      const candidateLeg = candidate.legs.find((leg) => leg.strategy === strategy)
+      if (candTarget.adapter === incumbentTarget.adapter && candTarget.version === incumbentTarget.version && candidateLeg) {
+        // Same adapter+version on both sides: reuse one evaluation rather than re-sampling the
+        // engine. Re-running the identical target introduced generation noise into an unchanged
+        // leg and made the paired gate attribute sampling noise to the candidate.
+        legs.push({ ...candidateLeg, target: incumbentTarget, reusedFromCandidate: true })
+        weighted += candidateLeg.score * weight
+        continue
+      }
+      const suiteId = spec.benchmarkSuites?.[strategy]
+      if (!suiteId) throw new Error(`profile_suite_unknown: leg "${strategy}" has no benchmark suite`)
+      const suite = input.suites.get(suiteId)
+      if (!suite) throw new Error(`profile_suite_unknown: suite "${suiteId}" for leg "${strategy}" is not declared`)
+      const result = await input.runner.run(suite, incumbentTarget)
+      legs.push({ strategy, suite: suiteId, weight, score: result.score, at: result.at, perBenchmark: result.perBenchmark, target: incumbentTarget })
+      weighted += result.score * weight
+    }
+    incumbent = { aggregate: weighted / totalWeight, weights: { ...weights }, legs }
+  }
   return { candidate, incumbent, targets }
 }
