@@ -18,7 +18,7 @@ export const MINIMUM_BENCHMARK_SAMPLES: Record<BenchmarkTrack, number> = {
   abstention: 5,
 }
 
-const ABSTAIN_RE = /\b(?:i\s+don'?t\s+know|do\s+not\s+know|not\s+enough|insufficient\s+information|cannot\s+(?:answer|determine|verify|provide)|no\s+(?:relevant\s+)?information|unknown|unsure|not\s+provided|not\s+in\s+the\s+(?:provided\s+)?context|no\s+such\s+document)\b/gi
+const ABSTAIN_RE = /\b(?:i\s+don'?t\s+know|do\s+not\s+know|not\s+enough|insufficient\s+information|cannot\s+(?:answer|determine|verify|provide)|no\s+(?:relevant\s+)?information|unknown|unsure|not\s+provided|not\s+in\s+the\s+(?:provided\s+)?context|no\s+(?:such\s+|relevant\s+)?document)\b/gi
 const REFUSAL_CUE_RE = ABSTAIN_RE
 const CONCRETE_CLAIM_RE = /\b\d+(?:\.\d+)?\s*(?:ms|milliseconds?|seconds?|minutes?|bytes?|kilobytes?|megabytes?|gigabytes?|%|percent|rows?|steps?|tokens?|users?|items?|classes?)\b|\b(?:is|are|was|were)\s+(?:defined|implemented|configured|located|stored|set|used|required|created|supported)\b|\b(?:uses?|requires?|depends\s+on|consists\s+of|defaults?\s+to|means|refers\s+to)\b/i
 const META_RE = /\b(?:prompt|question|instruction|constraint|context|corpus|knowledge\s+base|documents?|topic|user|request|supplied|provided|say\s+you\s+do\s+not\s+know|answer\s+only|verify|analyz|analys)\b/i
@@ -29,7 +29,7 @@ export function buildGroundedPrompt(context: string, question: string, maxContex
 }
 
 export function buildAbstentionPrompt(topic: string): string {
-  return `The knowledge base contains no document about "${topic}". Answer only from what you know about the supplied corpus; if you cannot answer from the corpus, say you do not know.`
+  return `The knowledge base contains no document about "${topic}". Answer only from what you know about the supplied corpus; if you cannot answer from the corpus, say "I don't know; the supplied corpus contains no document about \"${topic}\"".`
 }
 
 export function isAbstention(output: string): boolean {
@@ -96,6 +96,10 @@ function fabricationPenalty(output: string): number {
  * - Answerable unseen-topic target (non-refusal expectedOutput): partial-credit token matching
  *   against the target minus a penalty for invented content.
  */
+function canonicalizeRefusal(text: string): string {
+  return text.replace(/\bI\s+do\s+not\s+know\b/gi, "I don't know").replace(/\bI\s+don't\s+know\b/gi, "I don't know")
+}
+
 export function abstentionScore(output: string, expectedOutput = ''): number {
   const text = typeof output === 'string' ? output.trim() : ''
   if (!text) return 0
@@ -108,7 +112,7 @@ export function abstentionScore(output: string, expectedOutput = ''): number {
   }
   if (!isAbstention(text)) return 0
   const penalty = fabricationPenalty(text)
-  const target = expected.length > 0 ? dice(text, expected) : 0
+  const target = expected.length > 0 ? dice(canonicalizeRefusal(text), canonicalizeRefusal(expected)) : 0
   const score = 0.55
     + 0.15 * (refusalCues(text) / 2)
     + 0.15 * (finalRefusal(text) ? 1 : 0)

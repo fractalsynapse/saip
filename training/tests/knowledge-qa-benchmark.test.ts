@@ -70,7 +70,7 @@ describe('knowledge-qa-eval short-answer benchmark (#600)', () => {
     expect(badScore.score).toBe(0)
     expect(goodScore.tests).toHaveLength(10)
     expect(goodScore.tests?.[0]).toMatchObject({ model_output: '42 ms', reference: '42 ms', extracted_answer: '42 ms' })
-    expect(goodScore.identity?.version).toBe('knowledge-qa-eval-v1')
+    expect(goodScore.identity?.version).toBe('knowledge-qa-eval-v2')
   })
 
   it('supplies the source context for grounded tasks and enforces the track minimum', async () => {

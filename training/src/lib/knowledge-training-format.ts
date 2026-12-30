@@ -1,3 +1,4 @@
+import { buildAbstentionPrompt } from './benchmark-tracks.js'
 /**
  * Knowledge-leg training-row formats (#600): clean plain-text chunk bodies and deterministic
  * synthetic cloze examples. The cloze generator deliberately refuses sentences containing any
@@ -165,7 +166,7 @@ export function generateRefusalExamples(input: { count?: number; excludedAnswers
   const examples: RefusalExample[] = []
   for (const topic of REFUSAL_TOPICS) {
     if (excludesAnswer(topic, excludedAnswers) || excludesQuestion(topic, excludedQuestions)) continue
-    const prompt = `The knowledge base contains no document about "${topic}". Answer only from what you know about the supplied corpus; if you cannot answer from the corpus, say you do not know.`
+    const prompt = buildAbstentionPrompt(topic)
     const answer = REFUSAL_ANSWER_CONTRACT.replace('<topic>', topic)
     const trainingText = `${prompt}\n${answer}`
     if (excludesAnswer(trainingText, excludedAnswers) || excludesQuestion(trainingText, excludedQuestions)) continue

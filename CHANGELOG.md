@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- **Abstention contract v2 (#600).** Prompt now instructs the canonical refusal wording; `abstentionScore` accepts both `I don't know;` and `I do not know;` at the full target; benchmark identity bumped to `knowledge-qa-eval-v2`.
 ### Changed
 - **Abstention contract replay (#600).** Refusal replay expands to 24 topics with the exact graded target contract recorded in `data_quality`.
 ### Added
