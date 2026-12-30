@@ -206,6 +206,7 @@ describe('the generated config for a knowledge job (#317)', () => {
       config: { training: { precision: '4bit' } } as never,
     } as never)
     expect(cfg).not.toMatch(/^val_set_size:/m)
+    expect(cfg).toMatch(/^pretraining_sample_concatenation: false$/m)
     expect(cfg).toMatch(/^test_datasets:/m)
     expect(cfg).toMatch(/path: \/app\/data\/jobs\/.+knowledge_embedding\.validation\.jsonl/)
     expect(cfg).toMatch(/^eval_strategy: steps$/m)
