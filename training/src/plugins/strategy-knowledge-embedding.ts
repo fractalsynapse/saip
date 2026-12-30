@@ -152,6 +152,9 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     const prepared: PreparedKnowledgeDoc[] = []
     const empty: string[] = []
     const maxChars = Number(job.params?.chunk_chars ?? DEFAULT_CHUNK_CHARS)
+    const focusChunks = Array.isArray(job.params?.focus_chunks)
+      ? new Set(job.params.focus_chunks.map(String))
+      : undefined
     for (const key of scopedKeys) {
       const id = docId(key)
       const manifest = await readJson<KnowledgeManifest>(storage, `knowledge/${id}/manifest.json`)
@@ -197,7 +200,11 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
         ...(usesDoclang ? { format: 'doclang' as const } : { structure }),
         sourceType: manifest?.source_type as 'document' | 'repository' | 'dataset' | undefined,
       }
-      const chunks = chunkText(text, { maxChars, sequenceLen: Math.ceil(maxChars / 2) }, chunkerMeta)
+      const allChunks = chunkText(text, { maxChars, sequenceLen: Math.ceil(maxChars / 2) }, chunkerMeta)
+      const chunks = focusChunks && focusChunks.size > 0
+        ? allChunks.filter((chunk) => focusChunks.has(`${id}:${chunk.index}`))
+        : allChunks
+      if (focusChunks && focusChunks.size > 0 && chunks.length === 0) continue
       prepared.push({
         id, manifest, text, chunks, sampleWeight,
         createdAt: String((manifest as unknown as { created_at?: string })?.created_at ?? '0000-00-00T00:00:00Z'),
