@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  assertNoHeldoutAnswerLeakage, generateClozeExamples, stripKnowledgeMarkup,
+  assertNoHeldoutAnswerLeakage, generateClozeExamples, generateRefusalExamples, stripKnowledgeMarkup,
 } from '../src/lib/knowledge-training-format.js'
 
 describe('knowledge training row formats (#600)', () => {
@@ -48,4 +48,17 @@ describe('knowledge training row formats (#600)', () => {
     const result = generateClozeExamples({ chunks: allowed, maxExamples: 5 })
     expect(new Set(result.examples.map((example) => example.docId))).toEqual(new Set(['doc-training']))
   })
+
+  it('generates deterministic refusal replay examples outside held-out topics', () => {
+    const a = generateRefusalExamples({ count: 4 })
+    const b = generateRefusalExamples({ count: 4 })
+    expect(a).toEqual(b)
+    expect(a).toHaveLength(4)
+    expect(a.every((example) => example.prompt.includes('say you do not know.'))).toBe(true)
+    expect(a.every((example) => example.answer.startsWith("I don't know; the supplied corpus contains no document about"))).toBe(true)
+    expect(a.map((example) => example.topic)).not.toContain('undocumented-topic-0')
+    const filtered = generateRefusalExamples({ count: 12, excludedAnswers: ['orion-cache-policy'] })
+    expect(filtered.some((example) => example.topic === 'orion-cache-policy')).toBe(false)
+  })
+
 })

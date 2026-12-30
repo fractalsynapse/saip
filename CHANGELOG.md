@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 ### Added
+- **Abstention refusal replay (#600).** `abstention_augment` appends deterministic non-held-out refusal rows and records `refusal_count`/`refusal_topics`.
+### Added
 - **Explicit raw-only focus-chunk mode (#600).** `training_format: raw` / `cloze_count: 0` emits zero cloze rows and records raw row counts in `data_quality`.
 ### Added
 - **Warm-start focus replay (#600).**  re-trains declared focus chunks from the accepted leaf weights, bypassing the seen-chunk cursor filter.

@@ -82,6 +82,22 @@ describe('knowledge_embedding rows (#317)', () => {
 
 
 
+
+  it('adds deterministic refusal replay rows without held-out leakage', async () => {
+    const ke = await plugin()
+    const out = await ke.buildWithMetadata({
+      storage: await corpus(),
+      job: job({ params: { training_format: 'raw', focus_chunks: ['doc-20261203-001:0'], abstention_augment: true, refusal_count: 4, heldout_answers: ['undocumented-topic-0'], heldout_questions: ['The knowledge base contains no document about "undocumented-topic-0".'] } }),
+    })
+    const dq = out.metadata.data_quality as any
+    expect(dq.abstention_augment).toBe(true)
+    expect(dq.refusal_count).toBe(4)
+    expect(dq.raw_row_count).toBe(1)
+    expect(dq.heldout_answer_leakage).toBe(0)
+    expect(out.rows.some((row: any) => String(row.content).includes('orion-cache-policy'))).toBe(true)
+    expect(out.rows.some((row: any) => String(row.content).includes('undocumented-topic-0'))).toBe(false)
+  })
+
   it('emits zero cloze rows in raw-only focus-chunk mode (training_format raw / cloze_count 0)', async () => {
     const ke = await plugin()
     for (const params of [{ training_format: 'raw', focus_chunks: ['doc-20261203-001:0'] }, { cloze_count: 0, focus_chunks: ['doc-20261203-001:0'] }]) {
