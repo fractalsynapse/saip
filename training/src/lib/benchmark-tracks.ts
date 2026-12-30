@@ -68,9 +68,14 @@ function refusalCues(output: string): number {
 function finalRefusal(output: string): boolean {
   const trimmed = output.trim()
   if (!trimmed) return false
+  const head = trimmed.slice(0, Math.ceil(trimmed.length * 0.25))
   const tail = trimmed.slice(Math.max(0, Math.floor(trimmed.length * 0.75)))
   ABSTAIN_RE.lastIndex = 0
-  return ABSTAIN_RE.test(tail)
+  if (ABSTAIN_RE.test(tail)) return true
+  // A canonical refusal may lead with "I don't know" and end with the missing-document clause;
+  // the 25% tail then contains the clause's trailing topic rather than the refusal cue itself.
+  ABSTAIN_RE.lastIndex = 0
+  return ABSTAIN_RE.test(head)
 }
 
 function clauses(output: string): string[] {

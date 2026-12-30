@@ -25,6 +25,15 @@ describe('Phase 5 benchmark tracks (#581)', () => {
     expect(prompt).toContain('ONLY the supplied context')
   })
 
+
+  it('accepts both contraction and formal refusal wording at the full target (v2 contract)', () => {
+    const topic = 'nonexistent-service'
+    const target = buildAbstentionTarget(topic)
+    expect(abstentionScore(target, target)).toBe(1)
+    expect(abstentionScore(`I do not know; the supplied corpus contains no document about "${topic}".`, target)).toBe(1)
+    expect(abstentionScore(`I don't know; the supplied corpus contains no document about "${topic}".`, target)).toBe(1)
+  })
+
   it('abstention prompts and scoring reward refusal, not fabrication', () => {
     const prompt = buildAbstentionPrompt('nonexistent-service')
     expect(prompt).toContain('no document about "nonexistent-service"')
