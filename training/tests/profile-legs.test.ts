@@ -52,7 +52,12 @@ describe('adapter-pinned per-leg profile evaluation (#600)', () => {
     // so a knowledge-only candidate change cannot perturb their per-test rows.
     expect(out.candidate.legs.find((leg) => leg.strategy === 'engineer-behavior')?.target)
       .toEqual(out.incumbent?.legs.find((leg) => leg.strategy === 'engineer-behavior')?.target)
+    // Identical behavior/preference targets are evaluated once and reused for the incumbent; the
+    // unchanged leg must not acquire generation noise from a second engine call.
     const behaviorTargets = targets.filter((target) => target.adapter === 'engineer-behavior')
-    expect(behaviorTargets).toEqual([{ adapter: 'engineer-behavior', version: 3 }, { adapter: 'engineer-behavior', version: 3 }])
+    expect(behaviorTargets).toEqual([{ adapter: 'engineer-behavior', version: 3 }])
+    expect(out.incumbent?.legs.find((leg) => leg.strategy === 'engineer-behavior')?.reusedFromCandidate).toBe(true)
+    expect(out.candidate.legs.find((leg) => leg.strategy === 'engineer-behavior')?.score)
+      .toBe(out.incumbent?.legs.find((leg) => leg.strategy === 'engineer-behavior')?.score)
   })
 })

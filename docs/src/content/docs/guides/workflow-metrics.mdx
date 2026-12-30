@@ -330,7 +330,9 @@ per-checkpoint eval losses and the selected best step in `training_evidence.json
 the best checkpoint's adapter at the job root. Profile gates evaluate each leg against its leaf
 adapter and version (using the profile's composition records) instead of the merged composite;
 the decision records `legTargets`, so a knowledge-only candidate leaves behavior and preference
-targets identical. Before committing, the gate requires recorded candidate/incumbent output text
+targets identical. When candidate and incumbent pin the same adapter+version for a leg, that
+leg's evaluation is run once and reused for both sides (`reusedFromCandidate`), preventing
+re-sampling noise on an unchanged leg from being attributed to the candidate. Before committing, the gate requires recorded candidate/incumbent output text
 to differ on at least one test; identical outputs produce `no_output_change` and a deferred
 decision.
 
