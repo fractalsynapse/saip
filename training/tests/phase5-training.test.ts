@@ -1,5 +1,8 @@
 /** Phase 5 training controls tests (#581). */
 import { describe, expect, it } from 'vitest'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   collectTrainingEvidence, evaluateCorpusEligibility, evaluateRetentionProbes,
   planValidationSplit, selectBestCheckpoint,
@@ -41,6 +44,23 @@ describe('Phase 5 training controls (#581)', () => {
 
   it('collects evidence from trainer_state or latest checkpoint', () => {
     expect(collectTrainingEvidence('/tmp/surely-missing-saip-dir-xyz')).toMatchObject({ source: 'latest-checkpoint', retention: null })
+  })
+
+
+  it('reads eval loss from every checkpoint trainer state and persists per-checkpoint losses', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'saip-checkpoint-'))
+    try {
+      mkdirSync(join(dir, 'checkpoint-32'))
+      mkdirSync(join(dir, 'checkpoint-64'))
+      mkdirSync(join(dir, 'checkpoint-96'))
+      writeFileSync(join(dir, 'checkpoint-32', 'trainer_state.json'), JSON.stringify({ log_history: [{ step: 32, eval_loss: 0.9 }] }))
+      writeFileSync(join(dir, 'checkpoint-64', 'trainer_state.json'), JSON.stringify({ log_history: [{ step: 64, eval_loss: 0.5 }] }))
+      writeFileSync(join(dir, 'checkpoint-96', 'trainer_state.json'), JSON.stringify({ log_history: [{ step: 96, eval_loss: 0.7 }] }))
+      const evidence = collectTrainingEvidence(dir, { patience: 1 })
+      expect(evidence.checkpoint).toMatchObject({ rule: 'min-eval-loss-v1', best_step: 64, best_metric: 0.5, evaluated_steps: 3, stopped_early: true })
+      expect(evidence.checkpoint.evaluated).toEqual([{ step: 32, eval_loss: 0.9 }, { step: 64, eval_loss: 0.5 }, { step: 96, eval_loss: 0.7 }])
+      expect(evidence.checkpoint_eval).toEqual({ 'checkpoint-32': 0.9, 'checkpoint-64': 0.5, 'checkpoint-96': 0.7 })
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
   it('refuses underpopulated/stale behavior or preference legs and reports review metrics', () => {

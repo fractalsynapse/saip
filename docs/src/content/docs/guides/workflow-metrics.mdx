@@ -316,3 +316,18 @@ holdout QA documents used by the retention benchmark. Gate retries now recognize
 `fetch failed`/connection errors as engine-transient, so a promotion gate keeps retrying while
 the serving engine restarts after training.
 
+### Validation evaluation, checkpoint selection, and per-leg attribution (#600)
+
+Knowledge jobs with at least ten rows now emit evaluated validation controls to Axolotl:
+`val_set_size` from the validation fraction, `eval_strategy: steps`/`eval_steps` (default
+`max_steps/4`), `save_strategy: steps`, `load_best_model_at_end`,
+`metric_for_best_model: eval_loss`, `greater_is_better: false`, and `early_stopping_patience`.
+The runner reads `trainer_state.json` from the root and every `checkpoint-*` directory, persists
+per-checkpoint eval losses and the selected best step in `training_evidence.json`, and publishes
+the best checkpoint's adapter at the job root. Profile gates evaluate each leg against its leaf
+adapter and version (using the profile's composition records) instead of the merged composite;
+the decision records `legTargets`, so a knowledge-only candidate leaves behavior and preference
+targets identical. Before committing, the gate requires recorded candidate/incumbent output text
+to differ on at least one test; identical outputs produce `no_output_change` and a deferred
+decision.
+

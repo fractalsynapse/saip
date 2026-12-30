@@ -18,6 +18,8 @@ export interface ProfileLegEvaluation {
   score: number
   at: string
   perBenchmark: SuiteResult['perBenchmark']
+  /** Adapter/version this leg was actually evaluated against (per-leg attribution isolation). */
+  target?: { adapter: string; version: number }
 }
 
 export interface ProfileEvaluation {
@@ -68,4 +70,73 @@ export async function evaluateProfileVersion(input: ProfileEvaluationInput): Pro
     weighted += result.score * weight
   }
   return { aggregate: weighted / totalWeight, weights: { ...weights }, legs }
+}
+
+
+export interface ProfileLegComponent { id: string; version: number; weight: number }
+export interface ProfileLegTarget { adapter: string; version: number }
+
+/**
+ * Adapter-pinned per-leg profile evaluation (#600 leg attribution isolation).
+ *
+ * Each leg's suite targets the leaf adapter version that implements that leg, never the merged
+ * profile composite. A candidate that only changes the knowledge leaf therefore leaves the
+ * behavior/preference targets identical (same adapter+version), so their benchmark rows cannot
+ * be perturbed by cross-leg composite drift. The aggregate is folded with the profile weights;
+ * targets are returned so the gate decision records exactly which adapter+version produced each
+ * candidate/incumbent leg score.
+ */
+export async function evaluateProfileLegs(input: {
+  profile: AdapterDefinition
+  suites: ReadonlyMap<string, SuiteSpec>
+  runner: SuiteRunner
+  candidateComponents: ProfileLegComponent[]
+  incumbentComponents?: ProfileLegComponent[] | null
+}): Promise<{
+  candidate: ProfileEvaluation
+  incumbent: ProfileEvaluation | null
+  targets: Record<string, { candidate: ProfileLegTarget; incumbent: ProfileLegTarget | null }>
+}> {
+  const spec = input.profile.profile
+  if (!spec) throw new Error(`profile_not_configured: adapter "${input.profile.name}" has no profile benchmark specification`)
+  const weights = spec.benchmarkWeights ?? {}
+  const entries = Object.entries(weights)
+  if (entries.length === 0) throw new Error(`profile_empty: adapter "${input.profile.name}" declares no benchmark legs`)
+  const totalWeight = entries.reduce((sum, [, weight]) => sum + (Number.isFinite(weight) ? weight : 0), 0)
+  if (!(totalWeight > 0)) throw new Error(`profile_empty: adapter "${input.profile.name}" benchmark weights sum to zero`)
+  const componentFor = (components: ProfileLegComponent[], strategy: string): ProfileLegComponent => {
+    const found = components.find((component) => component.id === strategy)
+    if (!found) throw new Error(`profile_leg_component_missing: no component for leg "${strategy}"`)
+    return found
+  }
+  const targets: Record<string, { candidate: ProfileLegTarget; incumbent: ProfileLegTarget | null }> = {}
+  for (const [strategy] of entries) {
+    const candidate = componentFor(input.candidateComponents, strategy)
+    targets[strategy] = {
+      candidate: { adapter: candidate.id, version: candidate.version },
+      incumbent: input.incumbentComponents ? (() => { const inc = componentFor(input.incumbentComponents!, strategy); return { adapter: inc.id, version: inc.version } })() : null,
+    }
+  }
+  const evaluate = async (components: ProfileLegComponent[]): Promise<ProfileEvaluation> => {
+    const legs: ProfileLegEvaluation[] = []
+    let weighted = 0
+    for (const [strategy, weight] of entries) {
+      const suiteId = spec.benchmarkSuites?.[strategy]
+      if (!suiteId) throw new Error(`profile_suite_unknown: leg "${strategy}" has no benchmark suite`)
+      const suite = input.suites.get(suiteId)
+      if (!suite) throw new Error(`profile_suite_unknown: suite "${suiteId}" for leg "${strategy}" is not declared`)
+      const component = componentFor(components, strategy)
+      const result = await input.runner.run(suite, { adapter: component.id, version: component.version })
+      legs.push({
+        strategy, suite: suiteId, weight, score: result.score, at: result.at,
+        perBenchmark: result.perBenchmark,
+        target: { adapter: component.id, version: component.version },
+      })
+      weighted += result.score * weight
+    }
+    return { aggregate: weighted / totalWeight, weights: { ...weights }, legs }
+  }
+  const candidate = await evaluate(input.candidateComponents)
+  const incumbent = input.incumbentComponents ? await evaluate(input.incumbentComponents) : null
+  return { candidate, incumbent, targets }
 }

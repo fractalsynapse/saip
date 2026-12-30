@@ -49,7 +49,7 @@ function leafArtifact() {
   return dir
 }
 
-async function app(scores: Record<string, number | 'fail'>, options: { seedProfile?: boolean; env?: Record<string, string> } = {}) {
+async function app(scores: Record<string, number | 'fail' | string>, options: { seedProfile?: boolean; env?: Record<string, string> } = {}) {
   const storage = new MemoryStorage()
   for (const id of ['leg-a', 'leg-b']) {
     await storage.put(`adapters/${id}/v000001/manifest.json`, JSON.stringify({ files: [] }))
@@ -89,7 +89,7 @@ async function app(scores: Record<string, number | 'fail'>, options: { seedProfi
       if (score === undefined || score === 'fail') {
         return { code: 2, stdout: '', stderr: `suite provider failed for ${key}` }
       }
-      return { code: 0, stdout: JSON.stringify({ score, components: { [task]: score }, ...(Array.from({ length: 5 }, (_, i) => scores[`${model}/test-${i}`]).some((value) => value !== undefined) ? { tests: Array.from({ length: 5 }, (_, i) => ({ id: `test-${i}`, score: scores[`${model}/test-${i}`] ?? score })) } : {}) }), stderr: '' }
+      return { code: 0, stdout: JSON.stringify({ score, components: { [task]: score }, ...(Array.from({ length: 5 }, (_, i) => scores[`${model}/test-${i}`]).some((value) => value !== undefined) ? { tests: Array.from({ length: 5 }, (_, i) => ({ id: `test-${i}`, score: scores[`${model}/test-${i}`] ?? score, ...(scores[`${model}/test-${i}/output`] !== undefined ? { model_output: String(scores[`${model}/test-${i}/output`]) } : {}) })) } : {}) }), stderr: '' }
     },
     mergeRun: async (_cmd: string, a: string[]) => {
       const idx = a.indexOf('--out')
@@ -257,6 +257,27 @@ describe('profile aggregate gate', () => {
     expect(artifactCall?.body?.name).toBe('benchmark_tests')
     expect(artifactCall).toBeDefined()
     fetchSpy.mockRestore()
+  })
+
+  it('defers when candidate and incumbent output text is identical on every test', async () => {
+    const scores: Record<string, number | string> = {}
+    for (const version of ['000001', '000002']) {
+      for (let i = 0; i < 5; i++) {
+        scores[`engineer@${version}/test-${i}`] = version === '000002' ? 0.9 : 0.5
+        scores[`engineer@${version}/test-${i}/output`] = 'identical answer text'
+      }
+      scores[`engineer@${version}/task-a`] = version === '000002' ? 0.9 : 0.5
+      scores[`engineer@${version}/task-b`] = version === '000002' ? 0.9 : 0.5
+    }
+    const a = await app(scores)
+    await a.trainLeg('leg-a')
+    await a.trainLeg('leg-b')
+    expect(await a.settle(async () => (await a.decisionOf(2)) !== undefined)).toBe(true)
+    const d = await a.decisionOf(2)
+    expect(d.decision).toBe('deferred')
+    expect(d.reason).toMatch(/no_output_change/)
+    expect(d.outputChange).toMatchObject({ total: 10, changed: 0, changed_outputs: false, recorded: true })
+    expect(await a.latest('engineer')).toBe(1)
   })
 
 })

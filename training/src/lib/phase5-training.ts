@@ -6,7 +6,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 export interface ValidationSplitPlan { rule: 'deterministic-holdout-v1'; validation_fraction: number; seed: string; train_count: number; validation_count: number; validation_indexes: number[] }
-export interface CheckpointSelection { rule: 'min-eval-loss-v1' | 'latest-checkpoint'; best_step: number | null; best_metric: number | null; stopped_early: boolean; patience: number; evaluated_steps: number }
+export interface CheckpointSelection { rule: 'min-eval-loss-v1' | 'latest-checkpoint'; best_step: number | null; best_metric: number | null; stopped_early: boolean; patience: number; evaluated_steps: number; evaluated?: Array<{ step: number; eval_loss: number }> }
 export interface RetentionProbeEvidence { probes: number; baseline_mean: number; candidate_mean: number; retention_ratio: number; forgetting_delta: number; passed: boolean }
 
 /** Deterministic validation split drawn from trainable rows (never held-out eval collections). */
@@ -44,6 +44,7 @@ export function selectBestCheckpoint(history: Array<{ step: number; eval_loss?: 
     rule: 'min-eval-loss-v1', best_step: best.step,
     best_metric: typeof best.eval_loss === 'number' ? best.eval_loss : (best.fidelity ?? null),
     stopped_early: stoppedEarly, patience, evaluated_steps: evaluated.length,
+    ...(evaluated.some((point) => typeof point.eval_loss === 'number') ? { evaluated: evaluated.filter((point) => typeof point.eval_loss === 'number').map((point) => ({ step: point.step, eval_loss: point.eval_loss as number })) } : {}),
   }
 }
 
@@ -88,28 +89,45 @@ export function evaluateCorpusEligibility(input: { kind: 'behavior' | 'preferenc
 }
 
 /** Read trainer_state/eval history if present and write compact evidence; fallback latest checkpoint. */
-export function collectTrainingEvidence(outDir: string, options: { patience?: number; probes?: { baseline: number[]; candidate: number[] } } = {}): { checkpoint: CheckpointSelection; retention: RetentionProbeEvidence | null; source: string } {
-  let history: Array<{ step: number; eval_loss?: number }> = []
+export function collectTrainingEvidence(outDir: string, options: { patience?: number; probes?: { baseline: number[]; candidate: number[] } } = {}): { checkpoint: CheckpointSelection; retention: RetentionProbeEvidence | null; source: string; checkpoint_eval?: Record<string, number | null> } {
+  const history: Array<{ step: number; eval_loss?: number }> = []
   let source = 'latest-checkpoint'
-  for (const name of ['trainer_state.json', 'training_evidence.json']) {
-    const path = join(outDir, name)
-    if (!existsSync(path)) continue
+  const checkpointEval: Record<string, number | null> = {}
+  const paths: Array<{ name: string; path: string; checkpoint?: string }> = [{ name: 'trainer_state.json', path: join(outDir, 'trainer_state.json') }]
+  try {
+    for (const name of readdirSync(outDir).filter((entry) => /^checkpoint-\d+$/.test(entry)).sort((a, b) => Number(a.slice('checkpoint-'.length)) - Number(b.slice('checkpoint-'.length)))) {
+      const path = join(outDir, name, 'trainer_state.json')
+      if (existsSync(path)) paths.push({ name: 'trainer_state.json', path, checkpoint: name })
+    }
+  } catch { /* best effort */ }
+  for (const entry of paths) {
+    if (!existsSync(entry.path)) continue
     try {
-      const parsed = JSON.parse(readFileSync(path, 'utf8')) as { log_history?: Array<{ step?: number; eval_loss?: number }> }
-      if (Array.isArray(parsed.log_history)) {
-        history = parsed.log_history.filter((p) => typeof p.step === 'number').map((p) => ({ step: Number(p.step), ...(typeof p.eval_loss === 'number' ? { eval_loss: p.eval_loss } : {}) }))
-        source = name
-        break
+      const parsed = JSON.parse(readFileSync(entry.path, 'utf8')) as { log_history?: Array<{ step?: number; eval_loss?: number; loss?: number }>; global_step?: number }
+      if (!Array.isArray(parsed.log_history)) continue
+      let lastEval: number | null = null
+      for (const point of parsed.log_history) {
+        if (typeof point.step !== 'number') continue
+        if (typeof point.eval_loss === 'number' && Number.isFinite(point.eval_loss)) {
+          history.push({ step: Number(point.step), eval_loss: point.eval_loss })
+          lastEval = point.eval_loss
+        }
       }
+      if (lastEval !== null) checkpointEval[entry.checkpoint ?? 'root'] = lastEval
+      source = entry.name
     } catch { /* fall through */ }
   }
   if (!history.length) {
     try {
       const checkpoints = readdirSync(outDir).filter((name) => /^checkpoint-\d+$/.test(name)).map((name) => Number(name.slice('checkpoint-'.length))).filter((n) => Number.isFinite(n)).sort((a, b) => a - b)
-      if (checkpoints.length) history = [{ step: checkpoints.at(-1)! }]
+      if (checkpoints.length) history.push({ step: checkpoints.at(-1)! })
     } catch { /* best effort */ }
   }
-  const checkpoint = selectBestCheckpoint(history, options)
+  // Keep the strictest checkpoint step order and de-duplicate when both root and checkpoint states repeat a step.
+  const dedup = new Map<number, { step: number; eval_loss?: number }>()
+  for (const point of history) dedup.set(point.step, point)
+  const merged = [...dedup.values()].sort((a, b) => a.step - b.step)
+  const checkpoint = selectBestCheckpoint(merged, options)
   const retention = options.probes ? evaluateRetentionProbes(options.probes.baseline, options.probes.candidate) : null
-  return { checkpoint, retention, source }
+  return { checkpoint, retention, source, ...(Object.keys(checkpointEval).length ? { checkpoint_eval: checkpointEval } : {}) }
 }

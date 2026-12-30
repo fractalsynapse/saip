@@ -17,7 +17,7 @@
 import { Service } from 'cordis'
 import type { GpuProbe } from '@saip/shared'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AdapterDefinition, KnowledgeCursor, LearningJobRecord, RunCorrelation, StorageProvider } from '@saip/shared'
 import { JobStore } from '../lib/job-store.js'
@@ -697,6 +697,18 @@ export class AxolotlRunnerService extends Service {
     }
 
     // P6 validation: the exit code is not the verdict, the artifact is.
+    const validationPlan = job.strategy === 'knowledge_embedding' ? planValidationSplit(dataset.records, Number(job.params?.validation_fraction ?? 0.1), `${job.adapter}|${job.id}`) : undefined
+    const trainingEvidence = collectTrainingEvidence(outDir, { patience: Number(job.params?.early_stopping_patience ?? 3) })
+    // When validation evaluation selected an earlier checkpoint, publish THAT adapter at the job root.
+    const bestStep = trainingEvidence.checkpoint.best_step
+    if (bestStep !== null) {
+      const bestDir = join(outDir, `checkpoint-${bestStep}`)
+      for (const file of ['adapter_model.safetensors', 'adapter_config.json']) {
+        if (existsSync(join(bestDir, file)) && statSync(join(bestDir, file)).size > 0) {
+          copyFileSync(join(bestDir, file), join(outDir, file))
+        }
+      }
+    }
     const missing = ['adapter_config.json', 'adapter_model.safetensors'].filter(
       (f) => !existsSync(join(outDir, f)) || statSync(join(outDir, f)).size === 0,
     )
@@ -707,8 +719,6 @@ export class AxolotlRunnerService extends Service {
       return { jobId: job.id, status: 'failed' }
     }
 
-    const validationPlan = job.strategy === 'knowledge_embedding' ? planValidationSplit(dataset.records, Number(job.params?.validation_fraction ?? 0.1), `${job.adapter}|${job.id}`) : undefined
-    const trainingEvidence = collectTrainingEvidence(outDir, { patience: Number(job.params?.early_stopping_patience ?? 3) })
     const evidence = { ...trainingEvidence, ...(validationPlan ? { validation: validationPlan } : {}) }
     try { writeFileSync(join(outDir, 'training_evidence.json'), JSON.stringify(evidence, null, 2), 'utf8') } catch { /* artifact evidence is best-effort */ }
     const correlationWithEvidence = dataset.correlation

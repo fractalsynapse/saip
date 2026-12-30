@@ -244,6 +244,21 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
   const ktoMethods = (input.config as { training?: { methods?: Record<string, Record<string, unknown>> } })
     ?.training?.methods?.weighted_kto ?? {}
   const ktoBatchSize = Number(ktoMethods.batch_size ?? (input.job.strategy === 'weighted_kto' ? 2 : 1))
+  const knowledgeRowCount = opts_datasets.reduce((n, d) => n + Number(d.records ?? 0), 0)
+  const knowledgeMaxSteps = Math.max(1, Math.floor(
+    (knowledgeRowCount
+      * Number(adapterParams.num_epochs ?? training.num_epochs ?? 1))
+    / (Math.max(1, Number(doc0Batch ?? 1)) * Math.max(1, Number(adapterParams.gradient_accumulation_steps ?? training.gradient_accumulation_steps ?? 1)))))
+  const validationFraction = Number(job.params?.validation_fraction ?? 0.1)
+  const validationRows = job.strategy === 'knowledge_embedding' && knowledgeRowCount >= 10 && validationFraction > 0
+    ? Math.max(1, Math.min(knowledgeRowCount - 1, Math.floor(knowledgeRowCount * validationFraction)))
+    : 0
+  const requestedEvalSteps = Number(job.params?.eval_steps ?? job.params?.validation_eval_steps)
+  const evalSteps = Math.max(1, Math.floor(Number.isFinite(requestedEvalSteps) && requestedEvalSteps > 0
+    ? requestedEvalSteps
+    : Math.max(1, Math.floor((Number(job.params?.max_steps) || knowledgeMaxSteps) / 4))))
+  const earlyStoppingPatience = Math.max(1, Math.floor(Number(job.params?.early_stopping_patience ?? 3)))
+
   const doc: Record<string, unknown> = {
     base_model: adapter.base,
     adapter: 'lora',
@@ -279,10 +294,19 @@ export function buildAxolotlConfig(input: AxolotlConfigInput): string {
       // than guessed from a config default: rows × epochs ÷ (per-device batch × gradient accumulation).
       // Flooring to 1 keeps a single-row corpus trainable instead of producing max_steps=0, which the
       // trainer would treat as "do nothing" and report as success.
-      max_steps: Math.max(1, Math.floor(
-        (opts_datasets.reduce((n, d) => n + Number(d.records ?? 0), 0)
-          * Number(adapterParams.num_epochs ?? training.num_epochs ?? 1))
-        / (Math.max(1, Number(doc0Batch ?? 1)) * Math.max(1, Number(adapterParams.gradient_accumulation_steps ?? training.gradient_accumulation_steps ?? 1))))),
+      max_steps: knowledgeMaxSteps,
+      ...(validationRows > 0 ? {
+        val_set_size: validationRows,
+        eval_strategy: 'steps',
+        eval_steps: evalSteps,
+        save_strategy: 'steps',
+        save_steps: evalSteps,
+        load_best_model_at_end: true,
+        metric_for_best_model: 'eval_loss',
+        greater_is_better: false,
+        early_stopping_patience: earlyStoppingPatience,
+        save_total_limit: Math.max(2, earlyStoppingPatience + 1),
+      } : {}),
     } : {
     datasets: opts_datasets.map((d) => ({
       path: containerPath(job.id, `dataset/${d.key.split('/').pop()}`),

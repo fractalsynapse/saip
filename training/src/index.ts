@@ -116,7 +116,7 @@ async function resolveScannedSecretValues(secrets: any, env: NodeJS.ProcessEnv):
   return out.filter((v) => typeof v === 'string' && v.length > 0)
 }
 import { triggerCompositeRecompile } from './lib/composite-trigger.js'
-import { evaluateProfileVersion } from './lib/profile-benchmark.js'
+import { evaluateProfileLegs, evaluateProfileVersion } from './lib/profile-benchmark.js'
 import { createOptunaAdvisor, tellOptunaForProfileDecision } from './lib/optuna-advisor.js'
 import type { TrainingStrategyPlugin } from './lib/strategy.js'
 import { TrainingServerService } from './plugins/server.js'
@@ -902,6 +902,41 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
                 const profile = registryAdapters.find((adapter) => adapter.name === plan.name)
                 if (!profile?.profile) {
                   throw new Error(`profile_not_configured: adapter "${plan.name}" has no profile benchmark specification`)
+                }
+                // #600 leg attribution isolation: evaluate each leg against its leaf adapter+version,
+                // never the merged composite, and record the exact targets in the gate decision.
+                // Older manifests/tests without a composition record keep the historical composite
+                // target; real profile versions carry composition so the isolated path is used.
+                const candidateManifestRaw = await storage.get(`adapters/${plan.name}/${adapterVersionDir(candidateVersion)}/manifest.json`)
+                const candidateComposition = candidateManifestRaw
+                  ? (JSON.parse(candidateManifestRaw) as { composition?: { components?: Array<{ id: string; version: number; weight: number }> } }).composition?.components ?? null
+                  : null
+                let incumbentManifest: string | undefined
+                if (incumbentVersion !== null) {
+                  incumbentManifest = await storage.get(`adapters/${plan.name}/${adapterVersionDir(incumbentVersion)}/manifest.json`)
+                  if (incumbentManifest === undefined) throw new Error(`profile_incumbent_composition_missing: no manifest for ${plan.name}@v${incumbentVersion}`)
+                }
+                const incumbentComposition = incumbentManifest
+                  ? (JSON.parse(incumbentManifest) as { composition?: { components?: Array<{ id: string; version: number; weight: number }> } }).composition?.components ?? null
+                  : null
+                const planComponents = (plan.components ?? []).map((component) => ({ id: component.id, version: component.version, weight: component.weight }))
+                const useLegAttribution = planComponents.length > 0 && candidateComposition !== null && incumbentVersion !== null && incumbentComposition !== null
+                if (useLegAttribution) {
+                  const evaluated = await withEngineRetry(
+                    () => evaluateProfileLegs({
+                      profile,
+                      suites: suiteById,
+                      runner: suiteRunner,
+                      candidateComponents: planComponents,
+                      ...(incumbentComposition ? { incumbentComponents: incumbentComposition } : {}),
+                    }),
+                    {
+                      delayMs: Number((opts.env ?? process.env).SAIP_GATE_RETRY_DELAY_MS ?? 30_000),
+                      onRetry: (attempt, e) => process.stderr.write(
+                        `[saip-training] profile gate: engine not answering ${plan.name} legs (attempt ${attempt}/8: ${e.message.slice(0, 80)}) — retrying\n`),
+                    },
+                  )
+                  return { candidate: evaluated.candidate, incumbent: evaluated.incumbent }
                 }
                 const evaluateOne = (version: number) =>
                   withEngineRetry(
