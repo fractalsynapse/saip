@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 ### Changed
+- **Minimum validation-row guard (#600).** `validationEvaluationDecision` disables eval/early stopping below 10 validation rows and records `validation_evaluation` in evidence.
+### Changed
 - **Validation eval, best-checkpoint selection, and per-leg gate attribution (#600).** Axolotl config emits `eval_strategy`/`val_set_size`/early stopping, checkpoint evidence reads all trainer states, profile gate evaluates adapter-pinned legs and rejects identical outputs.
 ### Changed
 - **Knowledge QA benchmark, pairwise preference, and paired per-test gate (#600).** New `knowledge-qa-eval` provider, short-answer scoring, negative-success exclusion, per-test paired bootstrap gate with track/rating weights.

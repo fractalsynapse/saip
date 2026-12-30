@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   collectTrainingEvidence, evaluateCorpusEligibility, evaluateRetentionProbes,
-  planValidationSplit, selectBestCheckpoint,
+  planValidationSplit, selectBestCheckpoint, validationEvaluationDecision,
 } from '../src/lib/phase5-training.js'
 
 describe('Phase 5 training controls (#581)', () => {
@@ -61,6 +61,14 @@ describe('Phase 5 training controls (#581)', () => {
       expect(evidence.checkpoint.evaluated).toEqual([{ step: 32, eval_loss: 0.9 }, { step: 64, eval_loss: 0.5 }, { step: 96, eval_loss: 0.7 }])
       expect(evidence.checkpoint_eval).toEqual({ 'checkpoint-32': 0.9, 'checkpoint-64': 0.5, 'checkpoint-96': 0.7 })
     } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+
+  it('disables validation/early stopping below the minimum validation-row count', () => {
+    const tiny = validationEvaluationDecision(planValidationSplit(15, 0.2, 'focus'))
+    expect(tiny).toMatchObject({ enabled: false, reason: 'validation_rows_below_minimum', minimum_validation_rows: 10, validation_rows: 3 })
+    const normal = validationEvaluationDecision(planValidationSplit(100, 0.2, 'seed'))
+    expect(normal).toMatchObject({ enabled: true, minimum_validation_rows: 10, validation_rows: 20 })
   })
 
   it('refuses underpopulated/stale behavior or preference legs and reports review metrics', () => {
