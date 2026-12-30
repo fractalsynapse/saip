@@ -1,6 +1,8 @@
 # Changelog — @saip/training
 
 ## [Unreleased]
+### Fixed
+- **Grounded answerability validation (#600).** `isAnswerableShortAnswer` and valid-sentence search in QA generation.
 ### Added
 - **Mixed clean+raw knowledge rows (#600).** `training_format: clean_mixed` / `clean_mix`.
 ### Added

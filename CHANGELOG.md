@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- **Grounded answerability validation (#600).** QA generation rejects non-ASCII/ellipsis-truncated corrupt answers and walks to a valid sentence, removing the malformed grounded garbage-output task.
 ### Added
 - **Mixed clean+raw knowledge rows (#600).** `training_format: clean_mixed` emits both raw graph-envelope and clean plain-text rows per chunk to retain grounded/abstention behavior while learning clean formatting.
 ### Added

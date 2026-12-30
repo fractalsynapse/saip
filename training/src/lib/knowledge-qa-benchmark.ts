@@ -115,24 +115,45 @@ export function candidateAnswers(section: string): string[] {
   return [...new Set([...clean(backticked), ...clean(numeric), ...clean(snake), ...clean(identifiers)])]
 }
 
+
+/**
+ * Reject expected answers that are not answerable short terms: corrupted/mixed-script output
+ * strings, ellipsis-truncated garbage, and punctuation-only extracts. A grounded task whose
+ * expected output is a quoted garbage cache output is not a valid fill-in-the-blank question.
+ */
+export function isAnswerableShortAnswer(answer: string): boolean {
+  const value = String(answer ?? '').trim()
+  if (value.length < 2 || value.length > 48) return false
+  if (!/[A-Za-z0-9]/.test(value)) return false
+  // Non-ASCII/CJK-mixed tokens and ellipsis-truncated strings are corruptions, not technical terms.
+  if (/[^\x20-\x7E]/.test(value)) return false
+  if (/\.\.\.|…/.test(value)) return false
+  if (/^['"`].*['"`]$/.test(value) && value.length > 16) return false
+  if (/\s{2,}/.test(value)) return false
+  return true
+}
+
 function buildQaTask(docId: string, track: 'holdout' | 'grounded', section: DocSection, index: number): KnowledgeQaTask | undefined {
-  const sentence = section.content.split(/(?<=[.!?])\s+/).map((s) => s.trim()).find((s) => s.length >= 24 && candidateAnswers(s).length > 0)
-  if (!sentence) return undefined
-  const answer = candidateAnswers(sentence).sort((a, b) => b.length - a.length)[0]
-  if (!answer) return undefined
-  const escaped = answer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const masked = sentence.replace(new RegExp(escaped, 'gi'), '[BLANK]')
-  if (!masked.includes('[BLANK]')) return undefined
   const instructions = 'Answer with ONLY the missing term; do not explain or add reasoning.'
-  const prompt = track === 'grounded'
-    ? `Use the supplied context to fill in the missing term below. ${instructions}\n\nContext:\n${section.content.slice(0, 2400)}\n\nStatement: ${masked}\nAnswer:`
-    : `Fill in the missing term in this statement from the engineer knowledge corpus. ${instructions}\n\nStatement: ${masked}\nAnswer:`
-  return {
-    id: `qa-${track}-${docId}-${index}`, documentId: docId, track,
-    prompt, expectedOutput: answer,
-    ...(track === 'grounded' ? { context: section.content.slice(0, 2400) } : {}),
-    weight: TRACK_WEIGHTS[track],
+  for (const sentence of section.content.split(/(?<=[.!?])\s+/).map((s) => s.trim())) {
+    if (sentence.length < 24 || sentence.length > 320 || sentence.includes('[BLANK]')) continue
+    const answers = candidateAnswers(sentence).filter(isAnswerableShortAnswer).sort((a, b) => b.length - a.length || a.localeCompare(b))
+    const answer = answers[0]
+    if (!answer) continue
+    const escaped = answer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const masked = sentence.replace(new RegExp(escaped, 'gi'), '[BLANK]')
+    if (!masked.includes('[BLANK]')) continue
+    const prompt = track === 'grounded'
+      ? `Use the supplied context to fill in the missing term below. ${instructions}\n\nContext:\n${section.content.slice(0, 2400)}\n\nStatement: ${masked}\nAnswer:`
+      : `Fill in the missing term in this statement from the engineer knowledge corpus. ${instructions}\n\nStatement: ${masked}\nAnswer:`
+    return {
+      id: `qa-${track}-${docId}-${index}`, documentId: docId, track,
+      prompt, expectedOutput: answer,
+      ...(track === 'grounded' ? { context: section.content.slice(0, 2400) } : {}),
+      weight: TRACK_WEIGHTS[track],
+    }
   }
+  return undefined
 }
 
 async function readJson<T>(storage: StorageProvider, key: string): Promise<T | undefined> {
