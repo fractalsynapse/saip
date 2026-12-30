@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 ### Fixed
+- **Minimal grounded answerability guard (#600).** Malformed selected answers are dropped without shifting valid task IDs/answers.
+### Fixed
 - **Grounded answerability validation (#600).** `isAnswerableShortAnswer` and valid-sentence search in QA generation.
 ### Added
 - **Mixed clean+raw knowledge rows (#600).** `training_format: clean_mixed` / `clean_mix`.
