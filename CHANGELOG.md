@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Changed
+- **Refreshed preference rejections (#600).** Replaced the observed generic rejections with the run-39 Profile-Based Recruitment and Graph Context Envelopes outputs for the still-negative preference rows.
 ### Added
 - **Preference replay weight (#600).** `replay_weight` (default 1, 1–10) repeats chosen/rejected pairs; `data_quality` records emitted rows, pairs and weight.
 ### Changed
