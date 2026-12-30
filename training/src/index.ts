@@ -92,6 +92,7 @@ import {
   createKnowledgeEvalProvider,
   createPreferenceEvalProvider,
 } from './lib/engineer-eval-benchmarks.js'
+import { createKnowledgeQaProvider } from './lib/knowledge-qa-benchmark.js'
 import { recallVariantsFromParams } from './lib/knowledge-recall-benchmark.js'
 import { createGraphQualityProvider } from './lib/graph-quality-benchmark.js'
 import { CompositeMergeService } from './plugins/composite-merge.js'
@@ -542,6 +543,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
       }
     },
   })
+  const knowledgeQaProvider = createKnowledgeQaProvider({ ...engineerEvalDeps, maxTokens: 128 })
   const behaviorEvalProvider = createBehaviorEvalProvider(engineerEvalDeps)
   const preferenceEvalProvider = createPreferenceEvalProvider(engineerEvalDeps)
   const suiteProviders = new Map<string, BenchmarkProvider>([
@@ -549,6 +551,7 @@ export async function createApp(opts: CreateAppOptions = {}) {
     ['lm-eval', new ExecBenchmarkProvider('lm-eval', evalsExec, evalsArgv('saip-lm-eval.py', (p) => ['--tasks', String(p.tasks ?? 'lambada_openai'), '--limit', String(p.limit ?? 10)]), ['EVAL_GATEWAY_TOKEN'])],
     ['inspect', new ExecBenchmarkProvider('inspect', evalsExec, evalsArgv('saip-inspect-eval.py', (p) => ['--eval', String(p.eval ?? 'saip-mini')]), ['EVAL_GATEWAY_TOKEN'])],
     ['knowledge-eval', knowledgeEvalProvider],
+    ['knowledge-qa-eval', knowledgeQaProvider],
     ['graph-quality', graphQualityProvider],
     ['behavior-eval', behaviorEvalProvider],
     ['preference-eval', preferenceEvalProvider],
@@ -918,7 +921,7 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
                 const candidateAggregate = decision.candidate?.aggregate
                 const incumbentAggregate = decision.incumbent?.aggregate
                 const sampleCount = decision.candidate?.legs?.reduce((sum, leg) =>
-                  sum + (leg.perBenchmark?.reduce((n, bench) => n + (Array.isArray(bench.samples) ? bench.samples.length : 0), 0) ?? 0), 0)
+                  sum + (leg.perBenchmark?.reduce((n, bench) => n + (Array.isArray(bench.tests) ? bench.tests.length : Array.isArray(bench.samples) ? bench.samples.length : 0), 0) ?? 0), 0)
                 {
                   const env = opts.env ?? process.env
                   // The profile gate was triggered by this training job's promotion; attach benchmark,
@@ -945,8 +948,8 @@ function targetIsComposite(adapters: Array<{ name: string; composite?: unknown }
                       evalMetrics[`saip.eval.${leg.suite}.${leg.strategy}.delta`] = delta
                       legRows.push([leg.strategy, leg.suite, leg.weight, leg.score, inc?.score ?? null, delta])
                       for (const bench of leg.perBenchmark ?? []) {
-                        evalMetrics[`saip.eval.samples.${bench.provider}`] = Array.isArray(bench.samples) ? bench.samples.length : 0
-                        componentRows.push([leg.suite, leg.strategy, bench.provider, bench.mean, Array.isArray(bench.samples) ? bench.samples.length : 0])
+                        evalMetrics[`saip.eval.samples.${bench.provider}`] = Array.isArray(bench.tests) ? bench.tests.length : Array.isArray(bench.samples) ? bench.samples.length : 0
+                        componentRows.push([leg.suite, leg.strategy, bench.provider, bench.mean, Array.isArray(bench.tests) ? bench.tests.length : Array.isArray(bench.samples) ? bench.samples.length : 0])
                         for (const [key, value] of Object.entries(bench.components ?? {})) {
                           evalMetrics[`saip.eval.component.${bench.provider}.${key}`] = value
                           componentRows.push([leg.suite, leg.strategy, `${bench.provider}.${key}`, value, null])

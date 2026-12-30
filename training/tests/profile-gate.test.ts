@@ -89,7 +89,7 @@ async function app(scores: Record<string, number | 'fail'>, options: { seedProfi
       if (score === undefined || score === 'fail') {
         return { code: 2, stdout: '', stderr: `suite provider failed for ${key}` }
       }
-      return { code: 0, stdout: JSON.stringify({ score, components: { [task]: score }, ...(scores[`${model}/test-1`] !== undefined || scores[`${model}/test-2`] !== undefined ? { tests: [{ id: 'test-1', score: scores[`${model}/test-1`] ?? score }, { id: 'test-2', score: scores[`${model}/test-2`] ?? score }] } : {}) }), stderr: '' }
+      return { code: 0, stdout: JSON.stringify({ score, components: { [task]: score }, ...(Array.from({ length: 5 }, (_, i) => scores[`${model}/test-${i}`]).some((value) => value !== undefined) ? { tests: Array.from({ length: 5 }, (_, i) => ({ id: `test-${i}`, score: scores[`${model}/test-${i}`] ?? score })) } : {}) }), stderr: '' }
     },
     mergeRun: async (_cmd: string, a: string[]) => {
       const idx = a.indexOf('--out')
@@ -230,10 +230,16 @@ describe('profile aggregate gate', () => {
       'engineer@000001/task-b': 0.4,
       'engineer@000002/task-a': 0.8,
       'engineer@000002/task-b': 0.7,
+      'engineer@000001/test-0': 0.2,
       'engineer@000001/test-1': 0.25,
       'engineer@000001/test-2': 0.75,
+      'engineer@000001/test-3': 0.3,
+      'engineer@000001/test-4': 0.4,
+      'engineer@000002/test-0': 0.5,
       'engineer@000002/test-1': 0.5,
       'engineer@000002/test-2': 0.9,
+      'engineer@000002/test-3': 0.7,
+      'engineer@000002/test-4': 0.8,
     }, { env: { SAIP_TRACKIO_URL: 'http://trackio.invalid', SAIP_TRACKIO_WRITE_TOKEN: 'test-token' } })
     await a.trainLeg('leg-a')
     expect(await a.settle(async () => (await a.decisionOf(2)) !== undefined)).toBe(true)
@@ -242,8 +248,10 @@ describe('profile aggregate gate', () => {
       expect.objectContaining({ leg: 'leg-a', suite: 'suite-a', provider: 'lm-eval', test_id: 'lm-eval:test-1', candidate: 0.5, incumbent: 0.25 }),
       expect.objectContaining({ leg: 'leg-a', suite: 'suite-a', provider: 'lm-eval', test_id: 'lm-eval:test-2', candidate: 0.9, incumbent: 0.75 }),
     ]))
+    expect(d.decision).toBe('committed')
+    expect(d.paired?.ci.low).toBeGreaterThan(0.02)
     const raw = await a.storage.get('adapters/engineer/decisions/000002.json')
-    expect(JSON.parse(raw!).perTest.length).toBe(4)
+    expect(JSON.parse(raw!).perTest.length).toBe(10)
     const artifactCalls = calls.filter((call) => call.url.includes('/api/artifact_log'))
     const artifactCall = artifactCalls.find((call) => call.body?.name === 'benchmark_tests')
     expect(artifactCall?.body?.name).toBe('benchmark_tests')

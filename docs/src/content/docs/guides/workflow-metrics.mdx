@@ -289,3 +289,18 @@ a readability/length-fit term (penalizing long meta-reasoning), and a fabricatio
 tokens absent from the target. Exact target matches score 1; two close responses receive distinct
 scores; fabricated additions score lower. Holdout/grounded/abstention semantics, minimum samples,
 the 0.02 margin and `saip.yaml` selectors are unchanged.
+
+### Answerable benchmark and paired-profile gate redesign (#600)
+
+The engineer knowledge suite now uses `knowledge-qa-eval` short-answer tasks instead of verbatim
+section reproduction: holdout tasks are fill-in-the-blank statements from training-corpus documents
+with the evaluation collection excluded; grounded tasks supply the source section as context;
+abstention tasks retain the unseen-topic graded rubric. Answers are answer-only prompts scored by
+normalized exact match or token F1, with per-track minimum samples unchanged (holdout 10,
+grounded 10, abstention 5). Behavior references exclude `success: false` reviews; preference
+scoring compares the generated answer pairwise against the review's chosen (preferred) and
+rejected responses. The engineer profile no longer configures a fixed 0.02 point margin: profile
+promotion uses per-test paired bootstrap evidence (resampling tests within each leg with
+track/rating weights) and commits only when the paired 95% CI lower bound clears the configured
+margin (default 0). Per-test rows include candidate/incumbent outputs, references and
+`identical_output`; Trackio gate evidence and sample counts reflect per-test row counts.

@@ -90,7 +90,9 @@ export default {
         'engineer-behavior': 0.35,
         'engineer-preference': 0.25,
       },
-      promotion: { gate: 'profile-benchmark', margin: 0.02 },
+      // #600: confidence-based promotion; no fixed 0.02 point margin. The profile gate uses
+      // per-test paired bootstrap evidence with a noise-based 95% CI lower bound.
+      promotion: { gate: 'profile-benchmark' },
     },
   ],
   reviews: [
@@ -118,9 +120,9 @@ export default {
       repeats: 1,
       benchmarks: [
         {
-          provider: 'knowledge-eval',
+          provider: 'knowledge-qa-eval',
           weight: 1,
-          params: { collection: 'engineer-knowledge-eval', sampleSize: 10, max_tokens: 256, tracks: ['holdout', 'grounded', 'abstention'], min_samples: 5 },
+          params: { collection: 'engineer-knowledge-eval', sampleSize: 10, max_tokens: 128, tracks: ['holdout', 'grounded', 'abstention'], min_samples: 5 },
         },
       ],
     },
