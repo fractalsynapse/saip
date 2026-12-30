@@ -120,9 +120,13 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       throw new Error(`${this.name}: graph_table_projection must be compact or expanded (received ${String(graphTableProjection)})`)
     }
     const trainingFormat = typeof job.params?.training_format === 'string' ? job.params.training_format : undefined
-    const mixedText = trainingFormat === 'clean_mixed' || job.params?.clean_mix === true
-    const cleanText = job.params?.clean_text === true || trainingFormat === 'clean' || trainingFormat === 'clean_cloze' || mixedText
-    const clozeAugment = job.params?.cloze_augment === true || trainingFormat === 'clean_cloze'
+    const explicitClozeCount = job.params?.cloze_count
+    const rawOnly = trainingFormat === 'raw' || trainingFormat === 'raw_only' || job.params?.raw_only === true || (explicitClozeCount !== undefined && Number(explicitClozeCount) === 0)
+    const mixedText = !rawOnly && (trainingFormat === 'clean_mixed' || job.params?.clean_mix === true)
+    const cleanText = !rawOnly && (job.params?.clean_text === true || trainingFormat === 'clean' || trainingFormat === 'clean_cloze' || mixedText)
+    const clozeAugment = !rawOnly && (job.params?.cloze_augment === true || trainingFormat === 'clean_cloze')
+    const clozeCountCap = rawOnly ? 0 : Number(job.params?.cloze_count ?? job.params?.cloze_max_examples ?? 30)
+    const clozeMaxExamples = Number.isFinite(clozeCountCap) ? Math.max(0, Math.floor(clozeCountCap)) : 30
     const useGraphHeader = graphContextEnabled && !cleanText
     const heldoutAnswers = [...new Set((Array.isArray(job.params?.heldout_answers) ? job.params.heldout_answers : Array.isArray(job.params?.cloze_exclude_answers) ? job.params.cloze_exclude_answers : []).map(String).filter((value: string) => value.length > 0))]
     const heldoutQuestions = [...new Set((Array.isArray(job.params?.heldout_questions) ? job.params.heldout_questions : Array.isArray(job.params?.cloze_exclude_questions) ? job.params.cloze_exclude_questions : []).map(String).filter((value: string) => value.length > 0))]
@@ -376,7 +380,7 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
         chunks: selectedChunks,
         excludedAnswers: heldoutAnswers,
         excludedQuestions: heldoutQuestions,
-        maxExamples: Number(job.params?.cloze_max_examples ?? 30),
+        maxExamples: clozeMaxExamples,
       })
       assertNoHeldoutAnswerLeakage(clozeExamples.examples.map((example) => example.trainingText), heldoutAnswers)
       for (const example of clozeExamples.examples) {
@@ -410,12 +414,15 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
       graph_missing_rows: missingGraphRows,
       graph_uncovered_documents: prepared.filter((doc) => doc.graphCovered === false).map((doc) => doc.id),
       rows: rows.length,
-      training_format: mixedText ? 'clean_mixed' : cleanText && clozeAugment ? 'clean_cloze' : cleanText ? 'clean' : clozeAugment ? 'cloze' : 'graph_envelope',
+      training_format: rawOnly ? 'raw' : mixedText ? 'clean_mixed' : cleanText && clozeAugment ? 'clean_cloze' : cleanText ? 'clean' : clozeAugment ? 'cloze' : 'graph_envelope',
+      raw_only: rawOnly,
+      raw_row_count: rows.length - (clozeExamples?.examples.length ?? 0),
+      raw_row_chars: totalRowChars - (clozeExamples?.examples.reduce((sum, example) => sum + example.trainingText.length, 0) ?? 0),
       clean_text: cleanText,
       clean_text_fraction: cleanTextFraction,
       clean_text_row_fraction: cleanTextRowFraction,
       cloze_count: clozeExamples?.examples.length ?? 0,
-      cloze_max_examples: Number(job.params?.cloze_max_examples ?? 30),
+      cloze_max_examples: clozeMaxExamples,
       heldout_answers_excluded: heldoutAnswers.length,
       heldout_questions_excluded: heldoutQuestions.length,
       evaluation_collections: [...evaluationCollections].sort(),

@@ -81,6 +81,20 @@ describe('knowledge_embedding rows (#317)', () => {
   })
 
 
+
+  it('emits zero cloze rows in raw-only focus-chunk mode (training_format raw / cloze_count 0)', async () => {
+    const ke = await plugin()
+    for (const params of [{ training_format: 'raw', focus_chunks: ['doc-20261203-001:0'] }, { cloze_count: 0, focus_chunks: ['doc-20261203-001:0'] }]) {
+      const out = await ke.buildWithMetadata({ storage: await corpus(), job: job({ params }) })
+      const dq = out.metadata.data_quality as any
+      expect(dq.raw_only).toBe(true)
+      expect(dq.cloze_count).toBe(0)
+      expect(dq.raw_row_count).toBe(out.rows.length)
+      expect(dq.raw_row_count).toBeGreaterThan(0)
+      expect(out.rows.some((row: any) => String(row.content).startsWith('Fill in the missing term'))).toBe(false)
+    }
+  })
+
   it('emits clean text and deterministic cloze rows with held-out exclusion data quality', async () => {
     const ke = await plugin()
     const storage = await corpus()
