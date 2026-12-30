@@ -205,6 +205,13 @@ export class KnowledgeEmbeddingService extends Service implements TrainingStrate
     const cursorParent = job.params?.warm_start === true && typeof job.warm_start_parent === 'string' && job.warm_start_parent.length > 0
       ? job.warm_start_parent
       : undefined
+    const focusDocs = Array.isArray(job.params?.focus_documents)
+      ? new Set(job.params.focus_documents.map(String))
+      : undefined
+    if (focusDocs && focusDocs.size > 0) {
+      for (let i = prepared.length - 1; i >= 0; i--) if (!focusDocs.has(prepared[i].id)) prepared.splice(i, 1)
+    }
+
     let cursorPlan: ReturnType<typeof planKnowledgeCursorWindow> | undefined
     if (cursorParent) {
       const accepted = await loadAcceptedKnowledgeCursor({ storage, adapter: job.adapter, parentId: cursorParent })

@@ -304,3 +304,15 @@ promotion uses per-test paired bootstrap evidence (resampling tests within each 
 track/rating weights) and commits only when the paired 95% CI lower bound clears the configured
 margin (default 0). Per-test rows include candidate/incumbent outputs, references and
 `identical_output`; Trackio gate evidence and sample counts reflect per-test row counts.
+
+### Disable thinking for answer-only benchmarks and focus retention documents (#600)
+
+Knowledge QA and behavior/preference inference calls now send `chat_template_kwargs: { enable_thinking: false }`
+so Qwen-derived models return short answers instead of spending the token budget on a reasoning
+preamble. Knowledge retention tasks can pin the training-corpus documents used for holdout QA
+(`holdout_documents`), and knowledge jobs accept `focus_documents` so a real run trains on the
+selected corpus slice while QA questions stay held out. The engineer profile pins the six
+holdout QA documents used by the retention benchmark. Gate retries now recognize client
+`fetch failed`/connection errors as engine-transient, so a promotion gate keeps retrying while
+the serving engine restarts after training.
+

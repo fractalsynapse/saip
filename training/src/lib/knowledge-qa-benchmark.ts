@@ -174,6 +174,7 @@ export async function generateKnowledgeQaTasks(args: {
   tracks: BenchmarkTrack[]
   sampleSize: number
   maxDocuments?: number
+  holdoutDocuments?: string[]
 }): Promise<{ tasks: KnowledgeQaTask[]; evaluationMembers: number; sourceDocumentIds: string[] }> {
   const definition = args.collectionDefinitions.find((collection) => collection.name === args.collection)
   if (!definition) throw new Error(`knowledge-qa-eval: unknown collection "${args.collection}"`)
@@ -205,7 +206,10 @@ export async function generateKnowledgeQaTasks(args: {
       }
       continue
     }
-    const sourceIds = track === 'holdout' ? trainingIds : evalMembers.filter((id) => index.documents![id])
+    const explicitHoldout = args.holdoutDocuments?.filter((id) => index.documents![id] && !evalSet.has(id))
+    const sourceIds = track === 'holdout'
+      ? (explicitHoldout?.length ? explicitHoldout : trainingIds)
+      : evalMembers.filter((id) => index.documents![id])
     for (const docId of pickDocuments(sourceIds, maxDocs)) {
       const text = await readDoc(args.storage, docId, index.documents[docId] ?? {})
       if (!text) continue
@@ -230,7 +234,7 @@ async function queryShortAnswer(deps: KnowledgeQaDeps, target: BenchmarkTarget, 
   if (deps.authToken) headers.authorization = `Bearer ${deps.authToken}`
   const res = await fetchImpl(`${deps.inferenceUrl.replace(/\/+$/, '')}/v1/chat/completions`, {
     method: 'POST', headers,
-    body: JSON.stringify({ model, messages: [{ role: 'user', content: task.prompt }], max_tokens: maxTokens, temperature: 0 }),
+    body: JSON.stringify({ model, messages: [{ role: 'user', content: task.prompt }], max_tokens: maxTokens, temperature: 0, chat_template_kwargs: { enable_thinking: false } }),
   })
   if (!res.ok) throw new Error(`knowledge-qa-eval: inference failed with ${res.status}`)
   const body = await res.json() as { choices?: Array<{ message?: { content?: unknown } }> }
@@ -254,6 +258,7 @@ export function createKnowledgeQaProvider(deps: KnowledgeQaDeps): BenchmarkProvi
         storage: deps.storage, collection, collectionDefinitions: deps.collections,
         tracks, sampleSize: Number.isFinite(sampleSize) && sampleSize > 0 ? sampleSize : 10,
         maxDocuments: Number(params.max_documents ?? params.maxDocuments ?? 32),
+        ...(Array.isArray(params.holdout_documents) ? { holdoutDocuments: params.holdout_documents.map(String) } : {}),
       })
       const tasks = generated.tasks
       const byTrack = new Map<BenchmarkTrack, KnowledgeQaTask[]>()

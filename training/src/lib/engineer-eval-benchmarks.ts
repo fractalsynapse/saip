@@ -224,6 +224,7 @@ async function generate(deps: EngineerEvalDeps, target: BenchmarkTarget, sample:
       messages: sample.messages,
       max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 256,
       temperature: 0,
+      chat_template_kwargs: { enable_thinking: false },
     }),
   })
   if (!res.ok) {
