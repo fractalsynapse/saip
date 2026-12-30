@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 ### Fixed
+- **Refusal head scoring (#600).** Full target and both refusal wordings score 1.0.
+### Fixed
 - **Abstention contract v2 (#600).** Canonical prompt wording; formal and contraction refusals score 1.0 at full target; benchmark version v2.
 ### Changed
 - **Refusal contract replay (#600).** 24 topics; exact target answer contract.
