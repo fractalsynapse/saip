@@ -4,7 +4,7 @@
  * The engineer behavior benchmark expects concise policy claims, while the accepted adapter
  * answers like a generic tutorial. These targets are authored from training-scope SAIP policy
  * documentation (not from engineer-sessions-eval / engineer-feedback-eval records) so the
- * corrective-SFT objective can learn the claim style without leaking held-out references.
+ * corrective_sft objective can learn the claim style without leaking held-out references.
  */
 export interface BehaviorReferenceReplay {
   prompt: string
